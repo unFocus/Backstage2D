@@ -193,7 +193,9 @@ settled.
     and animations
   - `assets/`: bitmaps, fonts, and audio, referenced by path and content hash
 - **Published movie**: a single binary file (postcard) with a version
-  header, for the player.
+  header, for the player. *Changed by [ADR 0007](0007-movie-format.md):
+  the payload is deflated RON, since postcard can't read back the skipped
+  default fields.*
 - Format changes are caught by insta snapshots, the same way the protocol's
   wire format already is.
 

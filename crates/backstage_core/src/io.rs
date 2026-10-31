@@ -156,7 +156,7 @@ pub fn from_ron_line<T: for<'de> Deserialize<'de>>(line: &str) -> Result<T, ron:
     ron_options().from_str(line)
 }
 
-fn ron_options() -> ron::Options {
+pub(crate) fn ron_options() -> ron::Options {
     ron::Options::default().with_default_extension(
         ron::extensions::Extensions::IMPLICIT_SOME | ron::extensions::Extensions::UNWRAP_VARIANT_NEWTYPES,
     )

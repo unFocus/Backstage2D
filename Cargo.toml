@@ -17,6 +17,8 @@ backstage_script = { path = "crates/backstage_script" }
 
 anyhow = "1.0.104"
 getrandom = "0.4.3"
+# Movies (.bs2m) are deflated RON (ADR 0007). Pure Rust backend.
+flate2 = { version = "1.1.10", default-features = false, features = ["rust_backend"] }
 glam = { version = "0.33.11", features = ["serde"] }
 lyon = "1.0.19"
 ron = "0.12.2"

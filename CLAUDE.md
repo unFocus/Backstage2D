@@ -12,6 +12,8 @@ changing anything architectural.
 - ADR 0006: on-stage drags are stage gestures. They preview on a copy, and
   the stage commits one command. Animated properties get keys at the
   playhead.
+- ADR 0007: published movies (`.bs2m`) are deflated RON in a versioned
+  container, without editor-only data. Revisit before shipping output.
 
 ## Environment
 - **Dev host:** Bazzite (immutable Fedora 44), KDE on Wayland, AMD RX 6800.
@@ -32,7 +34,7 @@ cargo run -p backstage_tools [-- project.bs2d]     # editor (starts backstage_st
 cargo run -p backstage_player -- samples/bounce.bs2d
 cargo run -p backstage_core --example scene_dump -- samples/bounce.bs2d 0.5s [--crossfade squash@1s/0.2s]
 BACKSTAGE_BLESS=1 cargo test -p backstage_render --test golden        # re-bless golden images
-BACKSTAGE_BLESS=1 cargo test -p backstage_core sample_matches        # re-bless the sample project files
+BACKSTAGE_BLESS=1 cargo test -p backstage_core sample_matches        # re-bless the sample project and movie
 cargo test -p backstage_stage --test stage_protocol -- --ignored --nocapture latency
 ```
 - `BACKSTAGE_WGPU_FALLBACK=1` forces the software renderer (lavapipe). Tests
@@ -111,6 +113,9 @@ cargo test -p backstage_stage --test stage_protocol -- --ignored --nocapture lat
 
   A format change shows up as a diff of `samples/bounce.bs2d/`. Bump
   `FORMAT_VERSION` if old files would break.
+- **Movies** (`backstage_core::movie`, ADR 0007): changes show up in the
+  movie snapshot. Bump `MOVIE_VERSION` if old readers would break; old
+  movies must keep loading (`samples/bounce.bs2m`).
 - Protocol changes show up in the insta wire snapshot. Bump
   `PROTOCOL_VERSION` with them.
 - Core types never go through postcard directly: they skip default fields,

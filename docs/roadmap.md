@@ -85,7 +85,7 @@ Open, close, and start projects the way any editor does.
 Turn a project into a movie that plays without the editor, and preview it
 with Test Movie. Desktop player only for now (web and video export come
 later).
-- [ ] **Movie format (ADR 0007, `backstage_core::movie`).** A `.bs2m` file:
+- [x] **Movie format (ADR 0007, `backstage_core::movie`).** A `.bs2m` file:
   a magic number and a movie format version, then the project's canonical
   RON, deflated (`flate2`, already in the tree). This replaces ADR 0003's
   "postcard" movie, which can't work because core types skip default
@@ -95,6 +95,8 @@ later).
   and `read_movie(bytes)` are pure. Tests: a round trip gives the stripped
   project; `evaluate` gives identical scenes from the project and the movie;
   bad magic and newer versions are refused; an insta snapshot of the header.
+  `samples/bounce.bs2m` (1.1 KB) is checked in as the compatibility
+  fixture.
 - [ ] **The player opens movies:** `backstage_player foo.bs2m` (project
   folders still work for development). The window opens at the stage size,
   titled from the movie. The player smoke test plays a published sample.

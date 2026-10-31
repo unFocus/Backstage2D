@@ -13,6 +13,7 @@ pub mod eval;
 pub mod geom;
 pub mod id;
 pub mod io;
+pub mod movie;
 pub mod node;
 pub mod project;
 pub mod sample;
@@ -30,6 +31,7 @@ pub use eval::{
 pub use geom::{Color, ColorTransform, Transform, Vec2};
 pub use id::{AnimId, AssetId, CompId, DrawingId, NodeId, ParseIdError};
 pub use io::{LoadError, SaveError, from_files, load, save, to_files};
+pub use movie::{MOVIE_EXTENSION, MOVIE_VERSION, MovieError, PublishError, publish, read_movie};
 pub use node::{BlendMode, Drawing, Instance, Node, NodeFlags, NodeKind, Props, Repeat, TimeMode};
 pub use project::{Asset, AssetKind, Composition, EditorPrefs, FORMAT_VERSION, Project, ProjectSettings};
 pub use shape::{GradientStop, LineCap, LineJoin, Paint, PathCmd, Shape, Stroke, StyledPath};
