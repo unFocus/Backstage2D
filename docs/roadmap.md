@@ -81,8 +81,47 @@ Open, close, and start projects the way any editor does.
 
 ## Next
 
-### M5: Test Movie
-- [ ] Start `backstage_player` from the current document (Flash's Ctrl+Enter)
+### M5: publish to the desktop player
+Turn a project into a movie that plays without the editor, and preview it
+with Test Movie. Desktop player only for now (web and video export come
+later).
+- [ ] **Movie format (ADR 0007, `backstage_core::movie`).** A `.bs2m` file:
+  a magic number and a movie format version, then the project's canonical
+  RON, deflated (`flate2`, already in the tree). This replaces ADR 0003's
+  "postcard" movie, which can't work because core types skip default
+  fields (see `core_types_do_not_survive_postcard`). Publishing validates
+  the project and strips editor-only data (`EditorPrefs`, node
+  hide/lock/outline flags; hidden nodes still play). `publish(&Project)`
+  and `read_movie(bytes)` are pure. Tests: a round trip gives the stripped
+  project; `evaluate` gives identical scenes from the project and the movie;
+  bad magic and newer versions are refused; an insta snapshot of the header.
+- [ ] **The player opens movies:** `backstage_player foo.bs2m` (project
+  folders still work for development). The window opens at the stage size,
+  titled from the movie. The player smoke test plays a published sample.
+- [ ] **File → Publish… in the editor.** Writes `<name>.bs2m` next to the
+  project by default. Done in the tools process through core, with no stage
+  or renderer. Publish settings (title, output path) live in `project.ron`,
+  defaulted so `FORMAT_VERSION` stays 1, and are edited in the Properties
+  panel's document view.
+- [ ] **Test Movie (Ctrl+Enter).** Publish to a temporary file and start the
+  player next to the editor; pressing it again replaces the running one.
+  The editor reports a player that fails or crashes. Scripts will run there
+  later (architecture rule 7). Headless test.
+- [ ] *(Optional)* **Projector:** the player with a movie appended, as one
+  executable (Linux first). The player looks for an appended movie in its
+  own file at startup. Headless test runs one for a few frames.
+
+Open questions:
+- **Revisit the payload encoding before shipping output.** Compressed RON
+  is the simple choice for now: it reuses the tested save/load path, and the
+  sample is 12.3 KB of RON, 1.5 KB deflated. When movies get large (big
+  drawings, embedded assets) or load time matters, a new movie version can
+  switch to CBOR or a postcard-safe form; the version header keeps old files
+  readable.
+- **Licensing** before handing anyone a projector or player (`LICENSE` is
+  still all rights reserved).
+- **Assets:** bitmaps aren't drawn yet, so embedding them waits; the ADR
+  should leave room in the container.
 
 ### M6: scripting
 - [ ] The engine API scripts will call ([scripting.md](scripting.md))
