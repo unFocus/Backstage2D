@@ -71,6 +71,14 @@ undoable commands that key animated properties (ADR 0005, ADR 0006).
 - [x] Drag gestures become commands. Undo works across them. Dragging selected nodes previews live and commits one command on release. Animated properties get a key at the playhead, and others change their rest value (ADR 0006). The arrow keys nudge the selection the same way (1 px, or 10 with Shift). Escape cancels a drag.
 - [x] Render as soon as input arrives instead of on the fixed tick; idle while paused. Protocol v6 carries pointer presses, releases, and modifiers. The latency probe's median went from 16.6 ms to 0.9 ms (ADR 0002).
 
+### M4.5: project files
+Open, close, and start projects the way any editor does.
+- [x] File → New (Ctrl+N): a blank, untitled project (`Project::blank`: an empty stage composition and a looping 1 s `main` animation), so the first Save is a Save As
+- [x] File → Close (Ctrl+W): no project open. The stage process stops, the panels empty, and a banner points to New and Open. Its last events are ignored, so it isn't restarted
+- [x] File → Quit (Ctrl+Q), and the File menu in sections
+- [x] `backstage_tools path/to/project.bs2d` opens a project at startup (over `BACKSTAGE_PROJECT`)
+- [x] Headless check: the UI smoke test's `files` mode presses Ctrl+N and Ctrl+W through the UI driver and opens the project again
+
 ## Next
 
 ### M5: Test Movie

@@ -11,6 +11,10 @@
 //! - `BACKSTAGE_SMOKE=restore`, run next with the same state directory,
 //!   answers the restore prompt with Restore and passes once the stage has
 //!   loaded the restored document, history included.
+//! - `BACKSTAGE_SMOKE=files` checks the File menu's project lifecycle: once
+//!   the startup project has loaded, File → New (Ctrl+N) loads a blank,
+//!   untitled project, File → Close (Ctrl+W) leaves no project and no stage,
+//!   and opening the startup project again loads it on a new stage.
 //!
 //! The app calls the hooks below and carries out the [`SmokeStep`]s they
 //! return.
@@ -101,6 +105,13 @@ pub enum SmokeStep {
     Save,
     Restore,
     Undo,
+    /// File → New.
+    New,
+    /// File → Close.
+    Close,
+    /// Wait a moment, then check that nothing is open (no stage either,
+    /// nor one restarting) and open the startup project again.
+    Reopen,
     Kill,
     Pass,
     Fail(String),
@@ -132,6 +143,14 @@ enum Phase {
     AwaitOffer,
     /// Restored; waiting for the stage to load it.
     AwaitRestoredLoad,
+    /// Files mode: waiting for the startup project to load.
+    FilesStartup,
+    /// Asked for File → New; waiting for the blank project to load.
+    AwaitBlank,
+    /// Asked for File → Close.
+    AwaitClose,
+    /// Asked to open the startup project again; waiting for it to load.
+    AwaitReopen,
     Done,
 }
 
@@ -144,6 +163,8 @@ pub struct Loaded {
     /// The editor's copy has unsaved changes.
     pub dirty: bool,
     pub can_redo: bool,
+    /// The editor's copy has no path yet (a new project).
+    pub untitled: bool,
 }
 
 #[derive(Debug)]
@@ -163,12 +184,17 @@ impl SmokeTest {
         Self { first_session: None, phase: Phase::AwaitOffer, stage_clicks: false }
     }
 
+    fn files() -> Self {
+        Self { first_session: None, phase: Phase::FilesStartup, stage_clicks: false }
+    }
+
     /// The smoke test the environment asks for; `stage_clicks` when the
     /// editor runs under the UI driver.
     pub fn from_env(stage_clicks: bool) -> Option<Self> {
         match std::env::var(SMOKE_ENV).ok()?.as_str() {
             "1" => Some(Self::new(stage_clicks)),
             "restore" => Some(Self::restore()),
+            "files" => Some(Self::files()),
             _ => None,
         }
     }
@@ -201,6 +227,16 @@ impl SmokeTest {
         eprintln!("smoke: stage clicks done, scrubbing");
         self.phase = Phase::AwaitScrub;
         Some(SmokeStep::Scrub(Time::from_secs(1)))
+    }
+
+    /// File → Close closed the project.
+    pub fn closed(&mut self) -> Option<SmokeStep> {
+        if self.phase != Phase::AwaitClose {
+            return Some(SmokeStep::Fail(format!("unexpected close in phase {:?}", self.phase)));
+        }
+        eprintln!("smoke: closed, opening the project again");
+        self.phase = Phase::AwaitReopen;
+        Some(SmokeStep::Reopen)
     }
 
     /// The editor found unsaved edits from a crashed run.
@@ -320,9 +356,34 @@ impl SmokeTest {
 
     /// A stage finished loading; `matches` is the editor's hash check.
     pub fn loaded(&mut self, session: u64, loaded: Loaded) -> Option<SmokeStep> {
-        let Loaded { seq, matches, dirty, can_redo } = loaded;
+        let Loaded { seq, matches, dirty, can_redo, untitled } = loaded;
         if !matches {
             return Some(SmokeStep::Fail(format!("session {session}: replayed document differs")));
+        }
+        let fresh = seq == 0 && !dirty && !can_redo;
+        match self.phase {
+            Phase::FilesStartup if fresh && !untitled => {
+                eprintln!("smoke: the startup project loaded, File → New");
+                self.phase = Phase::AwaitBlank;
+                return Some(SmokeStep::New);
+            }
+            Phase::AwaitBlank if fresh && untitled => {
+                eprintln!("smoke: a blank, untitled project loaded, File → Close");
+                self.phase = Phase::AwaitClose;
+                return Some(SmokeStep::Close);
+            }
+            Phase::AwaitReopen if fresh && !untitled => {
+                eprintln!("smoke: the project opened again after Close, passed");
+                self.phase = Phase::Done;
+                return Some(SmokeStep::Pass);
+            }
+            Phase::FilesStartup | Phase::AwaitBlank | Phase::AwaitReopen => {
+                return Some(SmokeStep::Fail(format!(
+                    "unexpected load {loaded:?} in phase {:?}",
+                    self.phase
+                )));
+            }
+            _ => {}
         }
         if self.phase == Phase::AwaitRestoredLoad {
             // The first run left [nudge, undo], saved after the nudge.
@@ -414,7 +475,31 @@ mod tests {
     }
 
     fn ok(seq: u64) -> Loaded {
-        Loaded { seq, matches: true, dirty: false, can_redo: false }
+        Loaded { seq, matches: true, dirty: false, can_redo: false, untitled: false }
+    }
+
+    #[test]
+    fn files_mode_goes_new_close_reopen() {
+        let mut smoke = SmokeTest::files();
+        assert_eq!(smoke.loaded(1, ok(0)), Some(SmokeStep::New));
+        assert_eq!(smoke.loaded(1, Loaded { untitled: true, ..ok(0) }), Some(SmokeStep::Close));
+        assert_eq!(smoke.closed(), Some(SmokeStep::Reopen));
+        assert_eq!(smoke.loaded(2, ok(0)), Some(SmokeStep::Pass));
+    }
+
+    #[test]
+    fn files_mode_fails_on_the_wrong_document_or_order() {
+        let fails = |step: Option<SmokeStep>| matches!(step, Some(SmokeStep::Fail(_)));
+        assert!(fails(SmokeTest::files().loaded(1, Loaded { untitled: true, ..ok(0) })), "startup untitled");
+        assert!(fails(SmokeTest::files().closed()), "closed before New");
+        let mut smoke = SmokeTest::files();
+        smoke.loaded(1, ok(0));
+        assert!(fails(smoke.loaded(1, ok(0))), "New kept the old project's path");
+        let mut smoke = SmokeTest::files();
+        smoke.loaded(1, ok(0));
+        assert!(fails(smoke.loaded(1, Loaded { untitled: true, dirty: true, ..ok(1) })), "not blank");
+        let mut smoke = SmokeTest::new(false);
+        assert!(fails(smoke.closed()), "outside files mode");
     }
 
     fn frames(smoke: &mut SmokeTest, session: u64, n: u32) -> Vec<SmokeStep> {

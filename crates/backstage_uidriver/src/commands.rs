@@ -24,6 +24,10 @@ pub enum Key {
     Down,
     Left,
     Right,
+    /// With ctrl: File → New.
+    N,
+    /// With ctrl: File → Close.
+    W,
     /// With ctrl: undo, and with shift too, redo.
     Z,
     /// With ctrl: grid snapping.
@@ -43,6 +47,8 @@ impl Key {
             "down" => Key::Down,
             "left" => Key::Left,
             "right" => Key::Right,
+            "n" => Key::N,
+            "w" => Key::W,
             "z" => Key::Z,
             "apostrophe" => Key::Apostrophe,
             _ => bail!("unknown key {name:?}"),
@@ -62,6 +68,8 @@ impl Key {
             Key::Right => 106,
             Key::Down => 108,
             Key::Delete => 111,
+            Key::N => 49,
+            Key::W => 17,
             Key::Z => 44,
             Key::Apostrophe => 40,
         }
@@ -189,6 +197,8 @@ mod tests {
         );
         assert_eq!(parse("key escape down").unwrap(), Some(Command::Key { key: Key::Escape, pressed: true }));
         assert_eq!(parse("key z up").unwrap(), Some(Command::Key { key: Key::Z, pressed: false }));
+        assert_eq!(parse("key n down").unwrap(), Some(Command::Key { key: Key::N, pressed: true }));
+        assert_eq!(parse("key w up").unwrap(), Some(Command::Key { key: Key::W, pressed: false }));
         assert_eq!(parse("shot /tmp/a.png").unwrap(), Some(Command::Shot("/tmp/a.png".into())));
         assert_eq!(parse("  wait 250  # settle").unwrap(), Some(Command::Wait(250)));
         assert_eq!(parse("").unwrap(), None);

@@ -143,6 +143,11 @@ impl Supervisor {
         self.latest.frame.lock().unwrap().take()
     }
 
+    /// Whether a stage process is running (it may not have connected yet).
+    pub fn is_running(&self) -> bool {
+        self.child.is_some()
+    }
+
     /// Simulates a crash: SIGKILL, no goodbye.
     pub fn kill(&mut self) {
         if let Some(child) = self.child.as_mut() {

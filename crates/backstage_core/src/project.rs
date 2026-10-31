@@ -1,10 +1,10 @@
 //! Projects and compositions.
 
-use crate::animation::Animation;
+use crate::animation::{Animation, LoopMode};
 use crate::geom::Color;
 use crate::id::{AnimId, AssetId, CompId, NodeId};
-use crate::node::Node;
-use crate::time::TimeGrid;
+use crate::node::{Node, NodeKind};
+use crate::time::{Time, TimeGrid};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -24,6 +24,28 @@ pub struct Project {
 }
 
 impl Project {
+    /// A new, empty project (File → New): one composition, the stage, with
+    /// an empty root group and a looping one-second `main` animation. Its
+    /// IDs are random, like any new content's.
+    pub fn blank() -> Self {
+        let (comp, root, main) = (CompId::new(), NodeId::new(), AnimId::new());
+        let stage = Composition {
+            id: comp,
+            name: "Stage".into(),
+            root,
+            nodes: BTreeMap::from([(root, Node::new("stage", NodeKind::Group))]),
+            animations: BTreeMap::from([(main, Animation::new("main", Time::from_secs(1), LoopMode::Loop))]),
+            default_animation: Some(main),
+        };
+        Self {
+            settings: ProjectSettings::default(),
+            editor: EditorPrefs::default(),
+            root: comp,
+            compositions: BTreeMap::from([(comp, stage)]),
+            assets: BTreeMap::new(),
+        }
+    }
+
     pub fn root_composition(&self) -> Option<&Composition> {
         self.compositions.get(&self.root)
     }
@@ -99,4 +121,36 @@ pub enum AssetKind {
 
 fn is_false(v: &bool) -> bool {
     !*v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_blank_project_is_valid_and_empty() {
+        let project = Project::blank();
+        project.validate().unwrap();
+        let stage = project.root_composition().unwrap();
+        assert_eq!(project.compositions.len(), 1);
+        assert_eq!(stage.nodes.len(), 1, "just the root group");
+        assert!(stage.root_node().unwrap().children.is_empty());
+        let main = &stage.animations[&stage.default_animation.unwrap()];
+        assert_eq!((main.name.as_str(), main.duration), ("main", Time::from_secs(1)));
+        assert!(project.assets.is_empty());
+    }
+
+    #[test]
+    fn blank_projects_get_their_own_ids() {
+        let (a, b) = (Project::blank(), Project::blank());
+        assert_ne!(a.root, b.root);
+        assert_ne!(a.root_composition().unwrap().root, b.root_composition().unwrap().root);
+    }
+
+    #[test]
+    fn a_blank_project_survives_saving() {
+        let project = Project::blank();
+        let files = crate::to_files(&project).unwrap();
+        assert_eq!(crate::from_files(&files).unwrap(), project);
+    }
 }

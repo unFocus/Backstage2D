@@ -17,7 +17,12 @@ mod common;
 use backstage_core::sample::ids::{GROUND, STAGE};
 use std::path::Path;
 use std::process::Command;
+use std::sync::Mutex;
 use std::time::Duration;
+
+/// One editor at a time: GTK makes an editor started while another runs
+/// (same application ID, same session bus) hand over to it and exit.
+static ONE_EDITOR: Mutex<()> = Mutex::new(());
 
 /// Runs the editor under the UI driver in headless cage in smoke mode
 /// `mode`, and returns whether it passed and its stderr. Screenshots of the
@@ -53,6 +58,7 @@ fn edits_survive_stage_and_editor_crashes_in_the_real_editor() {
         eprintln!("skipping: cage is not installed");
         return;
     }
+    let _one = ONE_EDITOR.lock().unwrap_or_else(|e| e.into_inner());
     common::stage_binary();
     // Keep the editor's recovery directories out of the real state dir.
     let state = std::env::temp_dir().join(format!("backstage-ui-smoke-{}", std::process::id()));
@@ -98,4 +104,39 @@ fn edits_survive_stage_and_editor_crashes_in_the_real_editor() {
         log.contains("smoke: restored 2 entries, and the stage matches the editor"),
         "no restore:\n{log}"
     );
+}
+
+/// The File menu's project lifecycle through the real shortcuts: Ctrl+N
+/// loads a blank, untitled project; Ctrl+W closes it, stops the stage, and
+/// leaves it stopped; opening the project again loads it on a new stage.
+#[test]
+#[ignore = "needs cage; run with --ignored"]
+fn new_close_and_reopen_a_project_in_the_real_editor() {
+    if Command::new("cage").arg("-v").output().is_err() {
+        eprintln!("skipping: cage is not installed");
+        return;
+    }
+    let _one = ONE_EDITOR.lock().unwrap_or_else(|e| e.into_inner());
+    common::stage_binary();
+    let state = std::env::temp_dir().join(format!("backstage-ui-files-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&state);
+    let project_dir = state.join("files.bs2d");
+    backstage_core::save(&backstage_core::sample::bounce(), &project_dir).unwrap();
+    let shots = Path::new(env!("CARGO_TARGET_TMPDIR")).join("ui-files-shots");
+    let _ = std::fs::remove_dir_all(&shots);
+    std::fs::create_dir_all(&shots).unwrap();
+    eprintln!("screenshots: {}", shots.display());
+
+    let (passed, log) = run_editor("files", &state, &project_dir, &shots);
+    let _ = std::fs::remove_dir_all(&state);
+    assert!(passed, "files smoke test failed:\n{log}");
+    for step in [
+        "smoke: the startup project loaded, File → New",
+        "smoke: a blank, untitled project loaded, File → Close",
+        "smoke: closed, opening the project again",
+        "smoke: the project opened again after Close, passed",
+    ] {
+        assert!(log.contains(step), "no {step:?}:\n{log}");
+    }
+    assert!(!log.contains("Restarting stage"), "a closed project's stage restarted:\n{log}");
 }

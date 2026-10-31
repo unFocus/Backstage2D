@@ -28,6 +28,16 @@ If pkgconf complains that `xproto.pc` (or another X11 proto file) is
 missing, the xorgproto keg lost its links: `brew unlink xorgproto && brew
 link xorgproto`.
 
+If linking fails with `unable to find library -lgtk-4` after a `brew
+upgrade`, the new gtk4 keg isn't linked (`pkgconf --modversion gtk4` fails),
+and Cargo's cached `-sys` build scripts still point at the old version's
+directory. Link it, then make Cargo probe again:
+```sh
+brew link gtk4
+cargo clean -p gtk4-sys -p gdk4-sys -p gsk4-sys -p glib-sys -p gobject-sys \
+  -p gio-sys -p pango-sys -p cairo-sys-rs -p gdk-pixbuf-sys -p graphene-sys
+```
+
 ## Build time vs run time
 - **Build time:** brew's GTK (4.24 when this was written) provides the
   headers and `.pc` files.
@@ -52,14 +62,21 @@ The editor starts `backstage_stage` from the same `target/` directory. The
 stage logs the GPU it picked, for example
 `backstage_stage: using AMD Radeon RX 6800 (RADV NAVI21) (Vulkan)`.
 
-By default the editor opens the built-in bounce sample. File → Open
-(Ctrl+O) opens a project folder; to open one at startup instead:
+By default the editor opens the built-in bounce sample. To open a project
+folder at startup instead, name it on the command line (or set
+`BACKSTAGE_PROJECT`; the command line wins):
 ```sh
+cargo run -p backstage_tools -- samples/bounce.bs2d
 BACKSTAGE_PROJECT=samples/bounce.bs2d cargo run -p backstage_tools
 ```
+The File menu has New (Ctrl+N, a blank untitled project), Open… (Ctrl+O),
+Save (Ctrl+S), Save As… (Ctrl+Shift+S), Close (Ctrl+W), and Quit (Ctrl+Q).
+Each asks to save unsaved changes first. Close leaves the window open with
+no project: the stage process stops and the panels empty until New or Open.
+
 The editor sends the project to the stage every time the stage (re)starts.
-A project that fails to load is shown in a banner, and no stage is started
-until one opens.
+A project that fails to load at startup is shown in a banner, and no stage
+is started until one opens, the same as after Close.
 
 Runtime files (the socket and frame rings) live in
 `$XDG_RUNTIME_DIR/backstage2d/`. Files left by processes that died are

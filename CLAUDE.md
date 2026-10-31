@@ -28,7 +28,7 @@ changing anything architectural.
 ## Commands
 ```sh
 scripts/check.sh                                   # everything CI runs; must pass before committing
-cargo run -p backstage_tools                       # editor (starts backstage_stage itself)
+cargo run -p backstage_tools [-- project.bs2d]     # editor (starts backstage_stage itself)
 cargo run -p backstage_player -- samples/bounce.bs2d
 cargo run -p backstage_core --example scene_dump -- samples/bounce.bs2d 0.5s [--crossfade squash@1s/0.2s]
 BACKSTAGE_BLESS=1 cargo test -p backstage_render --test golden        # re-bless golden images
@@ -37,10 +37,14 @@ cargo test -p backstage_stage --test stage_protocol -- --ignored --nocapture lat
 ```
 - `BACKSTAGE_WGPU_FALLBACK=1` forces the software renderer (lavapipe). Tests
   set it.
-- `BACKSTAGE_PROJECT=<dir>` makes the editor open that project at startup
-  instead of the built-in sample. File → Open (Ctrl+O) sends another one to
-  the running stage with `Load`; the stage takes no project argument.
-  Save is Ctrl+S, and Save As is Ctrl+Shift+S. Enter plays or pauses the
+- A project path on the command line (or `BACKSTAGE_PROJECT=<dir>`; the
+  argument wins) makes the editor open that project at startup instead of
+  the built-in sample. File → Open (Ctrl+O) sends another one to the
+  running stage with `Load`; the stage takes no project argument. New is
+  Ctrl+N (`Project::blank`, untitled), Save Ctrl+S, Save As Ctrl+Shift+S,
+  Quit Ctrl+Q. Close (Ctrl+W) leaves no project (`App::copy` is `None`):
+  the stage is stopped, and stage events are ignored until New or Open
+  starts one. Enter plays or pauses the
   timeline. Escape cancels a drag on the stage, or else clears the
   selection. The arrow keys nudge the selection by 1 px, or 10 with Shift.
   Ctrl+' turns grid snapping on or off (and shows the grid; spacing in

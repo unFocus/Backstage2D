@@ -16,7 +16,7 @@ use crate::ui_driver::UiDriver;
 use crate::working_copy::{self, CommitError, SaveToError, WorkingCopy};
 use backstage_core::edit::{self, At};
 use backstage_core::{
-    Animation, Command, CompId, EditorPrefs, Entry, NodeId, NodeKind, Time, TimeGrid, Vec2,
+    Animation, Command, CompId, EditorPrefs, Entry, NodeId, NodeKind, Project, Time, TimeGrid, Vec2,
 };
 use backstage_protocol::{CursorKind, Modifiers, PointerAt, PointerEvent, ToStage};
 use gtk::{gdk, gio, glib, prelude::*};
@@ -63,19 +63,38 @@ fn pointer_at(state: gdk::ModifierType, x: f64, y: f64) -> PointerAt {
 /// Under the UI driver, the smoke test saves screenshots in this directory.
 pub const SHOTS_ENV: &str = "BACKSTAGE_UI_SHOTS";
 
-/// Project directory to open at startup; unset means the built-in sample.
+/// Project directory to open at startup, unless the command line names
+/// one; neither means the built-in sample.
 pub const PROJECT_ENV: &str = "BACKSTAGE_PROJECT";
 
+/// What the stage section says while no project is open.
+const NO_PROJECT: &str = "No project open\nFile → New (Ctrl+N) or Open… (Ctrl+O)";
+
+/// What the editor starts with.
+pub struct Startup {
+    /// Path to the `backstage_stage` binary.
+    pub stage_binary: PathBuf,
+    /// The project to open; `None` opens the built-in sample.
+    pub project: Option<PathBuf>,
+}
+
 relm4::new_action_group!(WinActions, "win");
+relm4::new_stateless_action!(NewAction, WinActions, "new");
 relm4::new_stateless_action!(OpenAction, WinActions, "open");
 relm4::new_stateless_action!(SaveAction, WinActions, "save");
 relm4::new_stateless_action!(SaveAsAction, WinActions, "save-as");
+relm4::new_stateless_action!(CloseAction, WinActions, "close");
+relm4::new_stateless_action!(QuitAction, WinActions, "quit");
 
 /// What to do once unsaved changes are dealt with.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Then {
+    New,
     Open,
+    /// Close the project, leaving the window open with no project.
     Close,
+    /// Close the window and quit.
+    Quit,
 }
 
 pub struct App {
@@ -83,7 +102,8 @@ pub struct App {
     /// Set once the window may really close; its close request asks first.
     may_close: Rc<Cell<bool>>,
     supervisor: Supervisor,
-    /// The editor's copy of the document; `None` if the project didn't open.
+    /// The editor's copy of the document; `None` when no project is open
+    /// (closed, or the startup project didn't open). No stage runs then.
     copy: Option<WorkingCopy>,
     /// The current stage has replayed the log and matches the copy, so it
     /// can take edits.
@@ -162,11 +182,17 @@ pub enum AppMsg {
     /// Smoke test: take a screenshot (the window has redrawn by now), then
     /// carry out the step.
     SmokeShot(&'static str, Option<SmokeStep>),
+    /// Smoke test: a moment after File → Close, check nothing is open and
+    /// open the startup project again.
+    SmokeReopen,
     /// Edit this composition, entered from the current one.
     Enter(CompId),
     /// Go back to this depth of the breadcrumb (0 is the root).
     GoTo(usize),
+    New,
     Open,
+    /// File → Close: close the project, not the window.
+    Close,
     Save,
     SaveAs,
     /// The user picked where to Save As; then carry on with `Then`.
@@ -177,6 +203,7 @@ pub enum AppMsg {
         path: PathBuf,
         discard: bool,
     },
+    /// The window's close button, or File → Quit.
     CloseRequested,
     /// Answer to "Save changes?": `None` is Cancel, `Some(true)` Save,
     /// `Some(false)` Don't Save.
@@ -201,8 +228,7 @@ pub enum RestoreChoice {
 
 #[relm4::component(pub)]
 impl SimpleComponent for App {
-    /// Path to the `backstage_stage` binary.
-    type Init = PathBuf;
+    type Init = Startup;
     type Input = AppMsg;
     type Output = ();
 
@@ -343,11 +369,15 @@ impl SimpleComponent for App {
         }
     }
 
-    fn init(stage_binary: PathBuf, root: Self::Root, sender: ComponentSender<Self>) -> ComponentParts<Self> {
+    fn init(startup: Startup, root: Self::Root, sender: ComponentSender<Self>) -> ComponentParts<Self> {
         relm4::set_global_css(CSS);
         crate::appearance::follow_system();
-        let startup = std::env::var_os(PROJECT_ENV).map(PathBuf::from);
-        let (copy, load_error) = match open_copy(startup.as_deref()) {
+        let Startup { stage_binary, project } = startup;
+        let opened = match &project {
+            Some(dir) => open_copy(dir),
+            None => new_copy(backstage_core::sample::bounce(), None),
+        };
+        let (copy, load_error) = match opened {
             Ok(copy) => (Some(copy), None),
             Err(e) => (None, Some(e)),
         };
@@ -400,10 +430,7 @@ impl SimpleComponent for App {
         crumbs_widget.set_valign(gtk::Align::Start);
         crumbs_widget.set_margin_start(8);
         crumbs_widget.set_margin_top(8);
-        let file_menu = gio::Menu::new();
-        file_menu.append(Some("Open…"), Some("win.open"));
-        file_menu.append(Some("Save"), Some("win.save"));
-        file_menu.append(Some("Save As…"), Some("win.save-as"));
+        let file_menu = file_menu();
         let widgets = view_output!();
         root.add_controller(shortcuts(&sender));
         register_file_actions(&root, &sender);
@@ -454,6 +481,9 @@ impl SimpleComponent for App {
 
     fn update(&mut self, msg: AppMsg, sender: ComponentSender<Self>) {
         match msg {
+            // File → Close stopped the stage. Its last frames and its exit
+            // may still arrive; drawing or restarting it would be wrong.
+            AppMsg::Stage { .. } if self.copy.is_none() => {}
             AppMsg::Stage { session, event } if session == self.supervisor.session() => {
                 self.health.saw_event(Instant::now());
                 self.handle_stage_event(event, &sender);
@@ -470,6 +500,9 @@ impl SimpleComponent for App {
                 }
                 self.supervisor.send(&ToStage::Pointer(p));
             }
+            // With no project there's nothing for a stage to show (also a
+            // restart scheduled by a crash just before Close).
+            AppMsg::RestartStage | AppMsg::AutoRestartStage if self.copy.is_none() => {}
             AppMsg::RestartStage => self.start_stage(&sender, true),
             AppMsg::AutoRestartStage => self.start_stage(&sender, false),
             AppMsg::KillStage => self.supervisor.kill(),
@@ -488,6 +521,7 @@ impl SimpleComponent for App {
                 self.smoke_shot(name);
                 self.run_smoke_step(step, &sender);
             }
+            AppMsg::SmokeReopen => self.smoke_reopen(&sender),
             AppMsg::Enter(comp) => {
                 let path = path::enter(&self.path, comp);
                 self.edit_path(path);
@@ -496,7 +530,9 @@ impl SimpleComponent for App {
                 let path = path::go_to(&self.path, depth);
                 self.edit_path(path);
             }
+            AppMsg::New => self.check_unsaved(Then::New, &sender),
             AppMsg::Open => self.check_unsaved(Then::Open, &sender),
+            AppMsg::Close => self.check_unsaved(Then::Close, &sender),
             AppMsg::Save => self.save(None, &sender),
             AppMsg::SaveAs => self.save_as(None, &sender),
             AppMsg::SaveTo(picked, then) => match working_copy::save_target(&picked) {
@@ -504,7 +540,7 @@ impl SimpleComponent for App {
                 Err(e) => self.alert("Could not save", &e),
             },
             AppMsg::OpenPath { path, discard } => self.open_path(&path, discard, &sender),
-            AppMsg::CloseRequested => self.check_unsaved(Then::Close, &sender),
+            AppMsg::CloseRequested => self.check_unsaved(Then::Quit, &sender),
             AppMsg::UnsavedAnswer(_, None) => {}
             AppMsg::UnsavedAnswer(then, Some(true)) => self.save(Some(then), &sender),
             AppMsg::UnsavedAnswer(then, Some(false)) => self.proceed(then, true, &sender),
@@ -575,6 +611,11 @@ impl App {
     /// Unsaved changes are dealt with: saved, or to be dropped if `discard`.
     fn proceed(&mut self, then: Then, discard: bool, sender: &ComponentSender<Self>) {
         match then {
+            Then::New => match new_copy(Project::blank(), None) {
+                Ok(copy) => self.replace_copy(copy, discard, sender),
+                Err(e) => self.alert("Could not create a project", &format!("{e:#}")),
+            },
+            Then::Close => self.close_project(discard, sender),
             Then::Open => {
                 let dialog = gtk::FileDialog::builder().title("Open Project").modal(true).build();
                 let s = sender.clone();
@@ -584,7 +625,7 @@ impl App {
                     }
                 });
             }
-            Then::Close => {
+            Then::Quit => {
                 if discard && let Some(copy) = self.copy.take() {
                     copy.discard();
                 }
@@ -597,7 +638,7 @@ impl App {
     /// Replaces the document with the project at `path`, keeping the
     /// running stage: it gets the new document with `Load`.
     fn open_path(&mut self, path: &Path, discard: bool, sender: &ComponentSender<Self>) {
-        match open_copy(Some(path)) {
+        match open_copy(path) {
             Ok(copy) => self.replace_copy(copy, discard, sender),
             Err(e) => self.alert("Could not open the project", &format!("{e:#}")),
         }
@@ -676,6 +717,10 @@ impl App {
     /// Falls back to another animation if the shown one is gone, and drops
     /// a selection whose node is gone.
     fn refresh_panels(&mut self) {
+        // With no project, the document view and the timeline's grid have
+        // nothing to edit.
+        self.properties.widget().set_sensitive(self.copy.is_some());
+        self.timeline.widget().set_sensitive(self.copy.is_some());
         let Some(copy) = &self.copy else {
             self.timeline.emit(TimelineMsg::SetModel(TimelineModel::default()));
             self.layers.emit(LayersMsg::SetModel(LayersModel::default()));
@@ -872,6 +917,36 @@ impl App {
             self.supervisor.send(&load);
             self.send_transport();
         }
+    }
+
+    /// File → Close: drops the document and stops the stage, leaving the
+    /// window with no project. `discard` drops its unsaved edits.
+    fn close_project(&mut self, discard: bool, sender: &ComponentSender<Self>) {
+        let Some(old) = self.copy.take() else { return };
+        if discard {
+            old.discard();
+        } else {
+            old.finish();
+        }
+        // With no copy, its last events are ignored: its exit won't restart it.
+        self.supervisor.stop();
+        self.stage_ready = false;
+        self.stage_held = false;
+        self.stage_framing = None;
+        self.stage_view.clear_frame();
+        self.stage_view.set_cursor_from_name(None);
+        self.selection.clear();
+        self.selection_sync.reset();
+        self.expanded.clear();
+        self.path.clear();
+        self.playhead = Playhead::new(None);
+        self.fps = 0;
+        self.frames_this_second = 0;
+        self.status = "No project".into();
+        self.banner = Some(NO_PROJECT.into());
+        self.refresh_panels();
+        let step = self.smoke.as_mut().and_then(SmokeTest::closed);
+        self.run_smoke_step(step, sender);
     }
 
     fn offer_restore(&mut self, candidate: Candidate, more: usize, sender: &ComponentSender<Self>) {
@@ -1075,6 +1150,16 @@ impl App {
                 Some(dir) => self.save_to(&dir, None, sender),
                 None => self.run_smoke_step(Some(SmokeStep::Fail("the project has no path".into())), sender),
             },
+            Some(SmokeStep::New) => self.smoke_shortcut("n", AppMsg::New, sender),
+            Some(SmokeStep::Close) => self.smoke_shortcut("w", AppMsg::Close, sender),
+            Some(SmokeStep::Reopen) => {
+                // Long enough for the stopped stage's exit to arrive, and
+                // for a wrongly scheduled restart (750 ms) to start.
+                let s = sender.clone();
+                glib::timeout_add_local_once(Duration::from_millis(1500), move || {
+                    s.input(AppMsg::SmokeReopen)
+                });
+            }
             Some(SmokeStep::Kill) => self.supervisor.kill(),
             Some(SmokeStep::Pass) => {
                 self.supervisor.stop();
@@ -1084,6 +1169,45 @@ impl App {
                 eprintln!("smoke: failed: {why}");
                 std::process::exit(1);
             }
+        }
+    }
+
+    /// Presses Ctrl+`key` through the UI driver, or without one sends `msg`,
+    /// as the File menu does.
+    fn smoke_shortcut(&mut self, key: &str, msg: AppMsg, sender: &ComponentSender<Self>) {
+        let Some(driver) = self.ui_driver.as_mut() else { return sender.input(msg) };
+        let pressed = [
+            "key ctrl down".to_owned(),
+            format!("key {key} down"),
+            format!("key {key} up"),
+            "key ctrl up".into(),
+        ]
+        .iter()
+        .try_for_each(|command| driver.send(command));
+        if let Err(why) = pressed {
+            self.run_smoke_step(Some(SmokeStep::Fail(why)), sender);
+        }
+    }
+
+    /// After File → Close: nothing open, no stage, and the stage section
+    /// says so. Then opens the startup project again.
+    fn smoke_reopen(&mut self, sender: &ComponentSender<Self>) {
+        self.smoke_shot("closed");
+        let problem = if self.copy.is_some() {
+            Some("a project is still open".to_owned())
+        } else if self.supervisor.is_running() {
+            Some("a stage is running with no project".to_owned())
+        } else if self.banner.as_deref() != Some(NO_PROJECT) {
+            Some(format!("the stage section says {:?}", self.banner))
+        } else {
+            None
+        };
+        if let Some(why) = problem {
+            return self.run_smoke_step(Some(SmokeStep::Fail(why)), sender);
+        }
+        match std::env::var_os(PROJECT_ENV) {
+            Some(dir) => self.open_path(Path::new(&dir), false, sender),
+            None => self.run_smoke_step(Some(SmokeStep::Fail(format!("{PROJECT_ENV} is not set"))), sender),
         }
     }
 
@@ -1238,6 +1362,7 @@ impl App {
                     matches: check.is_ok(),
                     dirty: copy.is_dirty(),
                     can_redo: copy.document().can_redo(),
+                    untitled: copy.path().is_none(),
                 };
                 let step = self.smoke.as_mut().and_then(|s| s.loaded(self.supervisor.session(), loaded));
                 self.run_smoke_step(step, sender);
@@ -1373,30 +1498,57 @@ fn keys_belong_to_focus(window: &gtk::Widget) -> bool {
         || focus.ancestor(gtk::Popover::static_type()).is_some()
 }
 
-/// Open…, Save, and Save As…, with their accelerators.
+/// The File menu: New and Open, Save and Save As, Close and Quit.
+fn file_menu() -> gio::Menu {
+    let menu = gio::Menu::new();
+    let section = |items: &[(&str, &str)]| {
+        let section = gio::Menu::new();
+        for (label, action) in items {
+            section.append(Some(label), Some(action));
+        }
+        menu.append_section(None, &section);
+    };
+    section(&[("New", "win.new"), ("Open…", "win.open")]);
+    section(&[("Save", "win.save"), ("Save As…", "win.save-as")]);
+    section(&[("Close", "win.close"), ("Quit", "win.quit")]);
+    menu
+}
+
+/// The File menu's actions, with their accelerators.
 fn register_file_actions(window: &gtk::ApplicationWindow, sender: &ComponentSender<App>) {
     let mut group = RelmActionGroup::<WinActions>::new();
+    let s = sender.clone();
+    group.add_action(RelmAction::<NewAction>::new_stateless(move |_| s.input(AppMsg::New)));
     let s = sender.clone();
     group.add_action(RelmAction::<OpenAction>::new_stateless(move |_| s.input(AppMsg::Open)));
     let s = sender.clone();
     group.add_action(RelmAction::<SaveAction>::new_stateless(move |_| s.input(AppMsg::Save)));
     let s = sender.clone();
     group.add_action(RelmAction::<SaveAsAction>::new_stateless(move |_| s.input(AppMsg::SaveAs)));
+    let s = sender.clone();
+    group.add_action(RelmAction::<CloseAction>::new_stateless(move |_| s.input(AppMsg::Close)));
+    let s = sender.clone();
+    group.add_action(RelmAction::<QuitAction>::new_stateless(move |_| s.input(AppMsg::CloseRequested)));
     group.register_for_widget(window);
     let app = relm4::main_application();
+    app.set_accelerators_for_action::<NewAction>(&["<Control>n"]);
     app.set_accelerators_for_action::<OpenAction>(&["<Control>o"]);
     app.set_accelerators_for_action::<SaveAction>(&["<Control>s"]);
     app.set_accelerators_for_action::<SaveAsAction>(&["<Control><Shift>s"]);
+    app.set_accelerators_for_action::<CloseAction>(&["<Control>w"]);
+    app.set_accelerators_for_action::<QuitAction>(&["<Control>q"]);
 }
 
-/// Opens the project in `dir`, or the built-in sample, with autosave to a
-/// fresh recovery directory if one can be made.
-fn open_copy(dir: Option<&Path>) -> anyhow::Result<WorkingCopy> {
+/// Opens the project in `dir`.
+fn open_copy(dir: &Path) -> anyhow::Result<WorkingCopy> {
     use anyhow::Context;
-    let project = match dir {
-        Some(dir) => backstage_core::load(dir).with_context(|| format!("{}", dir.display()))?,
-        None => backstage_core::sample::bounce(),
-    };
+    let project = backstage_core::load(dir).with_context(|| format!("{}", dir.display()))?;
+    new_copy(project, Some(dir))
+}
+
+/// A working copy of `project`, saved at `dir` if it has a path, with
+/// autosave to a fresh recovery directory if one can be made.
+fn new_copy(project: Project, dir: Option<&Path>) -> anyhow::Result<WorkingCopy> {
     let recovery = Recovery::default_dir().and_then(|rdir| Recovery::create(rdir, &project, dir));
     let recovery = match recovery {
         Ok(recovery) => Some(recovery),
