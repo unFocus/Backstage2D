@@ -97,9 +97,11 @@ later).
   bad magic and newer versions are refused; an insta snapshot of the header.
   `samples/bounce.bs2m` (1.1 KB) is checked in as the compatibility
   fixture.
-- [ ] **The player opens movies:** `backstage_player foo.bs2m` (project
+- [x] **The player opens movies:** `backstage_player foo.bs2m` (project
   folders still work for development). The window opens at the stage size,
   titled from the movie. The player smoke test plays a published sample.
+  For now the title is the file name without `.bs2m`; the next step's
+  publish settings will supply a real one.
 - [ ] **File → Publish… in the editor.** Writes `<name>.bs2m` next to the
   project by default. Done in the tools process through core, with no stage
   or renderer. Publish settings (title, output path) live in `project.ron`,

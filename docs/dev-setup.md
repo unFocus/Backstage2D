@@ -56,7 +56,7 @@ cargo clean -p gtk4-sys -p gdk4-sys -p gsk4-sys -p glib-sys -p gobject-sys \
 ## Running
 ```sh
 cargo run -p backstage_tools                          # editor
-cargo run -p backstage_player -- samples/bounce.bs2d  # player (no editor)
+cargo run -p backstage_player -- samples/bounce.bs2m  # player (no editor); a project folder works too
 ```
 The editor starts `backstage_stage` from the same `target/` directory. The
 stage logs the GPU it picked, for example

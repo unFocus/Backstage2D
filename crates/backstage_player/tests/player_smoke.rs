@@ -1,5 +1,5 @@
 //! Headless smoke test: the player opens a Wayland window inside a headless
-//! cage compositor, presents 30 frames on the software adapter, and exits 0.
+//! cage compositor, plays the published sample movie for 30 frames on the software adapter, and exits 0.
 //! Covers surface creation and the present loop without touching the desktop.
 //!
 //! `cargo test -p backstage_player --test player_smoke -- --ignored`
@@ -13,7 +13,7 @@ fn plays_frames_in_a_headless_compositor() {
         eprintln!("skipping: cage is not installed");
         return;
     }
-    let sample = concat!(env!("CARGO_MANIFEST_DIR"), "/../../samples/bounce.bs2d");
+    let sample = concat!(env!("CARGO_MANIFEST_DIR"), "/../../samples/bounce.bs2m");
     let output = Command::new("timeout")
         .args(["-k5", "60", "cage", "--"])
         .arg(env!("CARGO_BIN_EXE_backstage_player"))

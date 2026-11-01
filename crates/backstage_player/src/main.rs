@@ -1,14 +1,15 @@
-//! Standalone player: plays a project in its own window with the same core
-//! and renderer as the editor's stage, without the editor.
+//! Standalone player: plays a published movie (or, for development, a
+//! project folder) in its own window with the same core and renderer as the
+//! editor's stage, without the editor.
 //!
-//! `backstage_player [project.bs2d] [--max-fps N] [--frames N]`
+//! `backstage_player [movie.bs2m | project.bs2d] [--max-fps N] [--frames N]`
 //!
 //! Keys: Space pauses, F / F11 toggles fullscreen, Escape or Ctrl+Q quits.
 
 use anyhow::{Context, Result, bail};
 use backstage_core::{Project, RuntimeState, Time, evaluate};
 use backstage_render::{Frame, Presentation, Renderer, adapter_options};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
@@ -20,14 +21,15 @@ use winit::window::{Fullscreen, Window, WindowId};
 
 #[derive(Debug, Default, PartialEq)]
 struct Args {
-    project: Option<PathBuf>,
+    /// A movie file or a project folder.
+    path: Option<PathBuf>,
     max_fps: Option<u32>,
     /// Quit after presenting this many frames (for automated tests).
     frames: Option<u64>,
 }
 
 fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args> {
-    let usage = "usage: backstage_player [project.bs2d] [--max-fps N] [--frames N]";
+    let usage = "usage: backstage_player [movie.bs2m | project.bs2d] [--max-fps N] [--frames N]";
     let mut parsed = Args::default();
     while let Some(arg) = args.next() {
         let mut number = |flag: &str| -> Result<u64> {
@@ -41,21 +43,45 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args> {
             "--max-fps" => parsed.max_fps = Some(number("--max-fps")?.min(u32::MAX as u64) as u32),
             "--frames" => parsed.frames = Some(number("--frames")?),
             flag if flag.starts_with("--") => bail!("unknown option {flag}; {usage}"),
-            _ if parsed.project.is_some() => bail!("more than one project given; {usage}"),
-            path => parsed.project = Some(PathBuf::from(path)),
+            _ if parsed.path.is_some() => bail!("more than one movie or project given; {usage}"),
+            path => parsed.path = Some(PathBuf::from(path)),
         }
     }
     Ok(parsed)
 }
 
+/// Opens a published movie (a file) or a project folder (a directory).
+/// Any other file gets the movie reader's "not a Backstage2D movie".
+fn open(path: &Path) -> Result<Project> {
+    let opened = if path.is_dir() {
+        backstage_core::load(path).map_err(anyhow::Error::from)
+    } else {
+        std::fs::read(path)
+            .map_err(anyhow::Error::from)
+            .and_then(|bytes| backstage_core::read_movie(&bytes).map_err(anyhow::Error::from))
+    };
+    opened.with_context(|| format!("opening {}", path.display()))
+}
+
+/// The window title: the movie's (or folder's) name without its extension,
+/// or the root composition's name for the built-in sample.
+fn title(path: Option<&Path>, project: &Project) -> String {
+    let name = path.and_then(|p| p.file_stem()).map(|stem| stem.to_string_lossy().into_owned());
+    let name = name
+        .or_else(|| project.root_composition().map(|c| c.name.clone()))
+        .unwrap_or_else(|| "Backstage2D".into());
+    format!("{name} — Backstage2D")
+}
+
 fn main() -> Result<()> {
     let args = parse_args(std::env::args().skip(1))?;
-    let project = match &args.project {
-        Some(dir) => backstage_core::load(dir).with_context(|| format!("loading {}", dir.display()))?,
+    let project = match &args.path {
+        Some(path) => open(path)?,
         None => backstage_core::sample::bounce(),
     };
+    let title = title(args.path.as_deref(), &project);
     let event_loop = EventLoop::new().context("opening a Wayland connection")?;
-    let mut app = App::new(project, &args, &event_loop);
+    let mut app = App::new(project, title, &args, &event_loop);
     event_loop.run_app(&mut app)?;
     match app.error {
         Some(e) => Err(e),
@@ -102,6 +128,7 @@ impl Clock {
 
 struct App {
     project: Project,
+    title: String,
     state: RuntimeState,
     instance: wgpu::Instance,
     gpu: Option<Gpu>,
@@ -114,12 +141,13 @@ struct App {
 }
 
 impl App {
-    fn new(project: Project, args: &Args, event_loop: &EventLoop<()>) -> Self {
+    fn new(project: Project, title: String, args: &Args, event_loop: &EventLoop<()>) -> Self {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle(Box::new(
             event_loop.owned_display_handle(),
         )));
         Self {
             project,
+            title,
             state: RuntimeState::default(),
             instance,
             gpu: None,
@@ -139,9 +167,8 @@ impl App {
 
     fn create_gpu(&self, event_loop: &ActiveEventLoop) -> Result<Gpu> {
         let settings = &self.project.settings;
-        let title = self.project.root_composition().map_or("Backstage2D", |c| c.name.as_str());
         let attributes = Window::default_attributes()
-            .with_title(format!("{title} — Backstage2D"))
+            .with_title(&self.title)
             .with_inner_size(LogicalSize::new(settings.stage_width, settings.stage_height));
         let window = Arc::new(event_loop.create_window(attributes)?);
         let surface = self.instance.create_surface(window.clone())?;
@@ -304,7 +331,7 @@ mod tests {
         assert_eq!(args(&[]).unwrap(), Args::default());
         assert_eq!(
             args(&["p.bs2d", "--max-fps", "30", "--frames", "5"]).unwrap(),
-            Args { project: Some(PathBuf::from("p.bs2d")), max_fps: Some(30), frames: Some(5) }
+            Args { path: Some(PathBuf::from("p.bs2d")), max_fps: Some(30), frames: Some(5) }
         );
     }
 
@@ -315,6 +342,41 @@ mod tests {
         {
             assert!(args(bad).is_err(), "{bad:?}");
         }
+    }
+
+    fn sample(name: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples").join(name)
+    }
+
+    #[test]
+    fn opens_the_published_sample_movie() {
+        let movie = open(&sample("bounce.bs2m")).unwrap();
+        let project = backstage_core::load(&sample("bounce.bs2d")).unwrap();
+        assert_eq!(movie, backstage_core::movie::strip_for_publishing(&project));
+    }
+
+    #[test]
+    fn opens_a_project_folder() {
+        let folder = sample("bounce.bs2d");
+        assert_eq!(open(&folder).unwrap(), backstage_core::load(&folder).unwrap());
+    }
+
+    #[test]
+    fn refuses_a_file_that_is_not_a_movie() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let message = format!("{:#}", open(&path).unwrap_err());
+        assert!(message.contains("Cargo.toml"), "{message}");
+        assert!(message.contains("not a Backstage2D movie"), "{message}");
+    }
+
+    #[test]
+    fn titles_come_from_the_file_name() {
+        let project = backstage_core::sample::bounce();
+        for path in ["dir/bounce.bs2m", "bounce.bs2d", "dir/bounce.bs2d/"] {
+            assert_eq!(title(Some(Path::new(path)), &project), "bounce — Backstage2D", "{path}");
+        }
+        let root = project.root_composition().unwrap().name.clone();
+        assert_eq!(title(None, &project), format!("{root} — Backstage2D"));
     }
 
     #[test]

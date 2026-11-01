@@ -31,7 +31,7 @@ changing anything architectural.
 ```sh
 scripts/check.sh                                   # everything CI runs; must pass before committing
 cargo run -p backstage_tools [-- project.bs2d]     # editor (starts backstage_stage itself)
-cargo run -p backstage_player -- samples/bounce.bs2d
+cargo run -p backstage_player -- samples/bounce.bs2m      # a movie, or a project folder
 cargo run -p backstage_core --example scene_dump -- samples/bounce.bs2d 0.5s [--crossfade squash@1s/0.2s]
 BACKSTAGE_BLESS=1 cargo test -p backstage_render --test golden        # re-bless golden images
 BACKSTAGE_BLESS=1 cargo test -p backstage_core sample_matches        # re-bless the sample project and movie
