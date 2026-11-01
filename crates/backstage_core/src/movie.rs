@@ -11,18 +11,22 @@
 //!
 //! The payload is one RON document in the project files' dialect: the
 //! project's format version, settings, root, compositions, and assets.
-//! Editor-only data is left out: `EditorPrefs`, and every node's editor
-//! flags (hidden nodes still play).
+//! Editor-only data is left out: `EditorPrefs`, the publish output path, and
+//! every node's editor flags (hidden nodes still play). The publish title
+//! stays: the player shows it.
 
 use crate::id::{AssetId, CompId};
 use crate::io::ron_options;
 use crate::node::NodeFlags;
-use crate::project::{Asset, Composition, EditorPrefs, FORMAT_VERSION, Project, ProjectSettings};
+use crate::project::{
+    Asset, Composition, EditorPrefs, FORMAT_VERSION, Project, ProjectSettings, PublishSettings,
+};
 use crate::validate::ValidationError;
 use flate2::Compression;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
 
 /// The file extension of published movies.
 pub const MOVIE_EXTENSION: &str = "bs2m";
@@ -40,6 +44,8 @@ pub enum PublishError {
     Invalid(Vec<ValidationError>),
     #[error("serializing the movie: {0}")]
     Serialize(String),
+    #[error("{path}: {source}")]
+    Io { path: PathBuf, source: std::io::Error },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -67,6 +73,8 @@ fn list(errors: &[ValidationError]) -> String {
 struct MovieOut<'a> {
     format_version: u32,
     settings: &'a ProjectSettings,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    title: &'a str,
     root: CompId,
     compositions: Vec<&'a Composition>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -77,17 +85,21 @@ struct MovieOut<'a> {
 #[derive(Deserialize)]
 struct MovieIn {
     settings: ProjectSettings,
+    #[serde(default)]
+    title: String,
     root: CompId,
     compositions: Vec<Composition>,
     #[serde(default)]
     assets: BTreeMap<AssetId, Asset>,
 }
 
-/// `project` as a movie plays it: no editor preferences, and no node
-/// editor flags. Everything that affects playback is unchanged.
+/// `project` as a movie plays it: no editor preferences, no publish output
+/// path, and no node editor flags. Everything that affects playback, and
+/// the title, is unchanged.
 pub fn strip_for_publishing(project: &Project) -> Project {
     let mut stripped = project.clone();
     stripped.editor = EditorPrefs::default();
+    stripped.publish.output = None;
     for comp in stripped.compositions.values_mut() {
         for node in comp.nodes.values_mut() {
             node.editor = NodeFlags::default();
@@ -104,12 +116,51 @@ pub fn publish(project: &Project) -> Result<Vec<u8>, PublishError> {
     let payload = MovieOut {
         format_version: FORMAT_VERSION,
         settings: &project.settings,
+        title: &project.publish.title,
         root: project.root,
         compositions: project.compositions.values().collect(),
         assets: &project.assets,
     };
     let text = ron_options().to_string(&payload).map_err(|e| PublishError::Serialize(e.to_string()))?;
     wrap(MOVIE_VERSION, text.as_bytes()).map_err(PublishError::Serialize)
+}
+
+/// Publishes `project` to `path`, replacing any file there. Writes a
+/// temporary sibling first and renames it, so a reader never sees half a
+/// movie.
+pub fn publish_to(project: &Project, path: &Path) -> Result<(), PublishError> {
+    let bytes = publish(project)?;
+    let io_err = |source| PublishError::Io { path: path.to_owned(), source };
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    std::fs::write(&tmp, bytes).map_err(io_err)?;
+    std::fs::rename(&tmp, path).map_err(|source| {
+        let _ = std::fs::remove_file(&tmp);
+        io_err(source)
+    })
+}
+
+/// Where File → Publish writes the movie of the project saved in
+/// `project_dir` (`None` while untitled). An absolute `output` is used as
+/// is. A relative one, or the default `<name>.bs2m`, sits in the folder that
+/// holds the project folder. An untitled project has no default.
+pub fn movie_path(project_dir: Option<&Path>, publish: &PublishSettings) -> Option<PathBuf> {
+    if let Some(output) = publish.output.as_deref().filter(|o| o.is_absolute()) {
+        return Some(output.to_owned());
+    }
+    let dir = project_dir?;
+    let parent = dir.parent().unwrap_or(Path::new(""));
+    Some(match &publish.output {
+        Some(output) => parent.join(output),
+        None => parent.join(default_movie_name(dir)?),
+    })
+}
+
+/// `<name>.bs2m` for the project folder `name.bs2d`.
+pub fn default_movie_name(project_dir: &Path) -> Option<String> {
+    let stem = project_dir.file_stem()?.to_string_lossy();
+    Some(format!("{stem}.{MOVIE_EXTENSION}"))
 }
 
 /// The container around `payload`.
@@ -191,6 +242,7 @@ pub fn read_movie(bytes: &[u8]) -> Result<Project, MovieError> {
     let project = Project {
         settings: data.settings,
         editor: EditorPrefs::default(),
+        publish: PublishSettings { title: data.title, output: None },
         root: data.root,
         compositions,
         assets: data.assets,
@@ -257,6 +309,44 @@ mod tests {
         );
         // Everything else is the sample, editor-hidden ground included.
         assert_eq!(read, sample::bounce());
+    }
+
+    #[test]
+    fn publishing_keeps_the_title_and_drops_the_output_path() {
+        let mut project = sample::bounce();
+        project.publish = PublishSettings { title: "Bounce!".into(), output: Some("/tmp/x.bs2m".into()) };
+        let read = read_movie(&publish(&project).unwrap()).unwrap();
+        assert_eq!(read.publish, PublishSettings { title: "Bounce!".into(), output: None });
+        assert_eq!(read, strip_for_publishing(&project));
+    }
+
+    #[test]
+    fn movie_paths() {
+        let publish =
+            |output: Option<&str>| PublishSettings { title: String::new(), output: output.map(Into::into) };
+        let dir = Path::new("/work/films/bounce.bs2d");
+        assert_eq!(movie_path(Some(dir), &publish(None)), Some("/work/films/bounce.bs2m".into()));
+        assert_eq!(
+            movie_path(Some(dir), &publish(Some("out/b.bs2m"))),
+            Some("/work/films/out/b.bs2m".into())
+        );
+        assert_eq!(movie_path(Some(dir), &publish(Some("/srv/b.bs2m"))), Some("/srv/b.bs2m".into()));
+        assert_eq!(movie_path(None, &publish(None)), None, "untitled");
+        assert_eq!(movie_path(None, &publish(Some("b.bs2m"))), None, "untitled, relative");
+        assert_eq!(movie_path(None, &publish(Some("/srv/b.bs2m"))), Some("/srv/b.bs2m".into()));
+    }
+
+    #[test]
+    fn publish_to_writes_a_readable_movie_and_replaces_the_old_one() {
+        let dir = crate::test_util::tempdir("publish_to");
+        let path = dir.join("bounce.bs2m");
+        std::fs::write(&path, b"old").unwrap();
+        publish_to(&sample::bounce(), &path).unwrap();
+        assert_eq!(read_movie(&std::fs::read(&path).unwrap()).unwrap(), sample::bounce());
+        let names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(names, ["bounce.bs2m"], "no temporary file left behind");
+        let missing = dir.join("no/such/dir/x.bs2m");
+        assert!(matches!(publish_to(&sample::bounce(), &missing), Err(PublishError::Io { .. })));
     }
 
     #[test]
@@ -347,6 +437,7 @@ mod tests {
         let data = MovieOut {
             format_version: FORMAT_VERSION + 1,
             settings: &project.settings,
+            title: "",
             root: project.root,
             compositions: project.compositions.values().collect(),
             assets: &project.assets,
@@ -364,6 +455,7 @@ mod tests {
         let data = MovieOut {
             format_version: FORMAT_VERSION,
             settings: &project.settings,
+            title: "",
             root: project.root,
             compositions,
             assets: &project.assets,
@@ -380,6 +472,7 @@ mod tests {
         let data = MovieOut {
             format_version: FORMAT_VERSION,
             settings: &project.settings,
+            title: "",
             root: CompId::from_raw(1),
             compositions: project.compositions.values().collect(),
             assets: &project.assets,

@@ -44,7 +44,9 @@ cargo test -p backstage_stage --test stage_protocol -- --ignored --nocapture lat
   the built-in sample. File → Open (Ctrl+O) sends another one to the
   running stage with `Load`; the stage takes no project argument. New is
   Ctrl+N (`Project::blank`, untitled), Save Ctrl+S, Save As Ctrl+Shift+S,
-  Quit Ctrl+Q. Close (Ctrl+W) leaves no project (`App::copy` is `None`):
+  Quit Ctrl+Q. Publish (Shift+F12) writes the movie with no dialog: to
+  `movie_path` (`<name>.bs2m` beside the project, or the publish settings'
+  file); an untitled project asks where. Close (Ctrl+W) leaves no project (`App::copy` is `None`):
   the stage is stopped, and stage events are ignored until New or Open
   starts one. Enter plays or pauses the
   timeline. Escape cancels a drag on the stage, or else clears the

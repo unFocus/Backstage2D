@@ -100,13 +100,16 @@ later).
 - [x] **The player opens movies:** `backstage_player foo.bs2m` (project
   folders still work for development). The window opens at the stage size,
   titled from the movie. The player smoke test plays a published sample.
-  For now the title is the file name without `.bs2m`; the next step's
-  publish settings will supply a real one.
-- [ ] **File → Publish… in the editor.** Writes `<name>.bs2m` next to the
-  project by default. Done in the tools process through core, with no stage
-  or renderer. Publish settings (title, output path) live in `project.ron`,
-  defaulted so `FORMAT_VERSION` stays 1, and are edited in the Properties
-  panel's document view.
+  The title is the movie's publish title, or else the file name without
+  `.bs2m`.
+- [x] **File → Publish in the editor (Shift+F12).** Writes `<name>.bs2m`
+  next to the project by default, with no dialog; an untitled project asks
+  where. Done in the tools process through core, with no stage or renderer.
+  Publish settings (title, output path) live in `project.ron` as
+  `publish: (..)`, written only when set, so `FORMAT_VERSION` stays 1. They
+  are edited in the Properties panel's document view (Movie title, Movie
+  file) with `SetPublishSettings`. The title travels in the movie and names
+  the player's window; the output path is stripped (ADR 0007).
 - [ ] **Test Movie (Ctrl+Enter).** Publish to a temporary file and start the
   player next to the editor; pressing it again replaces the running one.
   The editor reports a player that fails or crashes. Scripts will run there

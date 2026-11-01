@@ -243,6 +243,28 @@ pub fn save_target(picked: &Path) -> Result<PathBuf, String> {
     }
 }
 
+/// Where Publish should write when the user picked a movie file: `.bs2m` is
+/// added if it's missing. A name that only exists once `.bs2m` is added is
+/// refused, since the dialog never asked about replacing it; so is a folder.
+pub fn publish_target(picked: &Path) -> Result<PathBuf, String> {
+    let ext = backstage_core::MOVIE_EXTENSION;
+    let has_extension = picked.extension().is_some_and(|e| e == ext);
+    let target = if has_extension {
+        picked.to_owned()
+    } else {
+        let mut name = picked.file_name().ok_or("no file name given")?.to_owned();
+        name.push(format!(".{ext}"));
+        picked.with_file_name(name)
+    };
+    match fs::symlink_metadata(&target) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(target),
+        Err(e) => Err(format!("{}: {e}", target.display())),
+        Ok(meta) if meta.is_dir() => Err(format!("{} is a folder", target.display())),
+        Ok(_) if !has_extension => Err(format!("{} already exists", target.display())),
+        Ok(_) => Ok(target),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -456,6 +478,24 @@ mod tests {
 
         fs::write(ext("file.bs2d"), "").unwrap();
         assert!(save_target(&ext("file.bs2d")).unwrap_err().contains("is a file"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn publish_target_adds_the_extension_and_refuses_other_things() {
+        let dir = tempdir();
+        fs::create_dir_all(&dir).unwrap();
+        let ext = |name: &str| dir.join(name);
+        assert_eq!(publish_target(&ext("new")), Ok(ext("new.bs2m")));
+        assert_eq!(publish_target(&ext("new.bs2m")), Ok(ext("new.bs2m")));
+        fs::write(ext("old.bs2m"), "").unwrap();
+        assert_eq!(publish_target(&ext("old.bs2m")), Ok(ext("old.bs2m")), "replacing a movie");
+        assert!(
+            publish_target(&ext("old")).unwrap_err().contains("already exists"),
+            "never asked to replace"
+        );
+        fs::create_dir(ext("dir.bs2m")).unwrap();
+        assert!(publish_target(&ext("dir.bs2m")).unwrap_err().contains("is a folder"));
         fs::remove_dir_all(dir).unwrap();
     }
 

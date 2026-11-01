@@ -12,7 +12,7 @@
 
 use backstage_core::{
     AnimId, BlendMode, Color, Command, CompId, EditorPrefs, Entry, NodeId, NodeKind, Project,
-    ProjectSettings, Property, Props, Value,
+    ProjectSettings, Property, Props, PublishSettings, Value,
 };
 use gtk::{gdk, prelude::*};
 use relm4::prelude::*;
@@ -67,7 +67,7 @@ pub fn blend_index(mode: BlendMode) -> usize {
 /// What the panel shows.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PropertiesModel {
-    Document { name: String, settings: ProjectSettings, prefs: EditorPrefs },
+    Document { name: String, settings: ProjectSettings, prefs: EditorPrefs, publish: PublishSettings },
     Node(NodeView),
 }
 
@@ -106,6 +106,7 @@ impl PropertiesModel {
             name: name.to_owned(),
             settings: project.settings,
             prefs: project.editor,
+            publish: project.publish.clone(),
         };
         let Some(comp) = project.compositions.get(&comp) else { return document() };
         let Some((id, node)) = selection.and_then(|id| Some((id, comp.nodes.get(&id)?))) else {
@@ -173,9 +174,31 @@ pub fn prefs_edit(project: &Project, prefs: EditorPrefs) -> Option<Entry> {
     (prefs != project.editor).then_some(Entry::Do(Command::SetEditorPrefs(prefs)))
 }
 
+/// A `SetPublishSettings` for a new title and/or movie file (`None` keeps
+/// the current one), or `None` if nothing changed. Both are trimmed, and
+/// empty means the default.
+pub fn publish_edit(project: &Project, title: Option<&str>, output: Option<&str>) -> Option<Entry> {
+    let current = &project.publish;
+    let publish = PublishSettings {
+        title: title.map_or_else(|| current.title.clone(), |t| t.trim().to_owned()),
+        output: match output.map(str::trim) {
+            None => current.output.clone(),
+            Some("") => None,
+            Some(path) => Some(path.into()),
+        },
+    };
+    (publish != *current).then_some(Entry::Do(Command::SetPublishSettings(publish)))
+}
+
 /// A `SetSettings`, or `None` if nothing changed.
 pub fn settings_edit(project: &Project, settings: ProjectSettings) -> Option<Entry> {
     (settings != project.settings).then_some(Entry::Do(Command::SetSettings(settings)))
+}
+
+/// What the publish entries show when empty: the defaults, the document's
+/// name as the title and `<name>.bs2m` as the movie file.
+pub fn publish_placeholders(name: &str) -> (String, String) {
+    (name.to_owned(), format!("{name}.{}", backstage_core::MOVIE_EXTENSION))
 }
 
 // ---------------------------------------------------------------------------
@@ -244,6 +267,11 @@ pub enum PropertiesMsg {
     Renamed(String),
     SettingsEdited(ProjectSettings),
     PrefsEdited(EditorPrefs),
+    /// The publish title or movie file entry was committed.
+    PublishEdited {
+        title: Option<String>,
+        output: Option<String>,
+    },
 }
 
 #[derive(Debug)]
@@ -252,6 +280,7 @@ pub enum PropertiesOutput {
     Rename { node: NodeId, name: String },
     EditSettings(ProjectSettings),
     EditPrefs(EditorPrefs),
+    EditPublish { title: Option<String>, output: Option<String> },
 }
 
 pub struct PropertiesWidgets {
@@ -267,6 +296,8 @@ pub struct PropertiesWidgets {
     pixel_art: gtk::Switch,
     grid_spacing: gtk::SpinButton,
     grid_snap: gtk::Switch,
+    publish_title: gtk::Entry,
+    movie_file: gtk::Entry,
 }
 
 fn key_label(text: &str) -> gtk::Label {
@@ -321,6 +352,7 @@ impl SimpleComponent for Properties {
                 name: String::new(),
                 settings: ProjectSettings::default(),
                 prefs: EditorPrefs::default(),
+                publish: PublishSettings::default(),
             })),
         };
 
@@ -414,6 +446,24 @@ impl SimpleComponent for Properties {
         let grid_snap = gtk::Switch::new();
         grid_snap.set_halign(gtk::Align::Start);
         grid_snap.set_tooltip_text(Some("Snap to grid, and show it (Ctrl+')"));
+        // Publish settings: the entries commit on Enter or leaving them.
+        let commit_entry = |entry: &gtk::Entry, msg: fn(String) -> PropertiesMsg| {
+            entry.set_hexpand(true);
+            let s = sender.clone();
+            entry.connect_activate(move |e| s.input(msg(e.text().to_string())));
+            let focus = gtk::EventControllerFocus::new();
+            let (s, e) = (sender.clone(), entry.clone());
+            focus.connect_leave(move |_| s.input(msg(e.text().to_string())));
+            entry.add_controller(focus);
+        };
+        let publish_title = gtk::Entry::new();
+        publish_title.set_tooltip_text(Some("The player's window title"));
+        commit_entry(&publish_title, |t| PropertiesMsg::PublishEdited { title: Some(t), output: None });
+        let movie_file = gtk::Entry::new();
+        movie_file.set_tooltip_text(Some(
+            "Where File → Publish (Shift+F12) writes the movie, relative to the folder holding the project",
+        ));
+        commit_entry(&movie_file, |o| PropertiesMsg::PublishEdited { title: None, output: Some(o) });
         for (row, (key, widget)) in [
             ("Document", doc_name.upcast_ref::<gtk::Widget>()),
             ("Stage width", width.upcast_ref()),
@@ -422,6 +472,8 @@ impl SimpleComponent for Properties {
             ("Pixel art", pixel_art.upcast_ref()),
             ("Grid", grid_spacing.upcast_ref()),
             ("Snap to grid", grid_snap.upcast_ref()),
+            ("Movie title", publish_title.upcast_ref()),
+            ("Movie file", movie_file.upcast_ref()),
         ]
         .into_iter()
         .enumerate()
@@ -513,6 +565,8 @@ impl SimpleComponent for Properties {
             pixel_art,
             grid_spacing,
             grid_snap,
+            publish_title,
+            movie_file,
         };
         ComponentParts { model, widgets }
     }
@@ -558,6 +612,11 @@ impl SimpleComponent for Properties {
                     let _ = sender.output(PropertiesOutput::EditPrefs(prefs));
                 }
             }
+            PropertiesMsg::PublishEdited { title, output } => {
+                if matches!(&*model, PropertiesModel::Document { .. }) {
+                    let _ = sender.output(PropertiesOutput::EditPublish { title, output });
+                }
+            }
         }
     }
 
@@ -566,7 +625,7 @@ impl SimpleComponent for Properties {
         // `update` sees no change and sends nothing.
         let model = self.model.borrow().clone();
         match &model {
-            PropertiesModel::Document { name, settings, prefs } => {
+            PropertiesModel::Document { name, settings, prefs, publish } => {
                 w.stack.set_visible_child_name("document");
                 w.heading.set_label("Properties · Document");
                 w.doc_name.set_label(name);
@@ -579,6 +638,17 @@ impl SimpleComponent for Properties {
                 w.pixel_art.set_active(settings.pixel_art);
                 w.grid_spacing.set_value(prefs.spatial_grid as f64);
                 w.grid_snap.set_active(prefs.spatial_snap);
+                let (title, placeholders) = (&publish.title, publish_placeholders(name));
+                if w.publish_title.text() != *title {
+                    w.publish_title.set_text(title);
+                }
+                w.publish_title.set_placeholder_text(Some(&placeholders.0));
+                let output =
+                    publish.output.as_ref().map(|o| o.to_string_lossy().into_owned()).unwrap_or_default();
+                if w.movie_file.text() != output {
+                    w.movie_file.set_text(&output);
+                }
+                w.movie_file.set_placeholder_text(Some(&placeholders.1));
             }
             PropertiesModel::Node(view) => {
                 w.stack.set_visible_child_name("node");
@@ -656,6 +726,33 @@ mod tests {
     }
 
     #[test]
+    fn publish_edits_trim_default_and_skip_no_ops() {
+        let mut project = sample::bounce();
+        let set = |title: &str, output: Option<&str>| {
+            Some(Entry::Do(Command::SetPublishSettings(PublishSettings {
+                title: title.into(),
+                output: output.map(Into::into),
+            })))
+        };
+        assert_eq!(publish_edit(&project, Some(""), None), None, "the default already");
+        assert_eq!(publish_edit(&project, Some("   "), Some(" ")), None, "blank means the default");
+        assert_eq!(publish_edit(&project, None, None), None);
+        assert_eq!(publish_edit(&project, Some(" Bounce! "), None), set("Bounce!", None));
+        assert_eq!(publish_edit(&project, None, Some(" out/b.bs2m ")), set("", Some("out/b.bs2m")));
+
+        project.publish = PublishSettings { title: "Bounce!".into(), output: Some("out/b.bs2m".into()) };
+        assert_eq!(publish_edit(&project, Some("Bounce!"), None), None);
+        assert_eq!(publish_edit(&project, None, Some("out/b.bs2m")), None);
+        assert_eq!(publish_edit(&project, None, Some("")), set("Bounce!", None), "back to the default file");
+        assert_eq!(publish_edit(&project, Some(""), None), set("", Some("out/b.bs2m")), "keeps the file");
+    }
+
+    #[test]
+    fn publish_placeholders_are_the_defaults() {
+        assert_eq!(publish_placeholders("bounce"), ("bounce".to_owned(), "bounce.bs2m".to_owned()));
+    }
+
+    #[test]
     fn nothing_selected_shows_the_document() {
         let project = sample::bounce();
         assert_eq!(
@@ -663,7 +760,8 @@ mod tests {
             PropertiesModel::Document {
                 name: "bounce".into(),
                 settings: project.settings,
-                prefs: project.editor
+                prefs: project.editor,
+                publish: project.publish.clone(),
             }
         );
         let gone = backstage_core::NodeId::from_raw(1);

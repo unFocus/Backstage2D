@@ -41,8 +41,12 @@ One RON document in the project files' dialect (implicit `Some`, unwrapped
 newtype variants, enabled as default extensions, so there's no header),
 written compactly rather than pretty-printed:
 ```ron
-(format_version:1,settings:(..),root:"comp_..",compositions:[(id:"comp_..",..),..],assets:{..})
+(format_version:1,settings:(..),title:"..",root:"comp_..",compositions:[(id:"comp_..",..),..],assets:{..})
 ```
+- `title` is the project's publish title, the player's window title. It is
+  left out when empty (the player then uses the file name). Readers default
+  it, and older readers ignore it, so adding it didn't bump
+  `MOVIE_VERSION`.
 - It reuses the serde of `Composition`, `ProjectSettings`, and `Asset`
   exactly as project files do, so a movie can't drift from the project
   format.
@@ -53,6 +57,8 @@ written compactly rather than pretty-printed:
 
 ### What publishing drops
 - `EditorPrefs` (grids and snapping) aren't in the payload.
+- The publish output path (where the editor writes the movie) is cleared.
+  The publish title stays, in `title`.
 - Every node's editor flags (hidden, locked, outlined) are cleared.
   **Editor-hidden nodes still play**: the flags only ever affected the
   editor's stage (ADR 0003 addendum).
@@ -72,6 +78,25 @@ rule 3).
   same bytes (canonical RON, `Compression::best()`).
 - flate2 uses its pure-Rust backend (miniz_oxide), which also builds for the
   web later.
+
+### Publish settings and File → Publish
+Added with the editor's File → Publish (M5).
+- `Project.publish: PublishSettings { title, output }` is saved in
+  `project.ron` as `publish: (..)`, and only when it isn't the default, so
+  older project files load unchanged and `FORMAT_VERSION` stays 1. It's
+  edited with `SetPublishSettings`, which can be undone like any edit, in
+  the Properties panel's document view.
+- `movie_path` decides where the movie goes:
+  - an absolute `output` is used as is;
+  - a relative one is resolved against the folder that holds the project
+    folder;
+  - by default the movie is `<name>.bs2m` beside `name.bs2d`.
+
+  An untitled project has no default, so the editor asks where to write.
+- File → Publish (Shift+F12, as in Flash) writes straight away, without a
+  dialog, and replaces any existing movie. It publishes the editor's
+  current document, unsaved edits included. `publish_to` writes a
+  temporary sibling file and renames it into place.
 
 ### Compatibility
 `samples/bounce.bs2m` is checked in and every build must read it. It's

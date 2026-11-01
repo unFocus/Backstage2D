@@ -83,6 +83,7 @@ relm4::new_stateless_action!(NewAction, WinActions, "new");
 relm4::new_stateless_action!(OpenAction, WinActions, "open");
 relm4::new_stateless_action!(SaveAction, WinActions, "save");
 relm4::new_stateless_action!(SaveAsAction, WinActions, "save-as");
+relm4::new_stateless_action!(PublishAction, WinActions, "publish");
 relm4::new_stateless_action!(CloseAction, WinActions, "close");
 relm4::new_stateless_action!(QuitAction, WinActions, "quit");
 
@@ -195,6 +196,10 @@ pub enum AppMsg {
     Close,
     Save,
     SaveAs,
+    /// File → Publish: write the movie where the publish settings say.
+    Publish,
+    /// The user picked where to publish an untitled project.
+    PublishTo(PathBuf),
     /// The user picked where to Save As; then carry on with `Then`.
     SaveTo(PathBuf, Option<Then>),
     /// The user picked a project to open. `discard` drops the current
@@ -539,6 +544,11 @@ impl SimpleComponent for App {
                 Ok(dir) => self.save_to(&dir, then, &sender),
                 Err(e) => self.alert("Could not save", &e),
             },
+            AppMsg::Publish => self.publish(&sender),
+            AppMsg::PublishTo(picked) => match working_copy::publish_target(&picked) {
+                Ok(path) => self.publish_to(&path),
+                Err(e) => self.alert("Could not publish", &e),
+            },
             AppMsg::OpenPath { path, discard } => self.open_path(&path, discard, &sender),
             AppMsg::CloseRequested => self.check_unsaved(Then::Quit, &sender),
             AppMsg::UnsavedAnswer(_, None) => {}
@@ -729,6 +739,7 @@ impl App {
                 name: String::new(),
                 settings: Default::default(),
                 prefs: Default::default(),
+                publish: Default::default(),
             }));
             return;
         };
@@ -839,6 +850,9 @@ impl App {
             PropertiesOutput::Rename { node, name } => properties::rename(project, comp, node, &name),
             PropertiesOutput::EditSettings(settings) => properties::settings_edit(project, settings),
             PropertiesOutput::EditPrefs(prefs) => properties::prefs_edit(project, prefs),
+            PropertiesOutput::EditPublish { title, output } => {
+                properties::publish_edit(project, title.as_deref(), output.as_deref())
+            }
         };
         if let Some(entry) = entry {
             self.submit(entry);
@@ -1072,6 +1086,39 @@ impl App {
         }
         let step = self.smoke.as_mut().and_then(|s| s.saved(saved));
         self.run_smoke_step(step, sender);
+    }
+
+    /// File → Publish: the movie goes where the publish settings say, or,
+    /// for an untitled project, where the user picks.
+    fn publish(&mut self, sender: &ComponentSender<Self>) {
+        let Some(copy) = &self.copy else { return };
+        if let Some(path) = backstage_core::movie_path(copy.path(), &copy.document().project().publish) {
+            return self.publish_to(&path);
+        }
+        let dialog = gtk::FileDialog::builder()
+            .title("Publish Movie")
+            .initial_name(format!("{}.{}", copy.display_name(), backstage_core::MOVIE_EXTENSION))
+            .modal(true)
+            .build();
+        let s = sender.clone();
+        dialog.save(Some(&self.window), None::<&gio::Cancellable>, move |picked| {
+            if let Some(path) = picked.ok().and_then(|f| f.path()) {
+                s.input(AppMsg::PublishTo(path));
+            }
+        });
+    }
+
+    /// Publishes the editor's copy, unsaved edits included, to `path`.
+    fn publish_to(&mut self, path: &Path) {
+        let Some(copy) = &self.copy else { return };
+        match backstage_core::publish_to(copy.document().project(), path) {
+            Ok(()) => {
+                eprintln!("published {}", path.display());
+                let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
+                self.status = format!("Published {name}");
+            }
+            Err(e) => self.alert("Could not publish", &e.to_string()),
+        }
     }
 
     /// Whether an edit can be sent now, and `f` allows it.
@@ -1510,6 +1557,7 @@ fn file_menu() -> gio::Menu {
     };
     section(&[("New", "win.new"), ("Open…", "win.open")]);
     section(&[("Save", "win.save"), ("Save As…", "win.save-as")]);
+    section(&[("Publish", "win.publish")]);
     section(&[("Close", "win.close"), ("Quit", "win.quit")]);
     menu
 }
@@ -1526,6 +1574,8 @@ fn register_file_actions(window: &gtk::ApplicationWindow, sender: &ComponentSend
     let s = sender.clone();
     group.add_action(RelmAction::<SaveAsAction>::new_stateless(move |_| s.input(AppMsg::SaveAs)));
     let s = sender.clone();
+    group.add_action(RelmAction::<PublishAction>::new_stateless(move |_| s.input(AppMsg::Publish)));
+    let s = sender.clone();
     group.add_action(RelmAction::<CloseAction>::new_stateless(move |_| s.input(AppMsg::Close)));
     let s = sender.clone();
     group.add_action(RelmAction::<QuitAction>::new_stateless(move |_| s.input(AppMsg::CloseRequested)));
@@ -1535,6 +1585,7 @@ fn register_file_actions(window: &gtk::ApplicationWindow, sender: &ComponentSend
     app.set_accelerators_for_action::<OpenAction>(&["<Control>o"]);
     app.set_accelerators_for_action::<SaveAction>(&["<Control>s"]);
     app.set_accelerators_for_action::<SaveAsAction>(&["<Control><Shift>s"]);
+    app.set_accelerators_for_action::<PublishAction>(&["<Shift>F12"]);
     app.set_accelerators_for_action::<CloseAction>(&["<Control>w"]);
     app.set_accelerators_for_action::<QuitAction>(&["<Control>q"]);
 }

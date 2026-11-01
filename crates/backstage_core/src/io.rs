@@ -11,7 +11,9 @@
 //! project always produces the same bytes and diffs stay minimal.
 
 use crate::id::{AssetId, CompId};
-use crate::project::{Asset, Composition, EditorPrefs, FORMAT_VERSION, Project, ProjectSettings};
+use crate::project::{
+    Asset, Composition, EditorPrefs, FORMAT_VERSION, Project, ProjectSettings, PublishSettings,
+};
 use crate::validate::ValidationError;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -51,6 +53,8 @@ struct ProjectFile {
     settings: ProjectSettings,
     #[serde(default)]
     editor: EditorPrefs,
+    #[serde(default, skip_serializing_if = "PublishSettings::is_default")]
+    publish: PublishSettings,
     root: CompId,
     compositions: Vec<CompId>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -102,6 +106,7 @@ pub fn to_files(project: &Project) -> Result<Vec<(PathBuf, String)>, SaveError> 
         format_version: FORMAT_VERSION,
         settings: project.settings,
         editor: project.editor,
+        publish: project.publish.clone(),
         root: project.root,
         compositions: project.compositions.keys().copied().collect(),
         assets: project.assets.clone(),
@@ -213,6 +218,7 @@ fn load_with(dir: &Path, read: impl Fn(&Path) -> Result<String, LoadError>) -> R
     let project = Project {
         settings: file.settings,
         editor: file.editor,
+        publish: file.publish,
         root: file.root,
         compositions,
         assets: file.assets,
@@ -308,6 +314,21 @@ mod tests {
         );
         assert_eq!(load(&dir).unwrap(), project);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn publish_settings_are_saved_only_when_set() {
+        let mut project = sample::bounce();
+        let text = |p: &Project| to_files(p).unwrap().pop().unwrap().1;
+        assert!(!text(&project).contains("publish"), "defaults aren't written");
+        project.publish.title = "Bounce!".into();
+        assert!(
+            text(&project).contains("publish: (\n        title: \"Bounce!\",\n    ),"),
+            "{}",
+            text(&project)
+        );
+        project.publish.output = Some("out/bounce.bs2m".into());
+        assert_eq!(from_files(&to_files(&project).unwrap()).unwrap(), project);
     }
 
     #[test]

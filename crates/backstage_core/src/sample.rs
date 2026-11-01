@@ -6,7 +6,7 @@ use crate::animation::{Animation, Ease, EasePreset, Key, LoopMode, Marker, Prope
 use crate::geom::{Color, Vec2};
 use crate::id::{AnimId, CompId, DrawingId, NodeId};
 use crate::node::{Drawing, Instance, Node, NodeKind, Props, Repeat, TimeMode};
-use crate::project::{Composition, EditorPrefs, Project, ProjectSettings};
+use crate::project::{Composition, EditorPrefs, Project, ProjectSettings, PublishSettings};
 use crate::shape::{Paint, Shape, Stroke};
 use crate::time::Time;
 use std::collections::BTreeMap;
@@ -57,6 +57,7 @@ pub fn bounce() -> Project {
     Project {
         settings: ProjectSettings::default(),
         editor: EditorPrefs::default(),
+        publish: PublishSettings::default(),
         root: STAGE,
         compositions,
         assets: BTreeMap::new(),

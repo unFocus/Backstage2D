@@ -17,6 +17,7 @@ pub const FORMAT_VERSION: u32 = 1;
 pub struct Project {
     pub settings: ProjectSettings,
     pub editor: EditorPrefs,
+    pub publish: PublishSettings,
     /// The composition shown on the stage.
     pub root: CompId,
     pub compositions: BTreeMap<CompId, Composition>,
@@ -40,6 +41,7 @@ impl Project {
         Self {
             settings: ProjectSettings::default(),
             editor: EditorPrefs::default(),
+            publish: PublishSettings::default(),
             root: comp,
             compositions: BTreeMap::from([(comp, stage)]),
             assets: BTreeMap::new(),
@@ -82,6 +84,26 @@ pub struct EditorPrefs {
 impl Default for EditorPrefs {
     fn default() -> Self {
         Self { time_grid: TimeGrid::new(60), time_snap: true, spatial_grid: 10.0, spatial_snap: false }
+    }
+}
+
+/// How File → Publish writes the movie.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PublishSettings {
+    /// The player's window title. Empty: the project's name.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    /// Where Publish writes the movie. A relative path is resolved against
+    /// the folder that holds the project folder. `None`: `<name>.bs2m`
+    /// beside the project. Editor-only: movies leave it out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<PathBuf>,
+}
+
+impl PublishSettings {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
     }
 }
 

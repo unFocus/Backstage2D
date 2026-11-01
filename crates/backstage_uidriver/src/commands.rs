@@ -32,6 +32,8 @@ pub enum Key {
     Z,
     /// With ctrl: grid snapping.
     Apostrophe,
+    /// With shift: File → Publish.
+    F12,
 }
 
 impl Key {
@@ -51,6 +53,7 @@ impl Key {
             "w" => Key::W,
             "z" => Key::Z,
             "apostrophe" => Key::Apostrophe,
+            "f12" => Key::F12,
             _ => bail!("unknown key {name:?}"),
         })
     }
@@ -72,6 +75,7 @@ impl Key {
             Key::W => 17,
             Key::Z => 44,
             Key::Apostrophe => 40,
+            Key::F12 => 88,
         }
     }
 

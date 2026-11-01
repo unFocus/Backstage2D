@@ -63,9 +63,14 @@ fn open(path: &Path) -> Result<Project> {
     opened.with_context(|| format!("opening {}", path.display()))
 }
 
-/// The window title: the movie's (or folder's) name without its extension,
-/// or the root composition's name for the built-in sample.
+/// The window title: the movie's publish title as is, or else the movie's
+/// (or folder's) name without its extension, or the root composition's name
+/// for the built-in sample.
 fn title(path: Option<&Path>, project: &Project) -> String {
+    let set = project.publish.title.trim();
+    if !set.is_empty() {
+        return set.to_owned();
+    }
     let name = path.and_then(|p| p.file_stem()).map(|stem| stem.to_string_lossy().into_owned());
     let name = name
         .or_else(|| project.root_composition().map(|c| c.name.clone()))
@@ -377,6 +382,13 @@ mod tests {
         }
         let root = project.root_composition().unwrap().name.clone();
         assert_eq!(title(None, &project), format!("{root} — Backstage2D"));
+    }
+
+    #[test]
+    fn a_publish_title_wins() {
+        let mut project = backstage_core::sample::bounce();
+        project.publish.title = " Bouncing Ball ".into();
+        assert_eq!(title(Some(Path::new("dir/bounce.bs2m")), &project), "Bouncing Ball");
     }
 
     #[test]

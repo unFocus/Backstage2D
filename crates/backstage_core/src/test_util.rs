@@ -66,7 +66,7 @@ pub fn pick(p: &Project, seed: &Seed) -> Command {
         ValueKind::Time => Value::Time(at),
     };
     let children = c.nodes[&other].children.len();
-    match which % 10 {
+    match which % 11 {
         0 => SetRest { comp, node, rest: Props::at(x, -x) },
         1 => SetKey { comp, anim, node, property, key: Key::new(at, value, Ease::Linear) },
         2 => {
@@ -98,6 +98,10 @@ pub fn pick(p: &Project, seed: &Seed) -> Command {
             node,
             flags: NodeFlags { hidden: n[3] % 2 == 1, locked: n[3] % 3 == 1, outline: n[3] % 5 == 1 },
         },
+        9 => SetPublishSettings(crate::project::PublishSettings {
+            title: if n[3] % 2 == 0 { String::new() } else { format!("t{}", n[3]) },
+            output: (n[3] % 3 == 1).then(|| format!("m{}.bs2m", n[3]).into()),
+        }),
         _ => SetAnimationTiming {
             comp,
             anim,

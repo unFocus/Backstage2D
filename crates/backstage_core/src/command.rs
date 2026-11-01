@@ -10,7 +10,7 @@
 use crate::animation::{Key, LoopMode, Property, Track};
 use crate::id::{AnimId, CompId, NodeId};
 use crate::node::{Node, NodeFlags, Props};
-use crate::project::{Composition, EditorPrefs, Project, ProjectSettings};
+use crate::project::{Composition, EditorPrefs, Project, ProjectSettings, PublishSettings};
 use crate::time::Time;
 use crate::validate::ValidationError;
 use serde::{Deserialize, Serialize};
@@ -101,6 +101,7 @@ pub enum Command {
     },
     SetSettings(ProjectSettings),
     SetEditorPrefs(EditorPrefs),
+    SetPublishSettings(PublishSettings),
     /// Applies all or nothing, in order. Its inverse undoes them in reverse.
     Batch(Vec<Command>),
 }
@@ -180,7 +181,7 @@ impl Command {
             | SetNodeFlags { comp, .. }
             | RenameAnimation { comp, .. }
             | SetAnimationTiming { comp, .. } => Some(*comp),
-            SetSettings(_) | SetEditorPrefs(_) | Batch(_) => None,
+            SetSettings(_) | SetEditorPrefs(_) | SetPublishSettings(_) | Batch(_) => None,
         }
     }
 
@@ -352,6 +353,9 @@ impl Command {
             }
             SetSettings(settings) => SetSettings(std::mem::replace(&mut project.settings, *settings)),
             SetEditorPrefs(prefs) => SetEditorPrefs(std::mem::replace(&mut project.editor, *prefs)),
+            SetPublishSettings(publish) => {
+                SetPublishSettings(std::mem::replace(&mut project.publish, publish.clone()))
+            }
             Batch(commands) => {
                 let mut inverses = Vec::with_capacity(commands.len());
                 for (index, command) in commands.iter().enumerate() {
@@ -452,7 +456,7 @@ mod tests {
     use crate::geom::Color;
     use crate::id::{AnimId, CompId, NodeId};
     use crate::node::{Instance, Node, NodeFlags, NodeKind, Props, TimeMode};
-    use crate::project::{EditorPrefs, Project, ProjectSettings};
+    use crate::project::{EditorPrefs, Project, ProjectSettings, PublishSettings};
     use crate::sample::{self, ids::*};
     use crate::time::{Time, TimeGrid};
     use crate::validate::ValidationError;
@@ -673,6 +677,14 @@ mod tests {
         };
         let (p, _) = round_trip(SetEditorPrefs(prefs));
         assert_eq!(p.editor, prefs);
+    }
+
+    #[test]
+    fn publish_settings_round_trip() {
+        let publish = PublishSettings { title: "Bounce!".into(), output: Some("out/bounce.bs2m".into()) };
+        let (p, inverse) = round_trip(SetPublishSettings(publish.clone()));
+        assert_eq!(p.publish, publish);
+        assert_eq!(inverse, SetPublishSettings(PublishSettings::default()));
     }
 
     #[test]

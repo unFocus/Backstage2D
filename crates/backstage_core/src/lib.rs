@@ -31,9 +31,14 @@ pub use eval::{
 pub use geom::{Color, ColorTransform, Transform, Vec2};
 pub use id::{AnimId, AssetId, CompId, DrawingId, NodeId, ParseIdError};
 pub use io::{LoadError, SaveError, from_files, load, save, to_files};
-pub use movie::{MOVIE_EXTENSION, MOVIE_VERSION, MovieError, PublishError, publish, read_movie};
+pub use movie::{
+    MOVIE_EXTENSION, MOVIE_VERSION, MovieError, PublishError, default_movie_name, movie_path, publish,
+    publish_to, read_movie,
+};
 pub use node::{BlendMode, Drawing, Instance, Node, NodeFlags, NodeKind, Props, Repeat, TimeMode};
-pub use project::{Asset, AssetKind, Composition, EditorPrefs, FORMAT_VERSION, Project, ProjectSettings};
+pub use project::{
+    Asset, AssetKind, Composition, EditorPrefs, FORMAT_VERSION, Project, ProjectSettings, PublishSettings,
+};
 pub use shape::{GradientStop, LineCap, LineJoin, Paint, PathCmd, Shape, Stroke, StyledPath};
 pub use time::{FLICKS_PER_SECOND, ParseTimeError, Time, TimeGrid};
 pub use validate::ValidationError;
