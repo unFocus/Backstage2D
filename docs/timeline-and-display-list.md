@@ -4,6 +4,12 @@ How the model in [ADR 0003](adr/0003-document-model.md) behaves. This
 replaces the original Flash-style notes: there are no frames, no keyframe
 spans, and no mutable display list.
 
+[ADR 0008](adr/0008-game-runtime.md) (planned) puts a runtime **world** of
+instances around this: handles replace instance paths at runtime, a
+director of scenes replaces the root composition, and state machines and
+sequences join clips as controllers. The clip, mixer, and blending rules
+below stay as they are.
+
 ## Compositions
 - A **Composition** is a fixed **node tree** plus named **animations**. The
   stage is the root composition.

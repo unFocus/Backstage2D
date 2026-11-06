@@ -1,34 +1,36 @@
-# Scripting
+# Game code
 
-Goal: a small language designed for timeline-driven interactive content.
-Marker scripts, event handlers, and object behaviors should be easy to write,
-typed enough to give good editor tooling, and hot-reloadable.
+Decided in [ADR 0009](adr/0009-game-code.md): game code is a
+**value-semantics subset of Rust**. This page summarizes it and keeps the
+open questions.
 
-## Options
+## In short
+- **Valid Rust source**, restricted by a checker: values are owned, `&` and
+  `&mut` appear only as parameters (read and inout), and nothing stores or
+  returns a reference, so there are no lifetimes. No `Rc`, `RefCell`, or
+  `unsafe`.
+- **Shared things are reached by handle.** The world owns every instance
+  ([ADR 0008](adr/0008-game-runtime.md)); game code holds generational
+  handles and asks the world.
+- **Two backends:** a tree-walking interpreter in the player during
+  development (instant hot reload, serializable state), and rustc for
+  release. One parser and checker feed both.
+- **The engine API** is described once and covers everything the editor can
+  author (code parity). Both bindings are generated from that description.
+- **First step (M6):** the brick breaker's game code is a plain Rust crate
+  in this style, run natively. The interpreter follows on the language
+  track (see the roadmap).
 
-| Option | Pros | Cons |
-|---|---|---|
-| **Custom language + bytecode VM** | Designed for timeline and display list concepts. We control semantics, debugging, and serialization of VM state. | Largest effort: parser, type checker, VM, LSP. |
-| **Rhai** | Pure Rust, easy to embed, sandboxed. | Dynamic typing. Slower. Tooling is limited. |
-| **Lua (mlua / Luau)** | Proven, fast, well known. Luau adds gradual types. | C dependency. Semantics don't match ours. |
-| **WASM guest modules** | Any source language, sandboxed, fast. | Heavy iteration loop. Awkward for small marker scripts. |
-
-## Proposed path
-1. Define the **host API** first as a Rust trait surface that doesn't depend
-   on any language. It covers:
-   - navigating the object tree by instance path
-   - property overrides
-   - mixer control (`play`, `crossfade`)
-   - markers and events
-   - tweening
-2. Prototype on Rhai or Luau to test the API cheaply.
-3. Build the custom language against the same host API once its shape is
-   settled.
-
-## Custom language sketch (strawman)
-- Expression-oriented, statically typed with inference, and no nulls
-  (`Option`).
-- First-class `on` handlers: `on update(dt) { ... }`, `on marker("land") { ... }`, `on click(btn) { ... }`.
-- Coroutines/`await` over time: `await seconds(0.5)`, `await tween(...)`, `await marker("land")`.
-- Compiles to a register-based bytecode. VM state is serializable, so saving
-  and rewinding work.
+## Open questions
+- **Events and time in plain Rust.** The earlier strawman had
+  `on update(dt)`, `on marker("land")`, `on click(btn)`, and coroutines
+  (`await seconds(0.5)`, `await tween(..)`, `await marker("land")`). What
+  is their Rust shape: trait methods per instance kind, a per-tick
+  function over the world, state machines doing the waiting, or a small
+  `async`-like facility the checker allows?
+- **How much of generics and traits** the subset keeps, and which closures
+  and iterator adapters.
+- **Edge-case semantics** both backends must share: integer overflow,
+  evaluation order, stale handles.
+- **Where game code lives in a project** (a `code/` folder in the project
+  directory, as a crate), and how the editor shows a scene as code.

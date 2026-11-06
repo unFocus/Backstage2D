@@ -1,6 +1,7 @@
 # Backstage2D — working notes for Claude
 
-A Flash Pro–inspired 2D animation engine and editor in Rust. Read
+A mostly-2D game engine with a Flash-inspired editor, in Rust (it started
+as a Flash Pro–style animation tool; see `docs/vision.md`). Read
 `docs/roadmap.md` for where things stand, and the ADRs in `docs/adr/` before
 changing anything architectural.
 - ADR 0001: GTK 4 + Relm4.
@@ -14,6 +15,16 @@ changing anything architectural.
   playhead.
 - ADR 0007: published movies (`.bs2m`) are deflated RON in a versioned
   container, without editor-only data. Revisit before shipping output.
+- ADR 0008: Backstage2D is a 2D game engine. Compositions are templates; a
+  runtime world of instances named by generational handles; `step` on a
+  fixed tick, `evaluate` stays pure; a director of scenes replaces the root
+  composition; clips, state machines, and sequences are controllers; code
+  parity. Four genre templates drive the roadmap.
+- ADR 0009: game code is valid Rust restricted to value semantics (borrows
+  only as parameters, no lifetimes, handles for sharing), interpreted in
+  development and compiled by rustc for release.
+- ADR 0010 (proposed): render policies (live vector, cached, baked, bitmap),
+  render layers, and text.
 
 ## Environment
 - **Dev host:** Bazzite (immutable Fedora 44), KDE on Wayland, AMD RX 6800.
@@ -103,6 +114,18 @@ cargo test -p backstage_stage --test stage_protocol -- --ignored --nocapture lat
 - **Licensing is undecided:** `LICENSE` says all rights reserved, and every
   crate has `publish = false`. Don't add license headers or change that
   without the user deciding.
+
+## Game runtime conventions (ADRs 0008, 0009; planned, built from M6)
+- **Code parity:** anything the editor can author must be reachable through
+  the engine API. Spawning is not special: loading a scene spawns its
+  authored tree the same way game code does.
+- **Game code holds handles, never references.** In game code, `&`/`&mut`
+  appear only as function parameters; no lifetimes, `Rc`, `RefCell`, or
+  `unsafe`.
+- **Determinism:** same project, inputs, and tick give the same world.
+  `step` mutates the world; `evaluate` stays pure.
+- Templates are original games in each genre (our own names, art, and
+  levels), not copies of existing games.
 
 ## Model conventions (ADR 0003)
 - **Time is `Time` in flicks, never frames.** A 2 s tween takes 2 s at any

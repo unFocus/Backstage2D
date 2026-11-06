@@ -1,0 +1,165 @@
+# ADR 0008: A 2D game engine: templates, the world, scenes, and controllers
+
+**Status:** Accepted (2026-11-05). Changes parts of
+[ADR 0003](0003-document-model.md) (the root composition as the stage, and
+how runtime objects are identified) and the direction in
+[vision.md](../vision.md). The code lands milestone by milestone (see the
+roadmap); this ADR fixes the shape first.
+
+## Context
+Backstage2D started as a Flash Pro–style animation tool. Its goal is now a
+**mostly-2D game engine** with a Flash-inspired editor. The long-term target
+is a top-down action-adventure. Four small, original genre templates mark the
+way there, each one needing roughly the previous one's engine plus a little
+more:
+
+| Template | New engine pieces it needs |
+|---|---|
+| **Brick breaker** | fixed tick, input, game code, the director (title → play → game over), text, audio, simple collision |
+| **Falling blocks** | spawning at runtime, timers, a seeded random generator |
+| **Platformer** | bitmaps and sprite sheets, tilemaps and tile collision, a camera, a kinematic controller, character state machines |
+| **Top-down adventure** | sorting by y, room transitions, persistent world state and saves, dialogue, a tile painter |
+
+A point-and-click template (and point-and-click UI) comes when convenient.
+
+The user's requirements:
+- **No root animation timeline.** The root of a project is a director that
+  changes scenes, not a stage with a `main` animation.
+- **More than one kind of timeline:** clips, Rive-style state machines, and
+  others.
+- **Code parity.** Anything the editor's scene graph can represent must be
+  achievable fairly directly in code. Spawning is not a special case.
+- **The editor follows what you entered.** The panel under the stage shows a
+  timeline, a state machine graph, and so on, depending on what you entered
+  (by double-clicking it on the stage, or from Layers or the Library).
+
+### What carries over from ADR 0003
+Most of it. ADR 0003 already chose the Rive/Spine/Godot family over Flash's
+display list:
+- A composition is a **fixed node tree with named clips** (animations). Clips
+  key that tree's properties; flipbooks and keyed visibility cover cel
+  animation.
+- The **mixer** and crossfades, **time in flicks**, and the editing aids
+  (time and spatial grids).
+- The **evaluated scene**: a pure, deterministic function produces the flat
+  list the renderer draws, and hit testing and the editor read it.
+- Precedence: **script override > animation > rest value**.
+
+What changes is what sits *around* compositions at runtime, and what the
+project's root is.
+
+## Decision
+
+### Templates and the world
+- **The document holds templates.** A composition is a prefab: a node tree
+  plus its clips and state machines. A **scene** is a composition used as a
+  root (see below).
+- **At runtime there is a world:** a serializable arena of live
+  **instances**. Each instance names its composition and carries its own
+  state: transform and property overrides, a mixer or state machine, its
+  clocks, and its child instances.
+- **Instances are named by generational handles:** an index plus a
+  generation counter that bumps when a slot is reused. A stale handle reads
+  as "gone", never as whatever took the slot. Game code holds handles, never
+  references (see [ADR 0009](0009-game-code.md)).
+- **Loading a scene spawns its authored tree** through the same path a game's
+  `spawn` call uses. Authored and spawned instances are the same kind of
+  thing; the authored ones simply come from the document.
+- Handles replace `InstancePath` as the runtime identity. An authored
+  instance gets its handle when its scene loads; the editor can still map it
+  back to its node path in the document.
+- **Rule: a clip animates only its own template's nodes.** Whatever game
+  code adds to an instance at runtime is its own instance, so blending stays
+  well defined.
+
+### `step` and `evaluate`
+Clips are pure functions of time, but state machines, the director, and game
+code depend on the history of inputs. So the runtime has two functions:
+- **`step(&mut World, &Inputs, dt)`** runs on a **fixed logic tick** (60 Hz by
+  default, set per project): input, the director, state machines, game code,
+  collision, then the clocks.
+- **`evaluate(&Project, &World, now) -> Scene`** stays pure and deterministic.
+  Rendering runs at the display's rate and interpolates between ticks.
+- Inside an instance, clips are still sampled from time, so the editor can
+  scrub a clip exactly as it does today. Previewing anything driven by `step`
+  (a state machine, the director) is a **simulation** in the editor, with
+  controls for its inputs.
+- An empty world is valid, as an empty `RuntimeState` is now.
+- Same project, same inputs, same tick: same world. Determinism is a
+  requirement, not a nicety (replays, rewind, tests).
+
+### Scenes and the director
+- **A scene is a composition plus world settings:** a camera, bounds, and
+  later its tilemap layers and render layers
+  ([ADR 0010](0010-render-policies.md)).
+- **The director** is the project's entry point, replacing `Project.root`.
+  It is a graph whose states are scenes, with transitions fired by game-code
+  events or inputs (for example title → play → game over). Scene states own
+  loading and unloading and what persists across them.
+- Within one scene, a big map is one composition; the camera follows or
+  snaps between rooms. Separate places (a dungeon, an interior) are separate
+  scenes.
+- The project format change (a director instead of `root`) lands with the
+  code and bumps `FORMAT_VERSION`; old projects load as a director with one
+  scene, their root composition.
+
+### Controllers: the kinds of timeline
+A composition instance is driven by a **controller**:
+
+| Kind | Drives | Edited with |
+|---|---|---|
+| **Clip** | node properties over time | the timeline (built) |
+| **State machine** | clips and blend spaces through states, with inputs (bool, number, trigger), transitions with durations and conditions, layers, and listeners (pointer events on hit-tested shapes that set inputs) | a graph, with a simulate preview |
+| **Sequence** | tracks that target instances (play a clip, set an input), the camera, audio, and events | a multitrack timeline |
+
+- **State machines and the director share one graph model.** A director's
+  states hold scenes; a state machine's states hold clips or blend spaces.
+- State machine state lives in the world, so it serializes with everything
+  else.
+- `TimeMode::Synced` (Flash's Graphic) stays: a synced child follows its
+  parent's clip, which is still useful inside clips.
+
+### Code parity
+- The **engine API** covers everything the editor can author: instantiate a
+  composition, create nodes of each kind, set properties, play and crossfade
+  clips, set state machine inputs, tween, move the camera, change scene.
+- Parity runs one way: code can do dynamic things the editor never shows,
+  but nothing the editor makes is out of code's reach.
+- The editor may later show a scene *as code*: the calls that would build it.
+- The API is language-neutral; [ADR 0009](0009-game-code.md) decides the
+  language.
+
+### Editor contexts
+- **The edit target** generalizes ADR 0005's edited composition to a path
+  plus a **facet**: which part of the entered thing is being edited.
+- **The panel under the stage is chosen by the facet:** clip timeline, state
+  machine graph, director graph, tile palette, or sequence. Something with
+  more than one facet (a composition with clips and a state machine) shows
+  tabs.
+- **Entering** gains double-click on the stage (Flash style), alongside the
+  Library and Layers; the breadcrumb tracks it.
+- `ToStage::Transport` gains a variant per facet as each is built (a protocol
+  bump each time).
+
+### Collision
+None of the four templates needs rigid-body physics. Kinematic movement plus
+AABB, circle, and tile collision covers them, written in core, deterministic,
+and run in `step`.
+
+## Consequences
+- **ADR 0003 changes** in two places: "the stage is simply the root
+  composition" gives way to the director and scenes, and runtime objects are
+  named by handles rather than instance paths. The rest of ADR 0003 stands.
+- `Project::blank` will make a director with one empty scene and no `main`
+  clip.
+- The player becomes the game runtime. **Test Movie becomes Play.** UI and
+  docs say "game"; the `.bs2m` container, `core::movie`, and `MOVIE_VERSION`
+  keep their names until ADR 0007's planned revisit.
+- Architecture rule 7 stands: game code never runs in the editing stage, only
+  in the player (Play).
+- **A new test tier:** each template ships with recorded input replays,
+  checked by a world-state hash and golden frames.
+- `evaluate` over a world must stay fast with hundreds of instances; a
+  benchmark comes with the world.
+- The roadmap is rebuilt around the templates: M6 brick breaker, M7 falling
+  blocks, M8 platformer, M9 top-down adventure.

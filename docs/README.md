@@ -1,10 +1,10 @@
 # Planning docs
 
-- [vision.md](vision.md): what Backstage2D is, and what it isn't
+- [vision.md](vision.md): what Backstage2D is (a 2D game engine with a Flash-inspired editor), and what it isn't
 - [architecture.md](architecture.md): crate layout and core data model
 - [timeline-and-display-list.md](timeline-and-display-list.md): how compositions, animations, and the evaluated scene behave
 - [rendering.md](rendering.md): the renderer (what's implemented, what's next)
-- [scripting.md](scripting.md): scripting language options
+- [scripting.md](scripting.md): game code (ADR 0009 in short) and its open questions
 - [platforms.md](platforms.md): supported platforms (modern only, Wayland first)
 - [dev-setup.md](dev-setup.md): building on the dev host (GTK via Homebrew)
 - [testing.md](testing.md): automated tests: tiers, goldens, snapshots, `scripts/check.sh`
@@ -15,3 +15,8 @@
   - [0003: Document model, scene model, and time](adr/0003-document-model.md)
   - [0004: Edit commands, the document log, and document authority](adr/0004-commands-and-document-authority.md)
   - [0005: Edit state lives in the editor; the stage mirrors it](adr/0005-edit-state.md)
+  - [0006: On-stage editing: drags are stage gestures that commit commands](adr/0006-on-stage-editing.md)
+  - [0007: Published movies are deflated RON in a versioned container](adr/0007-movie-format.md)
+  - [0008: A 2D game engine: templates, the world, scenes, and controllers](adr/0008-game-runtime.md)
+  - [0009: Game code is a value-semantics subset of Rust](adr/0009-game-code.md)
+  - [0010: Render policies, render layers, and text](adr/0010-render-policies.md)

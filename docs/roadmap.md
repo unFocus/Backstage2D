@@ -83,7 +83,7 @@ Open, close, and start projects the way any editor does.
 
 ### M5: publish to the desktop player
 Turn a project into a movie that plays without the editor, and preview it
-with Test Movie. Desktop player only for now (web and video export come
+with Play. Desktop player only for now (web and video export come
 later).
 - [x] **Movie format (ADR 0007, `backstage_core::movie`).** A `.bs2m` file:
   a magic number and a movie format version, then the project's canonical
@@ -110,13 +110,14 @@ later).
   are edited in the Properties panel's document view (Movie title, Movie
   file) with `SetPublishSettings`. The title travels in the movie and names
   the player's window; the output path is stripped (ADR 0007).
-- [ ] **Test Movie (Ctrl+Enter).** Publish to a temporary file and start the
-  player next to the editor; pressing it again replaces the running one.
-  The editor reports a player that fails or crashes. Scripts will run there
-  later (architecture rule 7). Headless test.
-- [ ] *(Optional)* **Projector:** the player with a movie appended, as one
-  executable (Linux first). The player looks for an appended movie in its
-  own file at startup. Headless test runs one for a few frames.
+- [ ] **Play (Ctrl+Enter; was Test Movie).** Publish to a temporary file and
+  start the player next to the editor; pressing it again replaces the
+  running one. The editor reports a player that fails or crashes. Game code
+  will run there (architecture rule 7). The editor's movie labels become
+  game labels in the same step (Movie title → Game title, Movie file → Game
+  file; the file format keeps its names, ADR 0008). Headless test.
+
+The projector (the player and a game as one executable) moves to Later.
 
 Open questions:
 - **Revisit the payload encoding before shipping output.** Compressed RON
@@ -130,13 +131,70 @@ Open questions:
 - **Assets:** bitmaps aren't drawn yet, so embedding them waits; the ADR
   should leave room in the container.
 
-### M6: scripting
-- [ ] The engine API scripts will call ([scripting.md](scripting.md))
-- [ ] Prototype binding (Rhai or Luau)
-- [ ] Scripts and events (markers, input), running in the player only
-- [ ] State machines and blend spaces (Rive-style), if not needed earlier
+### From here: four genre templates
+Backstage2D is now a 2D game engine ([ADR 0008](adr/0008-game-runtime.md)).
+Each milestone below ends with an original template game, shipped as a
+sample and tested by recorded input replays (a world-state hash and golden
+frames). The steps inside each milestone get planned when it starts.
+
+### M6: a playable game → the brick breaker template
+- [ ] **The world:** an arena of instances named by generational handles;
+  loading a scene spawns its authored tree. Replaces `RuntimeState` and
+  `InstancePath` at runtime. A benchmark of `evaluate` over the world.
+- [ ] **`step` on a fixed tick** (60 Hz default), with rendering
+  interpolated between ticks. Input mapping (keys, pointer, gamepad later).
+- [ ] **Scenes and the director:** the project's entry point becomes a
+  director graph of scenes (title → play → game over). Bumps
+  `FORMAT_VERSION`; old projects load as one scene.
+- [ ] **The engine API** (code parity: everything the editor authors), and
+  the template's game code as a plain Rust crate in the subset style,
+  run natively by the player ([ADR 0009](adr/0009-game-code.md) staging).
+- [ ] **Collision queries:** circles and boxes, in core, deterministic.
+- [ ] **Text, first path:** one font for a score
+  ([ADR 0010](adr/0010-render-policies.md)).
+- [ ] **Audio:** sound effects and music.
+- [ ] **The template**, with replay tests.
+
+### M7: dynamic content → the falling-block template
+- [ ] Spawning and destroying instances from game code; timers.
+- [ ] A seeded random generator in the engine (the template uses a 7-bag).
+- [ ] The template: a next-piece queue, title and end screens. Reference
+  for the rules: the user's AS3 clone (`unfocus-games/trunk/Blocks`).
+
+### M8: sprites and characters → the platformer template
+- [ ] Bitmaps, sprite sheets, and the cached and baked render policies;
+  render layers (a pixel-art world under vector UI) (ADR 0010).
+- [ ] Tilemaps and tile collision; a kinematic character controller.
+- [ ] A camera that follows.
+- [ ] **State machines** (inputs, states, transitions, blend spaces,
+  listeners), with a graph panel and a simulate preview.
+- [ ] **Editor facets:** the panel under the stage follows what you
+  entered; entering by double-clicking on the stage.
+- [ ] The template.
+
+### M9: worlds → the top-down adventure template
+- [ ] Sorting by y; room transitions (camera snaps and scene changes).
+- [ ] Persistent world state and saves.
+- [ ] Dialogue and menus (text layout, UI listeners).
+- [ ] A tile painter in the editor.
+- [ ] The template.
+
+### Language track (in parallel, after M6)
+The game-code language of [ADR 0009](adr/0009-game-code.md):
+- [ ] Parser (`syn`) and the subset and ownership checker
+- [ ] A tree-walking interpreter in the player, with hot reload
+- [ ] The engine API's interpreter bindings, generated from the same
+  description as the Rust ones
+- [ ] Differential tests: the brick breaker's game code, interpreted and
+  native, gives the same replay results
 
 ## Later
+- A point-and-click template (whenever convenient; UI uses the same
+  listeners)
+- Sequences: multitrack timelines that drive instances, the camera, audio,
+  and events
+- Projector: the player with a game appended, as one executable (Linux
+  first)
 - **Deferred from M3:**
   - Timeline: zoom and scrolling, one row per property, and editing keys
   - Layers: reordering and grouping by drag (`MoveNode` exists), and
@@ -150,6 +208,6 @@ Open questions:
   - Restoring a choice of several crashed sessions, not just the newest
 - Zero-copy stage frames (DMA-BUF import with `GdkDmabufTexture` and `GtkGraphicsOffload`)
 - Dockable panels (libpanel)
-- Drawing tools, shape tweens, masks, text, audio, filters, blend modes
-- Custom scripting language
+- Drawing tools, shape tweens, masks, filters, blend modes
+- GPU compute rasterization for live vectors
 - macOS and Windows 11 editor; web player

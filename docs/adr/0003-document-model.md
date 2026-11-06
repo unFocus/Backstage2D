@@ -1,7 +1,11 @@
 # ADR 0003: Document model, scene model, and time
 
 **Status:** Accepted (2026-09-28). Addendum on editor-only node flags
-(2026-10-02) at the end.
+(2026-10-02) at the end. [ADR 0007](0007-movie-format.md) changed the movie
+encoding. [ADR 0008](0008-game-runtime.md) changed the project's root (a
+director of scenes instead of the root composition as the stage), runtime
+identity (generational handles instead of instance paths), and the
+direction (a game engine).
 
 ## Context
 M1 needs a document model in `backstage_core`. Requirements from the user:

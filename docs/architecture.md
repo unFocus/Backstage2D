@@ -17,7 +17,7 @@
           │                                            │
           └──> backstage_core, backstage_protocol <────┘
 
- Test Movie: backstage_player process (runs scripts), started from the document
+ Play: backstage_player process (runs game code), started from the document
 ```
 
 See [ADR 0002](adr/0002-stage-process-isolation.md) for how the processes
@@ -36,7 +36,14 @@ how edits flow between them.
   Library from which any composition can be entered. Open/Save, and
   restoring unsaved work after an editor crash.
 
-**Still to come:** the on-stage edit hooks (M4).
+- On-stage editing (M4), project files (M4.5), and publishing a movie the
+  player opens (M5).
+
+**Still to come:** the game runtime of
+[ADR 0008](adr/0008-game-runtime.md): the world, `step` on a fixed tick,
+scenes and the director, game code ([ADR 0009](adr/0009-game-code.md)),
+and render policies ([ADR 0010](adr/0010-render-policies.md)). See the
+roadmap's templates.
 
 **Where state lives** ([ADR 0005](adr/0005-edit-state.md)):
 - **The document:** commits ordered by the stage, saved by the editor.
@@ -62,11 +69,15 @@ Rules:
 6. The stage decides the order of edits. The tools process keeps a copy of
    every committed change, so a stage crash never loses committed work. It
    sends edits only to a stage whose replay matched its copy (ADR 0004).
-7. User scripts never run in the editing stage. They run in the player
-   process (Test Movie).
+7. Game code never runs in the editing stage. It runs in the player
+   process (Play).
 
 ## Core data model
-Defined in [ADR 0003](adr/0003-document-model.md):
+Defined in [ADR 0003](adr/0003-document-model.md), with the runtime
+reshaped by [ADR 0008](adr/0008-game-runtime.md) (planned, not built yet):
+compositions become templates, a **world** of instances named by
+generational handles holds runtime state, and a **director** of scenes
+replaces the root composition as the entry point. Today:
 - A **Project** holds a library of **Compositions** and assets.
 - Each composition has a fixed **node tree** and named **animations** that
   key node properties over time. Times are in flicks, not frames.
@@ -84,17 +95,16 @@ Defined in [ADR 0003](adr/0003-document-model.md):
   `Undo`, `Redo`). See [ADR 0004](adr/0004-commands-and-document-authority.md).
 
 ## Frame loop (player / stage)
-Runs at the display's refresh rate (optionally capped). Nothing in the
-document depends on it.
+Rendering runs at the display's refresh rate (optionally capped). Nothing in
+the document depends on it. Today the loop advances clocks by real elapsed
+time and evaluates; clips are sampled from time, so playback is exact.
 
-1. Handle input and dispatch events.
-2. Advance the clocks by the real elapsed time: free-running instances,
-   mixers, and crossfades.
-3. Run scripts (M6). They write overrides and runtime state, never the
-   document.
-4. `evaluate` the scene at the new time: flattened transforms, culling.
-5. Submit to wgpu.
-
-Game logic may later run on a fixed tick (for example 30 or 60 Hz) with
-rendering interpolated in between. That choice belongs to scripting (M6).
-Animation playback is already exact, because it is sampled from time.
+With the game runtime (ADR 0008), game logic runs on a **fixed tick** (60 Hz
+by default):
+1. Gather input.
+2. For each tick that's due, `step(&mut World, &Inputs, dt)`: the director,
+   state machines, game code, collision, then the clocks. Game code writes
+   the world, never the document.
+3. `evaluate(&Project, &World, now) -> Scene`, interpolated between ticks:
+   flattened transforms, culling.
+4. Submit to wgpu.
