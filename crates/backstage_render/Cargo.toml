@@ -15,3 +15,11 @@ wgpu.workspace = true
 [dev-dependencies]
 image.workspace = true
 pollster.workspace = true
+winit.workspace = true
+
+# A throwaway experiment, kept out of the engine (docs/roadmap.md). `test` runs
+# its tests under `cargo test --workspace`.
+[[example]]
+name = "lit_vectors"
+path = "examples/lit_vectors/main.rs"
+test = true

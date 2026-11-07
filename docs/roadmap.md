@@ -85,10 +85,13 @@ Open, close, and start projects the way any editor does.
 A throwaway example, kept out of the engine's API, to see whether the look and
 the mechanics are worth pursuing. Its result can change
 [ADR 0010](adr/0010-render-policies.md).
-- [ ] Vector shapes with height from distance to the edge, one emissive shape,
+- [x] Vector shapes with height from distance to the edge, one emissive shape,
   and a light following the pointer.
-- [ ] A bee-vision toggle (a channel remapped in a final pass).
-- [ ] A second clock running plants fast.
+- [x] A bee-vision toggle (a channel remapped in a final pass).
+- [x] A second clock running plants fast.
+
+The code is `crates/backstage_render/examples/lit_vectors/`. The results are in
+[ADR 0010's findings](adr/0010-render-policies.md#findings-the-lit-vectors-experiment-2026-11-07).
 
 ### M5: publish to the desktop player
 Turn a project into a movie that plays without the editor, and preview it

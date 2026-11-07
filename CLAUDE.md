@@ -49,6 +49,7 @@ cargo run -p backstage_core --example scene_dump -- samples/bounce.bs2d 0.5s [--
 BACKSTAGE_BLESS=1 cargo test -p backstage_render --test golden        # re-bless golden images
 BACKSTAGE_BLESS=1 cargo test -p backstage_core sample_matches        # re-bless the sample project and movie
 cargo test -p backstage_stage --test stage_protocol -- --ignored --nocapture latency
+cargo run --release -p backstage_render --example lit_vectors    # ADR 0010's experiment; also --shot out.png, --bench N
 ```
 - `BACKSTAGE_WGPU_FALLBACK=1` forces the software renderer (lavapipe). Tests
   set it.

@@ -103,3 +103,79 @@ Normals rotate with the item's transform, including flips.
   - The WebGL fallback may not support everything here.
 - Fonts become assets, embedded in published games.
 - New dependencies get a licence check (no GPL).
+
+## Findings: the lit vectors experiment (2026-11-07)
+`crates/backstage_render/examples/lit_vectors/` is a throwaway example with its
+own passes, separate from `Renderer`. It draws an original garden of 89 items
+from 15 shapes.
+
+**Verdict (the user, after running it):** worth pursuing. It looks good, though
+inflating every shape the same way gives a soft, toy-like style that won't suit
+every game. The clocks work and make sense. The final remap stays. A dedicated
+UV channel is undecided: the alternative is ordinary shapes visible only in a
+perception mode (ADR 0008's addendum), with a channel added only if a game needs
+one. Nothing here has to be settled before M8.
+
+**Open: richer normals.** The user wants to consider normal maps with form inside
+a shape (straps, buckles, folds, bricks), not one dome per drawing. The passes
+already take any normal, so the question is where normals come from:
+- layered vector paths, each adding height, derived at bake time
+- authored height shapes, as in "Channel layers" above
+- imported normal map images, as for bitmaps (the `_n` convention)
+
+Height composes across layers where normals don't, so height is the better source
+form for vector art. Not tried yet.
+
+### Look
+- **Bevel width decides whether it looks dated.** With a dome only 5 units wide,
+  it's the old emboss effect: hard rims around flat tops. At 14 units, small
+  shapes (petals, leaves) read as soft and rounded, but a large boulder still
+  has a flat top and a rim. At 40, the boulder looks sculpted too.
+- **So one fixed width is the wrong default.** The width should probably follow
+  each shape's size, such as a share of its deepest interior distance, rather
+  than being set in absolute units. Not tried yet.
+- Blurring the height kept the medial axis from creasing. On leaves, the
+  remaining ridge reads as a midrib.
+- **Emission needs glow.** Without bloom the lantern is a flat, unshaded disc.
+  A second light placed on it helps by spilling onto its surroundings, but the
+  disc itself still looks like a sticker. Plan on bloom.
+- **Lighting needs a tone map.** Channels clip one at a time, so a bright light
+  turns an orange surface yellow. Taking the brighter of lit colour and emission
+  fixes this only up to a light level of 1.
+- **Flat backgrounds act like a wall under a spotlight.** It looks atmospheric
+  here, but a sky should be able to opt out of lights.
+
+### Mechanics
+- **Channels and channel layers held up.** Four targets, and a UV-only shape that
+  reaches its one channel through a pipeline write mask, were simple. Nectar
+  guides stay invisible in human colour.
+- **The final remap is a few lines,** and blending modes over time is one mix.
+- **Lit UV goes dim away from lights.** Whether perception should depend on
+  lighting is a gameplay decision for each mode.
+- **Clocks:** integer ratio rates accumulating in flicks stayed exact, including a
+  rate of 1/7, and a rate change can't jump. This drove transforms directly; a
+  mixer reading a clock is still unproven until M6.
+- **Normals:** rotated and mirrored shapes light correctly, tested by pixels.
+  Non-uniform scale is implemented but wasn't exercised.
+- **Transparency:** one translucent shape over art showed no artifacts when
+  normals blended by alpha. Stacks of translucent layers weren't tried, so the
+  named risk is only partly checked.
+
+### Costs
+Measured on the machine at hand (Kaby Lake-R, GTX 1050 Mobile), release build.
+Frame times wait for the GPU and exclude presenting.
+
+| | 960×540 | 1920×1080 |
+|---|---|---|
+| GTX 1050 Mobile | 2.5 ms | 7.9 ms |
+| lavapipe | 39 ms | 111 ms |
+| Target memory | 46 MB | 184 MB |
+
+- **Memory is the sharp cost:** 93 bytes a pixel, of which 68 are the multisampled
+  copies of the channels. Lower-resolution or non-multisampled channels are the
+  obvious saving, and weren't measured here.
+- **Baking** 13 shapes takes about 90–130 ms on one thread, so 7–10 ms a shape,
+  brute force. That's fine at load or publish time. It's too slow to run per frame
+  on art that morphs, which would need a GPU distance field.
+- **Baked in each shape's own space,** relief rotates and scales with the art, as
+  "attached to nodes" asks.
