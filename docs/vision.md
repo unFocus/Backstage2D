@@ -32,13 +32,20 @@ point-and-click template follows when convenient.
 - **Time, not frames.** Clips play in seconds at any display rate; game
   logic runs on a fixed tick. Everything is deterministic, so replays,
   rewind, and tests come cheap.
+- **Independent playback speed.** Named clocks let anything run faster, slower,
+  or pause on its own: hit-stops, slow motion, and watching slow plants move.
 - **Game code is a value-semantics subset of Rust**
   ([ADR 0009](adr/0009-game-code.md)): no references to keep alive, an
   interpreter with hot reload while developing, rustc for release. Designed
   to be easy to check, since LLMs will write much of it.
 - **Flexible rendering** ([ADR 0010](adr/0010-render-policies.md)): live GPU
   vectors, vectors cached or baked into atlases, plain bitmaps, and render
-  layers that mix a pixel-art world with crisp vector UI.
+  layers that mix a pixel-art world with crisp vector UI. Named channels
+  (emission, height, and more) start from the art and can be drawn over, for
+  dynamic lighting.
+- **Perception as a mechanic.** Clocks, channels, and game state combine so a
+  game can change how the player perceives its world, such as seeing as a bee
+  does.
 - **Data-oriented core.** The document is plain data in a diffable text
   format (for git), edited through an undo/redo command log.
 

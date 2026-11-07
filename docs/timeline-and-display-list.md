@@ -64,7 +64,9 @@ below stay as they are.
 Implemented in `backstage_core::eval`.
 - **Clocks:**
   - The root composition and **free** instances run on the global clock,
-    minus their player's start time (0 if there's no player).
+    minus their player's start time (0 if there's no player). Once the
+    world lands, they read a named clock that `step` advances at its rate
+    instead ([ADR 0008's addendum](adr/0008-game-runtime.md)).
   - **Synced** instances run on their **parent's local animation time**
     plus `offset`. The parent's time is already looped or ping-ponged, so
     nested loops line up with the parent's loop, as Flash Graphics did.

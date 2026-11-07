@@ -46,6 +46,8 @@
   tessellation cache. It needs compute shaders, which affects the WebGL
   fallback.
 - Analytic AA or SDF for text.
+- Channels, materials, lighting, and a final remapping pass:
+  [ADR 0010](adr/0010-render-policies.md) (proposed).
 
 ## Render targets
 The renderer draws into a caller-provided `wgpu::TextureView`. The player

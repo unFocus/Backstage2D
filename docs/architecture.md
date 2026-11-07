@@ -103,8 +103,8 @@ With the game runtime (ADR 0008), game logic runs on a **fixed tick** (60 Hz
 by default):
 1. Gather input.
 2. For each tick that's due, `step(&mut World, &Inputs, dt)`: the director,
-   state machines, game code, collision, then the clocks. Game code writes
-   the world, never the document.
+   state machines, game code, collision, then the clocks, which accumulate
+   `tick × rate`. Game code writes the world, never the document.
 3. `evaluate(&Project, &World, now) -> Scene`, interpolated between ticks:
    flattened transforms, culling.
 4. Submit to wgpu.

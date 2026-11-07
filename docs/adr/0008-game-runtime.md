@@ -4,7 +4,8 @@
 [ADR 0003](0003-document-model.md) (the root composition as the stage, and
 how runtime objects are identified) and the direction in
 [vision.md](../vision.md). The code lands milestone by milestone (see the
-roadmap); this ADR fixes the shape first.
+roadmap); this ADR fixes the shape first. Addendum on clocks and perception
+(2026-11-06) at the end.
 
 ## Context
 Backstage2D started as a Flash Pro–style animation tool. Its goal is now a
@@ -163,3 +164,50 @@ and run in `step`.
   benchmark comes with the world.
 - The roadmap is rebuilt around the templates: M6 brick breaker, M7 falling
   blocks, M8 platformer, M9 top-down adventure.
+
+## Addendum (2026-11-06): clocks and perception
+
+### Clocks: independent playback speed
+Different things need to run at different speeds: a hit-stop (a brief pause
+for effect), slow motion, or plants sped up until you can see them move.
+Today a mixer layer stores a global `started` time, and its clock is
+`now - started`; fades read `now` too. That can't express a rate that changes
+during play. So:
+- **The project declares named clocks** (for example `world`, `ui`, `plants`).
+  A clock has a rate and optionally a parent, and its effective rate is its
+  own times its parent's. Slowing `world` slows everything under it, while
+  `ui` keeps running.
+- **Each instance reads one clock,** inherited down the tree unless
+  overridden, and has its own rate multiplier. So one enemy, one plant, or a
+  whole group can change speed.
+- **`step` advances clocks by accumulating:** each tick adds `tick × rate`.
+  Instances, mixer layers, and fades read their own clock, never global time.
+  `TimeMode::Synced` is unchanged: a synced child follows its parent's clip.
+- **Rates are exact** (a fixed-point or rational type, chosen with the code),
+  so clocks stay in integer flicks and deterministic.
+- **The engine API covers:**
+  - setting a rate, or ramping it over a duration (easing into slow motion)
+  - pausing and resuming
+  - **hit-stop:** pausing a clock for a duration measured on its parent, so
+    the pause itself can end
+- **The logic tick stays fixed in real time.** Game code receives the `dt` of
+  the clock it runs on. Open question for M6: how collision handles fast
+  rates (substeps, or a limit).
+- **Scrubbing is unaffected:** the timeline samples a clip at a time value. A
+  simulation preview gets controls for clock rates.
+- **Audio** can follow a clock or ignore it, per sound (decided with audio).
+- **Clock state is world state:** it serializes and replays.
+
+### Perception
+Mechanics that change how the player perceives the world (seeing as a bee
+does, or seeing slow things move) are something the engine should enable.
+- **The current perception is world state,** readable by `step` and game
+  code, because it can be a gameplay rule: a platform that exists only in bee
+  vision.
+- **A perception mode combines three independent systems:**
+  - channel remapping in the final pass
+    ([ADR 0010](0010-render-policies.md))
+  - clock rates
+  - perception-dependent visibility and collision
+- **Modes can blend** over time, and within a mask (a circle of bee vision
+  around the player).

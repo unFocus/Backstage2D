@@ -19,12 +19,14 @@ changing anything architectural.
   runtime world of instances named by generational handles; `step` on a
   fixed tick, `evaluate` stays pure; a director of scenes replaces the root
   composition; clips, state machines, and sequences are controllers; code
-  parity. Four genre templates drive the roadmap.
+  parity. Four genre templates drive the roadmap. Addendum: named clocks with
+  independent rates, and perception as world state.
 - ADR 0009: game code is valid Rust restricted to value semantics (borrows
   only as parameters, no lifetimes, handles for sharing), interpreted in
   development and compiled by rustc for release.
 - ADR 0010 (proposed): render policies (live vector, cached, baked, bitmap),
-  render layers, and text.
+  render layers, named channels and channel layers, materials, lighting and a
+  final remapping pass, and text.
 
 ## Environment
 - **Dev host:** Bazzite (immutable Fedora 44), KDE on Wayland, AMD RX 6800.
@@ -124,6 +126,8 @@ cargo test -p backstage_stage --test stage_protocol -- --ignored --nocapture lat
   `unsafe`.
 - **Determinism:** same project, inputs, and tick give the same world.
   `step` mutates the world; `evaluate` stays pure.
+- **Clocks accumulate in `step`.** Instances, mixer layers, and fades read
+  their clock, never global time, so rates can change during play.
 - Templates are original games in each genre (our own names, art, and
   levels), not copies of existing games.
 

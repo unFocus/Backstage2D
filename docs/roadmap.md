@@ -81,6 +81,15 @@ Open, close, and start projects the way any editor does.
 
 ## Next
 
+### Experiment: lit vectors and perception
+A throwaway example, kept out of the engine's API, to see whether the look and
+the mechanics are worth pursuing. Its result can change
+[ADR 0010](adr/0010-render-policies.md).
+- [ ] Vector shapes with height from distance to the edge, one emissive shape,
+  and a light following the pointer.
+- [ ] A bee-vision toggle (a channel remapped in a final pass).
+- [ ] A second clock running plants fast.
+
 ### M5: publish to the desktop player
 Turn a project into a movie that plays without the editor, and preview it
 with Play. Desktop player only for now (web and video export come
@@ -141,6 +150,9 @@ frames). The steps inside each milestone get planned when it starts.
 - [ ] **The world:** an arena of instances named by generational handles;
   loading a scene spawns its authored tree. Replaces `RuntimeState` and
   `InstancePath` at runtime. A benchmark of `evaluate` over the world.
+- [ ] **Clocks** (ADR 0008's addendum): named clocks with rates and parents,
+  per-instance rates, ramps, pauses, and hit-stop, accumulated in `step`.
+  Instances, mixer layers, and fades read their clock, not global time.
 - [ ] **`step` on a fixed tick** (60 Hz default), with rendering
   interpolated between ticks. Input mapping (keys, pointer, gamepad later).
 - [ ] **Scenes and the director:** the project's entry point becomes a
@@ -153,7 +165,8 @@ frames). The steps inside each milestone get planned when it starts.
 - [ ] **Text, first path:** one font for a score
   ([ADR 0010](adr/0010-render-policies.md)).
 - [ ] **Audio:** sound effects and music.
-- [ ] **The template**, with replay tests.
+- [ ] **The template**, with replay tests, and a hit-stop when the ball
+  breaks a brick.
 
 ### M7: dynamic content → the falling-block template
 - [ ] Spawning and destroying instances from game code; timers.
@@ -161,9 +174,16 @@ frames). The steps inside each milestone get planned when it starts.
 - [ ] The template: a next-piece queue, title and end screens. Reference
   for the rules: the user's AS3 clone (`unfocus-games/trunk/Blocks`).
 
+### Before M8: getting art in
+Templates need art, and channel layers need drawing.
+- [ ] Vector drawing tools in the editor, or SVG import, whichever the
+  experiment and M6 show is needed first.
+
 ### M8: sprites and characters → the platformer template
 - [ ] Bitmaps, sprite sheets, and the cached and baked render policies;
   render layers (a pixel-art world under vector UI) (ADR 0010).
+- [ ] Channels, channel layers, materials, and the lighting and final passes
+  (ADR 0010, shaped by the experiment).
 - [ ] Tilemaps and tile collision; a kinematic character controller.
 - [ ] A camera that follows.
 - [ ] **State machines** (inputs, states, transitions, blend spaces,
@@ -177,6 +197,7 @@ frames). The steps inside each milestone get planned when it starts.
 - [ ] Persistent world state and saves.
 - [ ] Dialogue and menus (text layout, UI listeners).
 - [ ] A tile painter in the editor.
+- [ ] Perception modes (ADR 0008's addendum), as a candidate mechanic.
 - [ ] The template.
 
 ### Language track (in parallel, after M6)
@@ -208,6 +229,6 @@ The game-code language of [ADR 0009](adr/0009-game-code.md):
   - Restoring a choice of several crashed sessions, not just the newest
 - Zero-copy stage frames (DMA-BUF import with `GdkDmabufTexture` and `GtkGraphicsOffload`)
 - Dockable panels (libpanel)
-- Drawing tools, shape tweens, masks, filters, blend modes
+- Raster painting, shape tweens, masks, filters, blend modes
 - GPU compute rasterization for live vectors
 - macOS and Windows 11 editor; web player
