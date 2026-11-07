@@ -124,7 +124,7 @@ already take any normal, so the question is where normals come from:
 - imported normal map images, as for bitmaps (the `_n` convention)
 
 Height composes across layers where normals don't, so height is the better source
-form for vector art. Not tried yet.
+form for vector art. Round 2 below tries it.
 
 ### Look
 - **Bevel width decides whether it looks dated.** With a dome only 5 units wide,
@@ -179,3 +179,65 @@ Frame times wait for the GPU and exclude presenting.
   on art that morphs, which would need a GPU distance field.
 - **Baked in each shape's own space,** relief rotates and scales with the art, as
   "attached to nodes" asks.
+
+## Findings: round 2, a character with a matching normal map (2026-11-07)
+`--scene character` in the same example: an original hooded wanderer in front of a
+brick wall, with 340 paths, written by hand as coordinates. It's lit by one warm and
+one cool light, with no shadows, bloom, specular, or tone map.
+
+**Verdict (the user, after running it):** it looks really cool, and the custom
+normal map is worth the cost. Software rendering isn't a target, so lavapipe's
+frame time doesn't count against it.
+
+### Look
+- **Authored relief is the difference.** Compared on the same art with `F`, the
+  silhouette-only bake reads flat and inflated. The authored map gives cloak folds,
+  chest, boots, and hewn brick faces that respond to each light.
+- **The art itself is a clean, stiff, symmetric cartoon,** not painterly. That's a
+  limit of writing coordinates by hand, not of the pipeline. A real test of the
+  style needs an artist's SVG.
+- **A dome alone looks like a sticker on broad forms.** A face or a brick swell
+  needs a rise with no rim at its edge, so the layers gained `Soft`, a smooth swell.
+  An authoring tool needs both kinds.
+- **8-bit normals showed no banding** in a 3× crop of the chest. A PNG-loaded map
+  and the baked map differ by a mean of 0.06 levels in the lit image, and at most 9.
+  Smoother art could show more.
+
+### Mechanics
+- **Height layers worked as the source:** about 980 layers in painter's order
+  (covers, additions, swells, folds), with the colour and relief of a part declared
+  together so they can't drift apart.
+- **Hard height steps alias.** Steep edges made jagged dashes in the normals until
+  layer edges blended over 1.5 texels.
+- **PNG in and out:** RGB with green up. Nothing else had to change for an imported
+  map, so bitmaps with `_n` companions can use the same path.
+- **One map for the whole scene** suits a static test. Moving parts would need a map
+  per part, which this round didn't try.
+- **A bug that round 1 hid:** the box blur's running sum was wrong at the edges of
+  its range, which zero margins concealed. On a full-scene map it drew streaks. It's
+  fixed in the example, with regression tests.
+
+### Costs
+Release build, same machine as round 1.
+
+| | |
+|---|---|
+| Normal map | 1280×1600, 16 MB as RGBA16F |
+| Building the art and baking the authored map | about 1.6 s on one thread |
+| Silhouette-only bake, for comparison | 0.9 s |
+| PNG | 1.5 MB, 37 ms to load |
+
+- **Loading beats baking** by about 40 times, so publish should ship the map rather
+  than bake at load. The bake is fine as an authoring step, if it's incremental.
+- **The character costs little more than the garden on real GPUs.** The slower one
+  misses a 60 Hz budget (16.7 ms) at 1080p with either scene, but fits at 720p. Frame
+  times wait for the GPU and exclude presenting.
+
+| Lit view, ms a frame | Character, 720p | Character, 1080p | Garden, 720p | Garden, 1080p |
+|---|---|---|---|---|
+| GTX 1050 Mobile | 4.3 | 8.4 | | 8.0 |
+| Intel UHD 620 | 9.2 | 18.1 | 8.5 | 14.9 |
+
+- **Lavapipe is much slower on the character** (183 ms at 640×800, against the
+  garden's 39 ms at 960×540). The cause wasn't investigated, because software
+  rendering isn't a target; it only runs the tests.

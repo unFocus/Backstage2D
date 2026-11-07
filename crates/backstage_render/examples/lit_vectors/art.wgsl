@@ -18,10 +18,52 @@ struct Relief {
 @group(1) @binding(0) var relief_map: texture_2d<f32>;
 @group(1) @binding(1) var relief_sampler: sampler;
 @group(1) @binding(2) var<uniform> relief: Relief;
+@group(1) @binding(3) var<storage, read> paints: array<Paint>;
+
+// `tessellate::GpuPaint`, as in the engine's scene.wgsl.
+struct Paint {
+    kind: u32,        // 0 solid, 1 linear, 2 radial
+    stop_count: u32,
+    radius: f32,
+    _pad: f32,
+    p0: vec2<f32>,
+    p1: vec2<f32>,
+    stops: array<vec4<f32>, 8>,
+    offsets: array<vec4<f32>, 2>,
+}
+
+fn stop_offset(p: Paint, i: u32) -> f32 {
+    return p.offsets[i / 4u][i % 4u];
+}
+
+fn paint_color(p: Paint, local: vec2<f32>) -> vec4<f32> {
+    if p.kind == 0u || p.stop_count <= 1u {
+        return p.stops[0];
+    }
+    var t: f32;
+    if p.kind == 1u {
+        let d = p.p1 - p.p0;
+        t = dot(local - p.p0, d) / max(dot(d, d), 1e-12);
+    } else {
+        t = length(local - p.p0) / max(p.radius, 1e-6);
+    }
+    t = clamp(t, 0.0, 1.0);
+    if t <= stop_offset(p, 0u) {
+        return p.stops[0];
+    }
+    for (var i = 1u; i < p.stop_count; i++) {
+        let hi = stop_offset(p, i);
+        if t <= hi {
+            let lo = stop_offset(p, i - 1u);
+            return mix(p.stops[i - 1u], p.stops[i], (t - lo) / max(hi - lo, 1e-6));
+        }
+    }
+    return p.stops[p.stop_count - 1u];
+}
 
 struct VertexIn {
     @location(0) pos: vec2<f32>,
-    @location(1) color: vec4<f32>,
+    @location(1) paint: u32,
     // Per item: the transform, how it turns normals, and its channels.
     @location(2) m0: vec2<f32>,
     @location(3) m1: vec2<f32>,
@@ -35,7 +77,7 @@ struct VertexIn {
 struct VertexOut {
     @builtin(position) position: vec4<f32>,
     @location(0) local: vec2<f32>,
-    @location(1) color: vec4<f32>,
+    @location(1) @interpolate(flat) paint: u32,
     @location(2) @interpolate(flat) n0: vec2<f32>,
     @location(3) @interpolate(flat) n1: vec2<f32>,
     @location(4) @interpolate(flat) params: vec3<f32>,
@@ -49,7 +91,7 @@ fn vs_main(in: VertexIn) -> VertexOut {
     var out: VertexOut;
     out.position = vec4(ndc.x, -ndc.y, 0.0, 1.0);
     out.local = in.pos;
-    out.color = in.color;
+    out.paint = in.paint;
     out.n0 = in.n0;
     out.n1 = in.n1;
     out.params = in.params;
@@ -73,11 +115,12 @@ fn fs_main(in: VertexOut) -> Channels {
     // Keep the tilt: a non-uniform scale shouldn't change how steep it is.
     let normal = select(vec2(0.0), normalize(turned) * tilt, tilt > 1e-4 && length(turned) > 1e-6);
 
-    let alpha = in.color.a;
+    let color = paint_color(paints[in.paint], in.local);
+    let alpha = color.a;
     var out: Channels;
-    out.color = in.color;
+    out.color = color;
     out.normal_height = vec4(normal, texel.z * in.params.x, alpha);
-    out.emission = vec4(in.color.rgb * in.params.y, alpha);
+    out.emission = vec4(color.rgb * in.params.y, alpha);
     // The alpha travels for blending; an R8 target keeps only the red.
     out.uv = vec4(in.params.z, 0.0, 0.0, alpha);
     return out;

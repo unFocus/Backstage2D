@@ -4,7 +4,7 @@
 
 use crate::art::{ArtShape, Item};
 use crate::height;
-use backstage_render::tessellate::tessellate;
+use backstage_render::tessellate::{GpuPaint, Vertex, tessellate};
 use bytemuck::{Pod, Zeroable};
 use glam::{Affine2, Mat2, Vec2};
 use std::time::{Duration, Instant};
@@ -41,6 +41,45 @@ impl Light {
     pub const OFF: Light = Light { position: [0.0; 3], radius: 0.0, color: [0.0; 3] };
 }
 
+/// What the final pass shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ViewMode {
+    #[default]
+    Lit,
+    Albedo,
+    Normals,
+    /// Albedo, normal map, and lit, left to right.
+    SideBySide,
+}
+
+impl ViewMode {
+    pub fn next(self) -> Self {
+        match self {
+            ViewMode::Lit => ViewMode::Albedo,
+            ViewMode::Albedo => ViewMode::Normals,
+            ViewMode::Normals => ViewMode::SideBySide,
+            ViewMode::SideBySide => ViewMode::Lit,
+        }
+    }
+
+    /// The size each panel takes of an output this size.
+    pub fn panel(self, output: (u32, u32)) -> (u32, u32) {
+        match self {
+            ViewMode::SideBySide => ((output.0 / 3).max(1), output.1),
+            _ => output,
+        }
+    }
+
+    fn index(self) -> f32 {
+        match self {
+            ViewMode::Lit => 0.0,
+            ViewMode::Albedo => 1.0,
+            ViewMode::Normals => 2.0,
+            ViewMode::SideBySide => 3.0,
+        }
+    }
+}
+
 /// Everything one frame draws.
 pub struct LitFrame<'a> {
     pub items: &'a [Item],
@@ -55,13 +94,7 @@ pub struct LitFrame<'a> {
     pub bee: f32,
     /// Skip lighting: flat colours, for comparison.
     pub unlit: bool,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct Vertex {
-    pos: [f32; 2],
-    color: [f32; 4],
+    pub mode: ViewMode,
 }
 
 /// `art.wgsl` locations 2..=7. Padding, if any, must come last.
@@ -117,7 +150,9 @@ struct Lighting {
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Remap {
     bee: f32,
-    _pad: [f32; 3],
+    mode: f32,
+    panel_width: f32,
+    _pad: f32,
 }
 
 /// How a transform turns a normal's xy: the inverse transpose, normalized so
@@ -139,6 +174,7 @@ struct GpuShape {
     emission: f32,
     uv: f32,
     uv_only: bool,
+    marker: bool,
 }
 
 struct Targets {
@@ -153,6 +189,7 @@ struct Targets {
 pub struct LitRenderer {
     art_pipeline: wgpu::RenderPipeline,
     uv_pipeline: wgpu::RenderPipeline,
+    marker_pipeline: wgpu::RenderPipeline,
     light_pipeline: wgpu::RenderPipeline,
     final_pipeline: wgpu::RenderPipeline,
     globals: wgpu::Buffer,
@@ -272,6 +309,16 @@ impl LitRenderer {
                     count: None,
                 },
                 uniform_entry(2, wgpu::ShaderStages::FRAGMENT),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
             ],
         });
         let light_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -286,7 +333,12 @@ impl LitRenderer {
         });
         let final_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("final"),
-            entries: &[uniform_entry(0, wgpu::ShaderStages::FRAGMENT), texture_entry(1, false)],
+            entries: &[
+                uniform_entry(0, wgpu::ShaderStages::FRAGMENT),
+                texture_entry(1, false),
+                texture_entry(2, false),
+                texture_entry(3, false),
+            ],
         });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("relief"),
@@ -326,7 +378,7 @@ impl LitRenderer {
                         Some(wgpu::VertexBufferLayout {
                             array_stride: size_of::<Vertex>() as u64,
                             step_mode: wgpu::VertexStepMode::Vertex,
-                            attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x4],
+                            attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Uint32],
                         }),
                         Some(wgpu::VertexBufferLayout {
                             array_stride: size_of::<Instance>() as u64,
@@ -354,6 +406,7 @@ impl LitRenderer {
             art_pipeline: art_pipeline("art", [all, all, all, all]),
             // A channel layer: the same draw, reaching only its channel.
             uv_pipeline: art_pipeline("uv layer", [none, none, none, wgpu::ColorWrites::RED]),
+            marker_pipeline: art_pipeline("marker", [all, none, all, none]),
             light_pipeline: fullscreen(device, "lighting", include_str!("light.wgsl"), &light_layout, LIT),
             final_pipeline: fullscreen(device, "final", include_str!("final.wgsl"), &final_layout, output),
             globals,
@@ -383,9 +436,14 @@ impl LitRenderer {
         self.shapes.clear();
         for art in shapes {
             let started = Instant::now();
-            let relief = if art.relief { height::bake(&art.shape, bevel) } else { height::Relief::flat() };
+            let baked = match &art.prepared {
+                Some(_) => None,
+                None if art.relief => Some(height::bake(&art.shape, bevel)),
+                None => Some(height::Relief::flat()),
+            };
             baking += started.elapsed();
-            self.shapes.push(self.upload(device, queue, art, &relief));
+            let relief = art.prepared.as_ref().or(baked.as_ref()).unwrap();
+            self.shapes.push(self.upload(device, queue, art, relief));
         }
         baking
     }
@@ -398,11 +456,13 @@ impl LitRenderer {
         relief: &height::Relief,
     ) -> GpuShape {
         let mesh = tessellate(&art.shape);
-        let vertices: Vec<Vertex> = mesh
-            .vertices
-            .iter()
-            .map(|v| Vertex { pos: v.pos, color: mesh.paints[v.paint as usize].stops[0] })
-            .collect();
+        // A storage binding can't be empty, even for a shape with no paints.
+        let paints = if mesh.paints.is_empty() { vec![GpuPaint::zeroed()] } else { mesh.paints };
+        let paints = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("paints"),
+            contents: bytemuck::cast_slice(&paints),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
         let extent = wgpu::Extent3d { width: relief.size.0, height: relief.size.1, depth_or_array_layers: 1 };
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("relief"),
@@ -442,12 +502,13 @@ impl LitRenderer {
                 wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
                 wgpu::BindGroupEntry { binding: 2, resource: uniform.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: paints.as_entire_binding() },
             ],
         });
         GpuShape {
             vertices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("vertices"),
-                contents: bytemuck::cast_slice(&vertices),
+                contents: bytemuck::cast_slice(&mesh.vertices),
                 usage: wgpu::BufferUsages::VERTEX,
             }),
             indices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -460,6 +521,7 @@ impl LitRenderer {
             emission: art.emission,
             uv: art.uv,
             uv_only: art.uv_only,
+            marker: art.marker,
         }
     }
 
@@ -509,6 +571,8 @@ impl LitRenderer {
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: self.remap.as_entire_binding() },
                 view(1, &lit),
+                view(2, &channels[0].1),
+                view(3, &channels[1].1),
             ],
         });
         Targets { size, channels, lit, light_bind, final_bind }
@@ -520,9 +584,12 @@ impl LitRenderer {
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         output: &wgpu::TextureView,
-        size: (u32, u32),
+        output_size: (u32, u32),
         frame: &LitFrame,
     ) {
+        // Side by side shows the same channels three times, so each is only
+        // a panel's size.
+        let size = frame.mode.panel(output_size);
         if self.targets.as_ref().is_none_or(|t| t.size != size) {
             self.targets = Some(self.make_targets(device, size));
         }
@@ -563,7 +630,13 @@ impl LitRenderer {
                     if shape.index_count == 0 {
                         continue;
                     }
-                    pass.set_pipeline(if shape.uv_only { &self.uv_pipeline } else { &self.art_pipeline });
+                    pass.set_pipeline(if shape.uv_only {
+                        &self.uv_pipeline
+                    } else if shape.marker {
+                        &self.marker_pipeline
+                    } else {
+                        &self.art_pipeline
+                    });
                     pass.set_bind_group(1, &shape.relief, &[]);
                     pass.set_vertex_buffer(0, shape.vertices.slice(..));
                     pass.set_index_buffer(shape.indices.slice(..), wgpu::IndexFormat::Uint32);
@@ -607,7 +680,8 @@ impl LitRenderer {
                 }),
             }),
         );
-        queue.write_buffer(&self.remap, 0, bytemuck::bytes_of(&Remap { bee: frame.bee, _pad: [0.0; 3] }));
+        let remap = Remap { bee: frame.bee, mode: frame.mode.index(), panel_width: size.0 as f32, _pad: 0.0 };
+        queue.write_buffer(&self.remap, 0, bytemuck::bytes_of(&remap));
     }
 
     fn write_instances(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, frame: &LitFrame) {
@@ -738,7 +812,7 @@ pub fn render_offscreen(
 mod tests {
     use super::*;
     use crate::art::ArtShape;
-    use backstage_core::{Color, Paint, Shape};
+    use backstage_core::{Color, GradientStop, Paint, Shape};
     use backstage_render::{FALLBACK_ENV, HeadlessGpu};
 
     const SIZE: (u32, u32) = (200, 100);
@@ -798,6 +872,7 @@ mod tests {
             items,
             view: Affine2::IDENTITY,
             stage: Vec2::new(SIZE.0 as f32, SIZE.1 as f32),
+            mode: ViewMode::Lit,
             ambient: [ambient; 3],
             lights: [light, Light::OFF],
             bee: 0.0,
@@ -894,6 +969,88 @@ mod tests {
         let bee = rig.draw(&LitFrame { bee: 1.0, ..frame(&items, 1.0, Light::OFF) });
         assert!(bee.at(125, 50)[0] > 240, "{:?}", bee.at(125, 50));
         assert!(bee.at(100, 50)[0] < 10, "{:?}", bee.at(100, 50));
+    }
+
+    #[test]
+    fn gradient_fills_vary_as_authored() {
+        let across = Paint::LinearGradient {
+            start: Vec2::new(-40.0, 0.0),
+            end: Vec2::new(40.0, 0.0),
+            stops: vec![
+                GradientStop { offset: 0.0, color: Color::BLACK },
+                GradientStop { offset: 1.0, color: Color::WHITE },
+            ],
+        };
+        let mut rig = Rig::new(&[ArtShape::plain(disc(40.0, Some(across)))]);
+        let items = [Item { shape: 0, transform: at(100.0, 50.0) }];
+        let image = rig.draw(&LitFrame { unlit: true, ..frame(&items, 0.0, Light::OFF) });
+        let [dark, middle, light] = [70, 100, 130].map(|x| image.at(x, 50)[0]);
+        assert!(dark < middle && middle < light, "{dark} {middle} {light}");
+    }
+
+    #[test]
+    fn the_normal_view_shows_flat_as_the_standard_blue_with_green_up() {
+        let mut rig = Rig::new(&[ArtShape::plain(disc(40.0, fill(255, 255, 255)))]);
+        let items = [Item { shape: 0, transform: at(100.0, 50.0) }];
+        let image = rig.draw(&LitFrame { mode: ViewMode::Normals, ..frame(&items, 1.0, Light::OFF) });
+        let [r, g, b, _] = image.at(100, 50);
+        assert!(r.abs_diff(128) <= 1 && g.abs_diff(128) <= 1 && b >= 254, "the flat top: {r} {g} {b}");
+        assert!(image.at(68, 50)[0] < 110, "the left slope faces left: {:?}", image.at(68, 50));
+        assert!(image.at(132, 50)[0] > 146, "the right slope faces right: {:?}", image.at(132, 50));
+        // y is down on the stage, but green points up in a normal map.
+        assert!(image.at(100, 18)[1] > 146, "the top slope faces up: {:?}", image.at(100, 18));
+        assert!(image.at(100, 82)[1] < 110, "the bottom slope faces down: {:?}", image.at(100, 82));
+    }
+
+    #[test]
+    fn side_by_side_shows_albedo_normals_and_lit_in_order() {
+        let mut rig = Rig::new(&[ArtShape::plain(disc(40.0, fill(200, 40, 40)))]);
+        let items = [Item { shape: 0, transform: at(100.0, 50.0) }];
+        let view = LitFrame { mode: ViewMode::SideBySide, ..frame(&items, 0.0, Light::OFF) };
+        let pixels = render_offscreen(&rig.gpu.device, &rig.gpu.queue, &mut rig.renderer, (600, 100), &view);
+        let pixels = pixels.unwrap();
+        let at = |x: usize| -> [u8; 3] {
+            let i = (50 * 600 + x) * 4;
+            [pixels[i], pixels[i + 1], pixels[i + 2]]
+        };
+        assert_eq!(at(100), [200, 40, 40], "albedo on the left");
+        let [_, _, blue] = at(300);
+        assert!(blue >= 254, "the normal map in the middle: {:?}", at(300));
+        assert_eq!(at(500), [0, 0, 0], "lit on the right, with no light");
+    }
+
+    #[test]
+    fn a_marker_leaves_the_normals_under_it_alone() {
+        let surface = ArtShape::plain(disc(40.0, fill(255, 255, 255)));
+        let marker = ArtShape {
+            relief: false,
+            marker: true,
+            emission: 1.0,
+            ..ArtShape::plain(disc(8.0, fill(255, 160, 40)))
+        };
+        let mut rig = Rig::new(&[surface, marker]);
+        let items =
+            [Item { shape: 0, transform: at(100.0, 50.0) }, Item { shape: 1, transform: at(68.0, 50.0) }];
+        let normals = rig.draw(&LitFrame { mode: ViewMode::Normals, ..frame(&items, 0.0, Light::OFF) });
+        assert!(normals.at(68, 50)[0] < 110, "the slope shows through: {:?}", normals.at(68, 50));
+        let lit = rig.draw(&frame(&items, 0.0, Light::OFF));
+        assert!(lit.at(68, 50)[0] > 240, "and the marker glows: {:?}", lit.at(68, 50));
+    }
+
+    #[test]
+    fn a_prepared_relief_replaces_the_bake() {
+        let tilted = height::Relief {
+            size: (1, 1),
+            origin: Vec2::ZERO,
+            texel: 1.0,
+            texels: vec![[0.6, 0.0, 0.0, 1.0]],
+        };
+        let art = ArtShape { prepared: Some(tilted), ..ArtShape::plain(disc(40.0, fill(255, 255, 255))) };
+        let mut rig = Rig::new(&[art]);
+        let items = [Item { shape: 0, transform: at(100.0, 50.0) }];
+        let image = rig.draw(&LitFrame { mode: ViewMode::Normals, ..frame(&items, 1.0, Light::OFF) });
+        let [r, g, _, _] = image.at(100, 50);
+        assert!(r.abs_diff(204) <= 1 && g.abs_diff(128) <= 1, "its tilt, even on a flat top: {r} {g}");
     }
 
     #[test]

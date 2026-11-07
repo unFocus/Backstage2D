@@ -1,6 +1,7 @@
 //! The scene: an original dusk garden. Plants read the `plants` clock; the
 //! lantern, the moth, the bubble, and the turning stone read `world`.
 
+use crate::height::Relief;
 use backstage_core::{Color, Paint, PathCmd, Shape, Time};
 use glam::{Affine2, Vec2};
 
@@ -17,11 +18,15 @@ pub struct ArtShape {
     pub uv: f32,
     /// A channel layer: it writes `uv` and nothing else.
     pub uv_only: bool,
+    /// A mark for a light: it leaves the surface's normals alone.
+    pub marker: bool,
+    /// A relief made elsewhere, used instead of baking one from the edges.
+    pub prepared: Option<Relief>,
 }
 
 impl ArtShape {
     pub fn plain(shape: Shape) -> Self {
-        Self { shape, relief: true, emission: 0.0, uv: 0.0, uv_only: false }
+        Self { shape, relief: true, emission: 0.0, uv: 0.0, uv_only: false, marker: false, prepared: None }
     }
 }
 

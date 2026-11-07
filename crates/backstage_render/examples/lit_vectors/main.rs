@@ -8,20 +8,32 @@
 //! ```
 //!
 //! Keys: B bee vision. 1, 2, 3, 4 set the plants' rate to ¼×, 1×, 8×, 64×.
-//! L compares with unlit art. [ and ] change the bevel's width. Esc quits.
-//! The pointer carries a light.
+//! L compares with unlit art. [ and ] change the bevel's width. V cycles lit,
+//! albedo, normal map, and side by side. Esc quits. The pointer carries a light.
+//!
+//! The second round, a character with a custom normal map:
+//!
+//! ```sh
+//! cargo run --release -p backstage_render --example lit_vectors -- --scene character
+//! ```
+//!
+//! There, Tab chooses which light the pointer carries, and F compares the custom
+//! map with the first round's silhouette-only bake.
 
 mod art;
+mod character;
 mod clocks;
 mod height;
+mod normal_map;
 mod passes;
 
-use art::{Garden, STAGE};
+use art::{ArtShape, Garden};
 use backstage_core::Time;
 use backstage_render::{HeadlessGpu, Presentation, adapter_options, frame_stage};
+use character::CharacterScene;
 use clocks::{Clocks, Rate};
 use glam::{Affine2, Vec2};
-use passes::{Light, LitFrame, LitRenderer};
+use passes::{Light, LitFrame, LitRenderer, ViewMode};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
@@ -40,6 +52,11 @@ const BEE_FADE: f32 = 0.4;
 const DEFAULT_BEVEL: f32 = 14.0;
 /// The plants start grown (see `art::growth`).
 const PLANTS_START: Time = Time::from_secs(35);
+/// A dungeon: nearly dark. Linear.
+const DUNGEON_AMBIENT: [f32; 3] = [0.035, 0.035, 0.045];
+/// Where the character scene's lights start: warm high left, cool low right.
+const WARM_START: Vec2 = Vec2::new(90.0, 170.0);
+const COOL_START: Vec2 = Vec2::new(560.0, 520.0);
 
 #[derive(Debug, Default, PartialEq)]
 struct Args {
@@ -51,6 +68,12 @@ struct Args {
     light: Option<(f32, f32)>,
     plants_at: Option<f64>,
     bevel: Option<f32>,
+    character: bool,
+    light2: Option<(f32, f32)>,
+    view: Option<ViewMode>,
+    silhouette: bool,
+    export_normals: Option<String>,
+    normals: Option<String>,
 }
 
 fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
@@ -73,11 +96,35 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
                 let pair = text.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)));
                 parsed.size = Some(pair.ok_or_else(|| format!("--size wants WxH, got {text}"))?);
             }
-            "--light" => {
+            "--light" | "--light2" => {
                 let text = value()?;
                 let pair = text.split_once(',').and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)));
-                parsed.light = Some(pair.ok_or_else(|| format!("--light wants X,Y, got {text}"))?);
+                let pair = Some(pair.ok_or_else(|| format!("{flag} wants X,Y, got {text}"))?);
+                if flag == "--light" {
+                    parsed.light = pair;
+                } else {
+                    parsed.light2 = pair;
+                }
             }
+            "--scene" => {
+                parsed.character = match value()?.as_str() {
+                    "garden" => false,
+                    "character" => true,
+                    other => return Err(format!("--scene wants garden or character, got {other}")),
+                };
+            }
+            "--view" => {
+                parsed.view = Some(match value()?.as_str() {
+                    "lit" => ViewMode::Lit,
+                    "albedo" => ViewMode::Albedo,
+                    "normals" => ViewMode::Normals,
+                    "sides" => ViewMode::SideBySide,
+                    other => return Err(format!("--view wants lit, albedo, normals, or sides, got {other}")),
+                });
+            }
+            "--silhouette" => parsed.silhouette = true,
+            "--export-normals" => parsed.export_normals = Some(value()?),
+            "--normals" => parsed.normals = Some(value()?),
             other => return Err(format!("unknown option {other}")),
         }
     }
@@ -94,11 +141,31 @@ fn lantern_light(at: Vec2) -> Light {
     Light { position: [at.x, at.y + 26.0, 40.0], radius: 150.0, color: [1.3, 0.72, 0.28] }
 }
 
+/// A torch.
+fn warm_light(at: Vec2) -> Light {
+    Light { position: [at.x, at.y, 130.0], radius: 420.0, color: [3.0, 1.75, 0.8] }
+}
+
+/// A cold flame.
+fn cool_light(at: Vec2) -> Light {
+    Light { position: [at.x, at.y, 110.0], radius: 330.0, color: [0.45, 1.25, 3.0] }
+}
+
+enum Scene {
+    Garden(Garden),
+    Character(Box<CharacterScene>),
+}
+
 /// Everything that changes during a run.
 struct State {
-    garden: Garden,
+    scene: Scene,
     clocks: Clocks,
     pointer: Vec2,
+    /// The character scene's second light.
+    pointer2: Vec2,
+    /// Whether the pointer carries the second light.
+    second_selected: bool,
+    mode: ViewMode,
     bee_target: bool,
     bee: f32,
     unlit: bool,
@@ -106,16 +173,67 @@ struct State {
 }
 
 impl State {
-    fn new(args: &Args) -> Self {
+    fn new(args: &Args) -> Result<Self, String> {
         let start = args.plants_at.map(Time::from_secs_f64).unwrap_or(PLANTS_START);
-        Self {
-            garden: Garden::new(),
+        let bevel =
+            args.bevel.unwrap_or(if args.character { character::SILHOUETTE_BEVEL } else { DEFAULT_BEVEL });
+        let scene = if args.character {
+            let mut scene = CharacterScene::new(args.normals.as_deref(), character::TEXEL)?;
+            println!("{}", scene.report);
+            if args.silhouette
+                && let Some(took) = scene.show_authored(false, bevel)
+            {
+                println!("silhouette bake, bevel {bevel}: {took:.2?}");
+            }
+            Scene::Character(Box::new(scene))
+        } else {
+            Scene::Garden(Garden::new())
+        };
+        let start_pointer = if args.character { WARM_START } else { Vec2::new(420.0, 250.0) };
+        Ok(Self {
+            scene,
             clocks: Clocks::new(start),
-            pointer: args.light.map_or(Vec2::new(420.0, 250.0), |(x, y)| Vec2::new(x, y)),
+            pointer: args.light.map_or(start_pointer, |(x, y)| Vec2::new(x, y)),
+            pointer2: args.light2.map_or(COOL_START, |(x, y)| Vec2::new(x, y)),
+            second_selected: false,
+            // The character scene opens like the image that inspired it.
+            mode: args.view.unwrap_or(if args.character { ViewMode::SideBySide } else { ViewMode::Lit }),
             bee_target: args.bee,
             bee: if args.bee { 1.0 } else { 0.0 },
             unlit: args.unlit,
-            bevel: args.bevel.unwrap_or(DEFAULT_BEVEL),
+            bevel,
+        })
+    }
+
+    fn shapes(&self) -> &[ArtShape] {
+        match &self.scene {
+            Scene::Garden(garden) => &garden.shapes,
+            Scene::Character(scene) => &scene.shapes,
+        }
+    }
+
+    fn stage(&self) -> (f32, f32) {
+        match &self.scene {
+            Scene::Garden(_) => art::STAGE,
+            Scene::Character(_) => character::STAGE,
+        }
+    }
+
+    /// Stage → physical pixels, for an output this size.
+    fn view(&self, output: (u32, u32)) -> Affine2 {
+        frame_stage(self.mode.panel(output), self.stage(), 1.0, Presentation::Player, false).view
+    }
+
+    /// The pointer moved to `at` in output pixels. Side by side, it means the
+    /// same stage point in whichever panel it's over.
+    fn pointer_moved(&mut self, at: Vec2, output: (u32, u32)) {
+        let panel = self.mode.panel(output);
+        let at = Vec2::new(at.x % panel.0 as f32, at.y);
+        let on_stage = self.view(output).inverse().transform_point2(at);
+        if self.second_selected {
+            self.pointer2 = on_stage;
+        } else {
+            self.pointer = on_stage;
         }
     }
 
@@ -127,13 +245,21 @@ impl State {
     }
 
     fn frame<'a>(&self, items: &'a [art::Item], view: Affine2) -> LitFrame<'a> {
-        let lantern = self.garden.lantern_at(self.clocks.world.now());
+        let (ambient, lights) = match &self.scene {
+            Scene::Garden(garden) => {
+                let lantern = garden.lantern_at(self.clocks.world.now());
+                (AMBIENT, [pointer_light(self.pointer), lantern_light(lantern)])
+            }
+            Scene::Character(_) => (DUNGEON_AMBIENT, [warm_light(self.pointer), cool_light(self.pointer2)]),
+        };
+        let stage = self.stage();
         LitFrame {
             items,
             view,
-            stage: Vec2::new(STAGE.0, STAGE.1),
-            ambient: AMBIENT,
-            lights: [pointer_light(self.pointer), lantern_light(lantern)],
+            stage: Vec2::new(stage.0, stage.1),
+            mode: self.mode,
+            ambient,
+            lights,
             // Eased, so that the change reads as a shift rather than a cut.
             bee: self.bee * self.bee * (3.0 - 2.0 * self.bee),
             unlit: self.unlit,
@@ -141,23 +267,31 @@ impl State {
     }
 
     fn items(&self) -> Vec<art::Item> {
-        self.garden.items(self.clocks.world.now(), self.clocks.plants.now())
+        match &self.scene {
+            Scene::Garden(garden) => garden.items(self.clocks.world.now(), self.clocks.plants.now()),
+            Scene::Character(scene) => scene.items(self.pointer, self.pointer2),
+        }
     }
-}
-
-fn fit(size: (u32, u32)) -> Affine2 {
-    frame_stage(size, STAGE, 1.0, Presentation::Player, false).view
 }
 
 /// `--shot` and `--bench`: no window.
 fn offscreen(args: &Args) -> Result<(), Error> {
     let gpu = pollster::block_on(HeadlessGpu::new("lit vectors"))?;
     println!("using {}", gpu.adapter_name);
-    let size = args.size.unwrap_or((STAGE.0 as u32, STAGE.1 as u32));
-    let mut state = State::new(args);
+    let mut state = State::new(args)?;
+    if let Some(path) = &args.export_normals {
+        let Scene::Character(scene) = &state.scene else {
+            return Err("--export-normals needs --scene character".into());
+        };
+        normal_map::save(&scene.authored, path)?;
+        println!("wrote {path}");
+    }
+    let stage = state.stage();
+    let panels = if state.mode == ViewMode::SideBySide { 3 } else { 1 };
+    let size = args.size.unwrap_or((stage.0 as u32 * panels, stage.1 as u32));
     let mut renderer = LitRenderer::new(&gpu.device, backstage_render::OFFSCREEN_FORMAT);
-    report_bake(renderer.set_shapes(&gpu.device, &gpu.queue, &state.garden.shapes, state.bevel), &state);
-    let view = fit(size);
+    report_bake(renderer.set_shapes(&gpu.device, &gpu.queue, state.shapes(), state.bevel), &state);
+    let view = state.view(size);
 
     if let Some(frames) = args.bench {
         report_targets(size);
@@ -203,8 +337,10 @@ fn offscreen(args: &Args) -> Result<(), Error> {
 }
 
 fn report_bake(took: Duration, state: &State) {
-    let baked = state.garden.shapes.iter().filter(|s| s.relief).count();
-    println!("bevel {}: baked {baked} shapes in {took:.2?}", state.bevel);
+    let baked = state.shapes().iter().filter(|s| s.relief && s.prepared.is_none()).count();
+    if baked > 0 {
+        println!("bevel {}: baked {baked} shapes in {took:.2?}", state.bevel);
+    }
 }
 
 fn report_targets(size: (u32, u32)) {
@@ -243,9 +379,14 @@ struct App {
 
 impl App {
     fn create_gpu(&mut self, event_loop: &ActiveEventLoop) -> Result<Gpu, Error> {
+        let (width, height) = match self.state.mode {
+            // Three portrait panels, sized to fit a laptop's screen.
+            ViewMode::SideBySide => (1500.0, 625.0),
+            _ => self.state.stage(),
+        };
         let attributes = Window::default_attributes()
             .with_title("Lit vectors (experiment)")
-            .with_inner_size(LogicalSize::new(STAGE.0, STAGE.1));
+            .with_inner_size(LogicalSize::new(width, height));
         let window = Arc::new(event_loop.create_window(attributes)?);
         let surface = self.instance.create_surface(window.clone())?;
         let adapter = pollster::block_on(self.instance.request_adapter(&adapter_options(Some(&surface))))?;
@@ -263,10 +404,7 @@ impl App {
         config.present_mode = wgpu::PresentMode::Fifo;
         surface.configure(&device, &config);
         let mut renderer = LitRenderer::new(&device, view_format);
-        report_bake(
-            renderer.set_shapes(&device, &queue, &self.state.garden.shapes, self.state.bevel),
-            &self.state,
-        );
+        report_bake(renderer.set_shapes(&device, &queue, self.state.shapes(), self.state.bevel), &self.state);
         report_targets((config.width, config.height));
         Ok(Gpu { window, surface, device, queue, config, view_format, renderer })
     }
@@ -306,7 +444,7 @@ impl App {
         });
         let size = (gpu.config.width, gpu.config.height);
         let items = self.state.items();
-        let frame = self.state.frame(&items, fit(size));
+        let frame = self.state.frame(&items, self.state.view(size));
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         gpu.renderer.render(&gpu.device, &gpu.queue, &mut encoder, &view, size, &frame);
         gpu.queue.submit([encoder.finish()]);
@@ -336,17 +474,46 @@ impl App {
             Key::Character("2") => set_plants(&mut self.state, Rate::new(1, 1)),
             Key::Character("3") => set_plants(&mut self.state, Rate::new(8, 1)),
             Key::Character("4") => set_plants(&mut self.state, Rate::new(64, 1)),
+            Key::Character("v") => self.state.mode = self.state.mode.next(),
+            Key::Named(NamedKey::Tab) => self.state.second_selected = !self.state.second_selected,
+            Key::Character("f") => self.toggle_authored(),
             Key::Character("[") => self.change_bevel(0.75),
             Key::Character("]") => self.change_bevel(1.0 / 0.75),
             _ => {}
         }
     }
 
+    /// Switches the character between its custom map and a silhouette bake.
+    fn toggle_authored(&mut self) {
+        let bevel = self.state.bevel;
+        let Scene::Character(scene) = &mut self.state.scene else { return };
+        let authored = !scene.showing_authored;
+        if let Some(took) = scene.show_authored(authored, bevel) {
+            println!("silhouette bake, bevel {bevel}: {took:.2?}");
+        }
+        println!("showing the {} normals", if authored { "custom" } else { "silhouette" });
+        self.upload_shapes();
+    }
+
     fn change_bevel(&mut self, by: f32) {
         self.state.bevel = (self.state.bevel * by).clamp(1.0, 80.0);
+        let bevel = self.state.bevel;
+        if let Scene::Character(scene) = &mut self.state.scene {
+            // The custom map has no bevel: only the comparison changes.
+            if scene.showing_authored {
+                return;
+            }
+            if let Some(took) = scene.show_authored(false, bevel) {
+                println!("silhouette bake, bevel {bevel}: {took:.2?}");
+            }
+        }
+        self.upload_shapes();
+    }
+
+    fn upload_shapes(&mut self) {
         if let Some(gpu) = self.gpu.as_mut() {
             let took =
-                gpu.renderer.set_shapes(&gpu.device, &gpu.queue, &self.state.garden.shapes, self.state.bevel);
+                gpu.renderer.set_shapes(&gpu.device, &gpu.queue, self.state.shapes(), self.state.bevel);
             report_bake(took, &self.state);
         }
     }
@@ -387,9 +554,8 @@ impl ApplicationHandler for App {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 if let Some(gpu) = &self.gpu {
-                    let view = fit((gpu.config.width, gpu.config.height));
-                    let at = Vec2::new(position.x as f32, position.y as f32);
-                    self.state.pointer = view.inverse().transform_point2(at);
+                    let output = (gpu.config.width, gpu.config.height);
+                    self.state.pointer_moved(Vec2::new(position.x as f32, position.y as f32), output);
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => self.key(event_loop, event),
@@ -401,7 +567,7 @@ impl ApplicationHandler for App {
 
 fn main() -> Result<(), Error> {
     let args = parse_args(std::env::args().skip(1))?;
-    if args.shot.is_some() || args.bench.is_some() {
+    if args.shot.is_some() || args.bench.is_some() || args.export_normals.is_some() {
         return offscreen(&args);
     }
     let event_loop = EventLoop::new()?;
@@ -412,7 +578,7 @@ fn main() -> Result<(), Error> {
     let mut app = App {
         instance,
         gpu: None,
-        state: State::new(&args),
+        state: State::new(&args)?,
         backlog: Duration::ZERO,
         last_frame: now,
         frames: 0,
@@ -444,14 +610,53 @@ mod tests {
 
     #[test]
     fn refuses_bad_options() {
-        for bad in [&["--nope"][..], &["--shot"], &["--light", "1"], &["--size", "9"], &["--bench", "x"]] {
+        for bad in [
+            &["--nope"][..],
+            &["--shot"],
+            &["--light", "1"],
+            &["--light2", "1"],
+            &["--size", "9"],
+            &["--bench", "x"],
+            &["--scene", "moon"],
+            &["--view", "x"],
+            &["--normals"],
+        ] {
             assert!(args(bad).is_err(), "{bad:?}");
         }
     }
 
     #[test]
+    fn parses_the_character_options() {
+        let parsed =
+            args(&["--scene", "character", "--view", "sides", "--light2", "5,6", "--silhouette"]).unwrap();
+        assert!(parsed.character && parsed.silhouette);
+        assert_eq!(parsed.view, Some(ViewMode::SideBySide));
+        assert_eq!(parsed.light2, Some((5.0, 6.0)));
+        let files = args(&["--normals", "in.png", "--export-normals", "out.png"]).unwrap();
+        assert_eq!(files.normals.as_deref(), Some("in.png"));
+        assert_eq!(files.export_normals.as_deref(), Some("out.png"));
+    }
+
+    #[test]
+    fn the_pointer_maps_to_the_same_stage_point_in_every_panel() {
+        let mut state = State::new(&Args { view: Some(ViewMode::SideBySide), ..Args::default() }).unwrap();
+        let output = (960 * 3, 540);
+        state.pointer_moved(Vec2::new(100.0, 200.0), output);
+        let first = state.pointer;
+        assert!((first - Vec2::new(100.0, 200.0)).length() < 1e-3, "{first}");
+        for panel in 1..3 {
+            state.pointer_moved(Vec2::new(100.0 + 960.0 * panel as f32, 200.0), output);
+            assert_eq!(state.pointer, first, "panel {panel}");
+        }
+        state.second_selected = true;
+        state.pointer_moved(Vec2::new(50.0, 60.0), output);
+        assert_eq!(state.pointer, first, "Tab moved the other light");
+        assert!((state.pointer2 - Vec2::new(50.0, 60.0)).length() < 1e-3);
+    }
+
+    #[test]
     fn bee_vision_fades_in_and_out() {
-        let mut state = State::new(&Args::default());
+        let mut state = State::new(&Args::default()).unwrap();
         state.bee_target = true;
         state.tick();
         assert!(state.bee > 0.0 && state.bee < 0.1);

@@ -58,7 +58,7 @@ impl Relief {
 
 /// The dome's profile: a quarter circle `bevel` wide and `bevel` high, flat
 /// beyond that. `distance` is measured inward from the edge.
-fn dome(distance: f32, bevel: f32) -> f32 {
+pub fn dome(distance: f32, bevel: f32) -> f32 {
     if distance <= 0.0 || bevel <= 0.0 {
         return 0.0;
     }
@@ -67,13 +67,18 @@ fn dome(distance: f32, bevel: f32) -> f32 {
 }
 
 /// A straight-line copy of a filled path's outline.
-struct Outline(Vec<(Vec2, Vec2)>);
+pub struct Outline(Vec<(Vec2, Vec2)>);
 
 impl Outline {
-    fn of(cmds: &[PathCmd]) -> Self {
+    pub fn of(cmds: &[PathCmd]) -> Self {
+        Self::within(cmds, TOLERANCE)
+    }
+
+    /// Flattened to `tolerance`: coarser is faster to measure against.
+    pub fn within(cmds: &[PathCmd], tolerance: f32) -> Self {
         let v = |q: lyon::math::Point| Vec2::new(q.x, q.y);
         let mut segments = Vec::new();
-        for event in lyon_path(cmds).iter().flattened(TOLERANCE) {
+        for event in lyon_path(cmds).iter().flattened(tolerance) {
             match event {
                 PathEvent::Line { from, to } => segments.push((v(from), v(to))),
                 // A fill closes every subpath, even an open one.
@@ -84,8 +89,15 @@ impl Outline {
         Self(segments)
     }
 
+    /// The corners of its bounding box, or `None` if it's empty.
+    pub fn bounds(&self) -> Option<(Vec2, Vec2)> {
+        let mut points = self.0.iter().flat_map(|s| [s.0, s.1]);
+        let first = points.next()?;
+        Some(points.fold((first, first), |(lo, hi), p| (lo.min(p), hi.max(p))))
+    }
+
     /// How far inside the outline `p` is, or 0 outside (non-zero winding).
-    fn depth(&self, p: Vec2) -> f32 {
+    pub fn depth(&self, p: Vec2) -> f32 {
         let mut winding = 0;
         let mut nearest = f32::INFINITY;
         for &(a, b) in &self.0 {
@@ -141,20 +153,22 @@ fn lyon_path(cmds: &[PathCmd]) -> Path {
 }
 
 /// One box blur pass along each axis.
-fn blur(height: &mut [f32], (w, h): (usize, usize), radius: usize) {
+pub fn blur(height: &mut [f32], (w, h): (usize, usize), radius: usize) {
     let mut line = Vec::new();
     let mut pass = |height: &mut [f32], count: usize, len: usize, at: &dyn Fn(usize, usize) -> usize| {
         for i in 0..count {
             line.clear();
             line.extend((0..len).map(|j| height[at(i, j)]));
-            let mut sum = 0.0;
+            // The window before the first step, which adds its leading edge.
+            let mut sum: f32 = line[..radius.min(len)].iter().sum();
             for j in 0..len {
-                sum += line[(j + radius).min(len - 1)];
+                if j + radius < len {
+                    sum += line[j + radius];
+                }
                 if j > radius {
                     sum -= line[j - radius - 1];
                 }
-                // The first `radius` windows are short on the left, and
-                // later ones on the right, where the map's margin is zero.
+                // Windows are short near the ends, so average what they hold.
                 let first = j.saturating_sub(radius);
                 let last = (j + radius).min(len - 1);
                 height[at(i, j)] = sum / (last - first + 1) as f32;
@@ -169,6 +183,11 @@ fn blur(height: &mut [f32], (w, h): (usize, usize), radius: usize) {
 /// units, and paths that overlap take the higher one, so that they don't
 /// crease where they meet.
 pub fn bake(shape: &Shape, bevel: f32) -> Relief {
+    bake_up_to(shape, bevel, MAX_SIDE)
+}
+
+/// [`bake`], with the map's longest side limited to `max_side` texels.
+pub fn bake_up_to(shape: &Shape, bevel: f32, max_side: f32) -> Relief {
     let outlines: Vec<Outline> =
         shape.paths.iter().filter(|p| p.fill.is_some()).map(|p| Outline::of(&p.path)).collect();
     let mut points = outlines.iter().flat_map(|o| o.0.iter().map(|s| s.0));
@@ -176,7 +195,7 @@ pub fn bake(shape: &Shape, bevel: f32) -> Relief {
     let (min, max) = points.fold((first, first), |(lo, hi), p| (lo.min(p), hi.max(p)));
 
     let span = (max - min).max_element().max(1.0);
-    let texel = (1.0 / TEXELS_PER_UNIT).max(span / MAX_SIDE);
+    let texel = (1.0 / TEXELS_PER_UNIT).max(span / max_side);
     let radius = ((bevel * BLUR_SHARE / texel).round() as usize).max(1);
     // The blur spreads height past the edge by up to this much.
     let margin = (radius * BLUR_PASSES + 2) as f32 * texel;
@@ -186,16 +205,28 @@ pub fn bake(shape: &Shape, bevel: f32) -> Relief {
     let h = (extent.y / texel).ceil() as usize + 1;
 
     let mut height = vec![0.0; w * h];
-    for y in 0..h {
-        for x in 0..w {
-            let p = origin + (Vec2::new(x as f32, y as f32) + 0.5) * texel;
-            height[y * w + x] = outlines.iter().map(|o| dome(o.depth(p), bevel)).fold(0.0, f32::max);
+    for outline in &outlines {
+        let Some((lo, hi)) = outline.bounds() else { continue };
+        let first = ((lo - origin) / texel).floor().max(Vec2::ZERO);
+        let last = ((hi - origin) / texel).ceil();
+        for y in first.y as usize..(last.y as usize + 1).min(h) {
+            for x in first.x as usize..(last.x as usize + 1).min(w) {
+                let p = origin + (Vec2::new(x as f32, y as f32) + 0.5) * texel;
+                let raised = dome(outline.depth(p), bevel);
+                height[y * w + x] = f32::max(height[y * w + x], raised);
+            }
         }
     }
     for _ in 0..BLUR_PASSES {
         blur(&mut height, (w, h), radius);
     }
 
+    let texels = relief_texels(&height, (w, h), texel);
+    Relief { size: (w as u32, h as u32), origin, texel, texels }
+}
+
+/// Normals from a height field's slopes, with the height alongside.
+pub fn relief_texels(height: &[f32], (w, h): (usize, usize), texel: f32) -> Vec<[f32; 4]> {
     let sample = |x: i64, y: i64| {
         let x = x.clamp(0, w as i64 - 1) as usize;
         let y = y.clamp(0, h as i64 - 1) as usize;
@@ -212,7 +243,7 @@ pub fn bake(shape: &Shape, bevel: f32) -> Relief {
             texels.push([normal.x, normal.y, sample(x, y), 1.0]);
         }
     }
-    Relief { size: (w as u32, h as u32), origin, texel, texels }
+    texels
 }
 
 /// A 32-bit float as an `Rgba16Float` component. Values too small to matter
@@ -300,6 +331,28 @@ mod tests {
     #[test]
     fn a_shape_with_no_fill_is_flat() {
         assert_eq!(bake(&Shape::default(), 10.0), Relief::flat());
+    }
+
+    #[test]
+    fn blurring_an_even_field_changes_nothing_even_at_its_edges() {
+        let (w, h) = (24, 18);
+        for radius in [1, 2, 5] {
+            let mut field = vec![3.0; w * h];
+            blur(&mut field, (w, h), radius);
+            assert!(field.iter().all(|&v| (v - 3.0).abs() < 1e-4), "radius {radius}: {field:?}");
+        }
+    }
+
+    #[test]
+    fn blurring_spreads_a_spike_evenly_and_keeps_it_local() {
+        let (w, h) = (21, 21);
+        let mut field = vec![0.0; w * h];
+        field[10 * w + 10] = 9.0;
+        blur(&mut field, (w, h), 1);
+        assert!((field[10 * w + 10] - 1.0).abs() < 1e-5);
+        assert!((field[9 * w + 11] - 1.0).abs() < 1e-5);
+        assert_eq!(field[10 * w + 13], 0.0, "beyond its reach");
+        assert_eq!(field[10 * w], 0.0, "and not streaked along its row");
     }
 
     #[test]

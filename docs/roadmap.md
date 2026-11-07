@@ -93,6 +93,10 @@ the mechanics are worth pursuing. Its result can change
 The code is `crates/backstage_render/examples/lit_vectors/`. The results are in
 [ADR 0010's findings](adr/0010-render-policies.md#findings-the-lit-vectors-experiment-2026-11-07).
 
+A second round (`--scene character`) tests a vector character with a matching normal
+map under warm and cool lights; see
+[its findings](adr/0010-render-policies.md#findings-round-2-a-character-with-a-matching-normal-map-2026-11-07).
+
 ### M5: publish to the desktop player
 Turn a project into a movie that plays without the editor, and preview it
 with Play. Desktop player only for now (web and video export come
