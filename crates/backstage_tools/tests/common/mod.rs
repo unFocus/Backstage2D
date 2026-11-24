@@ -35,3 +35,9 @@ fn built(package: &str, once: &Once) -> PathBuf {
     assert!(path.exists(), "{} missing", path.display());
     path
 }
+
+/// `backstage_player`, which Play runs, built the same way.
+pub fn player_binary() -> PathBuf {
+    static BUILD: Once = Once::new();
+    built("backstage_player", &BUILD)
+}

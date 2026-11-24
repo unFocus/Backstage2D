@@ -11,6 +11,7 @@ pub mod health;
 pub mod layers;
 pub mod library;
 pub mod path;
+pub mod play;
 pub mod properties;
 pub mod recovery;
 pub mod selection;

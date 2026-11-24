@@ -457,11 +457,11 @@ impl SimpleComponent for Properties {
             entry.add_controller(focus);
         };
         let publish_title = gtk::Entry::new();
-        publish_title.set_tooltip_text(Some("The player's window title"));
+        publish_title.set_tooltip_text(Some("The game window's title"));
         commit_entry(&publish_title, |t| PropertiesMsg::PublishEdited { title: Some(t), output: None });
         let movie_file = gtk::Entry::new();
         movie_file.set_tooltip_text(Some(
-            "Where File → Publish (Shift+F12) writes the movie, relative to the folder holding the project",
+            "Where File → Publish (Shift+F12) writes the game (a .bs2m movie), relative to the folder holding the project",
         ));
         commit_entry(&movie_file, |o| PropertiesMsg::PublishEdited { title: None, output: Some(o) });
         for (row, (key, widget)) in [
@@ -472,8 +472,8 @@ impl SimpleComponent for Properties {
             ("Pixel art", pixel_art.upcast_ref()),
             ("Grid", grid_spacing.upcast_ref()),
             ("Snap to grid", grid_snap.upcast_ref()),
-            ("Movie title", publish_title.upcast_ref()),
-            ("Movie file", movie_file.upcast_ref()),
+            ("Game title", publish_title.upcast_ref()),
+            ("Game file", movie_file.upcast_ref()),
         ]
         .into_iter()
         .enumerate()

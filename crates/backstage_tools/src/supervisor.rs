@@ -273,7 +273,7 @@ fn run_session(
     }
 }
 
-/// Directory holding the stage socket and frame rings.
+/// Directory holding the stage socket and frame rings, and Play's movie.
 pub fn runtime_dir() -> io::Result<PathBuf> {
     let base = std::env::var_os("XDG_RUNTIME_DIR")
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "XDG_RUNTIME_DIR is not set"))?;
@@ -305,12 +305,14 @@ pub fn remove_stale_files() {
     }
 }
 
-/// The pid that owns a runtime file (`stage-<pid>-…` or `tools-<pid>-…`).
+/// The pid that owns a runtime file (`stage-<pid>-…`, `tools-<pid>-…`, or
+/// Play's movie, `play-<pid>.bs2m`).
 fn owner_pid(file_name: &str) -> Option<u32> {
     file_name
         .strip_prefix("stage-")
         .or_else(|| file_name.strip_prefix("tools-"))
-        .and_then(|rest| rest.split('-').next())
+        .or_else(|| file_name.strip_prefix("play-"))
+        .and_then(|rest| rest.split(['-', '.']).next())
         .and_then(|pid| pid.parse().ok())
 }
 
@@ -322,6 +324,7 @@ mod tests {
     fn owner_pid_parses_runtime_file_names() {
         assert_eq!(owner_pid("stage-1234-7.frames"), Some(1234));
         assert_eq!(owner_pid("tools-99-1.sock"), Some(99));
+        assert_eq!(owner_pid("play-12.bs2m"), Some(12));
         assert_eq!(owner_pid("stage-abc-1.frames"), None);
         assert_eq!(owner_pid("other-1234-1"), None);
         assert_eq!(owner_pid("stage-"), None);

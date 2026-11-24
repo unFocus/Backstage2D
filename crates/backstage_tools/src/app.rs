@@ -4,6 +4,7 @@ use crate::health::{AfterExit, StageHealth};
 use crate::layers::{self, Layers, LayersModel, LayersMsg, LayersOutput};
 use crate::library::{Library, LibraryModel, LibraryMsg, LibraryOutput};
 use crate::path;
+use crate::play::{Player, PlayerEvent};
 use crate::properties::{self, Properties, PropertiesModel, PropertiesMsg, PropertiesOutput};
 use crate::recovery::{self, Candidate, Recovery};
 use crate::selection::{self, SelectionSync};
@@ -74,6 +75,8 @@ const NO_PROJECT: &str = "No project open\nFile → New (Ctrl+N) or Open… (Ctr
 pub struct Startup {
     /// Path to the `backstage_stage` binary.
     pub stage_binary: PathBuf,
+    /// Path to the `backstage_player` binary, which Play runs.
+    pub player_binary: PathBuf,
     /// The project to open; `None` opens the built-in sample.
     pub project: Option<PathBuf>,
 }
@@ -83,6 +86,7 @@ relm4::new_stateless_action!(NewAction, WinActions, "new");
 relm4::new_stateless_action!(OpenAction, WinActions, "open");
 relm4::new_stateless_action!(SaveAction, WinActions, "save");
 relm4::new_stateless_action!(SaveAsAction, WinActions, "save-as");
+relm4::new_stateless_action!(PlayAction, WinActions, "play");
 relm4::new_stateless_action!(PublishAction, WinActions, "publish");
 relm4::new_stateless_action!(CloseAction, WinActions, "close");
 relm4::new_stateless_action!(QuitAction, WinActions, "quit");
@@ -103,6 +107,8 @@ pub struct App {
     /// Set once the window may really close; its close request asks first.
     may_close: Rc<Cell<bool>>,
     supervisor: Supervisor,
+    /// The player Play runs the project in.
+    player: Player,
     /// The editor's copy of the document; `None` when no project is open
     /// (closed, or the startup project didn't open). No stage runs then.
     copy: Option<WorkingCopy>,
@@ -196,6 +202,16 @@ pub enum AppMsg {
     Close,
     Save,
     SaveAs,
+    /// File → Play (Ctrl+Enter): run the edited project in the player.
+    Play,
+    /// A player that Play started exited.
+    Player {
+        run: u64,
+        event: PlayerEvent,
+    },
+    /// Smoke test: a moment after a replaced player stopped, check the new
+    /// one still runs.
+    SmokeCheckPlaying,
     /// File → Publish: write the movie where the publish settings say.
     Publish,
     /// The user picked where to publish an untitled project.
@@ -377,7 +393,7 @@ impl SimpleComponent for App {
     fn init(startup: Startup, root: Self::Root, sender: ComponentSender<Self>) -> ComponentParts<Self> {
         relm4::set_global_css(CSS);
         crate::appearance::follow_system();
-        let Startup { stage_binary, project } = startup;
+        let Startup { stage_binary, player_binary, project } = startup;
         let opened = match &project {
             Some(dir) => open_copy(dir),
             None => new_copy(backstage_core::sample::bounce(), None),
@@ -399,6 +415,7 @@ impl SimpleComponent for App {
             window: root.clone(),
             may_close: may_close.clone(),
             supervisor: Supervisor::new(stage_binary),
+            player: Player::new(player_binary),
             copy,
             stage_ready: false,
             stage_view: StageView::default(),
@@ -478,6 +495,7 @@ impl SimpleComponent for App {
     }
 
     fn shutdown(&mut self, _widgets: &mut Self::Widgets, _output: relm4::Sender<()>) {
+        self.player.stop();
         // Unsaved edits stay in the recovery directory.
         if let Some(copy) = self.copy.take() {
             copy.finish();
@@ -544,6 +562,23 @@ impl SimpleComponent for App {
                 Ok(dir) => self.save_to(&dir, then, &sender),
                 Err(e) => self.alert("Could not save", &e),
             },
+            AppMsg::Play => self.play(&sender),
+            AppMsg::Player { run, event: PlayerEvent::Exited { report } } => {
+                let current = self.player.running().is_some_and(|(r, _)| r == run);
+                if let Some(report) = report.as_deref().filter(|_| current) {
+                    self.status = "The game stopped".into();
+                    self.alert("The game stopped", report);
+                } else if current {
+                    self.status = "Game closed".into();
+                }
+                let step = self.smoke.as_mut().and_then(|s| s.player_exited(run, report.as_deref()));
+                self.run_smoke_step(step, &sender);
+            }
+            AppMsg::SmokeCheckPlaying => {
+                let running = self.player.running().map(|(run, _)| run);
+                let step = self.smoke.as_mut().and_then(|s| s.still_playing(running));
+                self.run_smoke_step(step, &sender);
+            }
             AppMsg::Publish => self.publish(&sender),
             AppMsg::PublishTo(picked) => match working_copy::publish_target(&picked) {
                 Ok(path) => self.publish_to(&path),
@@ -1096,7 +1131,7 @@ impl App {
             return self.publish_to(&path);
         }
         let dialog = gtk::FileDialog::builder()
-            .title("Publish Movie")
+            .title("Publish Game")
             .initial_name(format!("{}.{}", copy.display_name(), backstage_core::MOVIE_EXTENSION))
             .modal(true)
             .build();
@@ -1106,6 +1141,38 @@ impl App {
                 s.input(AppMsg::PublishTo(path));
             }
         });
+    }
+
+    /// Play: publishes the editor's copy, unsaved edits included, to a
+    /// temporary movie and runs the player on it, replacing any running
+    /// one. Needs no stage.
+    fn play(&mut self, sender: &ComponentSender<Self>) {
+        let Some(copy) = &self.copy else { return };
+        // Stop the old player before overwriting the movie it plays.
+        self.player.stop();
+        let project = copy.document().project();
+        let name = copy.display_name();
+        let movie = match crate::supervisor::runtime_dir() {
+            Ok(dir) => crate::play::movie_path(&dir, std::process::id()),
+            Err(e) => return self.alert("Could not play", &e.to_string()),
+        };
+        if let Err(e) = backstage_core::publish_to(project, &movie) {
+            return self.alert("Could not play", &e.to_string());
+        }
+        let movie_ok = self.smoke.is_some().then(|| {
+            let read = std::fs::read(&movie).ok().and_then(|bytes| backstage_core::read_movie(&bytes).ok());
+            read.as_ref() == Some(&backstage_core::movie::strip_for_publishing(project))
+        });
+        let s = sender.clone();
+        match self.player.start(&movie, move |run, event| s.input(AppMsg::Player { run, event })) {
+            Ok(run) => {
+                eprintln!("playing {} (run {run})", movie.display());
+                self.status = format!("Playing {name}");
+                let step = self.smoke.as_mut().and_then(|s| s.played(run, movie_ok.unwrap_or(false)));
+                self.run_smoke_step(step, sender);
+            }
+            Err(e) => self.alert("Could not play", &format!("starting the player: {e}")),
+        }
     }
 
     /// Publishes the editor's copy, unsaved edits included, to `path`.
@@ -1199,6 +1266,14 @@ impl App {
             },
             Some(SmokeStep::New) => self.smoke_shortcut("n", AppMsg::New, sender),
             Some(SmokeStep::Close) => self.smoke_shortcut("w", AppMsg::Close, sender),
+            Some(SmokeStep::Play) => self.smoke_shortcut("enter", AppMsg::Play, sender),
+            Some(SmokeStep::PlayAgain) => sender.input(AppMsg::Play),
+            Some(SmokeStep::CheckPlaying) => {
+                let s = sender.clone();
+                glib::timeout_add_local_once(Duration::from_millis(1500), move || {
+                    s.input(AppMsg::SmokeCheckPlaying)
+                });
+            }
             Some(SmokeStep::Reopen) => {
                 // Long enough for the stopped stage's exit to arrive, and
                 // for a wrongly scheduled restart (750 ms) to start.
@@ -1209,11 +1284,13 @@ impl App {
             }
             Some(SmokeStep::Kill) => self.supervisor.kill(),
             Some(SmokeStep::Pass) => {
+                self.player.stop();
                 self.supervisor.stop();
                 std::process::exit(0);
             }
             Some(SmokeStep::Fail(why)) => {
                 eprintln!("smoke: failed: {why}");
+                self.player.stop();
                 std::process::exit(1);
             }
         }
@@ -1545,7 +1622,8 @@ fn keys_belong_to_focus(window: &gtk::Widget) -> bool {
         || focus.ancestor(gtk::Popover::static_type()).is_some()
 }
 
-/// The File menu: New and Open, Save and Save As, Close and Quit.
+/// The File menu: New and Open, Save and Save As, Play and Publish, Close
+/// and Quit.
 fn file_menu() -> gio::Menu {
     let menu = gio::Menu::new();
     let section = |items: &[(&str, &str)]| {
@@ -1557,7 +1635,7 @@ fn file_menu() -> gio::Menu {
     };
     section(&[("New", "win.new"), ("Open…", "win.open")]);
     section(&[("Save", "win.save"), ("Save As…", "win.save-as")]);
-    section(&[("Publish", "win.publish")]);
+    section(&[("Play", "win.play"), ("Publish", "win.publish")]);
     section(&[("Close", "win.close"), ("Quit", "win.quit")]);
     menu
 }
@@ -1574,6 +1652,8 @@ fn register_file_actions(window: &gtk::ApplicationWindow, sender: &ComponentSend
     let s = sender.clone();
     group.add_action(RelmAction::<SaveAsAction>::new_stateless(move |_| s.input(AppMsg::SaveAs)));
     let s = sender.clone();
+    group.add_action(RelmAction::<PlayAction>::new_stateless(move |_| s.input(AppMsg::Play)));
+    let s = sender.clone();
     group.add_action(RelmAction::<PublishAction>::new_stateless(move |_| s.input(AppMsg::Publish)));
     let s = sender.clone();
     group.add_action(RelmAction::<CloseAction>::new_stateless(move |_| s.input(AppMsg::Close)));
@@ -1585,6 +1665,7 @@ fn register_file_actions(window: &gtk::ApplicationWindow, sender: &ComponentSend
     app.set_accelerators_for_action::<OpenAction>(&["<Control>o"]);
     app.set_accelerators_for_action::<SaveAction>(&["<Control>s"]);
     app.set_accelerators_for_action::<SaveAsAction>(&["<Control><Shift>s"]);
+    app.set_accelerators_for_action::<PlayAction>(&["<Control>Return", "<Control>KP_Enter"]);
     app.set_accelerators_for_action::<PublishAction>(&["<Shift>F12"]);
     app.set_accelerators_for_action::<CloseAction>(&["<Control>w"]);
     app.set_accelerators_for_action::<QuitAction>(&["<Control>q"]);

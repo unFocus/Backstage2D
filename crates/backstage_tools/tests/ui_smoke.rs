@@ -140,3 +140,36 @@ fn new_close_and_reopen_a_project_in_the_real_editor() {
     }
     assert!(!log.contains("Restarting stage"), "a closed project's stage restarted:\n{log}");
 }
+
+#[test]
+#[ignore = "needs cage; run with --ignored"]
+fn play_runs_the_edited_project_in_the_player_and_replaces_it() {
+    if Command::new("cage").arg("-v").output().is_err() {
+        eprintln!("skipping: cage is not installed");
+        return;
+    }
+    let _one = ONE_EDITOR.lock().unwrap_or_else(|e| e.into_inner());
+    common::stage_binary();
+    common::player_binary();
+    let state = std::env::temp_dir().join(format!("backstage-ui-play-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&state);
+    let project_dir = state.join("play.bs2d");
+    backstage_core::save(&backstage_core::sample::bounce(), &project_dir).unwrap();
+    let shots = Path::new(env!("CARGO_TARGET_TMPDIR")).join("ui-play-shots");
+    let _ = std::fs::remove_dir_all(&shots);
+    std::fs::create_dir_all(&shots).unwrap();
+
+    let (passed, log) = run_editor("play", &state, &project_dir, &shots);
+    let _ = std::fs::remove_dir_all(&state);
+    assert!(passed, "play smoke test failed:\n{log}");
+    for step in [
+        "smoke: the startup project loaded, Play",
+        "smoke: a player started on the edited project, playing again",
+        "smoke: a second player replaced the first",
+        "smoke: the replaced player stopped quietly",
+        "smoke: the second player is still playing, passed",
+        "player: backstage_player: using",
+    ] {
+        assert!(log.contains(step), "no {step:?}:\n{log}");
+    }
+}

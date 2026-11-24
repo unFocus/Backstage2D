@@ -15,6 +15,11 @@
 //!   the startup project has loaded, File → New (Ctrl+N) loads a blank,
 //!   untitled project, File → Close (Ctrl+W) leaves no project and no stage,
 //!   and opening the startup project again loads it on a new stage.
+//! - `BACKSTAGE_SMOKE=play` checks Play: once the startup project has
+//!   loaded, Ctrl+Enter starts a player on a movie of the edited project,
+//!   and Play again (from the menu's action: the player's window has the
+//!   keyboard) replaces it. The first player's exit is not
+//!   reported as a failure, and the second one keeps running.
 //!
 //! The app calls the hooks below and carries out the [`SmokeStep`]s they
 //! return.
@@ -109,6 +114,13 @@ pub enum SmokeStep {
     New,
     /// File → Close.
     Close,
+    /// Play (Ctrl+Enter).
+    Play,
+    /// Play again, as the File menu does: the player's window has the
+    /// keyboard now.
+    PlayAgain,
+    /// Wait a moment, then check that a player still runs.
+    CheckPlaying,
     /// Wait a moment, then check that nothing is open (no stage either,
     /// nor one restarting) and open the startup project again.
     Reopen,
@@ -151,6 +163,23 @@ enum Phase {
     AwaitClose,
     /// Asked to open the startup project again; waiting for it to load.
     AwaitReopen,
+    /// Play mode: waiting for the startup project to load.
+    PlayStartup,
+    /// Pressed Play; waiting for a player to start.
+    AwaitPlayer,
+    /// Pressed Play again; waiting for a second player.
+    AwaitReplacement {
+        first: u64,
+    },
+    /// The second player started; waiting for the first one's exit.
+    AwaitReplacedExit {
+        first: u64,
+        second: u64,
+    },
+    /// Checking the second player still runs a moment later.
+    AwaitStillPlaying {
+        second: u64,
+    },
     Done,
 }
 
@@ -188,6 +217,10 @@ impl SmokeTest {
         Self { first_session: None, phase: Phase::FilesStartup, stage_clicks: false }
     }
 
+    fn play() -> Self {
+        Self { first_session: None, phase: Phase::PlayStartup, stage_clicks: false }
+    }
+
     /// The smoke test the environment asks for; `stage_clicks` when the
     /// editor runs under the UI driver.
     pub fn from_env(stage_clicks: bool) -> Option<Self> {
@@ -195,6 +228,7 @@ impl SmokeTest {
             "1" => Some(Self::new(stage_clicks)),
             "restore" => Some(Self::restore()),
             "files" => Some(Self::files()),
+            "play" => Some(Self::play()),
             _ => None,
         }
     }
@@ -237,6 +271,55 @@ impl SmokeTest {
         eprintln!("smoke: closed, opening the project again");
         self.phase = Phase::AwaitReopen;
         Some(SmokeStep::Reopen)
+    }
+
+    /// Play started player `run`; `movie_ok` if the movie it was given reads
+    /// back as the edited project, published.
+    pub fn played(&mut self, run: u64, movie_ok: bool) -> Option<SmokeStep> {
+        if !movie_ok {
+            return Some(SmokeStep::Fail("the played movie isn't the edited project".into()));
+        }
+        match self.phase {
+            Phase::AwaitPlayer => {
+                eprintln!("smoke: a player started on the edited project, playing again");
+                self.phase = Phase::AwaitReplacement { first: run };
+                Some(SmokeStep::PlayAgain)
+            }
+            Phase::AwaitReplacement { first } if run != first => {
+                eprintln!("smoke: a second player replaced the first");
+                self.phase = Phase::AwaitReplacedExit { first, second: run };
+                None
+            }
+            _ => Some(SmokeStep::Fail(format!("unexpected player {run} in phase {:?}", self.phase))),
+        }
+    }
+
+    /// Player `run` exited; `report` is what the user would be told.
+    pub fn player_exited(&mut self, run: u64, report: Option<&str>) -> Option<SmokeStep> {
+        match (&self.phase, report) {
+            // Play stops the first player before starting the second, and
+            // its exit arrives through the main loop, after `played`.
+            (Phase::AwaitReplacedExit { first, second }, None) if run == *first => {
+                eprintln!("smoke: the replaced player stopped quietly");
+                self.phase = Phase::AwaitStillPlaying { second: *second };
+                Some(SmokeStep::CheckPlaying)
+            }
+            (phase, report) => {
+                Some(SmokeStep::Fail(format!("player {run} exited in phase {phase:?}: {report:?}")))
+            }
+        }
+    }
+
+    /// A moment after the replacement: `running` is the player running now.
+    pub fn still_playing(&mut self, running: Option<u64>) -> Option<SmokeStep> {
+        match self.phase {
+            Phase::AwaitStillPlaying { second } if running == Some(second) => {
+                eprintln!("smoke: the second player is still playing, passed");
+                self.phase = Phase::Done;
+                Some(SmokeStep::Pass)
+            }
+            _ => Some(SmokeStep::Fail(format!("player {running:?} running in phase {:?}", self.phase))),
+        }
     }
 
     /// The editor found unsaved edits from a crashed run.
@@ -377,7 +460,12 @@ impl SmokeTest {
                 self.phase = Phase::Done;
                 return Some(SmokeStep::Pass);
             }
-            Phase::FilesStartup | Phase::AwaitBlank | Phase::AwaitReopen => {
+            Phase::PlayStartup if fresh && !untitled => {
+                eprintln!("smoke: the startup project loaded, Play");
+                self.phase = Phase::AwaitPlayer;
+                return Some(SmokeStep::Play);
+            }
+            Phase::FilesStartup | Phase::AwaitBlank | Phase::AwaitReopen | Phase::PlayStartup => {
                 return Some(SmokeStep::Fail(format!(
                     "unexpected load {loaded:?} in phase {:?}",
                     self.phase
@@ -562,5 +650,41 @@ mod tests {
     fn an_offer_outside_restore_mode_fails() {
         let mut smoke = SmokeTest::new(false);
         assert!(matches!(smoke.restore_offered(), Some(SmokeStep::Fail(_))));
+    }
+
+    #[test]
+    fn play_mode_plays_twice_and_checks_the_replacement() {
+        let mut smoke = SmokeTest::play();
+        assert_eq!(smoke.loaded(1, ok(0)), Some(SmokeStep::Play));
+        assert_eq!(smoke.played(7, true), Some(SmokeStep::PlayAgain));
+        assert_eq!(smoke.played(8, true), None);
+        assert_eq!(smoke.player_exited(7, None), Some(SmokeStep::CheckPlaying));
+        assert_eq!(smoke.still_playing(Some(8)), Some(SmokeStep::Pass));
+    }
+
+    #[test]
+    fn play_mode_fails_on_a_wrong_movie_a_report_or_no_player() {
+        let started = || {
+            let mut smoke = SmokeTest::play();
+            smoke.loaded(1, ok(0));
+            smoke
+        };
+        assert!(matches!(started().played(7, false), Some(SmokeStep::Fail(_))), "the wrong movie");
+        let mut smoke = started();
+        smoke.played(7, true);
+        assert!(matches!(smoke.player_exited(7, Some("crashed")), Some(SmokeStep::Fail(_))), "a report");
+        let mut smoke = started();
+        smoke.played(7, true);
+        smoke.played(8, true);
+        assert!(matches!(smoke.player_exited(8, None), Some(SmokeStep::Fail(_))), "the new one exited");
+        let mut smoke = started();
+        smoke.played(7, true);
+        smoke.played(8, true);
+        smoke.player_exited(7, None);
+        assert!(matches!(smoke.still_playing(None), Some(SmokeStep::Fail(_))), "nothing running");
+        assert!(
+            matches!(SmokeTest::new(false).played(1, true), Some(SmokeStep::Fail(_))),
+            "outside play mode"
+        );
     }
 }

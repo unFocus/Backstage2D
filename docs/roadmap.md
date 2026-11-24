@@ -79,24 +79,6 @@ Open, close, and start projects the way any editor does.
 - [x] `backstage_tools path/to/project.bs2d` opens a project at startup (over `BACKSTAGE_PROJECT`)
 - [x] Headless check: the UI smoke test's `files` mode presses Ctrl+N and Ctrl+W through the UI driver and opens the project again
 
-## Next
-
-### Experiment: lit vectors and perception
-A throwaway example, kept out of the engine's API, to see whether the look and
-the mechanics are worth pursuing. Its result can change
-[ADR 0010](adr/0010-render-policies.md).
-- [x] Vector shapes with height from distance to the edge, one emissive shape,
-  and a light following the pointer.
-- [x] A bee-vision toggle (a channel remapped in a final pass).
-- [x] A second clock running plants fast.
-
-The code is `crates/backstage_render/examples/lit_vectors/`. The results are in
-[ADR 0010's findings](adr/0010-render-policies.md#findings-the-lit-vectors-experiment-2026-11-07).
-
-A second round (`--scene character`) tests a vector character with a matching normal
-map under warm and cool lights; see
-[its findings](adr/0010-render-policies.md#findings-round-2-a-character-with-a-matching-normal-map-2026-11-07).
-
 ### M5: publish to the desktop player
 Turn a project into a movie that plays without the editor, and preview it
 with Play. Desktop player only for now (web and video export come
@@ -126,12 +108,16 @@ later).
   are edited in the Properties panel's document view (Movie title, Movie
   file) with `SetPublishSettings`. The title travels in the movie and names
   the player's window; the output path is stripped (ADR 0007).
-- [ ] **Play (Ctrl+Enter; was Test Movie).** Publish to a temporary file and
-  start the player next to the editor; pressing it again replaces the
-  running one. The editor reports a player that fails or crashes. Game code
-  will run there (architecture rule 7). The editor's movie labels become
-  game labels in the same step (Movie title → Game title, Movie file → Game
-  file; the file format keeps its names, ADR 0008). Headless test.
+- [x] **Play (Ctrl+Enter; was Test Movie).** File → Play publishes the
+  edited project, unsaved edits included, to a temporary movie
+  (`$XDG_RUNTIME_DIR/backstage2d/play-<pid>.bs2m`) and starts the player on
+  it; playing again replaces the running one. A player that fails or
+  crashes is reported with its exit code or signal and the end of its
+  stderr; one the user closes isn't. Quitting the editor closes it. Game
+  code will run there (architecture rule 7). The editor's movie labels
+  became game labels (Game title, Game file; the file format keeps its
+  names, ADR 0008). Tested with stand-in players and a headless run of the
+  real one.
 
 The projector (the player and a game as one executable) moves to Later.
 
@@ -146,6 +132,24 @@ Open questions:
   still all rights reserved).
 - **Assets:** bitmaps aren't drawn yet, so embedding them waits; the ADR
   should leave room in the container.
+
+## Next
+
+### Experiment: lit vectors and perception
+A throwaway example, kept out of the engine's API, to see whether the look and
+the mechanics are worth pursuing. Its result can change
+[ADR 0010](adr/0010-render-policies.md).
+- [x] Vector shapes with height from distance to the edge, one emissive shape,
+  and a light following the pointer.
+- [x] A bee-vision toggle (a channel remapped in a final pass).
+- [x] A second clock running plants fast.
+
+The code is `crates/backstage_render/examples/lit_vectors/`. The results are in
+[ADR 0010's findings](adr/0010-render-policies.md#findings-the-lit-vectors-experiment-2026-11-07).
+
+A second round (`--scene character`) tests a vector character with a matching normal
+map under warm and cool lights; see
+[its findings](adr/0010-render-policies.md#findings-round-2-a-character-with-a-matching-normal-map-2026-11-07).
 
 ### From here: four genre templates
 Backstage2D is now a 2D game engine ([ADR 0008](adr/0008-game-runtime.md)).

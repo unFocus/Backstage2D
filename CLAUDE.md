@@ -63,7 +63,9 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   the built-in sample. File → Open (Ctrl+O) sends another one to the
   running stage with `Load`; the stage takes no project argument. New is
   Ctrl+N (`Project::blank`, untitled), Save Ctrl+S, Save As Ctrl+Shift+S,
-  Quit Ctrl+Q. Publish (Shift+F12) writes the movie with no dialog: to
+  Quit Ctrl+Q. Play (Ctrl+Enter) publishes to a temporary movie and runs
+  `backstage_player` on it (`play.rs`), replacing a running one; it
+  needs no stage. Publish (Shift+F12) writes the movie with no dialog: to
   `movie_path` (`<name>.bs2m` beside the project, or the publish settings'
   file); an untitled project asks where. Close (Ctrl+W) leaves no project (`App::copy` is `None`):
   the stage is stopped, and stage events are ignored until New or Open
