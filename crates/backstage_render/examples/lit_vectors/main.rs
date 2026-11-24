@@ -19,13 +19,19 @@
 //!
 //! There, Tab chooses which light the pointer carries, and F compares the custom
 //! map with the first round's silhouette-only bake.
+//!
+//! In either scene, I shows or hides the stats overlay (frame rate, CPU and GPU
+//! time per pass, memory), and P turns vsync off or on. `--low-power` asks for
+//! the integrated GPU on a laptop with two.
 
 mod art;
 mod character;
 mod clocks;
 mod height;
 mod normal_map;
+mod overlay;
 mod passes;
+mod timing;
 
 use art::{ArtShape, Garden};
 use backstage_core::Time;
@@ -33,6 +39,7 @@ use backstage_render::{HeadlessGpu, Presentation, adapter_options, frame_stage};
 use character::CharacterScene;
 use clocks::{Clocks, Rate};
 use glam::{Affine2, Vec2};
+use overlay::{Info, Overlay, Stats};
 use passes::{Light, LitFrame, LitRenderer, ViewMode};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -74,6 +81,7 @@ struct Args {
     silhouette: bool,
     export_normals: Option<String>,
     normals: Option<String>,
+    low_power: bool,
 }
 
 fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
@@ -125,6 +133,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--silhouette" => parsed.silhouette = true,
             "--export-normals" => parsed.export_normals = Some(value()?),
             "--normals" => parsed.normals = Some(value()?),
+            "--low-power" => parsed.low_power = true,
             other => return Err(format!("unknown option {other}")),
         }
     }
@@ -266,6 +275,22 @@ impl State {
         }
     }
 
+    /// The overlay's line about the scene.
+    fn describe(&self, items: &[art::Item]) -> String {
+        let view = match self.mode {
+            ViewMode::Lit => "lit",
+            ViewMode::Albedo => "albedo",
+            ViewMode::Normals => "normal map",
+            ViewMode::SideBySide => "side by side",
+        };
+        let detail = match &self.scene {
+            Scene::Character(scene) if scene.showing_authored => "custom map".to_string(),
+            _ => format!("bevel {:.1}", self.bevel),
+        };
+        let paths: usize = items.iter().map(|item| self.shapes()[item.shape].shape.paths.len()).sum();
+        format!("{} shapes ({paths} paths) drawn   view {view}   {detail}", items.len())
+    }
+
     fn items(&self) -> Vec<art::Item> {
         match &self.scene {
             Scene::Garden(garden) => garden.items(self.clocks.world.now(), self.clocks.plants.now()),
@@ -363,6 +388,31 @@ struct Gpu {
     config: wgpu::SurfaceConfiguration,
     view_format: wgpu::TextureFormat,
     renderer: LitRenderer,
+    adapter: String,
+    /// Whether the device has timestamp queries.
+    timing: bool,
+    present_modes: Vec<wgpu::PresentMode>,
+    overlay: Overlay,
+    /// Pixels per font texel.
+    text_scale: f32,
+}
+
+/// What `P` switches to: vsync off if the surface allows it, else back on.
+fn next_present_mode(current: wgpu::PresentMode, available: &[wgpu::PresentMode]) -> wgpu::PresentMode {
+    use wgpu::PresentMode::{Fifo, Immediate, Mailbox};
+    if current != Fifo {
+        return Fifo;
+    }
+    [Immediate, Mailbox].into_iter().find(|m| available.contains(m)).unwrap_or(Fifo)
+}
+
+fn present_name(mode: wgpu::PresentMode) -> &'static str {
+    match mode {
+        wgpu::PresentMode::Fifo => "vsync",
+        wgpu::PresentMode::Immediate => "no vsync",
+        wgpu::PresentMode::Mailbox => "mailbox, no vsync",
+        _ => "other present mode",
+    }
 }
 
 struct App {
@@ -372,8 +422,12 @@ struct App {
     /// Real time not yet turned into ticks.
     backlog: Duration,
     last_frame: Instant,
-    frames: u32,
-    frames_since: Instant,
+    low_power: bool,
+    stats: Stats,
+    last_present: Option<Instant>,
+    /// When the overlay's text last changed; `None` to change it next frame.
+    overlay_updated: Option<Instant>,
+    summary: Option<overlay::Summary>,
     error: Option<Error>,
 }
 
@@ -389,9 +443,18 @@ impl App {
             .with_inner_size(LogicalSize::new(width, height));
         let window = Arc::new(event_loop.create_window(attributes)?);
         let surface = self.instance.create_surface(window.clone())?;
-        let adapter = pollster::block_on(self.instance.request_adapter(&adapter_options(Some(&surface))))?;
-        println!("using {} ({:?})", adapter.get_info().name, adapter.get_info().backend);
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))?;
+        let mut options = adapter_options(Some(&surface));
+        if self.low_power {
+            options.power_preference = wgpu::PowerPreference::LowPower;
+        }
+        let adapter = pollster::block_on(self.instance.request_adapter(&options))?;
+        let name = format!("{} ({:?})", adapter.get_info().name, adapter.get_info().backend);
+        println!("using {name}");
+        let descriptor = wgpu::DeviceDescriptor {
+            required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
+            ..Default::default()
+        };
+        let (device, queue) = pollster::block_on(adapter.request_device(&descriptor))?;
         let size = window.inner_size();
         let mut config = surface
             .get_default_config(&adapter, size.width.max(1), size.height.max(1))
@@ -406,7 +469,24 @@ impl App {
         let mut renderer = LitRenderer::new(&device, view_format);
         report_bake(renderer.set_shapes(&device, &queue, self.state.shapes(), self.state.bevel), &self.state);
         report_targets((config.width, config.height));
-        Ok(Gpu { window, surface, device, queue, config, view_format, renderer })
+        let timing = renderer.enable_timing(&device, &queue);
+        let overlay = Overlay::new(&device, &queue, view_format);
+        // Twice the font's size in logical pixels, in whole pixels so it stays crisp.
+        let text_scale = (window.scale_factor() * 2.0).round().max(1.0) as f32;
+        Ok(Gpu {
+            window,
+            surface,
+            device,
+            queue,
+            config,
+            view_format,
+            renderer,
+            adapter: name,
+            timing,
+            present_modes: caps.present_modes,
+            overlay,
+            text_scale,
+        })
     }
 
     fn redraw(&mut self, event_loop: &ActiveEventLoop) {
@@ -442,23 +522,62 @@ impl App {
             format: Some(gpu.view_format),
             ..Default::default()
         });
+        // Our own work, from here to submitting: not waiting for the display.
+        let cpu_started = Instant::now();
         let size = (gpu.config.width, gpu.config.height);
         let items = self.state.items();
         let frame = self.state.frame(&items, self.state.view(size));
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         gpu.renderer.render(&gpu.device, &gpu.queue, &mut encoder, &view, size, &frame);
+        gpu.overlay.draw(&gpu.queue, &mut encoder, &view, size);
         gpu.queue.submit([encoder.finish()]);
+        gpu.renderer.submitted();
+        let cpu = cpu_started.elapsed();
         gpu.window.pre_present_notify();
         gpu.queue.present(texture);
         gpu.window.request_redraw();
 
-        self.frames += 1;
-        if self.frames_since.elapsed() >= Duration::from_secs(5) {
-            let each = self.frames_since.elapsed() / self.frames;
-            println!("{each:.2?} a frame ({} shapes drawn)", items.len());
-            self.frames = 0;
-            self.frames_since = Instant::now();
+        let presented = Instant::now();
+        if let Some(last) = self.last_present.replace(presented) {
+            self.stats.frame(presented - last, cpu);
         }
+        if let Some(times) = gpu.renderer.pass_times(&gpu.device) {
+            self.stats.gpu(times);
+        }
+        if self.overlay_updated.is_none_or(|at| at.elapsed() >= Duration::from_millis(500)) {
+            self.overlay_updated = Some(presented);
+            if let Some(summary) = self.stats.take() {
+                self.summary = Some(summary);
+            }
+            let (targets, maps) = gpu.renderer.memory();
+            let info = Info {
+                adapter: gpu.adapter.clone(),
+                size,
+                present: present_name(gpu.config.present_mode),
+                timing: gpu.timing,
+                gpu_memory: gpu
+                    .device
+                    .generate_allocator_report()
+                    .map(|r| (r.total_allocated_bytes, r.total_reserved_bytes)),
+                targets,
+                maps,
+                process: overlay::process_memory(),
+                scene: self.state.describe(&items),
+            };
+            let text = overlay::text(&info, self.summary.as_ref());
+            gpu.overlay.set_text(&gpu.device, &gpu.queue, &text, gpu.text_scale);
+        }
+    }
+
+    fn toggle_vsync(&mut self) {
+        let Some(gpu) = self.gpu.as_mut() else { return };
+        gpu.config.present_mode = next_present_mode(gpu.config.present_mode, &gpu.present_modes);
+        gpu.surface.configure(&gpu.device, &gpu.config);
+        println!("present mode: {}", present_name(gpu.config.present_mode));
+        // Frame times from before the switch would blur the new ones.
+        self.stats = Stats::default();
+        self.summary = None;
+        self.overlay_updated = None;
     }
 
     fn key(&mut self, event_loop: &ActiveEventLoop, event: KeyEvent) {
@@ -477,6 +596,12 @@ impl App {
             Key::Character("v") => self.state.mode = self.state.mode.next(),
             Key::Named(NamedKey::Tab) => self.state.second_selected = !self.state.second_selected,
             Key::Character("f") => self.toggle_authored(),
+            Key::Character("i") => {
+                if let Some(gpu) = self.gpu.as_mut() {
+                    gpu.overlay.visible = !gpu.overlay.visible;
+                }
+            }
+            Key::Character("p") => self.toggle_vsync(),
             Key::Character("[") => self.change_bevel(0.75),
             Key::Character("]") => self.change_bevel(1.0 / 0.75),
             _ => {}
@@ -529,7 +654,6 @@ impl ApplicationHandler for App {
                 gpu.window.request_redraw();
                 self.gpu = Some(gpu);
                 self.last_frame = Instant::now();
-                self.frames_since = self.last_frame;
             }
             Err(e) => {
                 self.error = Some(e);
@@ -581,8 +705,11 @@ fn main() -> Result<(), Error> {
         state: State::new(&args)?,
         backlog: Duration::ZERO,
         last_frame: now,
-        frames: 0,
-        frames_since: now,
+        low_power: args.low_power,
+        stats: Stats::default(),
+        last_present: None,
+        overlay_updated: None,
+        summary: None,
         error: None,
     };
     event_loop.run_app(&mut app)?;
@@ -635,6 +762,17 @@ mod tests {
         let files = args(&["--normals", "in.png", "--export-normals", "out.png"]).unwrap();
         assert_eq!(files.normals.as_deref(), Some("in.png"));
         assert_eq!(files.export_normals.as_deref(), Some("out.png"));
+        assert!(args(&["--low-power"]).unwrap().low_power);
+    }
+
+    #[test]
+    fn p_turns_vsync_off_where_the_surface_allows_and_back_on() {
+        use wgpu::PresentMode::{Fifo, Immediate, Mailbox};
+        assert_eq!(next_present_mode(Fifo, &[Fifo, Mailbox, Immediate]), Immediate);
+        assert_eq!(next_present_mode(Fifo, &[Fifo, Mailbox]), Mailbox);
+        assert_eq!(next_present_mode(Fifo, &[Fifo]), Fifo, "nothing else to switch to");
+        assert_eq!(next_present_mode(Immediate, &[Fifo, Immediate]), Fifo);
+        assert_eq!(next_present_mode(Mailbox, &[Fifo, Mailbox]), Fifo);
     }
 
     #[test]

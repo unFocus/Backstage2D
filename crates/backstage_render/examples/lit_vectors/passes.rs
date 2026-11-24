@@ -4,6 +4,7 @@
 
 use crate::art::{ArtShape, Item};
 use crate::height;
+use crate::timing::Timer;
 use backstage_render::tessellate::{GpuPaint, Vertex, tessellate};
 use bytemuck::{Pod, Zeroable};
 use glam::{Affine2, Mat2, Vec2};
@@ -203,6 +204,9 @@ pub struct LitRenderer {
     instances: Option<(u64, wgpu::Buffer)>,
     shapes: Vec<GpuShape>,
     targets: Option<Targets>,
+    /// The relief maps' size on the GPU.
+    relief_bytes: u64,
+    timer: Option<Timer>,
 }
 
 fn uniform_entry(binding: u32, visibility: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
@@ -420,7 +424,38 @@ impl LitRenderer {
             instances: None,
             shapes: Vec::new(),
             targets: None,
+            relief_bytes: 0,
+            timer: None,
         }
+    }
+
+    /// Times each pass from now on, if the device has timestamp queries.
+    /// Returns whether it does.
+    pub fn enable_timing(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> bool {
+        self.timer = Timer::new(device, queue);
+        self.timer.is_some()
+    }
+
+    /// Call after submitting a frame `render` encoded.
+    pub fn submitted(&mut self) {
+        if let Some(timer) = &mut self.timer {
+            timer.submitted();
+        }
+    }
+
+    /// Milliseconds per pass (`timing::PASSES`) from a recent frame, once its
+    /// readback has finished. Polls the device without waiting.
+    pub fn pass_times(&mut self, device: &wgpu::Device) -> Option<[f32; 3]> {
+        let timer = self.timer.as_mut()?;
+        let _ = device.poll(wgpu::PollType::Poll);
+        timer.collect()
+    }
+
+    /// Bytes the targets and the relief maps take on the GPU.
+    pub fn memory(&self) -> (u64, u64) {
+        let targets =
+            self.targets.as_ref().map_or(0, |t| target_bytes_per_pixel() * t.size.0 as u64 * t.size.1 as u64);
+        (targets, self.relief_bytes)
     }
 
     /// Tessellates `shapes` and bakes their relief. Returns how long the
@@ -434,6 +469,7 @@ impl LitRenderer {
     ) -> Duration {
         let mut baking = Duration::ZERO;
         self.shapes.clear();
+        self.relief_bytes = 0;
         for art in shapes {
             let started = Instant::now();
             let baked = match &art.prepared {
@@ -443,6 +479,8 @@ impl LitRenderer {
             };
             baking += started.elapsed();
             let relief = art.prepared.as_ref().or(baked.as_ref()).unwrap();
+            // RGBA16F.
+            self.relief_bytes += relief.size.0 as u64 * relief.size.1 as u64 * 8;
             self.shapes.push(self.upload(device, queue, art, relief));
         }
         baking
@@ -616,6 +654,7 @@ impl LitRenderer {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("art"),
                 color_attachments: &attachments,
+                timestamp_writes: self.timer.as_ref().map(|t| t.writes(0)),
                 ..Default::default()
             });
             pass.set_bind_group(0, &self.globals_bind, &[]);
@@ -644,8 +683,19 @@ impl LitRenderer {
                 }
             }
         }
-        fullscreen_pass(encoder, "lighting", &targets.lit, &self.light_pipeline, &targets.light_bind);
-        fullscreen_pass(encoder, "final", output, &self.final_pipeline, &targets.final_bind);
+        let writes = |i| self.timer.as_ref().map(|t| t.writes(i));
+        fullscreen_pass(
+            encoder,
+            "lighting",
+            &targets.lit,
+            &self.light_pipeline,
+            &targets.light_bind,
+            writes(1),
+        );
+        fullscreen_pass(encoder, "final", output, &self.final_pipeline, &targets.final_bind, writes(2));
+        if let Some(timer) = &mut self.timer {
+            timer.resolve(encoder);
+        }
     }
 
     fn write_uniforms(&self, queue: &wgpu::Queue, size: (u32, u32), frame: &LitFrame) {
@@ -728,9 +778,11 @@ fn fullscreen_pass(
     target: &wgpu::TextureView,
     pipeline: &wgpu::RenderPipeline,
     bind: &wgpu::BindGroup,
+    timestamp_writes: Option<wgpu::RenderPassTimestampWrites>,
 ) {
     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some(label),
+        timestamp_writes,
         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
             view: target,
             depth_slice: None,
@@ -756,17 +808,37 @@ pub fn render_offscreen(
     size: (u32, u32),
     frame: &LitFrame,
 ) -> Result<Vec<u8>, backstage_render::Error> {
-    let extent = wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 };
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
+    let texture = offscreen_texture(device, size);
+    let view = texture.create_view(&Default::default());
+    let mut encoder = device.create_command_encoder(&Default::default());
+    renderer.render(device, queue, &mut encoder, &view, size, frame);
+    queue.submit([encoder.finish()]);
+    read_texture(device, queue, &texture, size)
+}
+
+/// A texture to render into and read back, as `render_offscreen` does.
+pub fn offscreen_texture(device: &wgpu::Device, size: (u32, u32)) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
         label: Some("offscreen"),
-        size: extent,
+        size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: backstage_render::OFFSCREEN_FORMAT,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
-    });
+    })
+}
+
+/// An `offscreen_texture`'s pixels, as tightly packed RGBA8 rows, once the
+/// work already submitted has finished.
+pub fn read_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+    size: (u32, u32),
+) -> Result<Vec<u8>, backstage_render::Error> {
+    let extent = wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 };
     let stride = (size.0 * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
     let readback = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("readback"),
@@ -774,9 +846,7 @@ pub fn render_offscreen(
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
-    let view = texture.create_view(&Default::default());
     let mut encoder = device.create_command_encoder(&Default::default());
-    renderer.render(device, queue, &mut encoder, &view, size, frame);
     encoder.copy_texture_to_buffer(
         texture.as_image_copy(),
         wgpu::TexelCopyBufferInfo {
@@ -1035,6 +1105,46 @@ mod tests {
         assert!(normals.at(68, 50)[0] < 110, "the slope shows through: {:?}", normals.at(68, 50));
         let lit = rig.draw(&frame(&items, 0.0, Light::OFF));
         assert!(lit.at(68, 50)[0] > 240, "and the marker glows: {:?}", lit.at(68, 50));
+    }
+
+    /// A software device with timestamp queries, which `HeadlessGpu` doesn't
+    /// request.
+    fn timed_device() -> (wgpu::Device, wgpu::Queue) {
+        // SAFETY: as in `Rig::new`.
+        unsafe { std::env::set_var(FALLBACK_ENV, "1") };
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = pollster::block_on(instance.request_adapter(&backstage_render::adapter_options(None)))
+            .expect("software adapter");
+        assert!(adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY), "lavapipe has timestamps");
+        let descriptor = wgpu::DeviceDescriptor {
+            required_features: wgpu::Features::TIMESTAMP_QUERY,
+            ..Default::default()
+        };
+        pollster::block_on(adapter.request_device(&descriptor)).expect("device")
+    }
+
+    #[test]
+    fn timing_reports_each_pass_and_memory_counts_targets_and_maps() {
+        let (device, queue) = timed_device();
+        let mut renderer = LitRenderer::new(&device, backstage_render::OFFSCREEN_FORMAT);
+        renderer.set_shapes(&device, &queue, &[ArtShape::plain(disc(40.0, fill(200, 200, 200)))], 16.0);
+        assert!(renderer.enable_timing(&device, &queue));
+        let items = [Item { shape: 0, transform: at(100.0, 50.0) }];
+        let mut times = None;
+        for _ in 0..3 {
+            render_offscreen(&device, &queue, &mut renderer, SIZE, &frame(&items, 0.2, raking_light()))
+                .unwrap();
+            renderer.submitted();
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            times = renderer.pass_times(&device).or(times);
+        }
+        let times = times.expect("a readback finished");
+        assert!(times.iter().all(|ms| ms.is_finite() && *ms >= 0.0), "{times:?}");
+        assert!(times[0] > 0.0, "the art pass takes time: {times:?}");
+
+        let (targets, maps) = renderer.memory();
+        assert_eq!(targets, target_bytes_per_pixel() * SIZE.0 as u64 * SIZE.1 as u64);
+        assert!(maps > 0, "the disc's relief map is counted");
     }
 
     #[test]

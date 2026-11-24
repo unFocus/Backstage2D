@@ -51,6 +51,7 @@ BACKSTAGE_BLESS=1 cargo test -p backstage_core sample_matches        # re-bless 
 cargo test -p backstage_stage --test stage_protocol -- --ignored --nocapture latency
 cargo run --release -p backstage_render --example lit_vectors    # ADR 0010's experiment; also --shot out.png, --bench N
 cargo run --release -p backstage_render --example lit_vectors -- --scene character    # with a matching normal map; also --export-normals out.png, --normals in.png
+# lit_vectors keys: I stats overlay (FPS, CPU/GPU ms per pass, memory), P vsync; --low-power picks the integrated GPU
 ```
 - `BACKSTAGE_WGPU_FALLBACK=1` forces the software renderer (lavapipe). Tests
   set it.

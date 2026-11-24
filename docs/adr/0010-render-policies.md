@@ -227,6 +227,11 @@ Release build, same machine as round 1.
 | Silhouette-only bake, for comparison | 0.9 s |
 | PNG | 1.5 MB, 37 ms to load |
 
+- **The art pass is nearly all of the GPU time.** The window's overlay (`I`) times
+  each pass with timestamp queries. For the character in a 640×800 window, the art
+  pass takes 3.9 of 4.2 ms on the GTX 1050 Mobile and 8.5 of 9.4 ms on the Intel
+  UHD 620, while lighting and the final pass take under 1 ms. So the four
+  multisampled channels, not the lighting, are where to save.
 - **Loading beats baking** by about 40 times, so publish should ship the map rather
   than bake at load. The bake is fine as an authoring step, if it's incremental.
 - **The character costs little more than the garden on real GPUs.** The slower one
