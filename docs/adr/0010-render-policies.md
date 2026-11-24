@@ -67,6 +67,8 @@ setting (whole-pixel positions and nearest sampling within that layer).
   complex art at all.
 - Bitmaps use companion images (the `_n` convention for normals).
 - The stage gets a view per channel, edited with the same drawing tools.
+- [ADR 0011](0011-art-with-relief.md) (proposed) develops two channel layers
+  further: relief sculpted as height, and painted materials.
 
 ### Materials
 - A **material** is a shader plus its parameters and textures, assigned per

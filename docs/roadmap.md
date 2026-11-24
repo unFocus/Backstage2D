@@ -186,6 +186,10 @@ Templates need art, and channel layers need drawing.
 - [ ] Vector drawing tools in the editor, or SVG import, whichever the
   experiment and M6 show is needed first.
 
+The direction is [ADR 0011](adr/0011-art-with-relief.md) (proposed): drawings
+with sculpted relief and painted materials. Drawing tools start by choosing a
+planar map or paths with boolean operations.
+
 ### M8: sprites and characters → the platformer template
 - [ ] Bitmaps, sprite sheets, and the cached and baked render policies;
   render layers (a pixel-art world under vector UI) (ADR 0010).

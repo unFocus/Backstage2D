@@ -27,6 +27,9 @@ changing anything architectural.
 - ADR 0010 (proposed): render policies (live vector, cached, baked, bitmap),
   render layers, named channels and channel layers, materials, lighting and a
   final remapping pass, and text.
+- ADR 0011 (proposed): art with relief. A drawing (vector, planar, or bitmap)
+  is the unit of art; draw flat, then sculpt depth as a height field and paint
+  materials; keyframe care, deformers, and what blends vs. cuts. No 3D models.
 
 ## Environment
 - **Dev host:** Bazzite (immutable Fedora 44), KDE on Wayland, AMD RX 6800.

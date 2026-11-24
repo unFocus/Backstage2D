@@ -43,6 +43,10 @@ point-and-click template follows when convenient.
   layers that mix a pixel-art world with crisp vector UI. Named channels
   (emission, height, and more) start from the art and can be drawn over, for
   dynamic lighting.
+- **Art with relief** ([ADR 0011](adr/0011-art-with-relief.md), proposed):
+  draw flat, then sculpt depth and paint materials, so light falls on the form
+  an artist intended. Animation keeps a keyframe animator's care: held poses,
+  every key considered.
 - **Perception as a mechanic.** Clocks, channels, and game state combine so a
   game can change how the player perceives its world, such as seeing as a bee
   does.
@@ -52,6 +56,7 @@ point-and-click template follows when convenient.
 ## Non-goals (for now)
 - Opening SWF or FLA files. Maybe later as an importer, never as a
   compatibility promise.
-- 3D.
+- 3D models. Depth comes from relief sculpted into drawings
+  ([ADR 0011](adr/0011-art-with-relief.md)).
 - Rigid-body physics or huge entity counts. Kinematic movement and
   box/tile collision cover the games we're aiming at.

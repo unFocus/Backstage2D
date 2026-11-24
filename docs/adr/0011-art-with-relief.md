@@ -1,0 +1,160 @@
+# ADR 0011: Art with relief: drawings, depth, materials, and animation
+
+**Status:** Proposed (2026-11-23). A direction, recorded so that drawing tools
+and M8's channels and lighting start from it. It builds on
+[ADR 0010](0010-render-policies.md)'s channel layers and materials, and when
+built it changes [ADR 0003](0003-document-model.md)'s node kinds. Each part gets
+its own plan, and the open questions below are settled then.
+
+## Context
+**The experiment showed that authored relief is what makes lit vector art work**
+([ADR 0010's findings](0010-render-policies.md#findings-round-2-a-character-with-a-matching-normal-map-2026-11-07)).
+Inflating every shape from its outline looks soft and toy-like. A character
+with folds, straps, and hewn bricks drawn into its height looks like an
+illustration. But that relief was written by hand as code, and nothing in the
+editor can make it yet.
+
+**Art should be a "thing" whose format can change.** Vector art can be drawn
+live or baked into bitmaps (ADR 0010's policies), and a piece of art might
+start as vectors and end as a bitmap. ADR 0003, though, has separate node kinds
+for shapes, flipbooks, and bitmaps.
+
+**Formats differ in how they animate.** Blending is reliable when what's
+blended keeps its structure: transforms, colours, bone rotations, and points
+that move without being added or removed. It's fragile when structure changes.
+Flash's shape tweens between two drawings worked much of the time but not
+always: it had to guess which edge became which, and shape hints were the
+manual fix. Swapping frames (a flipbook, a sprite sheet) can't blend at all.
+
+**What others do:**
+- **Flash's drawing model** came from SmartSketch (FutureWave, early 1990s),
+  a drawing program made for pen computers. Shapes on a layer merge or cut
+  where they overlap, you bend an edge by dragging it rather than with Bézier
+  handles, and you select regions. Underneath is a planar map: edges that know
+  the fill on each side. Illustrator's Live Paint and Shape Builder, Affinity
+  Designer's and Inkscape's shape builders, and Figma's vector networks borrow
+  parts of it.
+- **Rive** animates vertices of paths with fixed structure, and drives
+  animations with state machines. **Spine** deforms bitmap meshes with bones.
+  **Live2D** deforms flat art to fake turns in depth.
+- **Blender's Grease Pencil** draws 2D strokes that live in 3D space.
+- **ZBrush's canvas** is 2.5D: each pixel has colour, depth, and material, and
+  you sculpt on it.
+- **Normal-map tools for 2D** (Sprite Lamp, SpriteIlluminator, Laigter, and
+  Krita's normal brush) all work on bitmaps. None treats relief as part of
+  vector art that moves and changes with it.
+- **Guilty Gear Xrd** made 3D models read as hand-drawn animation: mostly held
+  poses, each pose hand-adjusted, and normals edited so shading falls where an
+  illustrator would put it. The care is in the keys, not the format.
+
+**3D was considered.** The GPU only draws triangles, so "3D used in a 2D way"
+is mostly a content question. Full 3D would give animation that always blends,
+real normals and depth, and mature tools. But it means modelling instead of
+drawing, makes the hand-drawn look harder, and adds a lot of engine. What we
+want from it, depth that responds to light, can come from the drawing itself.
+
+## Decision (proposed)
+
+### A drawing is the unit of art
+- A **drawing** holds art in one format: vector paths, planar art, or a
+  bitmap. Formats can be swapped, and converted where that makes sense (vector
+  to bitmap always; bitmap to vector by tracing, later).
+- Every format produces the same thing for the renderer: a mesh plus
+  **channels** (colour, relief, materials, emission, and whatever the project
+  declares). Render policies (ADR 0010) decide whether it's drawn live,
+  cached, or baked.
+- Flipbooks become a list of drawings, and an instance stays an instance.
+
+### Relief: sculpted depth
+- **Draw flat, then sculpt depth.** A drawing's relief is a height field over
+  it: like a coin, a carved panel, or clay pressed onto a board. It isn't a 3D
+  object and doesn't turn.
+- **Height is the source; normals come from it.** Heights stack (a strap on a
+  torso), and normals don't. Painting normals directly is still offered, for
+  fine detail and for imported maps (the `_n` convention).
+- **Profiles** the experiment found necessary: a dome (rounded edge, flat top),
+  a soft swell (no rim at its edge), a bevel, and a crease or fold.
+- **Relief belongs to the drawing,** so it moves and deforms with the art, and
+  each keyframe drawing can have its own, as Xrd adjusted each pose.
+- **What depth unlocks later:** self-shadowing and ambient occlusion from the
+  height, parts passing in front of or behind each other by depth, depth fog,
+  and depth of field.
+- **Where it shows its limits:** silhouettes stay flat, and a very low light
+  shows it's a relief. A head turn is a new drawing or a deformation, which a
+  keyframe animator draws anyway.
+
+### Painting with materials
+- **Materials are painted onto a drawing** like any channel layer. A material
+  says how light responds: matte, glossy, metal, cloth sheen, soft skin,
+  glowing (emission), and later reflective.
+- **A project has a palette** of materials, and drawings paint regions from it.
+- ADR 0010's per-node material (a shader plus parameters) stays, for custom
+  effects such as water or heat shimmer.
+
+### Animation with care
+- **Every key can be considered.** Stepped playback (ADR 0003's `step`, "on
+  twos") and hold keys are first-class. A pose can be adjusted at its key,
+  including its relief.
+- **Deformers** change a drawing without changing its structure: bones, blend
+  shapes (weighted variations of one drawing), and moving points. They're keyed
+  like any property.
+- **What blends and what cuts.** State machines (ADR 0008) blend animations, so
+  the kind of art decides what a transition can do:
+
+| Animated | Blends | Notes |
+|---|---|---|
+| Transforms, colour | yes | already in ADR 0003 |
+| Bones, blend-shape weights, moving points | yes | structure stays fixed |
+| Relief and materials of one drawing, through deformers | yes | they deform with it |
+| Flipbook frame, sprite-sheet frame, drawing swap | no, cuts | or crossfades, which ghosts and costs overdraw |
+| A tween between unrelated drawings | not at runtime | an authoring tool that builds blend shapes, with Flash-style hints |
+
+  A pixel-art platformer cutting between sprite animations is fine. A game
+  wanting smooth transitions needs rigged art, so choosing a format is partly
+  choosing how a character animates.
+
+### 3D models: not now
+- "Flat meshes in 3D space" was considered and set aside. Relief, z-order, and
+  parallax give depth without a modelling tool.
+- 3D models stay a non-goal ([vision.md](../vision.md)). They remain possible
+  later, because rendered into our passes they'd produce the same channels:
+  colour, normals, and depth.
+
+### Editing direction (follow-ups)
+Each gets its own plan:
+- **Planar drawing, Flash-style, designed for pen and touch:** draw a stroke
+  and it merges, draw over to cut, pull an edge to bend it. The pen draws, and
+  fingers pan, zoom, and rotate the canvas. Modifiers need on-screen or
+  pen-button equivalents.
+- **Relief sculpting:** pick a region and pull it up (pressure or a drag sets
+  height, with a profile), brushes to raise, lower, smooth, and pinch, and
+  lines as folds. A **live lit preview** with a light that follows the pen's
+  hover, and the experiment's side-by-side and normal views.
+- **A material brush** over the same regions.
+
+## Consequences
+- ADR 0003's `Shape`, `Flipbook`, and `Bitmap` node kinds become one
+  drawing-based kind. That changes the file format and bumps
+  `FORMAT_VERSION`, with old projects loading unchanged.
+- Each channel layer costs memory and bake time. Bakes have to be incremental
+  while editing, and shipped baked in published games (loading a map was about
+  40 times faster than baking it).
+- It fits ADR 0010: channels, channel layers, atlases that carry every
+  channel, and the lighting and final passes.
+- The editor work is large: drawing tools, sculpting, a material brush, and
+  deformers. "Before M8: getting art in" in the roadmap is where it starts.
+
+## Open questions
+- **Planar map, or paths with boolean operations** computed as you draw? Both
+  give Flash's feel; they differ in storage and in how morphing works.
+- **Relief storage:** vector height layers (as in the experiment), raster height
+  maps, or both, and at what resolution relative to the art?
+- **Material encoding:** an index plus weights per pixel, how many materials a
+  drawing can blend, and how that packs into channels.
+- **Blend shapes on vector paths:** they move path points, not triangles, so the
+  path has to be re-tessellated or deformed after tessellation. Which one, and
+  when?
+- **Depth across nodes:** do parts composite by z-order, as now, or by a depth
+  test against their relief? A depth test would also cut overdraw.
+- **Pen input:** GTK 4 reports stylus pressure and tilt to the editor, which
+  forwards pointer input to the stage. Untested on real hardware.
