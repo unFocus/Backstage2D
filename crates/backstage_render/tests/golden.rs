@@ -5,7 +5,7 @@
 //! the reference images in `tests/golden/`. On a mismatch, the actual image
 //! and a diff are written to `target/golden-failures/`.
 
-use backstage_core::{RuntimeState, Time, evaluate, sample};
+use backstage_core::{Time, World, evaluate, sample};
 use backstage_render::{
     FALLBACK_ENV, Frame, HOVER, HeadlessGpu, MARQUEE, OFFSCREEN_FORMAT, OffscreenTarget, Overlay,
     Presentation, Renderer, SELECTION,
@@ -57,7 +57,7 @@ fn render_project(
     let gpu = pollster::block_on(HeadlessGpu::new("golden test")).expect("software adapter (lavapipe)");
     let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
     let mut target = OffscreenTarget::new(&gpu.device, size);
-    let scene = evaluate(project, &RuntimeState::default(), at);
+    let scene = evaluate(project, &World::default(), at);
     let outlines: Vec<_> = scene.items.iter().map(outline).collect();
     let overlay = overlay(&scene);
     let frame = Frame {
@@ -155,7 +155,7 @@ fn ground_and_free_ball_outlined() {
         |item| {
             if item.node == ids::GROUND {
                 Some(Color::rgb8(0x2f, 0x6f, 0xff))
-            } else if item.instance.first() == Some(&ids::FREE_BALL) {
+            } else if item.top == ids::FREE_BALL {
                 Some(Color::rgb8(0xff, 0x40, 0x40))
             } else {
                 None
@@ -174,11 +174,7 @@ fn selection_and_hover_boxes() {
     let image = render_editor_marks(|scene| {
         vec![
             Overlay::Box { rect: bounds(scene, &|i| i.node == ids::GROUND), color: SELECTION, outset: 2.0 },
-            Overlay::Box {
-                rect: bounds(scene, &|i| i.instance.first() == Some(&ids::FREE_BALL)),
-                color: HOVER,
-                outset: 2.0,
-            },
+            Overlay::Box { rect: bounds(scene, &|i| i.top == ids::FREE_BALL), color: HOVER, outset: 2.0 },
         ]
     });
     check("sample_t0_selection_hover_550x400_1x", image);
@@ -250,12 +246,12 @@ fn handles_on_a_rotated_node() {
     let ball = project.compositions.get_mut(&ids::STAGE).unwrap().nodes.get_mut(&ids::FREE_BALL).unwrap();
     ball.rest.transform.rotation = 30.0;
     ball.rest.transform.scale = Vec2::new(1.6, 1.0);
-    let scene = evaluate(&project, &RuntimeState::default(), Time::ZERO);
+    let scene = evaluate(&project, &World::default(), Time::ZERO);
     let world = scene.nodes[&ids::FREE_BALL].world;
     let local = scene
         .items
         .iter()
-        .filter(|i| i.instance.first() == Some(&ids::FREE_BALL))
+        .filter(|i| i.top == ids::FREE_BALL)
         .filter_map(|i| item_bounds_in(i, world.inverse()))
         .reduce(Rect::union)
         .unwrap();
@@ -292,8 +288,8 @@ fn shared_handles() {
     // Both balls selected: a box each, and one shared box with corner
     // handles around its centre.
     let image = render_editor_marks(|scene| {
-        let free = bounds(scene, &|i| i.instance.first() == Some(&ids::FREE_BALL));
-        let synced = bounds(scene, &|i| i.instance.first() == Some(&ids::SYNCED_BALL));
+        let free = bounds(scene, &|i| i.top == ids::FREE_BALL);
+        let synced = bounds(scene, &|i| i.top == ids::SYNCED_BALL);
         let shared = Rect {
             min: free.min.min(synced.min) - Vec2::splat(6.0),
             max: free.max.max(synced.max) + Vec2::splat(6.0),

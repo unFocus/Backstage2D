@@ -5,7 +5,7 @@
 //! instance of the root composition to the named animation (if it has one),
 //! e.g. `--crossfade squash@1s/0.2s`.
 
-use backstage_core::{DrawContent, RuntimeState, Time, evaluate, load};
+use backstage_core::{DrawContent, Time, World, evaluate, load};
 use std::path::PathBuf;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -29,7 +29,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let project = load(&PathBuf::from(dir))?;
     let now: Time = positional.get(1).map_or("0s", String::as_str).parse()?;
 
-    let mut state = RuntimeState::default();
+    let mut world = World::load(&project, project.root);
+    let scene_root = world.root().expect("the root composition exists");
     if let Some(spec) = crossfade {
         let (name, timing) = spec.split_once('@').unwrap_or_else(|| usage());
         let (start, duration) = timing.split_once('/').unwrap_or_else(|| usage());
@@ -42,23 +43,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             let comp = &project.compositions[&i.comp];
             if let Some((anim, _)) = comp.animations.iter().find(|(_, a)| a.name == name) {
-                state.crossfade(&project, &vec![*id], *anim, start, duration);
+                let instance = world.child(scene_root, *id).expect("loading spawns every instance");
+                world.crossfade(&project, instance, *anim, start, duration);
                 println!("crossfading {} ({}) to {name:?} at {start} over {duration}", node.name, comp.name);
             }
         }
     }
-    let scene = evaluate(&project, &state, now);
+    let scene = evaluate(&project, &world, now);
     println!("t = {now}: {} items", scene.items.len());
     for item in &scene.items {
-        let comp = item.instance.iter().fold(project.root, |comp, node| {
-            match &project.compositions[&comp].nodes[node].kind {
-                backstage_core::NodeKind::Instance(i) => i.comp,
-                _ => comp,
-            }
-        });
-        let comp = &project.compositions[&comp];
-        let path: Vec<_> =
-            std::iter::once("stage".to_owned()).chain(item.instance.iter().map(|n| n.to_string())).collect();
+        let instance = item.instance.expect("loading spawns every instance");
+        let comp = &project.compositions[&world.get(instance).unwrap().comp];
+        let depth = world.node_path(instance).unwrap().len();
         let pos = item.transform.transform_point2(backstage_core::Vec2::ZERO);
         let content = match item.content {
             DrawContent::Shape(shape) => match &comp.nodes[&item.node].kind {
@@ -73,7 +69,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!(
             "  {:<28} {:<10} at ({:7.2}, {:7.2})  scale ({:.3}, {:.3})  opacity {:.2}  {}",
             format!("{}/{}", comp.name, comp.nodes[&item.node].name),
-            format!("[{}]", path.len() - 1),
+            format!("[{depth}] {instance}"),
             pos.x,
             pos.y,
             item.transform.transform_vector2(backstage_core::Vec2::X).length(),

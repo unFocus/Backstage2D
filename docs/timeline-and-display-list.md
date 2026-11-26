@@ -39,7 +39,7 @@ below stay as they are.
   its own start time, and a weight that is either fixed or fading linearly.
   An instance without a mixer plays its configured (or default) animation
   at full weight from time zero.
-- **Runtime API** (`RuntimeState`):
+- **Runtime API** (`World`, on an instance's handle):
   - `play` switches immediately.
   - `crossfade` fades every other layer out and the target in. A layer
     that's still fading comes back without restarting, so quickly moving on

@@ -1,10 +1,10 @@
 //! Output of `evaluate`: a flat list of things to draw, in painter's order.
 
-use super::runtime::InstancePath;
 use crate::geom::ColorTransform;
 use crate::id::{AssetId, NodeId};
 use crate::node::{BlendMode, Props};
 use crate::shape::Shape;
+use crate::world::Handle;
 use glam::Affine2;
 use std::collections::BTreeMap;
 
@@ -29,8 +29,14 @@ pub struct NodeState {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct DrawItem<'p> {
-    /// The composition instance this item belongs to.
-    pub instance: InstancePath,
+    /// The live instance this item was drawn in (the world's root for the
+    /// evaluated composition's own nodes). `None` where the world has no
+    /// instance bound.
+    pub instance: Option<Handle>,
+    /// The node of the evaluated composition this item sits under: the item's
+    /// own node, or the outermost `Instance` node around it. What picking
+    /// selects.
+    pub top: NodeId,
     /// The node within that composition.
     pub node: NodeId,
     /// Local (node) coordinates to stage pixels.

@@ -20,14 +20,12 @@ pub mod sample;
 pub mod shape;
 pub mod time;
 pub mod validate;
+pub mod world;
 
 pub use animation::{Animation, Ease, EasePreset, Key, LoopMode, Marker, Property, Track, Value, ValueKind};
 pub use command::{Command, CommandError};
 pub use document::{Document, Entry, EntryError, ReplayError};
-pub use eval::{
-    DrawContent, DrawItem, InstancePath, Layer, Mixer, NodeState, RuntimeState, Scene, Weight, evaluate,
-    evaluate_from,
-};
+pub use eval::{DrawContent, DrawItem, NodeState, Scene, evaluate, evaluate_from};
 pub use geom::{Color, ColorTransform, Transform, Vec2};
 pub use id::{AnimId, AssetId, CompId, DrawingId, NodeId, ParseIdError};
 pub use io::{LoadError, SaveError, from_files, load, save, to_files};
@@ -42,6 +40,7 @@ pub use project::{
 pub use shape::{GradientStop, LineCap, LineJoin, Paint, PathCmd, Shape, Stroke, StyledPath};
 pub use time::{FLICKS_PER_SECOND, ParseTimeError, Time, TimeGrid};
 pub use validate::ValidationError;
+pub use world::{Handle, Instance as InstanceState, Layer, Mixer, Weight, World};
 
 #[cfg(test)]
 pub(crate) mod test_util;

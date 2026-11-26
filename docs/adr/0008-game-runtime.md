@@ -165,6 +165,42 @@ and run in `step`.
 - The roadmap is rebuilt around the templates: M6 brick breaker, M7 falling
   blocks, M8 platformer, M9 top-down adventure.
 
+## Implementation notes
+
+### The world (2026-11-26, M6)
+`backstage_core::world` replaces `RuntimeState` and `InstancePath`.
+- **`World`** holds slots of live `Instance`s (a composition, a parent handle,
+  the authored `Instance` node it was spawned for, its bound children by node,
+  and a mixer), a last-freed-first free list, and the root. It serializes to
+  RON. `Handle` is an index plus a generation that bumps when the slot is
+  freed.
+- **`World::load(project, comp)`** spawns the root and, in node-ID order, an
+  instance for every `Instance` node below it, through `spawn`, the path game
+  code will use. For now `spawn` binds only to authored `Instance` nodes;
+  where runtime spawns with no node draw is decided with M7's spawning.
+- **`evaluate` tolerates a partial or stale world.** An `Instance` node with
+  nothing bound (or bound to another composition) plays its defaults, as an
+  empty `RuntimeState` did. So an empty world is valid, and the editor passes
+  `World::with_root` (a root with only a mixer) instead of loading and
+  re-syncing a world after every edit or drag preview. A world whose root is
+  another composition is ignored by `evaluate_from`.
+- **Draw items** carry `instance: Option<Handle>` (the live instance) and
+  `top: NodeId` (the evaluated composition's node they sit under, which is
+  what picking and the editor want). `World::node_path` maps a handle back to
+  the document.
+- **Benchmark** (`cargo run --release -p backstage_core --example
+  world_bench -- <pairs>`, `sample::crowd`, half the free balls
+  crossfading; Ryzen 7 5700X, release build):
+
+  | Instances | Items | Load | `evaluate` median | p99 |
+  |---|---|---|---|---|
+  | 304 | 204 | 0.05 ms | 0.07 ms | 0.09 ms |
+  | 1,504 | 1,004 | 0.19 ms | 0.38 ms | 0.42 ms |
+  | 6,004 | 4,004 | 0.72 ms | 1.71 ms | 1.83 ms |
+
+  Linear in items, and well inside a 16.7 ms frame at the sizes the
+  templates need. No optimization was needed yet.
+
 ## Addendum (2026-11-06): clocks and perception
 
 ### Clocks: independent playback speed

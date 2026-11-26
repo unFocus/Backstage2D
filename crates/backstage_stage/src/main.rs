@@ -785,7 +785,7 @@ impl<'p> Shown<'p> {
     fn now(project: &'p Project, transport: &transport::Transport) -> Self {
         let comp = transport.composition().filter(|c| project.compositions.contains_key(c));
         let comp = comp.unwrap_or(project.root);
-        let scene = evaluate_from(project, &transport.state(), comp, transport.now(Instant::now()));
+        let scene = evaluate_from(project, &transport.state(comp), comp, transport.now(Instant::now()));
         let origin = (comp != project.root).then(|| {
             let s = &project.settings;
             Vec2::new(s.stage_width as f32, s.stage_height as f32) / 2.0

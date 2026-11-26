@@ -69,7 +69,8 @@ tree.** There are three layers:
    scripts, all in arenas keyed by stable IDs. It serializes, so a running
    movie can be saved, rewound, or moved to another process.
 3. **Evaluated scene.** Derived every frame by
-   `evaluate(&Document, &RuntimeState, time) -> Scene`. It's a flat list of
+   `evaluate(&Document, &RuntimeState, time) -> Scene` (now `&World`; see
+   ADR 0008). It's a flat list of
    what to draw (world transform, color transform, depth, mesh or bitmap).
    The renderer draws it, and hit testing and the editor's on-stage tools
    read it.
@@ -252,7 +253,8 @@ pub struct Time(pub i64); // flicks
 ```
 
 ### Evaluation
-`evaluate(&Project, &RuntimeState, now) -> Scene`:
+`evaluate(&Project, &RuntimeState, now) -> Scene` (the state is now a
+`World`, ADR 0008):
 1. Walk the node tree from the root composition, starting from rest values.
 2. For each composition instance, sample its active animations (from the
    mixer state, or the parent's clock for synced instances) and blend them.

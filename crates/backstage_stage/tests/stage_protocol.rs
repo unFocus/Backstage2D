@@ -431,11 +431,11 @@ fn centre_of(node: backstage_core::NodeId) -> backstage_core::Vec2 {
 /// The bounds of everything `node` draws at time zero.
 fn bounds_of(node: backstage_core::NodeId) -> backstage_render::pick::Rect {
     let project = sample::bounce();
-    let scene = backstage_core::evaluate(&project, &backstage_core::RuntimeState::default(), Time::ZERO);
+    let scene = backstage_core::evaluate(&project, &backstage_core::World::default(), Time::ZERO);
     scene
         .items
         .iter()
-        .filter(|i| i.node == node || i.instance.first() == Some(&node))
+        .filter(|i| i.top == node)
         .filter_map(backstage_render::pick::item_bounds)
         .reduce(backstage_render::pick::Rect::union)
         .unwrap()
@@ -791,15 +791,12 @@ fn dragging_a_node_commits_one_undoable_move() {
 /// The centre of what `node` draws at `secs` on the stage's main animation.
 fn centre_at(node: backstage_core::NodeId, secs: f64) -> backstage_core::Vec2 {
     let project = sample::bounce();
-    let scene = backstage_core::evaluate(
-        &project,
-        &backstage_core::RuntimeState::default(),
-        Time::from_secs_f64(secs),
-    );
+    let scene =
+        backstage_core::evaluate(&project, &backstage_core::World::default(), Time::from_secs_f64(secs));
     let b = scene
         .items
         .iter()
-        .filter(|i| i.node == node || i.instance.first() == Some(&node))
+        .filter(|i| i.top == node)
         .filter_map(backstage_render::pick::item_bounds)
         .reduce(backstage_render::pick::Rect::union)
         .unwrap();
@@ -1043,11 +1040,11 @@ fn with_snapping_a_handle_puts_the_true_corner_on_the_grid() {
     let command = drag_commit(&edits(&mut stage));
     let mut project = sample::bounce();
     command.apply(&mut project).unwrap();
-    let scene = backstage_core::evaluate(&project, &backstage_core::RuntimeState::default(), Time::ZERO);
+    let scene = backstage_core::evaluate(&project, &backstage_core::World::default(), Time::ZERO);
     let ball = scene
         .items
         .iter()
-        .filter(|i| i.instance.first() == Some(&ids::FREE_BALL))
+        .filter(|i| i.top == ids::FREE_BALL)
         .filter_map(backstage_render::pick::item_bounds)
         .reduce(backstage_render::pick::Rect::union)
         .unwrap();

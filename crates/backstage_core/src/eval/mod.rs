@@ -1,14 +1,12 @@
-//! `evaluate`: the document plus runtime state at a moment, as a flat list
-//! of things to draw. Pure and deterministic. See ADR 0003.
+//! `evaluate`: the document plus the world at a moment, as a flat list of
+//! things to draw. Pure and deterministic. See ADR 0003 and ADR 0008.
 
 pub mod blend;
 pub mod clock;
 pub mod ease;
-pub mod runtime;
 pub mod scene;
 pub mod track;
 
-pub use runtime::{InstancePath, Layer, Mixer, RuntimeState, Weight};
 pub use scene::{DrawContent, DrawItem, NodeState, Scene};
 
 use crate::animation::{Animation, Property, Track, Value};
@@ -17,28 +15,25 @@ use crate::id::{CompId, NodeId};
 use crate::node::{NodeKind, Repeat, TimeMode};
 use crate::project::{Composition, Project};
 use crate::time::Time;
+use crate::world::{Handle, MAX_DEPTH, World};
 use glam::{Affine2, Mat2, Vec2};
 use std::collections::BTreeMap;
 
-/// Guards against runaway nesting in invalid data (validation already
-/// rejects compositions that contain themselves).
-const MAX_DEPTH: usize = 64;
-
 /// The project's stage at global time `now`.
-pub fn evaluate<'p>(project: &'p Project, state: &RuntimeState, now: Time) -> Scene<'p> {
-    evaluate_from(project, state, project.root, now)
+pub fn evaluate<'p>(project: &'p Project, world: &World, now: Time) -> Scene<'p> {
+    evaluate_from(project, world, project.root, now)
 }
 
 /// Any composition as the root (the editor edits one composition at a
-/// time). The root runs as a free instance at the empty path, so its mixer
-/// in `state` picks its animations.
-pub fn evaluate_from<'p>(project: &'p Project, state: &RuntimeState, root: CompId, now: Time) -> Scene<'p> {
-    let mut eval = Evaluator { project, state, now, items: Vec::new(), nodes: BTreeMap::new() };
+/// time). The root runs as a free instance; the world's root plays it if it
+/// is an instance of `root`, and its defaults play otherwise.
+pub fn evaluate_from<'p>(project: &'p Project, world: &World, root: CompId, now: Time) -> Scene<'p> {
+    let mut eval = Evaluator { project, world, now, items: Vec::new(), nodes: BTreeMap::new() };
     if let Some(comp) = project.compositions.get(&root) {
-        let path = InstancePath::new();
+        let handle = world.root().filter(|&h| world.get(h).is_some_and(|i| i.comp == root));
         let default = comp.default_animation;
-        let layers = eval.free_layers(comp, &path, default);
-        eval.composition(comp, layers, &path, &Inherited::ROOT, 0);
+        let layers = eval.free_layers(comp, handle, default);
+        eval.composition(comp, layers, Place { handle, top: None }, &Inherited::ROOT, 0);
     }
     Scene { items: eval.items, nodes: eval.nodes }
 }
@@ -75,19 +70,29 @@ struct ActiveLayer<'p> {
     tracks: BTreeMap<NodeId, Vec<&'p Track>>,
 }
 
+/// Where a composition instance sits.
+#[derive(Clone, Copy)]
+struct Place {
+    /// The live instance playing it, if the world has one bound there.
+    handle: Option<Handle>,
+    /// The node of the evaluated composition it sits under; `None` for the
+    /// evaluated composition itself.
+    top: Option<NodeId>,
+}
+
 /// One composition instance being walked.
 struct Frame<'p> {
     comp: &'p Composition,
     layers: Vec<ActiveLayer<'p>>,
     /// Local time of the strongest layer; synced children follow it.
     dominant_local: Time,
-    path: InstancePath,
+    place: Place,
     depth: usize,
 }
 
-struct Evaluator<'p, 's> {
+struct Evaluator<'p, 'w> {
     project: &'p Project,
-    state: &'s RuntimeState,
+    world: &'w World,
     now: Time,
     items: Vec<DrawItem<'p>>,
     nodes: BTreeMap<NodeId, scene::NodeState>,
@@ -99,10 +104,10 @@ impl<'p> Evaluator<'p, '_> {
     fn free_layers(
         &self,
         comp: &'p Composition,
-        path: &InstancePath,
+        handle: Option<Handle>,
         default: Option<crate::id::AnimId>,
     ) -> Vec<LayerInput<'p>> {
-        match self.state.mixers.get(path) {
+        match handle.and_then(|h| self.world.get(h)).and_then(|i| i.mixer.as_ref()) {
             Some(mixer) => mixer
                 .layers
                 .iter()
@@ -129,7 +134,7 @@ impl<'p> Evaluator<'p, '_> {
         &mut self,
         comp: &'p Composition,
         inputs: Vec<LayerInput<'p>>,
-        path: &InstancePath,
+        place: Place,
         inherited: &Inherited,
         depth: usize,
     ) {
@@ -152,7 +157,7 @@ impl<'p> Evaluator<'p, '_> {
             .collect();
         let dominant_local =
             blend::strongest(layers.iter().map(|l| (l.local, l.weight))).unwrap_or(Time::ZERO);
-        let frame = Frame { comp, layers, dominant_local, path: path.clone(), depth };
+        let frame = Frame { comp, layers, dominant_local, place, depth };
         self.node(&frame, comp.root, inherited);
     }
 
@@ -192,7 +197,7 @@ impl<'p> Evaluator<'p, '_> {
             opacity: parent.opacity * props.opacity,
             color: compose(&props.color, &parent.color),
         };
-        if frame.path.is_empty() {
+        if frame.depth == 0 {
             self.nodes.insert(id, scene::NodeState { props, world: here.transform });
         }
         if !props.visible {
@@ -200,7 +205,8 @@ impl<'p> Evaluator<'p, '_> {
         }
         let emit = |this: &mut Self, content| {
             this.items.push(DrawItem {
-                instance: frame.path.clone(),
+                instance: frame.place.handle,
+                top: frame.place.top.unwrap_or(id),
                 node: id,
                 transform: here.transform,
                 opacity: here.opacity,
@@ -222,11 +228,16 @@ impl<'p> Evaluator<'p, '_> {
             NodeKind::Mask => return, // Not yet supported: mask and its children are skipped.
             NodeKind::Instance(instance) => {
                 if let Some(child) = self.project.compositions.get(&instance.comp) {
-                    let mut path = frame.path.clone();
-                    path.push(id);
+                    // The live instance bound to this node, if it plays this composition.
+                    let handle = frame
+                        .place
+                        .handle
+                        .and_then(|h| self.world.child(h, id))
+                        .filter(|&h| self.world.get(h).is_some_and(|i| i.comp == instance.comp));
+                    let place = Place { handle, top: frame.place.top.or(Some(id)) };
                     let inputs = match instance.time {
                         TimeMode::Free { animation } => {
-                            self.free_layers(child, &path, animation.or(child.default_animation))
+                            self.free_layers(child, handle, animation.or(child.default_animation))
                         }
                         TimeMode::Synced { animation, offset, repeat } => child
                             .animations
@@ -240,7 +251,7 @@ impl<'p> Evaluator<'p, '_> {
                             .into_iter()
                             .collect(),
                     };
-                    self.composition(child, inputs, &path, &here, frame.depth + 1);
+                    self.composition(child, inputs, place, &here, frame.depth + 1);
                 }
             }
         }
@@ -293,8 +304,15 @@ mod tests {
         item.transform.transform_point2(Vec2::ZERO)
     }
 
-    fn item<'a, 'p>(scene: &'a Scene<'p>, instance: &[NodeId], node: NodeId) -> &'a DrawItem<'p> {
-        scene.items.iter().find(|i| i.instance == instance && i.node == node).expect("item not in scene")
+    fn item<'a, 'p>(scene: &'a Scene<'p>, top: NodeId, node: NodeId) -> &'a DrawItem<'p> {
+        scene.items.iter().find(|i| i.top == top && i.node == node).expect("item not in scene")
+    }
+
+    /// The sample's world, and the live free ball in it.
+    fn world_and_free_ball(p: &Project) -> (World, Handle) {
+        let world = World::load(p, p.root);
+        let ball = world.child(world.root().unwrap(), FREE_BALL).unwrap();
+        (world, ball)
     }
 
     #[test]
@@ -340,53 +358,48 @@ mod tests {
         let root = ball.nodes.get_mut(&BALL_ROOT).unwrap();
         root.rest.opacity = 0.5;
         root.rest.transform.position = Vec2::new(10.0, 0.0);
-        let scene = evaluate(&p, &RuntimeState::default(), s(1, 2));
-        let body = item(&scene, &[FREE_BALL], BALL_BODY);
+        let scene = evaluate(&p, &World::default(), s(1, 2));
+        let body = item(&scene, FREE_BALL, BALL_BODY);
         assert!(close(origin(body), Vec2::new(410.0, 300.0)), "{:?}", origin(body));
         assert_eq!(body.opacity, 0.5);
 
         p.compositions.get_mut(&BALL).unwrap().nodes.get_mut(&BALL_ROOT).unwrap().rest.visible = false;
-        let scene = evaluate(&p, &RuntimeState::default(), s(1, 2));
+        let scene = evaluate(&p, &World::default(), s(1, 2));
         assert!(scene.items.iter().all(|i| i.node != BALL_BODY), "invisible ball subtree must be skipped");
     }
 
     #[test]
     fn sample_bounces_over_time() {
         let p = sample::bounce();
-        let state = RuntimeState::default();
+        let state = World::default();
         let at = |t: Time| evaluate(&p, &state, t);
 
         // Painter's order follows the stage's children: ground, eyes, free ball, synced ball.
         let scene = at(Time::ZERO);
-        let order: Vec<_> = scene.items.iter().map(|i| (i.instance.clone(), i.node)).collect();
+        let order: Vec<_> = scene.items.iter().map(|i| (i.top, i.node)).collect();
         assert_eq!(
             order,
-            vec![
-                (vec![], GROUND),
-                (vec![EYES], BLINKER_EYE),
-                (vec![FREE_BALL], BALL_BODY),
-                (vec![SYNCED_BALL], BALL_BODY)
-            ]
+            vec![(GROUND, GROUND), (EYES, BLINKER_EYE), (FREE_BALL, BALL_BODY), (SYNCED_BALL, BALL_BODY)]
         );
 
         // Free ball: bounce keys Y from -180 (t = 0) to 0 (t = 0.5 s), on a rest y of 300.
-        assert!(close(origin(item(&scene, &[FREE_BALL], BALL_BODY)), Vec2::new(400.0, 120.0)));
+        assert!(close(origin(item(&scene, FREE_BALL, BALL_BODY)), Vec2::new(400.0, 120.0)));
         let half = at(s(1, 2));
-        assert!(close(origin(item(&half, &[FREE_BALL], BALL_BODY)), Vec2::new(400.0, 300.0)));
+        assert!(close(origin(item(&half, FREE_BALL, BALL_BODY)), Vec2::new(400.0, 300.0)));
 
         // Synced ball at 0.5 s: stage-local 0.5 s plus the 0.25 s offset = 0.75 s into
         // bounce, halfway up (ease-out) from 0 to -180. X follows the stage's main track.
         let y = 300.0 - 180.0 * ease::ease(crate::animation::Ease::Preset(EasePreset::EaseOut), 0.5);
         let x = 120.0 + 140.0 * ease::ease(crate::animation::Ease::Preset(EasePreset::EaseInOut), 0.125);
-        assert!(close(origin(item(&half, &[SYNCED_BALL], BALL_BODY)), Vec2::new(x, y)));
+        assert!(close(origin(item(&half, SYNCED_BALL, BALL_BODY)), Vec2::new(x, y)));
     }
 
     #[test]
     fn flipbook_follows_hold_keys() {
         let p = sample::bounce();
         let drawing_at = |t: Time| {
-            let scene = evaluate(&p, &RuntimeState::default(), t);
-            let DrawContent::Shape(shape) = item(&scene, &[EYES], BLINKER_EYE).content else { panic!() };
+            let scene = evaluate(&p, &World::default(), t);
+            let DrawContent::Shape(shape) = item(&scene, EYES, BLINKER_EYE).content else { panic!() };
             let NodeKind::Flipbook(drawings) = &p.compositions[&BLINKER].nodes[&BLINKER_EYE].kind else {
                 panic!()
             };
@@ -402,19 +415,87 @@ mod tests {
     #[test]
     fn mixers_shift_free_instances() {
         let p = sample::bounce();
-        let mut state = RuntimeState::default();
-        state.play(&vec![FREE_BALL], BALL_BOUNCE, s(1, 4));
+        let (mut state, ball) = world_and_free_ball(&p);
+        state.play(ball, BALL_BOUNCE, s(1, 4));
         let scene = evaluate(&p, &state, s(3, 4));
-        assert!(close(origin(item(&scene, &[FREE_BALL], BALL_BODY)), Vec2::new(400.0, 300.0)));
+        assert!(close(origin(item(&scene, FREE_BALL, BALL_BODY)), Vec2::new(400.0, 300.0)));
         // The synced ball ignores mixers: it follows its parent.
-        let synced = evaluate(&p, &RuntimeState::default(), s(3, 4));
-        assert_eq!(item(&scene, &[SYNCED_BALL], BALL_BODY), item(&synced, &[SYNCED_BALL], BALL_BODY));
+        let synced = evaluate(&p, &World::default(), s(3, 4));
+        assert_eq!(
+            drawn_item(item(&scene, SYNCED_BALL, BALL_BODY)),
+            drawn_item(item(&synced, SYNCED_BALL, BALL_BODY))
+        );
+    }
+
+    /// An item without the live instance it was drawn in: what it looks like.
+    fn drawn_item<'p>(item: &DrawItem<'p>) -> DrawItem<'p> {
+        DrawItem { instance: None, ..item.clone() }
+    }
+
+    fn drawn<'p>(scene: &Scene<'p>) -> Scene<'p> {
+        Scene { items: scene.items.iter().map(drawn_item).collect(), nodes: scene.nodes.clone() }
+    }
+
+    #[test]
+    fn empty_root_only_and_loaded_worlds_draw_alike() {
+        let p = sample::bounce();
+        let loaded = World::load(&p, p.root);
+        let root_only = World::with_root(STAGE, None);
+        for t in [Time::ZERO, s(7, 24), s(11, 10), s(3, 1)] {
+            let want = evaluate(&p, &World::default(), t);
+            assert_eq!(drawn(&evaluate(&p, &loaded, t)), want);
+            assert_eq!(drawn(&evaluate(&p, &root_only, t)), want);
+        }
+        // The loaded world names the instances each item was drawn in.
+        let scene = evaluate(&p, &loaded, Time::ZERO);
+        let root = loaded.root().unwrap();
+        for item in &scene.items {
+            let want = if item.top == item.node { root } else { loaded.child(root, item.top).unwrap() };
+            assert_eq!(item.instance, Some(want), "{:?}", item.node);
+        }
+    }
+
+    #[test]
+    fn a_world_of_another_composition_plays_defaults() {
+        let p = sample::bounce();
+        let (mut world, ball) = world_and_free_ball(&p);
+        world.play(world.root().unwrap(), crate::id::AnimId::from_raw(1), Time::ZERO);
+        world.play(ball, BALL_SQUASH, Time::ZERO);
+        // Showing the ball composition: the world's root is the stage, so it doesn't apply.
+        assert_eq!(
+            evaluate_from(&p, &world, BALL, s(1, 2)),
+            evaluate_from(&p, &World::default(), BALL, s(1, 2))
+        );
+    }
+
+    #[test]
+    fn instances_added_after_loading_play_their_defaults() {
+        let mut p = sample::bounce();
+        let (mut world, ball) = world_and_free_ball(&p);
+        world.play(ball, BALL_SQUASH, Time::ZERO);
+        let extra = NodeId::from_raw(0x5747_1999);
+        let stage = p.compositions.get_mut(&STAGE).unwrap();
+        let free = stage.nodes[&FREE_BALL].clone();
+        stage.nodes.insert(extra, free);
+        stage.nodes.get_mut(&STAGE_ROOT).unwrap().children.push(extra);
+
+        let at = s(1, 10);
+        let scene = evaluate(&p, &world, at);
+        let added = item(&scene, extra, BALL_BODY);
+        assert_eq!(added.instance, None, "nothing bound to it");
+        let unbound = evaluate(&p, &World::default(), at);
+        assert_eq!(drawn_item(added), drawn_item(item(&unbound, extra, BALL_BODY)));
+        assert_ne!(
+            item(&scene, FREE_BALL, BALL_BODY).transform,
+            added.transform,
+            "the bound one plays squash"
+        );
     }
 
     #[test]
     fn deterministic() {
         let p = sample::bounce();
-        let state = RuntimeState::default();
+        let state = World::default();
         for t in [Time::ZERO, s(7, 24), s(3, 1), s(-1, 2)] {
             assert_eq!(evaluate(&p, &state, t), evaluate(&p, &state, t));
         }
@@ -423,12 +504,10 @@ mod tests {
     #[test]
     fn evaluate_from_any_composition() {
         let p = sample::bounce();
-        let scene = evaluate_from(&p, &RuntimeState::default(), BALL, Time::ZERO);
+        let scene = evaluate_from(&p, &World::default(), BALL, Time::ZERO);
         assert_eq!(scene.items.len(), 1);
         assert!(close(origin(&scene.items[0]), Vec2::new(0.0, -180.0)));
-        assert!(
-            evaluate_from(&p, &RuntimeState::default(), CompId::from_raw(1), Time::ZERO).items.is_empty()
-        );
+        assert!(evaluate_from(&p, &World::default(), CompId::from_raw(1), Time::ZERO).items.is_empty());
     }
 
     #[test]
@@ -440,7 +519,7 @@ mod tests {
             .insert(NodeId::from_raw(1), Node::new("mask", NodeKind::Mask).with_children(vec![GROUND]));
         stage.nodes.get_mut(&STAGE_ROOT).unwrap().children.retain(|&n| n != GROUND);
         stage.nodes.get_mut(&STAGE_ROOT).unwrap().children.insert(0, NodeId::from_raw(1));
-        let scene = evaluate(&p, &RuntimeState::default(), Time::ZERO);
+        let scene = evaluate(&p, &World::default(), Time::ZERO);
         assert!(scene.items.iter().all(|i| i.node != GROUND));
     }
 
@@ -462,7 +541,7 @@ mod tests {
     }
 
     fn body_y_and_scale_x(scene: &Scene) -> (f32, f32) {
-        let body = item(scene, &[FREE_BALL], BALL_BODY);
+        let body = item(scene, FREE_BALL, BALL_BODY);
         let origin = body.transform.transform_point2(Vec2::ZERO);
         let x_axis = body.transform.transform_vector2(Vec2::X);
         (origin.y, x_axis.length())
@@ -471,20 +550,19 @@ mod tests {
     #[test]
     fn explicit_full_weight_layer_matches_the_implicit_default() {
         let p = sample::bounce();
-        let mut state = RuntimeState::default();
-        state.play(&vec![FREE_BALL], BALL_BOUNCE, Time::ZERO);
+        let (mut state, ball) = world_and_free_ball(&p);
+        state.play(ball, BALL_BOUNCE, Time::ZERO);
         for t in [Time::ZERO, s(1, 3), s(5, 4)] {
-            assert_eq!(evaluate(&p, &state, t), evaluate(&p, &RuntimeState::default(), t));
+            assert_eq!(drawn(&evaluate(&p, &state, t)), drawn(&evaluate(&p, &World::default(), t)));
         }
     }
 
     #[test]
     fn crossfade_blends_each_animation_at_its_own_time() {
         let p = sample::bounce();
-        let mut state = RuntimeState::default();
-        let path = vec![FREE_BALL];
+        let (mut state, ball) = world_and_free_ball(&p);
         let (start, dur) = (s(1, 1), s(1, 5));
-        state.crossfade(&p, &path, BALL_SQUASH, start, dur);
+        state.crossfade(&p, ball, BALL_SQUASH, start, dur);
 
         // Midpoint: bounce (started at 0) is 1.1 s in, squash (started at 1 s) is 0.1 s in,
         // each at weight 0.5. Bounce doesn't key ScaleX, so its half falls back to rest (1).
@@ -503,10 +581,10 @@ mod tests {
         assert!((y - 300.0).abs() < EPS && (sx - alone_sx).abs() < EPS, "y {y}, sx {sx}");
 
         // The synced ball follows its parent, not the free ball's mixer.
-        let plain = evaluate(&p, &RuntimeState::default(), mid);
+        let plain = evaluate(&p, &World::default(), mid);
         assert_eq!(
-            item(&evaluate(&p, &state, mid), &[SYNCED_BALL], BALL_BODY),
-            item(&plain, &[SYNCED_BALL], BALL_BODY)
+            drawn_item(item(&evaluate(&p, &state, mid), SYNCED_BALL, BALL_BODY)),
+            drawn_item(item(&plain, SYNCED_BALL, BALL_BODY))
         );
         assert_eq!(evaluate(&p, &state, mid), evaluate(&p, &state, mid));
     }
@@ -520,12 +598,12 @@ mod tests {
         stage
             .animations
             .insert(second, Animation::new("second", Time::from_secs(1), crate::animation::LoopMode::Loop));
-        let mut state = RuntimeState::default();
-        state.crossfade(&p, &vec![], second, s(1, 1), s(1, 5));
+        let mut state = World::load(&p, p.root);
+        state.crossfade(&p, state.root().unwrap(), second, s(1, 1), s(1, 5));
 
         let eyes_drawing = |t: Time| {
             let scene = evaluate(&p, &state, t);
-            let DrawContent::Shape(shape) = item(&scene, &[EYES], BLINKER_EYE).content else { panic!() };
+            let DrawContent::Shape(shape) = item(&scene, EYES, BLINKER_EYE).content else { panic!() };
             let NodeKind::Flipbook(d) = &p.compositions[&BLINKER].nodes[&BLINKER_EYE].kind else { panic!() };
             d.iter().position(|d| std::ptr::eq(&d.shape, shape)).unwrap()
         };
@@ -534,13 +612,13 @@ mod tests {
         // ...at 1.55 s "second" dominates: it started at 1 s, so the blinker sees 0.55 s → drawing 0,
         // whereas following "main" would have shown drawing 1.
         assert_eq!(eyes_drawing(s(155, 100)), 0);
-        assert_eq!(evaluate(&p, &RuntimeState::default(), s(155, 100)).items.len(), 4);
+        assert_eq!(evaluate(&p, &World::default(), s(155, 100)).items.len(), 4);
     }
 
     #[test]
     fn node_states_cover_the_compositions_own_nodes() {
         let project = sample::bounce();
-        let scene = evaluate(&project, &RuntimeState::default(), Time::from_secs(2));
+        let scene = evaluate(&project, &World::default(), Time::from_secs(2));
         let stage = &project.compositions[&STAGE];
         // Every node of the stage composition, groups included; none from
         // inside the instances.
@@ -563,7 +641,7 @@ mod tests {
         let mut project = sample::bounce();
         let comp = project.compositions.get_mut(&STAGE).unwrap();
         comp.nodes.get_mut(&STAGE_ROOT).unwrap().rest.transform.scale = Vec2::splat(2.0);
-        let scene = evaluate(&project, &RuntimeState::default(), Time::ZERO);
+        let scene = evaluate(&project, &World::default(), Time::ZERO);
         let ground = scene.nodes[&GROUND];
         assert_eq!(ground.world.matrix2, Mat2::from_diagonal(Vec2::splat(2.0)), "scaled by its group");
         assert_eq!(ground.props, project.compositions[&STAGE].nodes[&GROUND].rest, "its own props unscaled");

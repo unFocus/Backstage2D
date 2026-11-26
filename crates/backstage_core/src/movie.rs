@@ -256,7 +256,7 @@ mod tests {
     use super::*;
     use crate::sample::{self, ids::*};
     use crate::test_util::{pick, seed};
-    use crate::{RuntimeState, Time, evaluate};
+    use crate::{Time, World, evaluate};
     use proptest::prelude::*;
     use std::path::PathBuf;
 
@@ -353,7 +353,7 @@ mod tests {
     fn a_movie_plays_like_the_project() {
         let project = flagged();
         let movie = read_movie(&publish(&project).unwrap()).unwrap();
-        let state = RuntimeState::default();
+        let state = World::default();
         for ms in [0u32, 250, 1000, 3900, 60_000] {
             let at = Time::from_secs_f64(f64::from(ms) / 1000.0);
             let (want, got) = (evaluate(&project, &state, at), evaluate(&movie, &state, at));

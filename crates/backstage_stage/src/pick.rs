@@ -30,7 +30,7 @@ impl<'c> Picker<'c> {
     /// The node of this composition that drew `item`: itself, or the
     /// top-level instance it's inside.
     fn owner(item: &DrawItem) -> NodeId {
-        item.instance.first().copied().unwrap_or(item.node)
+        item.top
     }
 
     /// What a click on `owner` selects.
@@ -126,7 +126,7 @@ mod tests {
     use super::Picker;
     use backstage_core::sample::{self, ids::*};
     use backstage_core::{
-        Command, Node, NodeFlags, NodeId, NodeKind, Project, RuntimeState, Scene, Time, Vec2, evaluate,
+        Command, Node, NodeFlags, NodeId, NodeKind, Project, Scene, Time, Vec2, World, evaluate,
     };
     use backstage_render::pick::item_bounds;
 
@@ -148,7 +148,7 @@ mod tests {
     }
 
     fn scene(project: &Project) -> Scene<'_> {
-        evaluate(project, &RuntimeState::default(), Time::ZERO)
+        evaluate(project, &World::default(), Time::ZERO)
     }
 
     /// The centre of what `node` draws.

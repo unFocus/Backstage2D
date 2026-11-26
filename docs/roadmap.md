@@ -158,9 +158,11 @@ sample and tested by recorded input replays (a world-state hash and golden
 frames). The steps inside each milestone get planned when it starts.
 
 ### M6: a playable game → the brick breaker template
-- [ ] **The world:** an arena of instances named by generational handles;
+- [x] **The world:** an arena of instances named by generational handles;
   loading a scene spawns its authored tree. Replaces `RuntimeState` and
-  `InstancePath` at runtime. A benchmark of `evaluate` over the world.
+  `InstancePath` at runtime. A benchmark of `evaluate` over the world
+  (`examples/world_bench.rs`: about 0.4 ms a frame for 1,500 instances,
+  see ADR 0008's implementation notes).
 - [ ] **Clocks** (ADR 0008's addendum): named clocks with rates and parents,
   per-instance rates, ramps, pauses, and hit-stop, accumulated in `step`.
   Instances, mixer layers, and fades read their clock, not global time.

@@ -25,7 +25,7 @@
 //! return.
 
 use backstage_core::sample::ids::{EYES, FREE_BALL, GROUND, SYNCED_BALL};
-use backstage_core::{CompId, NodeId, Project, RuntimeState, Time, Vec2, evaluate_from};
+use backstage_core::{CompId, NodeId, Project, Time, Vec2, World, evaluate_from};
 use std::time::Duration;
 
 pub const SMOKE_ENV: &str = "BACKSTAGE_SMOKE";
@@ -503,8 +503,8 @@ pub fn stage_point(project: &Project, comp: CompId, time: Time, target: ClickTar
         ClickTarget::Stage(p) => return Some(p),
         ClickTarget::Node(node) => node,
     };
-    let scene = evaluate_from(project, &RuntimeState::default(), comp, time);
-    let item = scene.items.iter().find(|i| i.instance.first().copied().unwrap_or(i.node) == node)?;
+    let scene = evaluate_from(project, &World::default(), comp, time);
+    let item = scene.items.iter().find(|i| i.top == node)?;
     let backstage_core::DrawContent::Shape(shape) = item.content else { return None };
     let ends = shape.paths.first()?.path.iter().filter_map(|cmd| match *cmd {
         backstage_core::PathCmd::MoveTo(p)
@@ -555,8 +555,8 @@ mod tests {
         assert_eq!(at(ClickTarget::Stage(Vec2::ONE)), Vec2::ONE);
         // The free ball's body is a circle around the instance's origin.
         let ball = at(ClickTarget::Node(FREE_BALL));
-        let scene = backstage_core::evaluate(&project, &backstage_core::RuntimeState::default(), Time::ZERO);
-        let body = scene.items.iter().find(|i| i.instance.first() == Some(&FREE_BALL)).unwrap();
+        let scene = backstage_core::evaluate(&project, &backstage_core::World::default(), Time::ZERO);
+        let body = scene.items.iter().find(|i| i.top == FREE_BALL).unwrap();
         assert!(ball.distance(body.transform.translation) < 30.0, "{ball} vs {}", body.transform.translation);
         assert_eq!(stage_point(&project, STAGE, Time::ZERO, ClickTarget::Node(NodeId::from_raw(1))), None);
         assert!(PICKS.iter().all(|p| stage_point(&project, STAGE, Time::ZERO, p.target).is_some()));

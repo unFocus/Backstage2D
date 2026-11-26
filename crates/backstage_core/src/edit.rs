@@ -9,12 +9,13 @@
 use crate::animation::{Animation, Key, Property, Value};
 use crate::command::Command;
 use crate::eval::clock::local_time;
-use crate::eval::{RuntimeState, evaluate_from};
+use crate::eval::evaluate_from;
 use crate::geom::Vec2;
 use crate::id::{AnimId, CompId, NodeId};
 use crate::node::Repeat;
 use crate::project::{Composition, Project};
 use crate::time::Time;
+use crate::world::{Mixer, World};
 use glam::Affine2;
 use std::collections::BTreeMap;
 
@@ -33,14 +34,11 @@ impl At {
         Some((id, comp.animations.get(&id)?))
     }
 
-    /// What `evaluate` needs to show this playhead on the composition: the
-    /// chosen animation from time zero, or (with none) its default.
-    pub fn state(&self) -> RuntimeState {
-        let mut state = RuntimeState::default();
-        if let Some(anim) = self.anim {
-            state.play(&Vec::new(), anim, Time::ZERO);
-        }
-        state
+    /// What `evaluate_from` needs to show this playhead on `comp`: a root
+    /// playing the chosen animation from time zero, or (with none) its
+    /// default. Everything inside plays its defaults.
+    pub fn state(&self, comp: CompId) -> World {
+        World::with_root(comp, self.anim.map(|anim| Mixer::playing(anim, Time::ZERO)))
     }
 }
 
@@ -94,7 +92,7 @@ pub fn move_nodes(
     delta: Vec2,
 ) -> Option<Command> {
     let composition = project.compositions.get(&comp)?;
-    let scene = evaluate_from(project, &at.state(), comp, at.clock);
+    let scene = evaluate_from(project, &at.state(comp), comp, at.clock);
     let parents: BTreeMap<NodeId, NodeId> =
         composition.nodes.iter().flat_map(|(&id, n)| n.children.iter().map(move |&c| (c, id))).collect();
     let moved_with_ancestor = |mut node: NodeId| {
@@ -139,7 +137,7 @@ struct Placed {
 
 fn placed(project: &Project, comp: CompId, at: &At, node: NodeId) -> Option<Placed> {
     let composition = project.compositions.get(&comp)?;
-    let scene = evaluate_from(project, &at.state(), comp, at.clock);
+    let scene = evaluate_from(project, &at.state(comp), comp, at.clock);
     let state = scene.nodes.get(&node)?;
     let parent_id = composition.nodes.iter().find(|(_, n)| n.children.contains(&node)).map(|(&id, _)| id);
     let parent = parent_id.and_then(|p| scene.nodes.get(&p)).map_or(Affine2::IDENTITY, |s| s.world);
@@ -252,7 +250,7 @@ pub fn transform_nodes(
     scale: f32,
 ) -> Option<Command> {
     let composition = project.compositions.get(&comp)?;
-    let scene = evaluate_from(project, &at.state(), comp, at.clock);
+    let scene = evaluate_from(project, &at.state(comp), comp, at.clock);
     let parents: BTreeMap<NodeId, NodeId> =
         composition.nodes.iter().flat_map(|(&id, n)| n.children.iter().map(move |&c| (c, id))).collect();
     let moved_with_ancestor = |mut node: NodeId| {
@@ -316,7 +314,7 @@ pub fn snapped_move(
     delta: Vec2,
     spacing: f32,
 ) -> Vec2 {
-    let scene = evaluate_from(project, &at.state(), comp, at.clock);
+    let scene = evaluate_from(project, &at.state(comp), comp, at.clock);
     let Some(state) = scene.nodes.get(&node) else { return delta };
     let pivot = state.world.transform_point2(state.props.transform.pivot);
     snap(pivot + delta, spacing) - pivot
@@ -379,12 +377,13 @@ mod tests {
             panic!("{parts:?}")
         };
         assert_eq!((*anim, key.at, key.ease), (STAGE_MAIN, Time::from_secs(1), Ease::Linear), "a new key");
-        let before = evaluate_from(&project, &playhead.state(), STAGE, playhead.clock).nodes[&SYNCED_BALL];
+        let before =
+            evaluate_from(&project, &playhead.state(STAGE), STAGE, playhead.clock).nodes[&SYNCED_BALL];
         assert_eq!(key.value, Value::Number(before.props.transform.position.x + 10.0), "from where it is");
         assert_eq!(rest.transform.position.y, rest_y(&project) + 20.0);
 
         let edited = applied(&project, &command);
-        let after = evaluate_from(&edited, &playhead.state(), STAGE, playhead.clock).nodes[&SYNCED_BALL];
+        let after = evaluate_from(&edited, &playhead.state(STAGE), STAGE, playhead.clock).nodes[&SYNCED_BALL];
         let moved = after.props.transform.position - before.props.transform.position;
         assert!(moved.abs_diff_eq(Vec2::new(10.0, 20.0), 1e-3), "it lands where it was dragged: {moved}");
     }
@@ -460,7 +459,7 @@ mod tests {
 
     /// The stage point a node's local point `q` is drawn at.
     fn drawn_at(project: &Project, node: NodeId, q: Vec2) -> Vec2 {
-        evaluate_from(project, &at(0).state(), STAGE, Time::ZERO).nodes[&node].world.transform_point2(q)
+        evaluate_from(project, &at(0).state(STAGE), STAGE, Time::ZERO).nodes[&node].world.transform_point2(q)
     }
 
     // The ground is a 550 × 60 rect at (0, 340) in its own space.

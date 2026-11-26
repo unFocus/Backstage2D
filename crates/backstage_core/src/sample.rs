@@ -64,6 +64,55 @@ pub fn bounce() -> Project {
     }
 }
 
+/// `bounce()` with `pairs` more instances on its stage, in a grid, for
+/// benchmarks: each is a `Pair` composition holding a free-running and a
+/// synced ball. Loading it spawns `4 + 3 × pairs` instances, and it draws
+/// `4 + 2 × pairs` items.
+pub fn crowd(pairs: u32) -> Project {
+    const PAIR: CompId = CompId::from_raw(0xa1a1_0001);
+    let (pair_root, free, synced) =
+        (NodeId::from_raw(0xa1a1_1000), NodeId::from_raw(0xa1a1_1001), NodeId::from_raw(0xa1a1_1002));
+    let ball = |name: &str, time, x| {
+        let mut rest = Props::at(x, 0.0);
+        rest.transform.scale = Vec2::splat(0.25);
+        Node::new(name, NodeKind::Instance(Instance { comp: BALL, time })).with_rest(rest)
+    };
+    let pair = Composition {
+        id: PAIR,
+        name: "Pair".into(),
+        root: pair_root,
+        nodes: BTreeMap::from([
+            (pair_root, Node::new("pair", NodeKind::Group).with_children(vec![free, synced])),
+            (free, ball("free", TimeMode::Free { animation: Some(BALL_BOUNCE) }, 0.0)),
+            (
+                synced,
+                ball(
+                    "synced",
+                    TimeMode::Synced { animation: BALL_BOUNCE, offset: secs(1, 4), repeat: Repeat::Natural },
+                    12.0,
+                ),
+            ),
+        ]),
+        animations: BTreeMap::new(),
+        default_animation: None,
+    };
+    let mut project = bounce();
+    let stage = project.compositions.get_mut(&STAGE).expect("the sample has a stage");
+    for i in 0..pairs {
+        let id = NodeId::from_raw(0xc0_0000_0000 + u64::from(i));
+        let (x, y) = ((i % 25) as f32 * 22.0, (i / 25) as f32 * 20.0 + 60.0);
+        let node = Node::new(
+            format!("pair {i}"),
+            NodeKind::Instance(Instance { comp: PAIR, time: TimeMode::Free { animation: None } }),
+        )
+        .with_rest(Props::at(x, y));
+        stage.nodes.insert(id, node);
+        stage.nodes.get_mut(&STAGE_ROOT).expect("the stage has a root").children.push(id);
+    }
+    project.compositions.insert(PAIR, pair);
+    project
+}
+
 fn stage() -> Composition {
     let ease_in_out = Ease::Preset(EasePreset::EaseInOut);
     let nodes = BTreeMap::from([
@@ -248,6 +297,19 @@ mod tests {
     #[test]
     fn sample_is_valid() {
         bounce().validate().unwrap();
+    }
+
+    /// What `examples/world_bench.rs` measures, checked here so CI notices
+    /// if it breaks.
+    #[test]
+    fn crowds_load_and_draw_every_instance() {
+        let project = crowd(40);
+        project.validate().unwrap();
+        let world = crate::World::load(&project, project.root);
+        assert_eq!(world.len(), 4 + 3 * 40);
+        let scene = crate::evaluate(&project, &world, Time::from_secs(1));
+        assert_eq!(scene.items.len(), 4 + 2 * 40);
+        assert!(scene.items.iter().all(|i| i.instance.is_some()));
     }
 
     /// The checked-in sample doubles as the file-format snapshot: any format

@@ -22,7 +22,7 @@ pub fn editor_view<'p>(
     let mut items = Vec::with_capacity(scene.items.len());
     let mut outlines = Vec::with_capacity(scene.items.len());
     for item in scene.items {
-        let node = item.instance.first().copied().unwrap_or(item.node);
+        let node = item.top;
         if flags.get(&node).is_some_and(|f| f.hidden) {
             continue;
         }
@@ -44,9 +44,7 @@ pub fn editor_view<'p>(
 mod tests {
     use super::editor_view;
     use backstage_core::sample::{self, ids::*};
-    use backstage_core::{
-        NodeFlags, NodeId, Project, RuntimeState, Time, Vec2, editor, evaluate, evaluate_from,
-    };
+    use backstage_core::{NodeFlags, NodeId, Project, Time, Vec2, World, editor, evaluate, evaluate_from};
 
     fn flag(project: &mut Project, node: NodeId, flags: NodeFlags) {
         project.compositions.get_mut(&STAGE).unwrap().nodes.get_mut(&node).unwrap().editor = flags;
@@ -54,9 +52,9 @@ mod tests {
 
     /// The root-level node each item belongs to.
     fn owners(project: &Project) -> Vec<NodeId> {
-        let scene = evaluate(project, &RuntimeState::default(), Time::ZERO);
+        let scene = evaluate(project, &World::default(), Time::ZERO);
         let (scene, _) = editor_view(project, STAGE, scene, Vec2::ZERO);
-        scene.items.iter().map(|i| i.instance.first().copied().unwrap_or(i.node)).collect()
+        scene.items.iter().map(|i| i.top).collect()
     }
 
     const HIDDEN: NodeFlags = NodeFlags { hidden: true, locked: false, outline: false };
@@ -65,7 +63,7 @@ mod tests {
     #[test]
     fn no_flags_change_nothing() {
         let project = sample::bounce();
-        let scene = evaluate(&project, &RuntimeState::default(), Time::ZERO);
+        let scene = evaluate(&project, &World::default(), Time::ZERO);
         let (view, outlines) = editor_view(&project, STAGE, scene.clone(), Vec2::ZERO);
         assert_eq!(view, scene);
         assert!(outlines.iter().all(Option::is_none));
@@ -94,7 +92,7 @@ mod tests {
     fn another_composition_uses_its_own_flags_and_moves_to_the_origin() {
         let project = sample::bounce();
         let origin = Vec2::new(275.0, 200.0);
-        let scene = evaluate_from(&project, &RuntimeState::default(), BALL, Time::ZERO);
+        let scene = evaluate_from(&project, &World::default(), BALL, Time::ZERO);
         let (view, _) = editor_view(&project, BALL, scene.clone(), origin);
         assert_eq!(view.items.len(), scene.items.len());
         for (moved, item) in view.items.iter().zip(&scene.items) {
@@ -105,7 +103,7 @@ mod tests {
         let mut hidden = project.clone();
         let ball = hidden.compositions.get_mut(&BALL).unwrap();
         ball.nodes.get_mut(&BALL_BODY).unwrap().editor.hidden = true;
-        let scene = evaluate_from(&hidden, &RuntimeState::default(), BALL, Time::ZERO);
+        let scene = evaluate_from(&hidden, &World::default(), BALL, Time::ZERO);
         let (view, _) = editor_view(&hidden, BALL, scene, origin);
         assert!(view.items.is_empty(), "the ball's own flags apply");
     }
@@ -114,10 +112,10 @@ mod tests {
     fn outlined_items_get_their_nodes_colour() {
         let mut project = sample::bounce();
         flag(&mut project, SYNCED_BALL, OUTLINED);
-        let scene = evaluate(&project, &RuntimeState::default(), Time::ZERO);
+        let scene = evaluate(&project, &World::default(), Time::ZERO);
         let (view, outlines) = editor_view(&project, STAGE, scene, Vec2::ZERO);
         for (item, outline) in view.items.iter().zip(&outlines) {
-            let owner = item.instance.first().copied().unwrap_or(item.node);
+            let owner = item.top;
             let expected = (owner == SYNCED_BALL).then(|| editor::outline_color(SYNCED_BALL));
             assert_eq!(*outline, expected, "{owner:?}");
         }

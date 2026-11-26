@@ -158,8 +158,11 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
 - Core types never go through postcard directly: they skip default fields,
   which postcard can't read back. In protocol messages, document data uses
   `#[serde(with = "ron_text")]` or a `Snapshot` (the project's files).
-- `evaluate` must stay pure and deterministic. An empty `RuntimeState` is
-  valid.
+- `evaluate` must stay pure and deterministic. An empty `World` is valid:
+  an `Instance` node with no live instance bound plays its defaults, so the
+  editor passes a root-only world (`At::state`) and never rebuilds one.
+- Runtime identity is a `world::Handle` (generational); `DrawItem.top` is
+  the evaluated composition's node an item sits under (what picking uses).
 
 ## Editing conventions (ADR 0004)
 - **Every edit is an `Entry`** (`Do(Command)`, `Undo`, `Redo`) that the

@@ -7,7 +7,7 @@
 //! Keys: Space pauses, F / F11 toggles fullscreen, Escape or Ctrl+Q quits.
 
 use anyhow::{Context, Result, bail};
-use backstage_core::{Project, RuntimeState, Time, evaluate};
+use backstage_core::{Project, Time, World, evaluate};
 use backstage_render::{Frame, Presentation, Renderer, adapter_options};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -134,7 +134,7 @@ impl Clock {
 struct App {
     project: Project,
     title: String,
-    state: RuntimeState,
+    world: World,
     instance: wgpu::Instance,
     gpu: Option<Gpu>,
     clock: Clock,
@@ -150,10 +150,11 @@ impl App {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle(Box::new(
             event_loop.owned_display_handle(),
         )));
+        let world = World::load(&project, project.root);
         Self {
             project,
             title,
-            state: RuntimeState::default(),
+            world,
             instance,
             gpu: None,
             clock: Clock::new(),
@@ -224,7 +225,7 @@ impl App {
             format: Some(gpu.view_format),
             ..Default::default()
         });
-        let scene = evaluate(&self.project, &self.state, self.clock.now());
+        let scene = evaluate(&self.project, &self.world, self.clock.now());
         let frame = Frame {
             project: &self.project,
             scene: &scene,

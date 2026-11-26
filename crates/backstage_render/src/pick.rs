@@ -133,7 +133,8 @@ mod tests {
 
     fn item(shape: &Shape, transform: Affine2) -> DrawItem<'_> {
         DrawItem {
-            instance: Vec::new(),
+            instance: None,
+            top: NodeId::from_raw(1),
             node: NodeId::from_raw(1),
             transform,
             opacity: 1.0,

@@ -4,7 +4,7 @@
 //! root's default animation from zero.
 
 use backstage_core::edit::At;
-use backstage_core::{AnimId, CompId, RuntimeState, Time};
+use backstage_core::{AnimId, CompId, Time, World};
 use std::time::Instant;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -54,11 +54,10 @@ impl Transport {
         self.time + Time::from_ratio(elapsed.as_nanos() as i64, 1_000_000_000)
     }
 
-    /// What `evaluate` needs: the chosen animation on the shown
-    /// composition (the empty instance path), from time zero. No mixer means
-    /// its default animation.
-    pub fn state(&self) -> RuntimeState {
-        self.at(self.since).state()
+    /// What `evaluate_from` needs to show `comp`: a root playing the chosen
+    /// animation from time zero. No mixer means its default animation.
+    pub fn state(&self, comp: CompId) -> World {
+        self.at(self.since).state(comp)
     }
 
     /// The playhead at `now`, for edits made there.
@@ -80,7 +79,8 @@ mod tests {
         let transport = Transport::new(t0);
         assert_eq!(transport.now(t0), Time::ZERO);
         assert_eq!(transport.now(t0 + Duration::from_millis(500)), Time::from_ratio(1, 2));
-        assert!(transport.state().mixers.is_empty(), "the root's default animation");
+        let world = transport.state(STAGE);
+        assert_eq!(world.get(world.root().unwrap()).unwrap().mixer, None, "the root's default animation");
     }
 
     #[test]
@@ -97,9 +97,9 @@ mod tests {
     #[test]
     fn the_chosen_animation_plays_on_the_root() {
         let transport = Transport::set(None, Some(STAGE_MAIN), Time::ZERO, false, Instant::now());
-        let state = transport.state();
+        let world = transport.state(STAGE);
         assert_eq!(
-            state.mixers[&Vec::new()].layers,
+            world.get(world.root().unwrap()).unwrap().mixer.as_ref().unwrap().layers,
             [Layer { animation: STAGE_MAIN, started: Time::ZERO, weight: Weight::Fixed(1.0) }]
         );
     }

@@ -81,11 +81,13 @@ replaces the root composition as the entry point. Today:
 - A **Project** holds a library of **Compositions** and assets.
 - Each composition has a fixed **node tree** and named **animations** that
   key node properties over time. Times are in flicks, not frames.
-- At runtime, `evaluate(&Project, &RuntimeState, now) -> Scene` produces a
-  flat list of draw items. The renderer, hit testing, and the editor's
-  on-stage tools all consume it.
-- The runtime state (mixers, free-running clocks, script overrides) is small,
-  data-oriented, and serializable.
+- At runtime, `evaluate(&Project, &World, now) -> Scene` produces a flat
+  list of draw items. The renderer, hit testing, and the editor's on-stage
+  tools all consume it.
+- The **world** (`backstage_core::world`) is an arena of live instances
+  named by generational handles; `World::load` spawns a scene's authored
+  tree. Each instance holds its mixer (later its clocks and overrides). It
+  is small, data-oriented, and serializable.
 - Nodes carry **editor-only flags** (hide, lock, outline) that playback
   never sees. The editor's stage applies them to the evaluated scene
   (`backstage_stage::view`); the player doesn't.
