@@ -120,6 +120,13 @@ env -u WAYLAND_DISPLAY WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO
 on pull requests, and on demand.
 - **Environment:** a `fedora:44` container, to match the dev host's GTK,
   cage, and Mesa lavapipe.
+- **Toolchain:** `rust-toolchain.toml` says `stable`, so CI gets the newest
+  stable Rust while a local rustup may lag behind. Rust 1.100 moved test
+  binaries under `target/<profile>/build/`, which broke a test helper that
+  located binaries from its own path; the tools tests now ask cargo where
+  it built them. To reproduce CI's toolchain without changing the default:
+  `rustup toolchain install <version>`, then
+  `RUSTUP_TOOLCHAIN=<version> scripts/check.sh`.
 - **On failure:** golden-image diffs are uploaded as the `golden-failures`
   artifact.
 - **If lavapipe output differs between CI and local:** re-bless from CI's
