@@ -70,8 +70,9 @@ cargo run -p backstage_tools -- samples/bounce.bs2d
 BACKSTAGE_PROJECT=samples/bounce.bs2d cargo run -p backstage_tools
 ```
 The File menu has New (Ctrl+N, a blank untitled project), Open… (Ctrl+O),
-Save (Ctrl+S), Save As… (Ctrl+Shift+S), Close (Ctrl+W), and Quit (Ctrl+Q).
-Each asks to save unsaved changes first. Close leaves the window open with
+Save (Ctrl+S), Save As… (Ctrl+Shift+S), Play (Ctrl+Enter), Publish
+(Shift+F12), Close (Ctrl+W), and Quit (Ctrl+Q). New, Open, Close, and Quit
+ask to save unsaved changes first. Close leaves the window open with
 no project: the stage process stops and the panels empty until New or Open.
 
 The editor sends the project to the stage every time the stage (re)starts.
@@ -85,14 +86,34 @@ cleaned up the next time the editor starts.
 ## Editor keys
 - **Ctrl+O / Ctrl+S / Ctrl+Shift+S:** open, save, save as (also in the
   header menu). Opening or closing with unsaved changes asks first.
+- **Ctrl+N / Ctrl+W / Ctrl+Q:** new, close, quit.
+- **Ctrl+Enter:** Play: publish the edited project (unsaved edits included)
+  to a temporary movie and run `backstage_player` on it, replacing a running
+  one.
+- **Shift+F12:** Publish the movie, with no dialog, to `<name>.bs2m` beside
+  the project (or the file set in the Properties panel's document view). An
+  untitled project asks where.
 - **Ctrl+Z / Ctrl+Shift+Z:** undo and redo (or the header buttons).
 - **Enter:** play or pause the timeline. Dragging on the timeline scrubs.
-- **Escape:** clear the selection. **F2** or a double-click renames a layer.
+- **Escape:** cancel a drag on the stage, or else clear the selection.
+- **F2** or a double-click renames a layer.
 - **Double-click** a composition in the Library, or an instance in Layers,
   to edit that composition; the breadcrumb over the stage goes back.
-- **Arrow keys:** a debug edit until on-stage editing arrives (M4). They
-  move the root composition's first node (the ground in the sample) by
-  10 px, or 1 px with Shift, whichever composition is being edited.
+- **Arrow keys:** nudge the selection by 1 px, or 10 with Shift (animated
+  properties get a key at the playhead, as stage drags do).
+- **Ctrl+':** grid snapping on or off (the grid shows while it's on; set
+  the spacing in the Properties panel's document view).
+
+On the stage:
+- **Click** selects the outermost group under the pointer, **Ctrl+click**
+  the deepest node, and **Shift+click** toggles a node in or out of the
+  selection. Locked nodes can't be picked.
+- **Drag from empty space** for a marquee that selects what it touches
+  (Shift adds); a click there clears the selection.
+- **Drag a selected node** to move the whole selection.
+- **Handles:** one selected node gets scale handles (Shift keeps the
+  ratio, Alt scales about the pivot) and rotate zones just outside the
+  corners (Shift snaps to 15°). Several share one box with corner handles.
 
 These step aside while a text field or spin button has focus, or a popover
 is open. The title shows the project's name, with • while it has unsaved

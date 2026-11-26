@@ -52,6 +52,7 @@ cargo run -p backstage_core --example scene_dump -- samples/bounce.bs2d 0.5s [--
 BACKSTAGE_BLESS=1 cargo test -p backstage_render --test golden        # re-bless golden images
 BACKSTAGE_BLESS=1 cargo test -p backstage_core sample_matches        # re-bless the sample project and movie
 cargo test -p backstage_stage --test stage_protocol -- --ignored --nocapture latency
+cargo run --release -p backstage_core --example world_bench -- 500   # evaluate over ~1,500 world instances
 cargo run --release -p backstage_render --example lit_vectors    # ADR 0010's experiment; also --shot out.png, --bench N
 cargo run --release -p backstage_render --example lit_vectors -- --scene character    # with a matching normal map; also --export-normals out.png, --normals in.png
 # lit_vectors keys: I stats overlay (FPS, CPU/GPU ms per pass, memory), P vsync; --low-power picks the integrated GPU

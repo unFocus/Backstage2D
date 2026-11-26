@@ -19,4 +19,5 @@
   - [0007: Published movies are deflated RON in a versioned container](adr/0007-movie-format.md)
   - [0008: A 2D game engine: templates, the world, scenes, and controllers](adr/0008-game-runtime.md)
   - [0009: Game code is a value-semantics subset of Rust](adr/0009-game-code.md)
-  - [0010: Render policies, channels, materials, and text](adr/0010-render-policies.md)
+  - [0010: Render policies, channels, materials, and text](adr/0010-render-policies.md) (proposed)
+  - [0011: Art with relief: drawings, depth, materials, and animation](adr/0011-art-with-relief.md) (proposed)

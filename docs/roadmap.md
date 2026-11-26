@@ -133,8 +133,6 @@ Open questions:
 - **Assets:** bitmaps aren't drawn yet, so embedding them waits; the ADR
   should leave room in the container.
 
-## Next
-
 ### Experiment: lit vectors and perception
 A throwaway example, kept out of the engine's API, to see whether the look and
 the mechanics are worth pursuing. Its result can change
@@ -150,6 +148,8 @@ The code is `crates/backstage_render/examples/lit_vectors/`. The results are in
 A second round (`--scene character`) tests a vector character with a matching normal
 map under warm and cool lights; see
 [its findings](adr/0010-render-policies.md#findings-round-2-a-character-with-a-matching-normal-map-2026-11-07).
+
+## Next
 
 ### From here: four genre templates
 Backstage2D is now a 2D game engine ([ADR 0008](adr/0008-game-runtime.md)).

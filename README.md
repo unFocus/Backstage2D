@@ -2,19 +2,25 @@
 
 [![CI](https://github.com/unFocus/Backstage2D/actions/workflows/ci.yml/badge.svg)](https://github.com/unFocus/Backstage2D/actions/workflows/ci.yml)
 
-A 2D animation and interactive-content engine in Rust. It starts from the
-Flash Pro model (stage, timeline, reusable animated symbols) and modernizes it:
+A mostly-2D game engine with a Flash-inspired editor, in Rust on wgpu
+([vision](docs/vision.md)). It started as a Flash Pro–style animation tool
+and keeps that model's strengths (a stage, reusable animated compositions,
+entering one to edit it), modernized:
 - Compositions with named, blendable animations.
 - Time instead of frames.
 - A pure evaluated scene instead of a mutable display list.
+- A runtime world of instances named by generational handles.
 - A crash-isolated stage process.
 - Vector rendering with lyon on wgpu.
 
-Status: pre-alpha. M0–M3 are done: projects play live in the editor's stage
-and in the standalone player; every edit is an undoable command that survives
-stage and editor crashes; and the editor has a real timeline, Layers,
-Properties, and Library, with Open/Save. M4 (on-stage editing) is next. See the [roadmap](docs/roadmap.md), and start with
-[`docs/`](docs/README.md). The original 2012 AS3 Backstage2D is preserved on
+Status: pre-alpha. M0–M5 are done. Projects play live in the editor's stage
+and in the standalone player. Every edit is an undoable command that survives
+stage and editor crashes. The editor has a timeline, Layers, Properties, and
+a Library, with editing on the stage itself (selection, marquee, move, scale
+and rotate handles, grid snapping). Projects publish to movies that the
+player opens. M6 (a playable brick breaker) is under way: the runtime world
+is built, and clocks and a fixed `step` come next. See the
+[roadmap](docs/roadmap.md), and start with [`docs/`](docs/README.md). The original 2012 AS3 Backstage2D is preserved on
 the [`archive`](https://github.com/unFocus/Backstage2D/tree/archive) branch.
 
 ## Layout
@@ -23,11 +29,12 @@ the [`archive`](https://github.com/unFocus/Backstage2D/tree/archive) branch.
 |---|---|
 | `crates/backstage_core` | Document model (projects, compositions, animations), time, project files, `evaluate`, and the mixer. No GPU or GUI dependencies. |
 | `crates/backstage_render` | Draws an evaluated scene with wgpu (lyon meshes, gradients, MSAA). |
-| `crates/backstage_script` | Placeholder for scripting (M6). |
+| `crates/backstage_script` | Placeholder for the game-code language ([ADR 0009](docs/adr/0009-game-code.md)). |
 | `crates/backstage_protocol` | Messages and shared-memory frames between stage and tools. |
 | `crates/backstage_stage` | Editing engine process: renders the stage and streams frames. (runtime side) |
 | `crates/backstage_player` | Standalone player: plays a published movie (or a project folder) in its own window (winit + wgpu). |
 | `crates/backstage_tools` | Editor GUI (GTK 4 + Relm4). Starts and supervises the stage. (editor side) |
+| `crates/backstage_uidriver` | Test-only: drives an app in a headless compositor with real input and takes screenshots. |
 | `samples/` | Sample projects. `bounce.bs2d` is also the file-format snapshot. |
 | `scripts/check.sh` | Every check CI runs: fmt, clippy, tests, and headless smoke tests. |
 | `docs/` | Vision, architecture, decision records, roadmap, dev setup, and testing. |
@@ -46,11 +53,15 @@ cargo run -p backstage_core --example scene_dump -- samples/bounce.bs2d 0.5s   #
 scripts/check.sh                 # everything CI checks (see docs/testing.md)
 ```
 
-Editor keys: **Ctrl+O** / **Ctrl+S** / **Ctrl+Shift+S** open, save, and save
-as; **Ctrl+Z** / **Ctrl+Shift+Z** undo and redo; **Enter** plays or pauses the
-timeline; **Escape** clears the selection; **F2** renames the selected layer.
-Double-click a composition in the Library (or an instance in Layers) to edit
-it.
+Editor keys: **Ctrl+N** / **Ctrl+O** / **Ctrl+S** / **Ctrl+Shift+S** /
+**Ctrl+W** / **Ctrl+Q** new, open, save, save as, close, and quit;
+**Ctrl+Enter** plays the project in the player; **Shift+F12** publishes a
+movie; **Ctrl+Z** / **Ctrl+Shift+Z** undo and redo; **Enter** plays or pauses
+the timeline; **Escape** cancels a drag or clears the selection; the
+**arrow keys** nudge the selection (Shift for 10 px); **Ctrl+'** toggles grid
+snapping; **F2** renames the selected layer. Double-click a composition in the
+Library (or an instance in Layers) to edit it. See
+[dev-setup.md](docs/dev-setup.md#editor-keys) for clicking on the stage.
 
 Player keys: **Space** pauses, **F** / **F11** toggles fullscreen, **Esc** or
 **Ctrl+Q** quits. `--max-fps N` caps the frame rate (it otherwise follows the

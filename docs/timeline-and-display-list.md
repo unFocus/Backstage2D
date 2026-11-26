@@ -4,9 +4,9 @@ How the model in [ADR 0003](adr/0003-document-model.md) behaves. This
 replaces the original Flash-style notes: there are no frames, no keyframe
 spans, and no mutable display list.
 
-[ADR 0008](adr/0008-game-runtime.md) (planned) puts a runtime **world** of
-instances around this: handles replace instance paths at runtime, a
-director of scenes replaces the root composition, and state machines and
+[ADR 0008](adr/0008-game-runtime.md) puts a runtime **world** of
+instances around this: handles replace instance paths at runtime (built in
+M6), and later a director of scenes replaces the root composition, and state machines and
 sequences join clips as controllers. The clip, mixer, and blending rules
 below stay as they are.
 
@@ -117,7 +117,7 @@ Implemented in `backstage_core::eval`.
   and apply to the node's subtree; a toggle that's only inherited shows
   faded. Hidden nodes aren't drawn on the editor's stage, outlined ones are
   drawn as thin outlines in the node's colour (the swatch on its row), and
-  locked ones can't be edited in Properties (or, in M4, picked on stage).
+  locked ones can't be edited in Properties or picked on the stage.
   Hidden and locked rows are dimmed in Layers and the timeline.
 - **Library** lists the compositions (the root marked "Stage", the others
   with their number of animations) and then the assets, each sorted by
@@ -136,8 +136,9 @@ Implemented in `backstage_core::eval`.
   around it, can come later.
 - **Selection** is an ordered list of nodes of the composition being
   edited, the last one primary; Properties shows the primary. Panels set it
-  to one node (multi-select comes with on-stage editing in M4); Escape or a
-  click below the timeline's rows clears it. The editor owns it and the
+  to one node; on the stage, Shift+click and the marquee select several.
+  Escape, a click on empty stage, or a click below the timeline's rows
+  clears it. The editor owns it and the
   stage mirrors it (`ToStage::Selection`, ADR 0005).
 - **Properties** shows the selected node's *rest* values, or the document
   settings when nothing is selected. Every change is a command (`SetRest`,
@@ -161,13 +162,14 @@ Implemented in `backstage_core::eval`.
   pauses. Seeking just evaluates another moment (`evaluate` is pure), so
   free-running nested instances move with it. Without a `Transport`, the
   stage (and the player) plays the default animation from zero.
-- **Spatial grid:** objects snap to a pixel grid on the stage (M4; the
-  setting already exists in `EditorPrefs`).
+- **Spatial grid:** with snapping on (Ctrl+', or the Properties panel's
+  document view, saved in `EditorPrefs`), moves put the primary node's pivot
+  on the grid and scale handles put the dragged corner on it. The grid shows
+  while snapping is on.
 - **Pixel-art mode** (project setting): whole-pixel positions and
   nearest-neighbor bitmaps.
 
 ## Open questions
 - Event model for input: capture/bubble like the DOM, or simpler routing
   through state machines?
-- Hit testing: shape-accurate or bounds-only by default?
 - Masks: exact clipping semantics and nesting limits.

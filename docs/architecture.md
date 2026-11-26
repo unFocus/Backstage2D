@@ -35,12 +35,12 @@ how edits flow between them.
   (the node tree, with editor-only hide/lock/outline), Properties, and a
   Library from which any composition can be entered. Open/Save, and
   restoring unsaved work after an editor crash.
-
 - On-stage editing (M4), project files (M4.5), and publishing a movie the
-  player opens (M5).
+  player opens, with Play running it from the editor (M5).
+- The runtime world of instances named by generational handles (M6, the
+  first part of [ADR 0008](adr/0008-game-runtime.md)).
 
-**Still to come:** the game runtime of
-[ADR 0008](adr/0008-game-runtime.md): the world, `step` on a fixed tick,
+**Still to come:** the rest of ADR 0008's game runtime: clocks, `step` on a fixed tick,
 scenes and the director, game code ([ADR 0009](adr/0009-game-code.md)),
 and render policies ([ADR 0010](adr/0010-render-policies.md)). See the
 roadmap's templates.
@@ -74,10 +74,10 @@ Rules:
 
 ## Core data model
 Defined in [ADR 0003](adr/0003-document-model.md), with the runtime
-reshaped by [ADR 0008](adr/0008-game-runtime.md) (planned, not built yet):
-compositions become templates, a **world** of instances named by
-generational handles holds runtime state, and a **director** of scenes
-replaces the root composition as the entry point. Today:
+reshaped by [ADR 0008](adr/0008-game-runtime.md): compositions become
+templates, a **world** of instances named by generational handles holds
+runtime state (built), and a **director** of scenes will replace the root
+composition as the entry point (planned). Today:
 - A **Project** holds a library of **Compositions** and assets.
 - Each composition has a fixed **node tree** and named **animations** that
   key node properties over time. Times are in flicks, not frames.
