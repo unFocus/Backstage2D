@@ -122,6 +122,13 @@ pub struct World {
     /// The project's named clocks, as they run now.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     clocks: BTreeMap<ClockId, ClockState>,
+    /// How many logic ticks `step` has run.
+    #[serde(default, skip_serializing_if = "is_zero_ticks")]
+    pub(crate) ticks: u64,
+}
+
+fn is_zero_ticks(n: &u64) -> bool {
+    *n == 0
 }
 
 impl World {
@@ -376,6 +383,20 @@ impl World {
         if let Some(root) = self.root {
             self.advance_instance(root, dt, &deltas);
         }
+    }
+
+    /// A copy of this world moved on by `dt`: what to draw `dt` after the
+    /// last tick. Only time moves in it (no `step`), so drawing it never
+    /// runs logic ahead, and it never feeds back into the world.
+    pub fn looking_ahead(&self, dt: Time) -> World {
+        let mut ahead = self.clone();
+        ahead.advance(dt);
+        ahead
+    }
+
+    /// How many logic ticks `step` has run on this world.
+    pub fn ticks(&self) -> u64 {
+        self.ticks
     }
 
     fn advance_instance(&mut self, handle: Handle, parent_delta: Time, clocks: &BTreeMap<ClockId, Time>) {

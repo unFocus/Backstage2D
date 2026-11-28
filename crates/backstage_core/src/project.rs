@@ -53,6 +53,16 @@ impl Project {
         }
     }
 
+    /// One logic tick: how far each `step` moves the world.
+    pub fn tick(&self) -> Time {
+        self.settings.tick()
+    }
+
+    /// The clock named `name`, for game code that finds clocks by name.
+    pub fn clock_named(&self, name: &str) -> Option<ClockId> {
+        self.clocks.iter().find(|(_, c)| c.name == name).map(|(&id, _)| id)
+    }
+
     pub fn root_composition(&self) -> Option<&Composition> {
         self.compositions.get(&self.root)
     }
@@ -66,11 +76,39 @@ pub struct ProjectSettings {
     /// Whole-pixel positions and nearest-neighbor bitmap sampling.
     #[serde(default, skip_serializing_if = "is_false")]
     pub pixel_art: bool,
+    /// Logic ticks per second: how often `step` runs (ADR 0008). Must
+    /// divide a second into a whole number of flicks.
+    #[serde(default = "default_tick_rate", skip_serializing_if = "is_default_tick_rate")]
+    pub tick_rate: u32,
+}
+
+/// The logic tick rate a project gets unless it sets one.
+pub const DEFAULT_TICK_RATE: u32 = 60;
+
+fn default_tick_rate() -> u32 {
+    DEFAULT_TICK_RATE
+}
+
+fn is_default_tick_rate(rate: &u32) -> bool {
+    *rate == DEFAULT_TICK_RATE
 }
 
 impl Default for ProjectSettings {
     fn default() -> Self {
-        Self { stage_width: 550, stage_height: 400, background: Color::WHITE, pixel_art: false }
+        Self {
+            stage_width: 550,
+            stage_height: 400,
+            background: Color::WHITE,
+            pixel_art: false,
+            tick_rate: DEFAULT_TICK_RATE,
+        }
+    }
+}
+
+impl ProjectSettings {
+    /// One logic tick. Exact for a valid tick rate.
+    pub fn tick(&self) -> Time {
+        Time::from_flicks(crate::time::FLICKS_PER_SECOND / self.tick_rate.max(1) as i64)
     }
 }
 

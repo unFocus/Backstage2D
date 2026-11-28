@@ -253,8 +253,35 @@ The addendum's clocks, in `backstage_core::rate` and `world::clocks`.
     rescales on a change, so no caller has to rebase: changing a rate, by
     hand or through a ramp's changing steps, loses under a flick per change
     and never jumps.
-- Until `step` runs on a fixed tick, the player advances its world by the
-  time played since the last frame.
+- The player first advanced its world by the time played each frame; the
+  fixed tick (below) replaced that.
+
+### The fixed tick and input (2026-11-28, M6)
+In `backstage_core::step` and `backstage_core::input`.
+- **The tick rate** is `settings.tick_rate` (per second, default 60, written
+  only when set, and travelling in movies). It must divide a second into a
+  whole number of flicks (a second is 2⁹·3²·5⁵·7² flicks, so 24, 30, 50, 60,
+  90, 120, 144, and 240 all do; 11 doesn't). So every tick is exact.
+- **`step(project, world, input)`** runs one tick in this ADR's order:
+  input, then (as their items land) the director, state machines, game
+  code, and collision, then the clocks (`World::advance(project.tick())`).
+  `World::ticks()` counts the steps taken; it serializes, for replays.
+- **`Ticker`** turns real time into whole ticks a frame at a time, keeping
+  the remainder (an hour of irregular frames is an hour of ticks, exactly).
+  A frame runs at most `MAX_TICKS_PER_FRAME` (8); real time beyond that is
+  dropped and reported, so a stall slows the game instead of making it
+  catch up ever longer. The same project and inputs give the same world at
+  any frame rate.
+- **Rendering between ticks draws a look-ahead copy:** `world.looking_ahead(
+  ticker.leftover())`, the world cloned and advanced by the time since the
+  last tick, without stepping. Everything that moves today is driven by
+  clocks, and clips are pure functions of time, so this is exact rather
+  than an approximation, and it never runs logic ahead or feeds back. When
+  game code starts setting transforms, those will interpolate between the
+  previous and current tick instead; that's decided with the engine API.
+  The copy costs about 0.12 ms for 1,504 instances (`world_bench`).
+- The player runs the ticker on its pausable play clock, so a pause stops
+  the ticks.
 - `AddNode` now boxes its node: the node's new field pushed `Command` (and
   so the protocol's `Committed`) over clippy's size limit, and boxing is
   invisible in RON and on the wire.

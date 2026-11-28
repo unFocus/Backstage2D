@@ -673,6 +673,7 @@ mod tests {
             stage_height: 180,
             background: Color::BLACK,
             pixel_art: true,
+            tick_rate: 30,
         };
         let (p, _) = round_trip(SetSettings(settings));
         assert_eq!(p.settings, settings);

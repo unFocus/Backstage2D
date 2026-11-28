@@ -48,6 +48,7 @@ fn main() {
     let tick = Time::from_ratio(1, 60);
     let mut times: Vec<Duration> = Vec::with_capacity(frames);
     let mut advances: Vec<Duration> = Vec::with_capacity(frames);
+    let mut lookaheads: Vec<Duration> = Vec::with_capacity(frames);
     let mut items = 0;
     for frame in 0..frames {
         let now = tick * frame as i64;
@@ -58,18 +59,24 @@ fn main() {
         let t = Instant::now();
         world.advance(tick);
         advances.push(t.elapsed());
+        // What the player draws between ticks: a copy moved on a little.
+        let t = Instant::now();
+        std::hint::black_box(world.looking_ahead(Time::from_ratio(1, 120)));
+        lookaheads.push(t.elapsed());
     }
     times.sort();
     advances.sort();
+    lookaheads.sort();
     let at = |times: &[Duration], q: f64| times[((times.len() - 1) as f64 * q) as usize];
     let ms = |d: Duration| d.as_secs_f64() * 1e3;
     println!(
-        "{} instances, {items} items: load {:.3} ms; evaluate over {frames} frames: median {:.3} ms, p99 {:.3} ms, max {:.3} ms; advance: median {:.3} ms",
+        "{} instances, {items} items: load {:.3} ms; evaluate over {frames} frames: median {:.3} ms, p99 {:.3} ms, max {:.3} ms; advance: median {:.3} ms; look-ahead copy: median {:.3} ms",
         world.len(),
         ms(load),
         ms(at(&times, 0.5)),
         ms(at(&times, 0.99)),
         ms(at(&times, 1.0)),
         ms(at(&advances, 0.5)),
+        ms(at(&lookaheads, 0.5)),
     );
 }

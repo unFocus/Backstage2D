@@ -7,7 +7,7 @@
 //! Keys: Space pauses, F / F11 toggles fullscreen, Escape or Ctrl+Q quits.
 
 use anyhow::{Context, Result, bail};
-use backstage_core::{Project, Time, World, evaluate};
+use backstage_core::{InputFrame, Project, Ticker, Time, World, evaluate, step};
 use backstage_render::{Frame, Presentation, Renderer, adapter_options};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -135,8 +135,10 @@ struct App {
     project: Project,
     title: String,
     world: World,
-    /// How far the world has been advanced, on `clock`.
-    advanced: Time,
+    /// Turns play time into whole logic ticks.
+    ticker: Ticker,
+    /// Play time (on `clock`) already handed to the ticker.
+    played: Time,
     instance: wgpu::Instance,
     gpu: Option<Gpu>,
     clock: Clock,
@@ -153,11 +155,13 @@ impl App {
             event_loop.owned_display_handle(),
         )));
         let world = World::load(&project, project.root);
+        let ticker = Ticker::new(project.tick());
         Self {
             project,
             title,
+            ticker,
             world,
-            advanced: Time::ZERO,
+            played: Time::ZERO,
             instance,
             gpu: None,
             clock: Clock::new(),
@@ -228,12 +232,19 @@ impl App {
             format: Some(gpu.view_format),
             ..Default::default()
         });
-        // Until `step` runs on a fixed tick (M6), the world advances by
-        // whatever played since the last frame.
+        // The world moves in whole ticks; this frame shows it as far past
+        // the last tick as real time has gone.
         let now = self.clock.now();
-        self.world.advance(now - self.advanced);
-        self.advanced = now;
-        let scene = evaluate(&self.project, &self.world, now);
+        let elapsed = self.ticker.elapse(now - self.played);
+        self.played = now;
+        if elapsed.dropped > Time::ZERO {
+            eprintln!("backstage_player: fell behind; skipped {} of play", elapsed.dropped);
+        }
+        for _ in 0..elapsed.ticks {
+            step(&self.project, &mut self.world, &InputFrame::default());
+        }
+        let shown = self.world.looking_ahead(self.ticker.leftover());
+        let scene = evaluate(&self.project, &shown, now);
         let frame = Frame {
             project: &self.project,
             scene: &scene,

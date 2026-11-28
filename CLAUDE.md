@@ -144,6 +144,11 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   Clock API on `World`: `set_clock_rate`, `ramp_clock_rate` (linear),
   `pause_clock`/`resume_clock`, `hit_stop`; ramp and hit-stop durations are
   measured on the parent clock.
+- **The world moves in whole ticks.** `step(project, world, input)` runs one
+  tick of `settings.tick_rate` (60 by default); the player's `Ticker` turns
+  real time into ticks (at most 8 a frame) and draws
+  `world.looking_ahead(ticker.leftover())` between them. Never advance a
+  live world by frame time.
 - Templates are original games in each genre (our own names, art, and
   levels), not copies of existing games.
 

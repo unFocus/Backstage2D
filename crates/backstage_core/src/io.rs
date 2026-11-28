@@ -336,6 +336,18 @@ mod tests {
     }
 
     #[test]
+    fn tick_rates_are_saved_only_when_set() {
+        let text = |p: &Project| to_files(p).unwrap().pop().unwrap().1;
+        let mut project = sample::bounce();
+        assert!(!text(&project).contains("tick_rate"), "60 isn't written");
+        project.settings.tick_rate = 120;
+        assert!(text(&project).contains("tick_rate: 120,"), "{}", text(&project));
+        assert_eq!(from_files(&to_files(&project).unwrap()).unwrap(), project);
+        let movie = crate::read_movie(&crate::publish(&project).unwrap()).unwrap();
+        assert_eq!(movie.settings.tick_rate, 120, "it plays, so it travels");
+    }
+
+    #[test]
     fn clocks_are_saved_only_when_set() {
         let text = |p: &Project| to_files(p).unwrap().into_iter().map(|(_, t)| t).collect::<String>();
         assert!(!text(&sample::bounce()).contains("clock"), "none aren't written");

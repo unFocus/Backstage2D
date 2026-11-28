@@ -12,6 +12,7 @@ pub mod editor;
 pub mod eval;
 pub mod geom;
 pub mod id;
+pub mod input;
 pub mod io;
 pub mod movie;
 pub mod node;
@@ -19,6 +20,7 @@ pub mod project;
 pub mod rate;
 pub mod sample;
 pub mod shape;
+pub mod step;
 pub mod time;
 pub mod validate;
 pub mod world;
@@ -29,6 +31,7 @@ pub use document::{Document, Entry, EntryError, ReplayError};
 pub use eval::{DrawContent, DrawItem, NodeState, Scene, evaluate, evaluate_from};
 pub use geom::{Color, ColorTransform, Transform, Vec2};
 pub use id::{AnimId, AssetId, ClockId, CompId, DrawingId, NodeId, ParseIdError};
+pub use input::InputFrame;
 pub use io::{LoadError, SaveError, from_files, load, save, to_files};
 pub use movie::{
     MOVIE_EXTENSION, MOVIE_VERSION, MovieError, PublishError, default_movie_name, movie_path, publish,
@@ -36,11 +39,12 @@ pub use movie::{
 };
 pub use node::{BlendMode, Drawing, Instance, Node, NodeFlags, NodeKind, Props, Repeat, TimeMode};
 pub use project::{
-    Asset, AssetKind, ClockDef, Composition, EditorPrefs, FORMAT_VERSION, Project, ProjectSettings,
-    PublishSettings,
+    Asset, AssetKind, ClockDef, Composition, DEFAULT_TICK_RATE, EditorPrefs, FORMAT_VERSION, Project,
+    ProjectSettings, PublishSettings,
 };
 pub use rate::{Accumulator, ParseRateError, Rate};
 pub use shape::{GradientStop, LineCap, LineJoin, Paint, PathCmd, Shape, Stroke, StyledPath};
+pub use step::{Elapsed, MAX_TICKS_PER_FRAME, Ticker, step};
 pub use time::{FLICKS_PER_SECOND, ParseTimeError, Time, TimeGrid};
 pub use validate::ValidationError;
 pub use world::{ClockState, Handle, Instance as InstanceState, Layer, Mixer, Weight, World};

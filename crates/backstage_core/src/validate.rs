@@ -73,6 +73,8 @@ pub enum ValidationError {
     RecursiveClock(Vec<ClockId>),
     #[error("more than one clock is named {0:?}")]
     DuplicateClockName(String),
+    #[error("a tick rate of {0} per second is not a whole number of flicks per tick")]
+    BadTickRate(u32),
 }
 
 fn fmt_cycle(cycle: &[CompId]) -> String {
@@ -100,6 +102,10 @@ impl Project {
         }
         check_recursion(self, &mut errors);
         check_clocks(self, &mut errors);
+        let rate = self.settings.tick_rate;
+        if rate == 0 || crate::time::FLICKS_PER_SECOND % rate as i64 != 0 {
+            errors.push(ValidationError::BadTickRate(rate));
+        }
         if errors.is_empty() { Ok(()) } else { Err(errors) }
     }
 
@@ -667,6 +673,19 @@ mod tests {
     fn duplicate_clock_name() {
         let e = errors(|p| with_clocks(p, &[(1, "world", None), (2, "world", None)]));
         assert_eq!(e, [E::DuplicateClockName("world".into())]);
+    }
+
+    #[test]
+    fn bad_tick_rate() {
+        for rate in [0, 11, 13, 1024] {
+            assert_eq!(errors(|p| p.settings.tick_rate = rate), [E::BadTickRate(rate)], "{rate}");
+        }
+        for rate in [24, 30, 50, 60, 90, 120, 144, 240] {
+            let mut p = sample::bounce();
+            p.settings.tick_rate = rate;
+            p.validate().unwrap();
+            assert_eq!(p.tick() * rate as i64, Time::from_secs(1), "{rate}");
+        }
     }
 
     #[test]
