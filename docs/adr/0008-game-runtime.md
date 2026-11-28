@@ -337,6 +337,28 @@ In `backstage_core::graph` and `Project.director`.
   composition, a transition to or from a missing scene, empty or duplicate
   scene names, an `After` of no time, and an `Action` the project doesn't
   define (better refused than silently dead).
+- **At runtime,** `World::start(project)` loads the start scene and records
+  the director's state (the scene, and the real time spent in it), which
+  serializes with the world. `World::load` stays for the editor and tests,
+  with no director.
+- **`step`'s director stage** runs after input and before the clocks: it adds
+  the tick to the time in the scene, then takes the first transition whose
+  trigger fired (`After` fires on the tick the time reaches it: 10 s at 60
+  Hz is the 600th tick in the scene). At most one change per tick.
+- **A scene change** (`World::go_to`, which game code can also call)
+  despawns the old scene's tree and spawns the new one's through `spawn`, as
+  loading does; handles to old instances read as gone. The clocks run on
+  (they're project-wide), the new root starts at time zero, and the time in
+  the scene resets. The clocks then advance in the same tick, so that tick is
+  the new scene's first.
+- **Events** (`World::raise`) wait in the world until the director next runs,
+  which takes them, so each counts once. Game code runs after the director
+  in a tick, so what it raises reaches the next tick.
+- **Deferred:** what persists across scenes (game code's own state will,
+  with the engine API; persistent world state is M9), per-scene cameras
+  and bounds (M8), and the director panel (M8's editor facets).
+- The player runs `World::start`, and `--input-log` also prints each scene
+  change ("tick 699: scene Play → Title").
 
 ## Addendum (2026-11-06): clocks and perception
 

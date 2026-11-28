@@ -5,7 +5,8 @@
 //! `backstage_player [movie.bs2m | project.bs2d] [--max-fps N] [--frames N] [--input-log]`
 //!
 //! `--input-log` prints each tick's presses and releases (with the pointer
-//! and the project's actions then held) to stderr, for checking input by hand.
+//! and the project's actions then held), and each scene change, to stderr,
+//! for checking input and the director by hand.
 //!
 //! Keys: Space pauses, F / F11 toggles fullscreen, Escape or Ctrl+Q quits.
 //! Every other key, and the pointer, is game input (`backstage_core::input`).
@@ -169,7 +170,8 @@ impl App {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle(Box::new(
             event_loop.owned_display_handle(),
         )));
-        let world = World::load(&project, project.home());
+        // The game from its start: the director's start scene.
+        let world = World::start(&project);
         let ticker = Ticker::new(project.tick());
         Self {
             project,
@@ -260,9 +262,13 @@ impl App {
         for _ in 0..elapsed.ticks {
             let input = self.input.take_frame();
             if self.input_log {
-                log_input(&self.project, self.world.ticks(), &input);
+                log_input(&self.project, self.world.ticks() + 1, &input);
             }
+            let before = self.world.scene();
             step(&self.project, &mut self.world, &input);
+            if self.input_log && self.world.scene() != before {
+                log_scene(&self.project, self.world.ticks(), before, self.world.scene());
+            }
         }
         let shown = self.world.looking_ahead(self.ticker.leftover());
         let scene = evaluate(&self.project, &shown, now);
@@ -359,6 +365,19 @@ fn window_to_stage(viewport: (u32, u32), project: &Project, px: Vec2) -> Vec2 {
         s.pixel_art,
     );
     framing.view.inverse().transform_point2(px)
+}
+
+/// One line for a tick where the director changed scene.
+fn log_scene(
+    project: &Project,
+    tick: u64,
+    from: Option<backstage_core::StateId>,
+    to: Option<backstage_core::StateId>,
+) {
+    let name = |s: Option<backstage_core::StateId>| {
+        s.and_then(|id| project.director.states.get(&id)).map_or("-".to_owned(), |s| s.name.clone())
+    };
+    eprintln!("tick {tick}: scene {} → {}", name(from), name(to));
 }
 
 /// One line for a tick where something went down or up.

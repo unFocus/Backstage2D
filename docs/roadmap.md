@@ -172,9 +172,11 @@ frames). The steps inside each milestone get planned when it starts.
   rendering between ticks from a look-ahead copy of the world. Input mapping:
   physical keys and the pointer in stage coordinates, as one `InputFrame`
   per tick, read through the project's named actions (gamepads later).
-- [ ] **Scenes and the director:** the project's entry point becomes a
-  director graph of scenes (title → play → game over). Bumps
-  `FORMAT_VERSION`; old projects load as one scene.
+- [x] **Scenes and the director:** the project's entry point is a director
+  graph of scenes (`Graph<Scene>`, shared with future state machines),
+  switched in `step` by input actions, events, or time in the scene.
+  `FORMAT_VERSION` 2; old projects and movies load as one scene
+  (`samples/compat/`). `samples/scenes.bs2d` tries it: Title → Play → Title.
 - [ ] **The engine API** (code parity: everything the editor authors), and
   the template's game code as a plain Rust crate in the subset style,
   run natively by the player ([ADR 0009](adr/0009-game-code.md) staging).
@@ -210,7 +212,8 @@ planar map or paths with boolean operations.
 - [ ] **State machines** (inputs, states, transitions, blend spaces,
   listeners), with a graph panel and a simulate preview.
 - [ ] **Editor facets:** the panel under the stage follows what you
-  entered; entering by double-clicking on the stage.
+  entered; entering by double-clicking on the stage. Includes the director
+  graph panel (scenes are authored in files until then).
 - [ ] The template.
 
 ### M9: worlds → the top-down adventure template

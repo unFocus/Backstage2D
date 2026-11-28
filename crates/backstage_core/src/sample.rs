@@ -1,12 +1,14 @@
 //! Sample projects, built in code with fixed IDs so their files are stable.
-//! `samples/bounce.bs2d/` in the repo is `bounce()` saved to disk; a test
-//! keeps them in sync.
+//! `samples/bounce.bs2d/` in the repo is `bounce()` saved to disk, and
+//! `samples/scenes.bs2d/` is `scenes()`; a test keeps them in sync.
 
 use crate::animation::{Animation, Ease, EasePreset, Key, LoopMode, Marker, Property, Track, Value};
 use crate::geom::{Color, Vec2};
-use crate::id::{AnimId, CompId, DrawingId, NodeId};
+use crate::graph::{Graph, Transition, Trigger};
+use crate::id::{AnimId, CompId, DrawingId, NodeId, StateId};
+use crate::input::{Binding, Key as InputKey, PointerButton};
 use crate::node::{Drawing, Instance, Node, NodeKind, Props, Repeat, TimeMode};
-use crate::project::{Composition, EditorPrefs, Project, ProjectSettings, PublishSettings};
+use crate::project::{Composition, EditorPrefs, Project, ProjectSettings, PublishSettings, Scene};
 use crate::shape::{Paint, Shape, Stroke};
 use crate::time::Time;
 use std::collections::BTreeMap;
@@ -33,6 +35,14 @@ pub mod ids {
     pub const BLINKER_ROOT: NodeId = NodeId::from_raw(0xb117_1000);
     pub const BLINKER_EYE: NodeId = NodeId::from_raw(0xb117_1001);
     pub const BLINKER_BLINK: AnimId = AnimId::from_raw(0xb117_2000);
+
+    pub const TITLE: CompId = CompId::from_raw(0x717e_0001);
+    pub const TITLE_ROOT: NodeId = NodeId::from_raw(0x717e_1000);
+    pub const TITLE_BALL: NodeId = NodeId::from_raw(0x717e_1001);
+    pub const TITLE_EYES: NodeId = NodeId::from_raw(0x717e_1002);
+
+    pub const TITLE_SCENE: StateId = StateId::from_raw(0x717e_3000);
+    pub const PLAY_SCENE: StateId = StateId::from_raw(0x5747_3000);
 }
 
 use ids::*;
@@ -64,6 +74,58 @@ pub fn bounce() -> Project {
         assets: BTreeMap::new(),
         clocks: BTreeMap::new(),
         actions: BTreeMap::new(),
+    }
+}
+
+/// `bounce()` as a game of two scenes, for trying the director:
+/// - **Title** (the start): one ball bouncing under the blinking eyes.
+/// - **Play**: the bounce stage.
+///
+/// The `start` action (Enter, or a click) goes from Title to Play, and Play
+/// goes back to Title after 10 s.
+pub fn scenes() -> Project {
+    let mut project = bounce();
+    project.compositions.insert(TITLE, title());
+    project.actions.insert(
+        "start".into(),
+        vec![Binding::Key(InputKey::Enter), Binding::Pointer(PointerButton::Primary)],
+    );
+    let scene = |name: &str, comp| Scene { name: name.into(), comp };
+    project.director = Graph {
+        start: TITLE_SCENE,
+        states: BTreeMap::from([(TITLE_SCENE, scene("Title", TITLE)), (PLAY_SCENE, scene("Play", STAGE))]),
+        transitions: vec![
+            Transition { from: Some(TITLE_SCENE), to: PLAY_SCENE, on: Trigger::Action("start".into()) },
+            Transition { from: Some(PLAY_SCENE), to: TITLE_SCENE, on: Trigger::After(Time::from_secs(10)) },
+        ],
+    };
+    project
+}
+
+/// The title screen: a ball bouncing in the middle, under the eyes.
+fn title() -> Composition {
+    let free = TimeMode::Free { animation: Some(BALL_BOUNCE) };
+    let synced = TimeMode::Synced { animation: BLINKER_BLINK, offset: Time::ZERO, repeat: Repeat::Natural };
+    let nodes = BTreeMap::from([
+        (TITLE_ROOT, Node::new("title", NodeKind::Group).with_children(vec![TITLE_EYES, TITLE_BALL])),
+        (
+            TITLE_BALL,
+            Node::new("ball", NodeKind::Instance(Instance::new(BALL, free)))
+                .with_rest(Props::at(275.0, 300.0)),
+        ),
+        (
+            TITLE_EYES,
+            Node::new("eyes", NodeKind::Instance(Instance::new(BLINKER, synced)))
+                .with_rest(Props::at(275.0, 90.0)),
+        ),
+    ]);
+    Composition {
+        id: TITLE,
+        name: "Title".into(),
+        root: TITLE_ROOT,
+        nodes,
+        animations: BTreeMap::new(),
+        default_animation: None,
     }
 }
 
@@ -296,13 +358,20 @@ mod tests {
     use super::*;
     use std::path::{Path, PathBuf};
 
-    fn checked_in() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples/bounce.bs2d")
+    fn checked_in_as(name: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples").join(name)
+    }
+
+    /// Every checked-in sample folder and the code it comes from.
+    fn samples() -> [(&'static str, Project); 2] {
+        [("bounce.bs2d", bounce()), ("scenes.bs2d", scenes())]
     }
 
     #[test]
-    fn sample_is_valid() {
-        bounce().validate().unwrap();
+    fn samples_are_valid() {
+        for (name, project) in samples() {
+            assert_eq!(project.validate(), Ok(()), "{name}");
+        }
     }
 
     /// What `examples/world_bench.rs` measures, checked here so CI notices
@@ -323,13 +392,18 @@ mod tests {
     /// `BACKSTAGE_BLESS=1 cargo test -p backstage_core sample_matches`.
     #[test]
     fn sample_matches_checked_in_files() {
-        let project = bounce();
+        for (name, project) in samples() {
+            matches_checked_in(&checked_in_as(name), &project);
+        }
+    }
+
+    fn matches_checked_in(checked_in: &Path, project: &Project) {
         if std::env::var("BACKSTAGE_BLESS").is_ok_and(|v| v == "1") {
-            crate::io::save(&project, &checked_in()).unwrap();
+            crate::io::save(project, checked_in).unwrap();
             return;
         }
         let tmp = crate::test_util::tempdir("sample");
-        crate::io::save(&project, &tmp).unwrap();
+        crate::io::save(project, &tmp).unwrap();
         let listing = |dir: &Path| -> Vec<(PathBuf, String)> {
             let mut files = Vec::new();
             for sub in [dir.to_owned(), dir.join("compositions")] {
@@ -343,7 +417,7 @@ mod tests {
             files.sort();
             files
         };
-        let (expected, actual) = (listing(&checked_in()), listing(&tmp));
+        let (expected, actual) = (listing(checked_in), listing(&tmp));
         let names = |f: &[(PathBuf, String)]| f.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>();
         assert_eq!(names(&actual), names(&expected), "file list differs (bless to update)");
         for ((path, want), (_, got)) in expected.iter().zip(&actual) {
@@ -357,7 +431,9 @@ mod tests {
     }
 
     #[test]
-    fn checked_in_sample_loads() {
-        assert_eq!(crate::io::load(&checked_in()).unwrap(), bounce());
+    fn checked_in_samples_load() {
+        for (name, project) in samples() {
+            assert_eq!(crate::io::load(&checked_in_as(name)).unwrap(), project, "{name}");
+        }
     }
 }

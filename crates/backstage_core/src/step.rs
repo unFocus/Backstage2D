@@ -6,6 +6,7 @@
 //! give the same world at any frame rate. Rendering between ticks evaluates
 //! a look-ahead copy ([`World::looking_ahead`]) and never feeds back.
 
+use crate::graph::Fired;
 use crate::input::InputFrame;
 use crate::project::Project;
 use crate::time::Time;
@@ -18,15 +19,51 @@ pub const MAX_TICKS_PER_FRAME: u32 = 8;
 
 /// Runs one logic tick of `project.tick()`, in ADR 0008's order:
 /// input, the director, state machines, game code, collision, then the
-/// clocks. Only the first and last exist yet.
+/// clocks. Input, the director, and the clocks exist so far.
 pub fn step(project: &Project, world: &mut World, input: &InputFrame) {
+    let tick = project.tick();
     // 1. Input: game code will read `input` here.
-    let _ = input;
-    // 2–5. The director, state machines, game code, and collision come with
-    //      their roadmap items.
-    // 6. Clocks, and with them every instance's time.
-    world.advance(project.tick());
+    // 2. The director: at most one scene change.
+    direct(project, world, input, tick);
+    // 3–5. State machines, game code, and collision come with their items.
+    // 6. Clocks, and with them every instance's time. After a scene change
+    //    this is the new scene's first tick.
+    world.advance(tick);
     world.ticks += 1;
+}
+
+/// The director's part of a tick: count the time in the scene, then take
+/// the first transition whose trigger fired. The events it sees are those
+/// raised since it last ran (so an event game code raises later in a tick
+/// reaches the next one), and each is seen once.
+fn direct(project: &Project, world: &mut World, input: &InputFrame, tick: Time) {
+    let events = std::mem::take(&mut world.events);
+    let Some(director) = world.director.as_mut() else { return };
+    director.since += tick;
+    let fired = Tick { project, input, events: &events, in_state: director.since };
+    if let Some(next) = project.director.next(director.scene, &fired) {
+        world.go_to(project, next);
+    }
+}
+
+/// What happened this tick, as the director's triggers see it.
+struct Tick<'a> {
+    project: &'a Project,
+    input: &'a InputFrame,
+    events: &'a [String],
+    in_state: Time,
+}
+
+impl Fired for Tick<'_> {
+    fn action_pressed(&self, action: &str) -> bool {
+        self.input.pressed(self.project, action)
+    }
+    fn event_raised(&self, event: &str) -> bool {
+        self.events.iter().any(|e| e == event)
+    }
+    fn in_state(&self) -> Time {
+        self.in_state
+    }
 }
 
 /// How much of a frame's real time became ticks.
@@ -184,5 +221,161 @@ mod tests {
             crate::evaluate(&p, &exact, Time::ZERO),
             "and so is what it draws"
         );
+    }
+
+    mod director {
+        use super::*;
+        use crate::graph::{Transition, Trigger};
+        use crate::input::{InputEvent, InputState, Key};
+        use crate::sample::ids::*;
+
+        fn tick(p: &Project, w: &mut World, input: &InputFrame) -> Option<crate::StateId> {
+            step(p, w, input);
+            w.scene()
+        }
+
+        fn idle(p: &Project, w: &mut World, n: u64) {
+            for _ in 0..n {
+                step(p, w, &InputFrame::default());
+            }
+        }
+
+        fn enter(state: &mut InputState, down: bool) -> InputFrame {
+            state.apply(if down { InputEvent::KeyDown(Key::Enter) } else { InputEvent::KeyUp(Key::Enter) });
+            state.take_frame()
+        }
+
+        #[test]
+        fn starting_loads_the_start_scene() {
+            let p = sample::scenes();
+            let w = World::start(&p);
+            assert_eq!(w.scene(), Some(TITLE_SCENE));
+            assert_eq!(w.get(w.root().unwrap()).unwrap().comp, TITLE);
+            assert_eq!(World::load(&p, p.home()).scene(), None, "a loaded world runs no director");
+        }
+
+        #[test]
+        fn an_action_changes_scene_on_its_press_only() {
+            let mut p = sample::scenes();
+            // Make Play go back on the same action, so a held key would bounce.
+            p.director.transitions.insert(
+                0,
+                Transition { from: Some(PLAY_SCENE), to: TITLE_SCENE, on: Trigger::Action("start".into()) },
+            );
+            let (mut w, mut keys) = (World::start(&p), InputState::default());
+            assert_eq!(tick(&p, &mut w, &keys.take_frame()), Some(TITLE_SCENE));
+            assert_eq!(tick(&p, &mut w, &enter(&mut keys, true)), Some(PLAY_SCENE));
+            for _ in 0..3 {
+                assert_eq!(tick(&p, &mut w, &keys.take_frame()), Some(PLAY_SCENE), "held, not pressed again");
+            }
+            tick(&p, &mut w, &enter(&mut keys, false));
+            assert_eq!(tick(&p, &mut w, &enter(&mut keys, true)), Some(TITLE_SCENE), "a new press");
+        }
+
+        #[test]
+        fn after_fires_on_the_exact_tick() {
+            for rate in [60u32, 30] {
+                let mut p = sample::scenes();
+                p.settings.tick_rate = rate;
+                let mut w = World::start(&p);
+                let mut keys = InputState::default();
+                assert_eq!(tick(&p, &mut w, &enter(&mut keys, true)), Some(PLAY_SCENE));
+                let changed = w.ticks();
+                let ten_seconds = 10 * rate as u64;
+                idle(&p, &mut w, ten_seconds - 1);
+                assert_eq!(w.scene(), Some(PLAY_SCENE), "{rate} Hz: not yet at {}", w.ticks());
+                idle(&p, &mut w, 1);
+                assert_eq!(w.scene(), Some(TITLE_SCENE), "{rate} Hz: 10 s after tick {changed}");
+            }
+        }
+
+        #[test]
+        fn events_fire_once() {
+            let mut p = sample::scenes();
+            p.director.transitions = vec![
+                Transition { from: Some(TITLE_SCENE), to: PLAY_SCENE, on: Trigger::Event("go".into()) },
+                Transition { from: Some(PLAY_SCENE), to: TITLE_SCENE, on: Trigger::Event("go".into()) },
+            ];
+            let mut w = World::start(&p);
+            w.raise("go");
+            assert_eq!(tick(&p, &mut w, &InputFrame::default()), Some(PLAY_SCENE));
+            assert_eq!(tick(&p, &mut w, &InputFrame::default()), Some(PLAY_SCENE), "seen once, then gone");
+            w.raise("other");
+            assert_eq!(tick(&p, &mut w, &InputFrame::default()), Some(PLAY_SCENE));
+        }
+
+        #[test]
+        fn at_most_one_scene_change_per_tick() {
+            // Title → Play → Over, all on the same event: one tick moves one step.
+            let mut p = sample::scenes();
+            let over = crate::StateId::from_raw(0x0e7e);
+            p.director.states.insert(over, crate::project::Scene { name: "Over".into(), comp: BALL });
+            let go = || Trigger::Event("go".into());
+            p.director.transitions = vec![
+                Transition { from: Some(TITLE_SCENE), to: PLAY_SCENE, on: go() },
+                Transition { from: Some(PLAY_SCENE), to: over, on: go() },
+            ];
+            let mut w = World::start(&p);
+            w.raise("go");
+            assert_eq!(tick(&p, &mut w, &InputFrame::default()), Some(PLAY_SCENE), "not on to Over");
+            w.raise("go");
+            assert_eq!(tick(&p, &mut w, &InputFrame::default()), Some(over));
+        }
+
+        #[test]
+        fn a_scene_change_replaces_the_tree_and_the_clocks_run_on() {
+            let mut p = sample::scenes();
+            let ui = crate::ClockId::from_raw(1);
+            p.clocks.insert(ui, crate::ClockDef::new("ui"));
+            let mut w = World::start(&p);
+            idle(&p, &mut w, 30);
+            let title_ball = w.child(w.root().unwrap(), TITLE_BALL).unwrap();
+            let mut keys = InputState::default();
+            tick(&p, &mut w, &enter(&mut keys, true));
+            assert_eq!(w.get(title_ball), None, "the title's instances are gone");
+            let root = w.get(w.root().unwrap()).unwrap();
+            assert_eq!(root.comp, STAGE);
+            assert_eq!(root.time, p.tick(), "the new scene has run one tick");
+            assert_eq!(w.len(), 4, "the stage's tree, loaded as at the start");
+            assert_eq!(w.clock_now(ui), Some(p.tick() * 31), "the clocks carried on");
+        }
+
+        #[test]
+        fn going_to_a_scene() {
+            let p = sample::scenes();
+            let mut w = World::start(&p);
+            assert!(w.go_to(&p, PLAY_SCENE));
+            assert_eq!((w.scene(), w.get(w.root().unwrap()).unwrap().comp), (Some(PLAY_SCENE), STAGE));
+            assert!(!w.go_to(&p, crate::StateId::from_raw(9)), "no such scene");
+            assert_eq!(w.scene(), Some(PLAY_SCENE));
+            let mut loaded = World::load(&p, p.home());
+            assert!(!loaded.go_to(&p, PLAY_SCENE), "no director");
+        }
+
+        #[test]
+        fn the_same_inputs_give_the_same_game() {
+            let p = sample::scenes();
+            let script: Vec<InputFrame> = {
+                let mut keys = InputState::default();
+                (0..900u32)
+                    .map(|t| match t {
+                        10 | 700 => enter(&mut keys, true),
+                        11 | 701 => enter(&mut keys, false),
+                        _ => keys.take_frame(),
+                    })
+                    .collect()
+            };
+            let run = || {
+                let mut w = World::start(&p);
+                let scenes: Vec<_> = script.iter().map(|f| tick(&p, &mut w, f)).collect();
+                (w, scenes)
+            };
+            let (a, scenes) = run();
+            assert_eq!(run(), (a.clone(), scenes.clone()));
+            let changes: Vec<usize> = (1..scenes.len()).filter(|&i| scenes[i] != scenes[i - 1]).collect();
+            assert_eq!(changes, [10, 610, 700], "play, back to the title after 10 s, play again");
+            let text = ron::to_string(&a).unwrap();
+            assert_eq!(ron::from_str::<World>(&text).unwrap(), a, "director state included");
+        }
     }
 }

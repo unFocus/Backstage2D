@@ -1,0 +1,45 @@
+#![enable(implicit_some)]
+#![enable(unwrap_variant_newtypes)]
+(
+    id: "comp_0000001rqw001",
+    name: "Title",
+    root: "node_0000001rqw400",
+    nodes: {
+        "node_0000001rqw400": (
+            name: "title",
+            kind: Group,
+            children: [
+                "node_0000001rqw402",
+                "node_0000001rqw401",
+            ],
+        ),
+        "node_0000001rqw401": (
+            name: "ball",
+            kind: Instance(
+                comp: "comp_0000002x12001",
+                time: Free(
+                    animation: "anim_0000002x12800",
+                ),
+            ),
+            rest: (
+                transform: (
+                    position: (275.0, 300.0),
+                ),
+            ),
+        ),
+        "node_0000001rqw402": (
+            name: "eyes",
+            kind: Instance(
+                comp: "comp_0000002rhe001",
+                time: Synced(
+                    animation: "anim_0000002rhe800",
+                ),
+            ),
+            rest: (
+                transform: (
+                    position: (275.0, 90.0),
+                ),
+            ),
+        ),
+    },
+)

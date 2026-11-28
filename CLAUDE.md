@@ -48,9 +48,10 @@ changing anything architectural.
 scripts/check.sh                                   # everything CI runs; must pass before committing
 cargo run -p backstage_tools [-- project.bs2d]     # editor (starts backstage_stage itself)
 cargo run -p backstage_player -- samples/bounce.bs2m      # a movie, or a project folder
+cargo run -p backstage_player -- samples/scenes.bs2d --input-log   # the director: Enter or click starts; back after 10 s
 cargo run -p backstage_core --example scene_dump -- samples/bounce.bs2d 0.5s [--crossfade squash@1s/0.2s]
 BACKSTAGE_BLESS=1 cargo test -p backstage_render --test golden        # re-bless golden images
-BACKSTAGE_BLESS=1 cargo test -p backstage_core sample_matches        # re-bless the sample project and movie
+BACKSTAGE_BLESS=1 cargo test -p backstage_core sample_matches        # re-bless the sample projects and movie
 cargo test -p backstage_stage --test stage_protocol -- --ignored --nocapture latency
 cargo run --release -p backstage_core --example world_bench -- 500   # evaluate over ~1,500 world instances
 cargo run --release -p backstage_render --example lit_vectors    # ADR 0010's experiment; also --shot out.png, --bench N
@@ -172,7 +173,10 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   load as today's sample.
 - **The director replaced `Project.root`** (ADR 0008): `project.director` is
   a `Graph<Scene>`, and `project.home()` (the start scene's composition) is
-  what the editor opens and the stage shows by default.
+  what the editor opens and the stage shows by default. The player runs
+  `World::start(project)` (the start scene, plus the director's state);
+  `step` changes scene on a transition's trigger (an action pressed, an event
+  `World::raise`d, `After` a time in the scene), at most once a tick.
 - **Movies** (`backstage_core::movie`, ADR 0007): changes show up in the
   movie snapshot. Bump `MOVIE_VERSION` if old readers would break; old
   movies must keep loading (`samples/bounce.bs2m`).

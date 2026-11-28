@@ -16,9 +16,10 @@ pub mod clocks;
 pub mod mixer;
 
 pub use clocks::ClockState;
+
 pub use mixer::{Layer, Mixer, Weight};
 
-use crate::id::{AnimId, ClockId, CompId, NodeId};
+use crate::id::{AnimId, ClockId, CompId, NodeId, StateId};
 use crate::node::{NodeKind, TimeMode};
 use crate::project::Project;
 use crate::rate::{Accumulator, Rate};
@@ -125,6 +126,20 @@ pub struct World {
     /// How many logic ticks `step` has run.
     #[serde(default, skip_serializing_if = "is_zero_ticks")]
     pub(crate) ticks: u64,
+    /// The director's current scene, if this world runs one (`start`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) director: Option<DirectorState>,
+    /// Events raised since the director last ran (`raise`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) events: Vec<String>,
+}
+
+/// Where the director is.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DirectorState {
+    pub scene: StateId,
+    /// Real time (ticks) spent in it.
+    pub since: Time,
 }
 
 fn is_zero_ticks(n: &u64) -> bool {
@@ -138,6 +153,37 @@ impl World {
         let mut world = World { clocks: clocks::from_project(project), ..World::default() };
         world.spawn(project, comp, None);
         world
+    }
+
+    /// The project's game, from its start: the director's start scene
+    /// loaded and the clocks at zero. What the player runs.
+    pub fn start(project: &Project) -> World {
+        let mut world = World::load(project, project.home());
+        world.director = Some(DirectorState { scene: project.director.start, since: Time::ZERO });
+        world
+    }
+
+    /// The director's current scene; `None` for a world not started with
+    /// [`World::start`].
+    pub fn scene(&self) -> Option<StateId> {
+        self.director.as_ref().map(|d| d.scene)
+    }
+
+    /// Changes scene at once: the current scene's tree is despawned and the
+    /// new one's spawned, the way loading does. The clocks run on. False if
+    /// the project has no such scene or this world runs no director.
+    pub fn go_to(&mut self, project: &Project, scene: StateId) -> bool {
+        let Some(comp) = project.director.states.get(&scene).map(|s| s.comp) else { return false };
+        let Some(director) = self.director.as_mut() else { return false };
+        *director = DirectorState { scene, since: Time::ZERO };
+        self.spawn(project, comp, None).is_some()
+    }
+
+    /// Raises a named event for the director's `Event` transitions. The
+    /// director sees it once, on the next `step` (game code runs after the
+    /// director within a tick, so what it raises counts from the next).
+    pub fn raise(&mut self, event: impl Into<String>) {
+        self.events.push(event.into());
     }
 
     /// Only a root instance of `comp` at `time`, with nothing spawned under
