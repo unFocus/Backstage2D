@@ -75,6 +75,8 @@ pub enum ValidationError {
     DuplicateClockName(String),
     #[error("a tick rate of {0} per second is not a whole number of flicks per tick")]
     BadTickRate(u32),
+    #[error("an input action has an empty name")]
+    EmptyActionName,
 }
 
 fn fmt_cycle(cycle: &[CompId]) -> String {
@@ -105,6 +107,9 @@ impl Project {
         let rate = self.settings.tick_rate;
         if rate == 0 || crate::time::FLICKS_PER_SECOND % rate as i64 != 0 {
             errors.push(ValidationError::BadTickRate(rate));
+        }
+        if self.actions.keys().any(|name| name.trim().is_empty()) {
+            errors.push(ValidationError::EmptyActionName);
         }
         if errors.is_empty() { Ok(()) } else { Err(errors) }
     }
@@ -686,6 +691,14 @@ mod tests {
             p.validate().unwrap();
             assert_eq!(p.tick() * rate as i64, Time::from_secs(1), "{rate}");
         }
+    }
+
+    #[test]
+    fn empty_action_name() {
+        let e = errors(|p| {
+            p.actions.insert(" ".into(), vec![]);
+        });
+        assert_eq!(e, [E::EmptyActionName]);
     }
 
     #[test]

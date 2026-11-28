@@ -11,6 +11,7 @@
 //! project always produces the same bytes and diffs stay minimal.
 
 use crate::id::{AssetId, ClockId, CompId};
+use crate::input::Binding;
 use crate::project::{
     Asset, ClockDef, Composition, EditorPrefs, FORMAT_VERSION, Project, ProjectSettings, PublishSettings,
 };
@@ -61,6 +62,8 @@ struct ProjectFile {
     assets: BTreeMap<AssetId, Asset>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     clocks: BTreeMap<ClockId, ClockDef>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    actions: BTreeMap<String, Vec<Binding>>,
 }
 
 fn pretty() -> ron::ser::PrettyConfig {
@@ -113,6 +116,7 @@ pub fn to_files(project: &Project) -> Result<Vec<(PathBuf, String)>, SaveError> 
         compositions: project.compositions.keys().copied().collect(),
         assets: project.assets.clone(),
         clocks: project.clocks.clone(),
+        actions: project.actions.clone(),
     };
     files.push((PathBuf::from(PROJECT_FILE), to_ron(&file, PROJECT_FILE)?));
     Ok(files)
@@ -226,6 +230,7 @@ fn load_with(dir: &Path, read: impl Fn(&Path) -> Result<String, LoadError>) -> R
         compositions,
         assets: file.assets,
         clocks: file.clocks,
+        actions: file.actions,
     };
     project.validate().map_err(LoadError::Invalid)?;
     Ok(project)
@@ -345,6 +350,24 @@ mod tests {
         assert_eq!(from_files(&to_files(&project).unwrap()).unwrap(), project);
         let movie = crate::read_movie(&crate::publish(&project).unwrap()).unwrap();
         assert_eq!(movie.settings.tick_rate, 120, "it plays, so it travels");
+    }
+
+    #[test]
+    fn actions_are_saved_only_when_set() {
+        use crate::input::{Binding, Key, PointerButton};
+        let text = |p: &Project| to_files(p).unwrap().pop().unwrap().1;
+        let mut project = sample::bounce();
+        assert!(!text(&project).contains("actions"), "none aren't written");
+        project.actions.insert("left".into(), vec![Binding::Key(Key::ArrowLeft), Binding::Key(Key::KeyA)]);
+        project.actions.insert("launch".into(), vec![Binding::Pointer(PointerButton::Primary)]);
+        let written = text(&project);
+        assert!(
+            written.contains("\"left\": [\n            Key(\"ArrowLeft\"),\n            Key(\"KeyA\"),"),
+            "{written}"
+        );
+        assert!(written.contains("Pointer(Primary)"), "{written}");
+        assert_eq!(from_files(&to_files(&project).unwrap()).unwrap(), project);
+        assert_eq!(crate::read_movie(&crate::publish(&project).unwrap()).unwrap().actions, project.actions);
     }
 
     #[test]

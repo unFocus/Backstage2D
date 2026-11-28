@@ -282,6 +282,29 @@ In `backstage_core::step` and `backstage_core::input`.
   The copy costs about 0.12 ms for 1,504 instances (`world_bench`).
 - The player runs the ticker on its pausable play clock, so a pause stops
   the ticks.
+- **Input reaches `step` as one `InputFrame` per tick:** the bindings held
+  at its end, those pressed and released during it, and the pointer in
+  stage coordinates (`None` outside the window). An `InputState` collects the
+  player's `InputEvent`s between ticks. A press and release within one tick
+  still reports both, so quick taps aren't lost; key repeat presses only
+  once; losing focus releases everything. Frames serialize (an idle one is
+  `()`), so a recorded replay is a list of them.
+- **Keys are physical,** named by their W3C `code` (`"KeyA"`,
+  `"ArrowLeft"`), so WASD stays put on any layout. Core has its own `Key`
+  enum (63 keys: letters, digits, arrows, Space, Enter, Escape, Tab,
+  Backspace, Shift/Control/Alt, F1–F12); the player maps winit's codes onto
+  it with a table its tests check name by name. Pointer buttons are
+  Primary, Secondary, and Middle. Gamepads come later.
+- **Actions** are named in the project (`actions: { "left": [Key("ArrowLeft"),
+  Key("KeyA")] }`, written only when set, travelling in movies), and
+  `input.held(project, "left")`, `pressed`, and `released` are true when
+  any binding is. An action the project doesn't define is never held. Empty
+  action names are invalid.
+- The player maps window pixels to the stage through `frame_stage`, the
+  framing the renderer draws with, so a click lands where it's drawn,
+  letterboxing included. It keeps Space (pause), F/F11, Escape, and Ctrl+Q
+  for itself for now; they move behind a development flag once a game
+  needs them (Space is the obvious launch key).
 - `AddNode` now boxes its node: the node's new field pushed `Command` (and
   so the protocol's `Committed`) over clippy's size limit, and boxing is
   invisible in RON and on the wire.

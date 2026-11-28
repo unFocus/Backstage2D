@@ -149,6 +149,11 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   real time into ticks (at most 8 a frame) and draws
   `world.looking_ahead(ticker.leftover())` between them. Never advance a
   live world by frame time.
+- **Input is one `InputFrame` per tick** (`backstage_core::input`): physical
+  keys by W3C code (`input::Key`, not re-exported: `animation::Key` is a
+  keyframe), the pointer in stage coordinates, and the project's named
+  `actions` (`input.held(project, "left")`). The player keeps Space, F/F11,
+  Escape, and Ctrl+Q for itself for now.
 - Templates are original games in each genre (our own names, art, and
   levels), not copies of existing games.
 

@@ -16,6 +16,7 @@
 //! stays: the player shows it.
 
 use crate::id::{AssetId, ClockId, CompId};
+use crate::input::Binding;
 use crate::io::ron_options;
 use crate::node::NodeFlags;
 use crate::project::{
@@ -81,6 +82,8 @@ struct MovieOut<'a> {
     assets: &'a BTreeMap<AssetId, Asset>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     clocks: &'a BTreeMap<ClockId, ClockDef>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    actions: &'a BTreeMap<String, Vec<Binding>>,
 }
 
 /// The payload, as read. `format_version` is checked first, on its own.
@@ -95,6 +98,8 @@ struct MovieIn {
     assets: BTreeMap<AssetId, Asset>,
     #[serde(default)]
     clocks: BTreeMap<ClockId, ClockDef>,
+    #[serde(default)]
+    actions: BTreeMap<String, Vec<Binding>>,
 }
 
 /// `project` as a movie plays it: no editor preferences, no publish output
@@ -125,6 +130,7 @@ pub fn publish(project: &Project) -> Result<Vec<u8>, PublishError> {
         compositions: project.compositions.values().collect(),
         assets: &project.assets,
         clocks: &project.clocks,
+        actions: &project.actions,
     };
     let text = ron_options().to_string(&payload).map_err(|e| PublishError::Serialize(e.to_string()))?;
     wrap(MOVIE_VERSION, text.as_bytes()).map_err(PublishError::Serialize)
@@ -252,6 +258,7 @@ pub fn read_movie(bytes: &[u8]) -> Result<Project, MovieError> {
         compositions,
         assets: data.assets,
         clocks: data.clocks,
+        actions: data.actions,
     };
     project.validate().map_err(MovieError::Invalid)?;
     Ok(project)
@@ -451,6 +458,7 @@ mod tests {
             compositions: project.compositions.values().collect(),
             assets: &project.assets,
             clocks: &project.clocks,
+            actions: &project.actions,
         };
         let e = movie_error(&wrapped(&payload_of(&data)));
         assert!(matches!(e, MovieError::UnsupportedFormat { found } if found == FORMAT_VERSION + 1), "{e}");
@@ -470,6 +478,7 @@ mod tests {
             compositions,
             assets: &project.assets,
             clocks: &project.clocks,
+            actions: &project.actions,
         };
         assert!(
             matches!(movie_error(&wrapped(&payload_of(&data))), MovieError::Parse(m) if m.contains("twice"))
@@ -488,6 +497,7 @@ mod tests {
             compositions: project.compositions.values().collect(),
             assets: &project.assets,
             clocks: &project.clocks,
+            actions: &project.actions,
         };
         assert!(matches!(movie_error(&wrapped(&payload_of(&data))), MovieError::Invalid(_)));
     }

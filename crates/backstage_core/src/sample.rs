@@ -62,6 +62,7 @@ pub fn bounce() -> Project {
         compositions,
         assets: BTreeMap::new(),
         clocks: BTreeMap::new(),
+        actions: BTreeMap::new(),
     }
 }
 

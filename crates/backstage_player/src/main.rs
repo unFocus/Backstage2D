@@ -2,21 +2,29 @@
 //! project folder) in its own window with the same core and renderer as the
 //! editor's stage, without the editor.
 //!
-//! `backstage_player [movie.bs2m | project.bs2d] [--max-fps N] [--frames N]`
+//! `backstage_player [movie.bs2m | project.bs2d] [--max-fps N] [--frames N] [--input-log]`
+//!
+//! `--input-log` prints each tick's presses and releases (with the pointer
+//! and the project's actions then held) to stderr, for checking input by hand.
 //!
 //! Keys: Space pauses, F / F11 toggles fullscreen, Escape or Ctrl+Q quits.
+//! Every other key, and the pointer, is game input (`backstage_core::input`).
+//! The player's own keys move behind a development flag when games need them.
 
 use anyhow::{Context, Result, bail};
-use backstage_core::{InputFrame, Project, Ticker, Time, World, evaluate, step};
-use backstage_render::{Frame, Presentation, Renderer, adapter_options};
+use backstage_core::input::Key as GameKey;
+use backstage_core::{
+    InputEvent, InputState, PointerButton, Project, Ticker, Time, Vec2, World, evaluate, step,
+};
+use backstage_render::{Frame, Presentation, Renderer, adapter_options, frame_stage};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
-use winit::event::{ElementState, KeyEvent, WindowEvent};
+use winit::event::{ElementState, KeyEvent, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::{Key, ModifiersState, NamedKey};
+use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
 use winit::window::{Fullscreen, Window, WindowId};
 
 #[derive(Debug, Default, PartialEq)]
@@ -26,10 +34,13 @@ struct Args {
     max_fps: Option<u32>,
     /// Quit after presenting this many frames (for automated tests).
     frames: Option<u64>,
+    /// Print game input as it arrives.
+    input_log: bool,
 }
 
 fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args> {
-    let usage = "usage: backstage_player [movie.bs2m | project.bs2d] [--max-fps N] [--frames N]";
+    let usage =
+        "usage: backstage_player [movie.bs2m | project.bs2d] [--max-fps N] [--frames N] [--input-log]";
     let mut parsed = Args::default();
     while let Some(arg) = args.next() {
         let mut number = |flag: &str| -> Result<u64> {
@@ -42,6 +53,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args> {
         match arg.as_str() {
             "--max-fps" => parsed.max_fps = Some(number("--max-fps")?.min(u32::MAX as u64) as u32),
             "--frames" => parsed.frames = Some(number("--frames")?),
+            "--input-log" => parsed.input_log = true,
             flag if flag.starts_with("--") => bail!("unknown option {flag}; {usage}"),
             _ if parsed.path.is_some() => bail!("more than one movie or project given; {usage}"),
             path => parsed.path = Some(PathBuf::from(path)),
@@ -139,6 +151,8 @@ struct App {
     ticker: Ticker,
     /// Play time (on `clock`) already handed to the ticker.
     played: Time,
+    /// Game input since the last tick.
+    input: InputState,
     instance: wgpu::Instance,
     gpu: Option<Gpu>,
     clock: Clock,
@@ -146,6 +160,7 @@ struct App {
     frame_interval: Option<Duration>,
     next_frame: Instant,
     frames_left: Option<u64>,
+    input_log: bool,
     error: Option<anyhow::Error>,
 }
 
@@ -162,6 +177,7 @@ impl App {
             ticker,
             world,
             played: Time::ZERO,
+            input: InputState::default(),
             instance,
             gpu: None,
             clock: Clock::new(),
@@ -169,6 +185,7 @@ impl App {
             frame_interval: args.max_fps.map(|fps| Duration::from_secs_f64(1.0 / fps as f64)),
             next_frame: Instant::now(),
             frames_left: args.frames,
+            input_log: args.input_log,
             error: None,
         }
     }
@@ -241,7 +258,11 @@ impl App {
             eprintln!("backstage_player: fell behind; skipped {} of play", elapsed.dropped);
         }
         for _ in 0..elapsed.ticks {
-            step(&self.project, &mut self.world, &InputFrame::default());
+            let input = self.input.take_frame();
+            if self.input_log {
+                log_input(&self.project, self.world.ticks(), &input);
+            }
+            step(&self.project, &mut self.world, &input);
         }
         let shown = self.world.looking_ahead(self.ticker.leftover());
         let scene = evaluate(&self.project, &shown, now);
@@ -279,6 +300,13 @@ impl App {
     }
 
     fn key(&mut self, event_loop: &ActiveEventLoop, event: KeyEvent) {
+        if !self.player_key(&event)
+            && let PhysicalKey::Code(code) = event.physical_key
+            && let Some(key) = game_key(code)
+        {
+            let down = event.state == ElementState::Pressed;
+            self.input.apply(if down { InputEvent::KeyDown(key) } else { InputEvent::KeyUp(key) });
+        }
         if event.state != ElementState::Pressed || event.repeat {
             return;
         }
@@ -295,6 +323,142 @@ impl App {
             _ => {}
         }
     }
+}
+
+impl App {
+    /// The keys the player keeps for itself rather than passing to the game.
+    fn player_key(&self, event: &KeyEvent) -> bool {
+        match event.logical_key.as_ref() {
+            Key::Named(NamedKey::Escape | NamedKey::Space | NamedKey::F11) => true,
+            Key::Character("f") => true,
+            Key::Character("q") => self.modifiers.control_key(),
+            _ => false,
+        }
+    }
+
+    /// A window position (physical pixels) in stage coordinates.
+    fn stage_point(&self, x: f64, y: f64) -> Option<Vec2> {
+        let gpu = self.gpu.as_ref()?;
+        Some(window_to_stage(
+            (gpu.config.width, gpu.config.height),
+            &self.project,
+            Vec2::new(x as f32, y as f32),
+        ))
+    }
+}
+
+/// Where a window pixel falls on the stage, through the same framing the
+/// renderer draws with, so a click lands where the game drew.
+fn window_to_stage(viewport: (u32, u32), project: &Project, px: Vec2) -> Vec2 {
+    let s = &project.settings;
+    let framing = frame_stage(
+        viewport,
+        (s.stage_width as f32, s.stage_height as f32),
+        1.0, // The player's framing doesn't depend on the scale factor.
+        Presentation::Player,
+        s.pixel_art,
+    );
+    framing.view.inverse().transform_point2(px)
+}
+
+/// One line for a tick where something went down or up.
+fn log_input(project: &Project, tick: u64, input: &backstage_core::InputFrame) {
+    if input.pressed.is_empty() && input.released.is_empty() {
+        return;
+    }
+    let names = |set: &std::collections::BTreeSet<backstage_core::Binding>| {
+        set.iter().map(|b| format!("{b:?}")).collect::<Vec<_>>().join(" ")
+    };
+    let actions: Vec<&str> =
+        project.actions.keys().filter(|a| input.held(project, a)).map(String::as_str).collect();
+    let pointer = input.pointer().map_or("off the window".into(), |p| format!("({:.1}, {:.1})", p.x, p.y));
+    eprintln!(
+        "tick {tick}: pressed [{}] released [{}] pointer {pointer}, actions held [{}]",
+        names(&input.pressed),
+        names(&input.released),
+        actions.join(" ")
+    );
+}
+
+fn pointer_button(button: MouseButton) -> Option<PointerButton> {
+    match button {
+        MouseButton::Left => Some(PointerButton::Primary),
+        MouseButton::Right => Some(PointerButton::Secondary),
+        MouseButton::Middle => Some(PointerButton::Middle),
+        _ => None,
+    }
+}
+
+/// Physical keys games can bind, and their names in `backstage_core::input`.
+const GAME_KEYS: [(KeyCode, GameKey); 63] = [
+    (KeyCode::KeyA, GameKey::KeyA),
+    (KeyCode::KeyB, GameKey::KeyB),
+    (KeyCode::KeyC, GameKey::KeyC),
+    (KeyCode::KeyD, GameKey::KeyD),
+    (KeyCode::KeyE, GameKey::KeyE),
+    (KeyCode::KeyF, GameKey::KeyF),
+    (KeyCode::KeyG, GameKey::KeyG),
+    (KeyCode::KeyH, GameKey::KeyH),
+    (KeyCode::KeyI, GameKey::KeyI),
+    (KeyCode::KeyJ, GameKey::KeyJ),
+    (KeyCode::KeyK, GameKey::KeyK),
+    (KeyCode::KeyL, GameKey::KeyL),
+    (KeyCode::KeyM, GameKey::KeyM),
+    (KeyCode::KeyN, GameKey::KeyN),
+    (KeyCode::KeyO, GameKey::KeyO),
+    (KeyCode::KeyP, GameKey::KeyP),
+    (KeyCode::KeyQ, GameKey::KeyQ),
+    (KeyCode::KeyR, GameKey::KeyR),
+    (KeyCode::KeyS, GameKey::KeyS),
+    (KeyCode::KeyT, GameKey::KeyT),
+    (KeyCode::KeyU, GameKey::KeyU),
+    (KeyCode::KeyV, GameKey::KeyV),
+    (KeyCode::KeyW, GameKey::KeyW),
+    (KeyCode::KeyX, GameKey::KeyX),
+    (KeyCode::KeyY, GameKey::KeyY),
+    (KeyCode::KeyZ, GameKey::KeyZ),
+    (KeyCode::Digit0, GameKey::Digit0),
+    (KeyCode::Digit1, GameKey::Digit1),
+    (KeyCode::Digit2, GameKey::Digit2),
+    (KeyCode::Digit3, GameKey::Digit3),
+    (KeyCode::Digit4, GameKey::Digit4),
+    (KeyCode::Digit5, GameKey::Digit5),
+    (KeyCode::Digit6, GameKey::Digit6),
+    (KeyCode::Digit7, GameKey::Digit7),
+    (KeyCode::Digit8, GameKey::Digit8),
+    (KeyCode::Digit9, GameKey::Digit9),
+    (KeyCode::ArrowUp, GameKey::ArrowUp),
+    (KeyCode::ArrowDown, GameKey::ArrowDown),
+    (KeyCode::ArrowLeft, GameKey::ArrowLeft),
+    (KeyCode::ArrowRight, GameKey::ArrowRight),
+    (KeyCode::Space, GameKey::Space),
+    (KeyCode::Enter, GameKey::Enter),
+    (KeyCode::Escape, GameKey::Escape),
+    (KeyCode::Tab, GameKey::Tab),
+    (KeyCode::Backspace, GameKey::Backspace),
+    (KeyCode::ShiftLeft, GameKey::ShiftLeft),
+    (KeyCode::ShiftRight, GameKey::ShiftRight),
+    (KeyCode::ControlLeft, GameKey::ControlLeft),
+    (KeyCode::ControlRight, GameKey::ControlRight),
+    (KeyCode::AltLeft, GameKey::AltLeft),
+    (KeyCode::AltRight, GameKey::AltRight),
+    (KeyCode::F1, GameKey::F1),
+    (KeyCode::F2, GameKey::F2),
+    (KeyCode::F3, GameKey::F3),
+    (KeyCode::F4, GameKey::F4),
+    (KeyCode::F5, GameKey::F5),
+    (KeyCode::F6, GameKey::F6),
+    (KeyCode::F7, GameKey::F7),
+    (KeyCode::F8, GameKey::F8),
+    (KeyCode::F9, GameKey::F9),
+    (KeyCode::F10, GameKey::F10),
+    (KeyCode::F11, GameKey::F11),
+    (KeyCode::F12, GameKey::F12),
+];
+
+/// The game's name for a physical key; `None` for keys games can't bind yet.
+fn game_key(code: KeyCode) -> Option<GameKey> {
+    GAME_KEYS.iter().find(|(c, _)| *c == code).map(|&(_, k)| k)
 }
 
 impl ApplicationHandler for App {
@@ -327,6 +491,23 @@ impl ApplicationHandler for App {
             }
             WindowEvent::ModifiersChanged(m) => self.modifiers = m.state(),
             WindowEvent::KeyboardInput { event, .. } => self.key(event_loop, event),
+            WindowEvent::CursorMoved { position, .. } => {
+                if let Some(at) = self.stage_point(position.x, position.y) {
+                    self.input.apply(InputEvent::PointerMoved(at));
+                }
+            }
+            WindowEvent::CursorLeft { .. } => self.input.apply(InputEvent::PointerLeft),
+            WindowEvent::MouseInput { state, button, .. } => {
+                if let Some(b) = pointer_button(button) {
+                    let down = state == ElementState::Pressed;
+                    self.input.apply(if down {
+                        InputEvent::PointerDown(b)
+                    } else {
+                        InputEvent::PointerUp(b)
+                    });
+                }
+            }
+            WindowEvent::Focused(false) => self.input.apply(InputEvent::ReleaseAll),
             WindowEvent::RedrawRequested => self.redraw(event_loop),
             _ => {}
         }
@@ -356,8 +537,14 @@ mod tests {
         assert_eq!(args(&[]).unwrap(), Args::default());
         assert_eq!(
             args(&["p.bs2d", "--max-fps", "30", "--frames", "5"]).unwrap(),
-            Args { path: Some(PathBuf::from("p.bs2d")), max_fps: Some(30), frames: Some(5) }
+            Args {
+                path: Some(PathBuf::from("p.bs2d")),
+                max_fps: Some(30),
+                frames: Some(5),
+                input_log: false
+            }
         );
+        assert!(args(&["--input-log"]).unwrap().input_log);
     }
 
     #[test]
@@ -409,6 +596,33 @@ mod tests {
         let mut project = backstage_core::sample::bounce();
         project.publish.title = " Bouncing Ball ".into();
         assert_eq!(title(Some(Path::new("dir/bounce.bs2m")), &project), "Bouncing Ball");
+    }
+
+    #[test]
+    fn window_pixels_map_onto_the_stage() {
+        let project = backstage_core::sample::bounce(); // 550 × 400
+        let at = |viewport, x, y| window_to_stage(viewport, &project, Vec2::new(x, y));
+        // Exactly the stage's size: one to one.
+        assert_eq!(at((550, 400), 10.0, 20.0), Vec2::new(10.0, 20.0));
+        // Twice as wide and tall: scaled by 2.
+        assert_eq!(at((1100, 800), 1100.0, 800.0), Vec2::new(550.0, 400.0));
+        // Letterboxed: 1100 × 400 fits at scale 1 with 275 px bars each side.
+        assert_eq!(at((1100, 400), 275.0, 0.0), Vec2::ZERO);
+        assert_eq!(at((1100, 400), 0.0, 200.0), Vec2::new(-275.0, 200.0), "a bar is off the stage");
+    }
+
+    #[test]
+    fn game_keys_and_buttons() {
+        assert_eq!(game_key(KeyCode::KeyA), Some(GameKey::KeyA));
+        assert_eq!(game_key(KeyCode::NumpadEnter), None, "not bindable yet");
+        // Every game key, exactly once, from the winit key of the same W3C name.
+        for (code, key) in GAME_KEYS {
+            assert_eq!(format!("{code:?}"), key.name());
+        }
+        let mapped: Vec<GameKey> = GAME_KEYS.iter().map(|&(_, k)| k).collect();
+        assert_eq!(mapped, GameKey::ALL, "in order, none missing");
+        assert_eq!(pointer_button(MouseButton::Left), Some(PointerButton::Primary));
+        assert_eq!(pointer_button(MouseButton::Back), None);
     }
 
     #[test]

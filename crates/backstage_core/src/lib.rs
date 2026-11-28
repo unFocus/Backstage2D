@@ -31,7 +31,7 @@ pub use document::{Document, Entry, EntryError, ReplayError};
 pub use eval::{DrawContent, DrawItem, NodeState, Scene, evaluate, evaluate_from};
 pub use geom::{Color, ColorTransform, Transform, Vec2};
 pub use id::{AnimId, AssetId, ClockId, CompId, DrawingId, NodeId, ParseIdError};
-pub use input::InputFrame;
+pub use input::{Binding, InputEvent, InputFrame, InputState, PointerButton};
 pub use io::{LoadError, SaveError, from_files, load, save, to_files};
 pub use movie::{
     MOVIE_EXTENSION, MOVIE_VERSION, MovieError, PublishError, default_movie_name, movie_path, publish,

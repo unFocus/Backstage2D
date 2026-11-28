@@ -168,8 +168,10 @@ frames). The steps inside each milestone get planned when it starts.
   accumulated by `World::advance` (which `step` will call). Instances, mixer
   layers, and fades read their own time, not global time (see ADR 0008's
   implementation notes).
-- [ ] **`step` on a fixed tick** (60 Hz default), with rendering
-  interpolated between ticks. Input mapping (keys, pointer, gamepad later).
+- [x] **`step` on a fixed tick** (60 Hz default, `settings.tick_rate`), with
+  rendering between ticks from a look-ahead copy of the world. Input mapping:
+  physical keys and the pointer in stage coordinates, as one `InputFrame`
+  per tick, read through the project's named actions (gamepads later).
 - [ ] **Scenes and the director:** the project's entry point becomes a
   director graph of scenes (title → play → game over). Bumps
   `FORMAT_VERSION`; old projects load as one scene.

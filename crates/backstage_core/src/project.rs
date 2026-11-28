@@ -3,6 +3,7 @@
 use crate::animation::{Animation, LoopMode};
 use crate::geom::Color;
 use crate::id::{AnimId, AssetId, ClockId, CompId, NodeId};
+use crate::input::Binding;
 use crate::node::{Node, NodeKind};
 use crate::rate::Rate;
 use crate::time::{Time, TimeGrid};
@@ -26,6 +27,9 @@ pub struct Project {
     /// Named clocks instances can run on (ADR 0008's addendum). Instances
     /// on no clock run on real time.
     pub clocks: BTreeMap<ClockId, ClockDef>,
+    /// Named input actions game code asks about (`input.held(project,
+    /// "left")`), each listening to any of its bindings.
+    pub actions: BTreeMap<String, Vec<Binding>>,
 }
 
 impl Project {
@@ -50,6 +54,7 @@ impl Project {
             compositions: BTreeMap::from([(comp, stage)]),
             assets: BTreeMap::new(),
             clocks: BTreeMap::new(),
+            actions: BTreeMap::new(),
         }
     }
 
