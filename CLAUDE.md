@@ -141,6 +141,9 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   `time` (its clock's advance, else its parent's, times its `rate`); `play`,
   `crossfade`, and `prune` act at the instance's `time`. Rates are exact
   rationals (`Rate`, `"1/3"` in files) accumulated in integer flicks.
+  Clock API on `World`: `set_clock_rate`, `ramp_clock_rate` (linear),
+  `pause_clock`/`resume_clock`, `hit_stop`; ramp and hit-stop durations are
+  measured on the parent clock.
 - Templates are original games in each genre (our own names, art, and
   levels), not copies of existing games.
 

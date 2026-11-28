@@ -64,12 +64,20 @@ fn gcd(mut a: u64, mut b: u64) -> u64 {
 /// Turns elapsed time into elapsed time at a rate, exactly: the flicks
 /// that don't divide out are carried to the next call, so a slow rate loses
 /// nothing however small the steps.
+///
+/// The rate can differ from call to call. The carried part is kept in units
+/// of the last rate's denominator and rescaled when it changes, so changing
+/// rate never jumps; what a new denominator can't express (under one flick)
+/// is dropped, deterministically.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Accumulator {
     /// Flicks × `rate.num` not yet turned into whole flicks, in units of
-    /// `1 / rate.den` flicks. Always in `0..rate.den` for forward time.
+    /// `1 / den` flicks. In `0..den` for forward time.
     #[serde(default, skip_serializing_if = "is_zero")]
     remainder: i64,
+    /// The denominator `remainder` is counted in. 0 (the default) means 1.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    den: i64,
 }
 
 fn is_zero(v: &i64) -> bool {
@@ -79,19 +87,13 @@ fn is_zero(v: &i64) -> bool {
 impl Accumulator {
     /// `delta × rate`, plus what earlier calls carried.
     pub fn scale(&mut self, delta: Time, rate: Rate) -> Time {
-        let scaled = delta.flicks() as i128 * rate.num as i128 + self.remainder as i128;
+        let old = self.den.max(1) as i128;
         let den = rate.den as i128;
+        let carried = if old == den { self.remainder as i128 } else { self.remainder as i128 * den / old };
+        let scaled = delta.flicks() as i128 * rate.num as i128 + carried;
         self.remainder = scaled.rem_euclid(den) as i64;
+        self.den = if rate.den == 1 { 0 } else { rate.den };
         Time::from_flicks(scaled.div_euclid(den) as i64)
-    }
-
-    /// Call before running at `to` instead of `from`: re-expresses the
-    /// carried part in the new rate's units, so changing rate never jumps.
-    /// What can't be expressed (under one flick) is dropped, deterministically.
-    pub fn rebase(&mut self, from: Rate, to: Rate) {
-        if from.den != to.den {
-            self.remainder = (self.remainder as i128 * to.den as i128 / from.den as i128) as i64;
-        }
     }
 }
 
@@ -270,11 +272,16 @@ mod tests {
         for _ in 0..100 {
             now += acc.scale(TICK, r(1, 3));
         }
-        acc.rebase(r(1, 3), Rate::whole(64));
         let step = acc.scale(TICK, Rate::whole(64));
         assert!((step.flicks() - 64 * TICK.flicks()).abs() <= 1, "one tick at the new rate: {step:?}");
-        acc.rebase(Rate::whole(64), r(1, 3));
-        assert!(acc.scale(TICK, r(1, 3)) <= TICK, "and back");
+        let back = acc.scale(TICK, r(1, 3)).flicks();
+        assert!((back - TICK.flicks() / 3).abs() <= 1, "and back: {back}");
+        // Across many changes, the carried part never adds up to a jump.
+        let mut acc = Accumulator::default();
+        let rates = [r(1, 11), r(2, 13), r(3, 7), r(5, 17)];
+        let total: i64 = (0..400).map(|i| acc.scale(TICK, rates[i % 4]).flicks()).sum();
+        let exact: f64 = (0..400).map(|i| TICK.flicks() as f64 * rates[i % 4].as_f64()).sum();
+        assert!((total as f64 - exact).abs() <= 400.0, "under a flick lost per change: {total} vs {exact}");
     }
 
     #[test]

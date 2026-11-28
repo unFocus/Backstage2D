@@ -43,7 +43,7 @@ pub use rate::{Accumulator, ParseRateError, Rate};
 pub use shape::{GradientStop, LineCap, LineJoin, Paint, PathCmd, Shape, Stroke, StyledPath};
 pub use time::{FLICKS_PER_SECOND, ParseTimeError, Time, TimeGrid};
 pub use validate::ValidationError;
-pub use world::{Handle, Instance as InstanceState, Layer, Mixer, Weight, World};
+pub use world::{ClockState, Handle, Instance as InstanceState, Layer, Mixer, Weight, World};
 
 #[cfg(test)]
 pub(crate) mod test_util;

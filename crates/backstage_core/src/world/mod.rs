@@ -395,6 +395,52 @@ impl World {
         self.clocks.get(&id)
     }
 
+    /// How much time a clock has run.
+    pub fn clock_now(&self, id: ClockId) -> Option<Time> {
+        self.clock(id).map(ClockState::now)
+    }
+
+    /// An instance's own time.
+    pub fn instance_time(&self, handle: Handle) -> Option<Time> {
+        self.get(handle).map(|i| i.time)
+    }
+
+    /// Sets a clock's rate from now on, ending any ramp. False if the world
+    /// has no such clock.
+    pub fn set_clock_rate(&mut self, id: ClockId, rate: Rate) -> bool {
+        self.clocks.get_mut(&id).map(|c| c.set_rate(rate)).is_some()
+    }
+
+    /// Changes a clock's rate to `to` linearly over `over` of its parent's
+    /// time (real time for a clock with no parent), from wherever it is now,
+    /// mid-ramp included. Over no time, it's `set_clock_rate`.
+    pub fn ramp_clock_rate(&mut self, id: ClockId, to: Rate, over: Time) -> bool {
+        self.clocks.get_mut(&id).map(|c| c.ramp_to(to, over)).is_some()
+    }
+
+    /// Stops a clock, and everything on it, until `resume_clock`. Its rate
+    /// is kept.
+    pub fn pause_clock(&mut self, id: ClockId) -> bool {
+        self.clocks.get_mut(&id).map(|c| c.set_paused(true)).is_some()
+    }
+
+    pub fn resume_clock(&mut self, id: ClockId) -> bool {
+        self.clocks.get_mut(&id).map(|c| c.set_paused(false)).is_some()
+    }
+
+    /// Holds a clock still for `duration` of its parent's time (so the hold
+    /// itself runs out, unlike a pause of the same clock), then lets it run
+    /// on. A hit-stop already running ends at whichever end is later.
+    pub fn hit_stop(&mut self, id: ClockId, duration: Time) -> bool {
+        self.clocks.get_mut(&id).map(|c| c.hit_stop(duration)).is_some()
+    }
+
+    /// Sets how fast an instance (and everything under it on no clock of
+    /// its own) runs relative to what drives it. False if it's gone.
+    pub fn set_rate(&mut self, handle: Handle, rate: Rate) -> bool {
+        self.get_mut(handle).map(|i| i.rate = rate).is_some()
+    }
+
     /// Every clock, by ID.
     pub fn clocks(&self) -> &BTreeMap<ClockId, ClockState> {
         &self.clocks

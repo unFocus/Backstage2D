@@ -163,9 +163,11 @@ frames). The steps inside each milestone get planned when it starts.
   `InstancePath` at runtime. A benchmark of `evaluate` over the world
   (`examples/world_bench.rs`: about 0.4 ms a frame for 1,500 instances,
   see ADR 0008's implementation notes).
-- [ ] **Clocks** (ADR 0008's addendum): named clocks with rates and parents,
-  per-instance rates, ramps, pauses, and hit-stop, accumulated in `step`.
-  Instances, mixer layers, and fades read their clock, not global time.
+- [x] **Clocks** (ADR 0008's addendum): named clocks with exact rates and
+  parents, per-instance rates, linear ramps, pauses, and hit-stop,
+  accumulated by `World::advance` (which `step` will call). Instances, mixer
+  layers, and fades read their own time, not global time (see ADR 0008's
+  implementation notes).
 - [ ] **`step` on a fixed tick** (60 Hz default), with rendering
   interpolated between ticks. Input mapping (keys, pointer, gamepad later).
 - [ ] **Scenes and the director:** the project's entry point becomes a
@@ -244,6 +246,9 @@ The game-code language of [ADR 0009](adr/0009-game-code.md):
   - Properties: key animated properties at the playhead, as stage drags do
     (`edit::set_values`), instead of editing rest values
   - Restoring a choice of several crashed sessions, not just the newest
+- **Deferred from M6's clocks:** editing clocks in the editor (declaring
+  them, and choosing an instance's clock), and a simulation preview with
+  controls for clock rates
 - Zero-copy stage frames (DMA-BUF import with `GdkDmabufTexture` and `GtkGraphicsOffload`)
 - Dockable panels (libpanel)
 - Raster painting, shape tweens, masks, filters, blend modes

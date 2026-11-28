@@ -166,7 +166,7 @@ fn clocked() -> (Project, World, Handle) {
 }
 
 fn time(world: &World, h: Handle) -> Time {
-    world.get(h).unwrap().time
+    world.instance_time(h).unwrap()
 }
 
 #[test]
@@ -174,7 +174,7 @@ fn loading_starts_the_projects_clocks_at_zero() {
     let (_, world, root) = clocked();
     assert_eq!(world.clocks().keys().copied().collect::<Vec<_>>(), [WORLD, PLANTS, UI]);
     let plants = world.clock(PLANTS).unwrap();
-    assert_eq!((plants.now, plants.rate, plants.parent), (Time::ZERO, rate(1, 2), Some(WORLD)));
+    assert_eq!((plants.now(), plants.rate(), plants.parent()), (Time::ZERO, rate(1, 2), Some(WORLD)));
     assert_eq!(
         world.get(world.child(root, FREE_BALL).unwrap()).unwrap().clock,
         Some(PLANTS),
@@ -188,7 +188,7 @@ fn loading_starts_the_projects_clocks_at_zero() {
 fn clocks_run_at_their_parents_advance_times_their_rate() {
     let (_, mut world, _) = clocked();
     crate::test_util::run(&mut world, s(4, 1));
-    let now = |id| world.clock(id).unwrap().now;
+    let now = |id| world.clock_now(id).unwrap();
     assert_eq!((now(WORLD), now(PLANTS), now(UI)), (s(2, 1), s(1, 1), s(4, 1)));
 }
 
@@ -206,7 +206,7 @@ fn instances_run_on_their_clock_or_their_parent() {
 fn an_instance_rate_slows_its_subtree_but_not_a_clocked_child() {
     let (_, mut world, root) = clocked();
     let (free, synced) = (world.child(root, FREE_BALL).unwrap(), world.child(root, SYNCED_BALL).unwrap());
-    world.get_mut(root).unwrap().rate = rate(1, 3);
+    assert!(world.set_rate(root, rate(1, 3)));
     crate::test_util::run(&mut world, s(3, 1));
     assert_eq!(time(&world, root), s(1, 1));
     assert_eq!(time(&world, synced), s(1, 1), "under the root: a third too");
@@ -218,7 +218,7 @@ fn instance_times_are_exact_at_awkward_rates() {
     let (_, mut world, root) = loaded();
     let free = world.child(root, FREE_BALL).unwrap();
     // A tick doesn't divide by 11: exact only if every remainder carries.
-    world.get_mut(free).unwrap().rate = rate(1, 11);
+    world.set_rate(free, rate(1, 11));
     crate::test_util::run(&mut world, Time::from_secs(60));
     assert_eq!(time(&world, free), Time::from_flicks(60 * crate::time::FLICKS_PER_SECOND / 11));
 }
@@ -227,7 +227,7 @@ fn instance_times_are_exact_at_awkward_rates() {
 fn a_crossfade_on_a_slowed_instance_takes_longer_in_real_time() {
     let (p, mut world, root) = loaded();
     let ball = world.child(root, FREE_BALL).unwrap();
-    world.get_mut(ball).unwrap().rate = rate(1, 2);
+    world.set_rate(ball, rate(1, 2));
     world.crossfade(&p, ball, BALL_SQUASH, s(1, 5));
     let squash = |w: &World| w.get(ball).unwrap().mixer.as_ref().unwrap().layers[1].weight.at(time(w, ball));
     run_until(&mut world, s(1, 5));
@@ -239,11 +239,79 @@ fn a_crossfade_on_a_slowed_instance_takes_longer_in_real_time() {
 #[test]
 fn clocked_worlds_round_trip_and_replay_identically() {
     let (_, mut a, root) = clocked();
-    a.get_mut(root).unwrap().rate = rate(2, 3);
+    a.set_rate(root, rate(2, 3));
     let mut b = a.clone();
     crate::test_util::run(&mut a, s(7, 3));
     crate::test_util::run(&mut b, s(7, 3));
     assert_eq!(a, b, "deterministic");
     let text = ron::to_string(&a).unwrap();
     assert_eq!(ron::from_str::<World>(&text).unwrap(), a);
+}
+
+#[test]
+fn a_ramp_measured_on_a_slowed_parent_takes_longer() {
+    let (_, mut world, _) = clocked();
+    // `plants` runs under `world` (half speed): a 1 s ramp takes 2 s real.
+    world.ramp_clock_rate(PLANTS, Rate::ONE, s(1, 1));
+    crate::test_util::run(&mut world, s(1, 1));
+    assert_eq!(world.clock(PLANTS).unwrap().target(), Rate::ONE, "still ramping");
+    crate::test_util::run(&mut world, s(1, 1));
+    let plants = world.clock(PLANTS).unwrap();
+    assert_eq!((plants.rate(), plants.target()), (Rate::ONE, Rate::ONE), "done");
+}
+
+#[test]
+fn a_hit_stop_on_a_slowed_parent_lasts_longer_in_real_time() {
+    let (_, mut world, root) = clocked();
+    let free = world.child(root, FREE_BALL).unwrap();
+    // 0.1 s of `world` time is 0.2 s real.
+    world.hit_stop(PLANTS, s(1, 10));
+    crate::test_util::run(&mut world, s(1, 5));
+    assert_eq!(world.clock_now(PLANTS), Some(Time::ZERO));
+    assert_eq!(time(&world, free), Time::ZERO, "the ball on it stops too");
+    assert_eq!(time(&world, root), s(1, 5), "the root doesn't");
+    crate::test_util::run(&mut world, s(2, 5));
+    assert_eq!(world.clock_now(PLANTS), Some(s(1, 10)), "0.4 s real → 0.2 s world → 0.1 s plants");
+}
+
+#[test]
+fn pausing_a_parent_freezes_its_children_but_not_a_sibling() {
+    let (_, mut world, root) = clocked();
+    let free = world.child(root, FREE_BALL).unwrap();
+    crate::test_util::run(&mut world, s(1, 1));
+    let before = (world.clock_now(WORLD), world.clock_now(PLANTS), time(&world, free));
+    assert!(world.pause_clock(WORLD));
+    crate::test_util::run(&mut world, s(1, 1));
+    assert_eq!((world.clock_now(WORLD), world.clock_now(PLANTS), time(&world, free)), before);
+    assert_eq!(world.clock_now(UI), Some(s(2, 1)), "ui keeps running");
+    assert!(world.resume_clock(WORLD));
+    crate::test_util::run(&mut world, s(1, 1));
+    assert_eq!(world.clock_now(WORLD), Some(s(1, 1)), "at its old rate: half of 2 s");
+}
+
+#[test]
+fn setting_a_rate_during_play_never_jumps() {
+    let (_, mut world, _) = clocked();
+    crate::test_util::run(&mut world, s(1, 3));
+    let before = world.clock_now(UI).unwrap();
+    world.set_clock_rate(UI, Rate::new(1, 11).unwrap());
+    crate::test_util::run(&mut world, s(11, 1));
+    let moved = world.clock_now(UI).unwrap() - before;
+    assert!((moved.flicks() - Time::from_secs(1).flicks()).abs() <= 1, "{moved:?}");
+}
+
+#[test]
+fn unknown_clocks_and_gone_instances_are_refused() {
+    let (_, mut world, root) = clocked();
+    let missing = ClockId::from_raw(99);
+    assert!(!world.set_clock_rate(missing, Rate::ONE));
+    assert!(!world.ramp_clock_rate(missing, Rate::ONE, s(1, 1)));
+    assert!(!world.pause_clock(missing));
+    assert!(!world.resume_clock(missing));
+    assert!(!world.hit_stop(missing, s(1, 1)));
+    assert_eq!(world.clock_now(missing), None);
+    let ball = world.child(root, FREE_BALL).unwrap();
+    world.despawn(ball);
+    assert!(!world.set_rate(ball, Rate::ONE));
+    assert_eq!(world.instance_time(ball), None);
 }

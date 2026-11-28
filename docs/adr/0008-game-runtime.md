@@ -231,6 +231,28 @@ The addendum's clocks, in `backstage_core::rate` and `world::clocks`.
   doesn't have. The editor's root-only world carries the playhead as the
   root's time (`World::with_root(comp, mixer, time)`), so scrubbing is
   unchanged.
+- **The clock API** (methods on `World` for now; the engine API will wrap
+  them): `set_clock_rate`, `ramp_clock_rate`, `pause_clock` and
+  `resume_clock`, `hit_stop`, `clock_now`, and for instances `set_rate` and
+  `instance_time`. Each returns `false` (or `None`) for a clock the world
+  doesn't have or an instance that's gone.
+  - **Ramps are linear,** over a duration of the *parent's* time, starting
+    from wherever the rate is (mid-ramp included). Each advance runs at the
+    ramp's average over that step (the rate at the step's midpoint, exact for
+    a linear ramp), quantized to 1/720,720 (which divides by 2 through 16),
+    and a ramp that ends mid-step runs the rest of the step at its target, on
+    which it lands exactly. Eased ramps can come later if a template wants
+    them.
+  - **Pausing** is a flag beside the rate, so resuming restores the rate.
+  - **A hit-stop** holds a clock for a duration of its parent's time, so it
+    runs out even though the clock itself is still. The step it ends in runs
+    only its leftover part. A second hit-stop extends to the later end.
+  - A paused or held clock advances by nothing, so its children and the
+    instances on it stop too, while a sibling (`ui`) runs on.
+  - The accumulator now remembers which denominator it carries in and
+    rescales on a change, so no caller has to rebase: changing a rate, by
+    hand or through a ramp's changing steps, loses under a flick per change
+    and never jumps.
 - Until `step` runs on a fixed tick, the player advances its world by the
   time played since the last frame.
 - `AddNode` now boxes its node: the node's new field pushed `Command` (and
