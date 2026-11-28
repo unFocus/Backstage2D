@@ -20,7 +20,7 @@ fn main() {
     };
     let project = sample::crowd(pairs);
     let started = Instant::now();
-    let mut world = World::load(&project, project.root);
+    let mut world = World::load(&project, project.home());
     let load = started.elapsed();
 
     // Crossfade every other free ball to squash, so their fades overlap the run.

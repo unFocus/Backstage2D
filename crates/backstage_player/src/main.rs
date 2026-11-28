@@ -85,7 +85,7 @@ fn title(path: Option<&Path>, project: &Project) -> String {
     }
     let name = path.and_then(|p| p.file_stem()).map(|stem| stem.to_string_lossy().into_owned());
     let name = name
-        .or_else(|| project.root_composition().map(|c| c.name.clone()))
+        .or_else(|| project.home_composition().map(|c| c.name.clone()))
         .unwrap_or_else(|| "Backstage2D".into());
     format!("{name} — Backstage2D")
 }
@@ -169,7 +169,7 @@ impl App {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle(Box::new(
             event_loop.owned_display_handle(),
         )));
-        let world = World::load(&project, project.root);
+        let world = World::load(&project, project.home());
         let ticker = Ticker::new(project.tick());
         Self {
             project,
@@ -587,7 +587,7 @@ mod tests {
         for path in ["dir/bounce.bs2m", "bounce.bs2d", "dir/bounce.bs2d/"] {
             assert_eq!(title(Some(Path::new(path)), &project), "bounce — Backstage2D", "{path}");
         }
-        let root = project.root_composition().unwrap().name.clone();
+        let root = project.home_composition().unwrap().name.clone();
         assert_eq!(title(None, &project), format!("{root} — Backstage2D"));
     }
 

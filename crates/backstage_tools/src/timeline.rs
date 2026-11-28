@@ -793,9 +793,9 @@ mod tests {
     fn build(project: &Project, anim: Option<AnimId>) -> TimelineModel {
         TimelineModel::build(
             project,
-            project.root,
+            project.home(),
             anim,
-            &crate::tree::expandable(project.root_composition().unwrap()),
+            &crate::tree::expandable(project.home_composition().unwrap()),
         )
     }
 
@@ -836,7 +836,7 @@ mod tests {
     #[test]
     fn nested_nodes_are_indented_and_missing_animations_show_no_keys() {
         let mut project = sample::bounce();
-        project.root = BALL;
+        project.director = backstage_core::Project::director_for(BALL, &project.compositions);
         let model = build(&project, Some(BALL_SQUASH));
         assert_eq!(model.animations.len(), 2);
         assert_eq!(model.rows.iter().map(|r| (r.node, r.depth)).collect::<Vec<_>>(), [(BALL_BODY, 0)]);

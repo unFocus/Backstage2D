@@ -30,7 +30,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let now: Time = positional.get(1).map_or("0s", String::as_str).parse()?;
 
     // The world runs from zero to `now` in 60 Hz ticks, then the rest.
-    let mut world = World::load(&project, project.root);
+    let mut world = World::load(&project, project.home());
     let run = |world: &mut World, mut span: Time| {
         let tick = Time::from_ratio(1, 60);
         while span > Time::ZERO {
@@ -51,7 +51,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         run(&mut world, start);
         ran = start;
-        let root = &project.compositions[&project.root];
+        let root = &project.compositions[&project.home()];
         for (id, node) in &root.nodes {
             let backstage_core::NodeKind::Instance(i) = &node.kind else { continue };
             if !matches!(i.time, backstage_core::TimeMode::Free { .. }) {

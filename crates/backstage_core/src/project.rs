@@ -2,7 +2,8 @@
 
 use crate::animation::{Animation, LoopMode};
 use crate::geom::Color;
-use crate::id::{AnimId, AssetId, ClockId, CompId, NodeId};
+use crate::graph::Graph;
+use crate::id::{AnimId, AssetId, ClockId, CompId, NodeId, StateId};
 use crate::input::Binding;
 use crate::node::{Node, NodeKind};
 use crate::rate::Rate;
@@ -12,7 +13,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 /// Current version of the on-disk project format.
-pub const FORMAT_VERSION: u32 = 1;
+/// 2: `director` replaced `root` (version 1 files still load).
+pub const FORMAT_VERSION: u32 = 2;
 
 /// The document: a library of compositions and assets.
 #[derive(Debug, Clone, PartialEq)]
@@ -20,8 +22,9 @@ pub struct Project {
     pub settings: ProjectSettings,
     pub editor: EditorPrefs,
     pub publish: PublishSettings,
-    /// The composition shown on the stage.
-    pub root: CompId,
+    /// The entry point: a graph of scenes, starting at `director.start`
+    /// (ADR 0008). Its start scene's composition is the project's home.
+    pub director: Graph<Scene>,
     pub compositions: BTreeMap<CompId, Composition>,
     pub assets: BTreeMap<AssetId, Asset>,
     /// Named clocks instances can run on (ADR 0008's addendum). Instances
@@ -50,7 +53,7 @@ impl Project {
             settings: ProjectSettings::default(),
             editor: EditorPrefs::default(),
             publish: PublishSettings::default(),
-            root: comp,
+            director: Graph::single(StateId::new(), Scene { name: "Main".into(), comp }),
             compositions: BTreeMap::from([(comp, stage)]),
             assets: BTreeMap::new(),
             clocks: BTreeMap::new(),
@@ -68,8 +71,28 @@ impl Project {
         self.clocks.iter().find(|(_, c)| c.name == name).map(|(&id, _)| id)
     }
 
-    pub fn root_composition(&self) -> Option<&Composition> {
-        self.compositions.get(&self.root)
+    /// The composition the project starts on (its start scene's) and the
+    /// editor opens: what `root` used to be.
+    pub fn home(&self) -> CompId {
+        self.director.states.get(&self.director.start).map_or(CompId::from_raw(0), |s| s.comp)
+    }
+
+    pub fn home_composition(&self) -> Option<&Composition> {
+        self.compositions.get(&self.home())
+    }
+
+    /// The scene named `name`.
+    pub fn scene_named(&self, name: &str) -> Option<StateId> {
+        self.director.states.iter().find(|(_, s)| s.name == name).map(|(&id, _)| id)
+    }
+
+    /// A director of one scene on `comp`, named after it: what a project
+    /// from before the director (format 1) had. The scene's ID comes from
+    /// the composition's, so converting the same file twice gives the same
+    /// project.
+    pub fn director_for(comp: CompId, compositions: &BTreeMap<CompId, Composition>) -> Graph<Scene> {
+        let name = compositions.get(&comp).map_or_else(|| "Main".into(), |c| c.name.clone());
+        Graph::single(StateId::from_raw(comp.raw()), Scene { name, comp })
     }
 }
 
@@ -155,6 +178,14 @@ impl PublishSettings {
     }
 }
 
+/// A director state: a composition to load as the world's root, and later
+/// its world settings (camera, bounds; ADR 0008).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Scene {
+    pub name: String,
+    pub comp: CompId,
+}
+
 /// A named clock: how fast it runs relative to its parent clock, or to real
 /// time if it has none. Game code can change the rate while playing; this
 /// is where it starts.
@@ -231,7 +262,7 @@ mod tests {
     fn a_blank_project_is_valid_and_empty() {
         let project = Project::blank();
         project.validate().unwrap();
-        let stage = project.root_composition().unwrap();
+        let stage = project.home_composition().unwrap();
         assert_eq!(project.compositions.len(), 1);
         assert_eq!(stage.nodes.len(), 1, "just the root group");
         assert!(stage.root_node().unwrap().children.is_empty());
@@ -243,8 +274,8 @@ mod tests {
     #[test]
     fn blank_projects_get_their_own_ids() {
         let (a, b) = (Project::blank(), Project::blank());
-        assert_ne!(a.root, b.root);
-        assert_ne!(a.root_composition().unwrap().root, b.root_composition().unwrap().root);
+        assert_ne!(a.home(), b.home());
+        assert_ne!(a.home_composition().unwrap().root, b.home_composition().unwrap().root);
     }
 
     #[test]

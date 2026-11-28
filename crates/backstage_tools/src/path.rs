@@ -22,7 +22,7 @@ pub fn go_to(path: &[CompId], depth: usize) -> Vec<CompId> {
 /// `path`, starting at the project's root and cut back before the first
 /// composition that no longer exists.
 pub fn prune(path: &[CompId], project: &Project) -> Vec<CompId> {
-    let mut out = vec![project.root];
+    let mut out = vec![project.home()];
     out.extend(path.iter().skip(1).take_while(|c| project.compositions.contains_key(c)));
     out
 }

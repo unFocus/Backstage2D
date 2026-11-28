@@ -114,6 +114,8 @@ define_ids! {
     AssetId => "asset";
     /// A named clock (ADR 0008's addendum).
     ClockId => "clock";
+    /// A state of a graph: a director's scene, or (later) a state machine's.
+    StateId => "state";
 }
 
 #[cfg(test)]

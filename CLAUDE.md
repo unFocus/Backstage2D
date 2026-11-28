@@ -167,7 +167,12 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   - IDs like `node_0000002x12401`
 
   A format change shows up as a diff of `samples/bounce.bs2d/`. Bump
-  `FORMAT_VERSION` if old files would break.
+  `FORMAT_VERSION` (now 2) if old files would break, and keep the old
+  format loading: `samples/compat/` holds format 1 files that must still
+  load as today's sample.
+- **The director replaced `Project.root`** (ADR 0008): `project.director` is
+  a `Graph<Scene>`, and `project.home()` (the start scene's composition) is
+  what the editor opens and the stage shows by default.
 - **Movies** (`backstage_core::movie`, ADR 0007): changes show up in the
   movie snapshot. Bump `MOVIE_VERSION` if old readers would break; old
   movies must keep loading (`samples/bounce.bs2m`).

@@ -456,7 +456,7 @@ impl SimpleComponent for App {
         let widgets = view_output!();
         root.add_controller(shortcuts(&sender));
         register_file_actions(&root, &sender);
-        model.path = model.copy.as_ref().map(|c| vec![c.document().project().root]).unwrap_or_default();
+        model.path = model.copy.as_ref().map(|c| vec![c.document().project().home()]).unwrap_or_default();
         model.expand_all();
         model.refresh_panels();
 
@@ -692,7 +692,7 @@ impl App {
     /// The composition being edited: the end of the breadcrumb.
     fn edited(&self) -> Option<CompId> {
         let project = self.copy.as_ref()?.document().project();
-        Some(self.path.last().copied().unwrap_or(project.root))
+        Some(self.path.last().copied().unwrap_or(project.home()))
     }
 
     /// The animation the timeline shows, in the current document.
@@ -714,7 +714,7 @@ impl App {
         }
         let comp = *path.last().expect("prune keeps the root");
         let mut playhead = Playhead::new(pick_animation(project, comp, None));
-        playhead.composition = (comp != project.root).then_some(comp);
+        playhead.composition = (comp != project.home()).then_some(comp);
         self.playhead = playhead;
         self.path = path;
         self.selection.clear();
@@ -848,7 +848,12 @@ impl App {
             LayersOutput::ToggleFlag(node, flag) => {
                 let entry = self.copy.as_ref().and_then(|c| {
                     let project = c.document().project();
-                    layers::flags_edit(project, self.path.last().copied().unwrap_or(project.root), node, flag)
+                    layers::flags_edit(
+                        project,
+                        self.path.last().copied().unwrap_or(project.home()),
+                        node,
+                        flag,
+                    )
                 });
                 if let Some(entry) = entry {
                     self.submit(entry);
@@ -861,7 +866,7 @@ impl App {
     fn on_library(&mut self, out: LibraryOutput) {
         let LibraryOutput::Edit(comp) = out;
         let Some(copy) = &self.copy else { return };
-        let root = copy.document().project().root;
+        let root = copy.document().project().home();
         self.edit_path(path::enter(&[root], comp));
     }
 
@@ -877,7 +882,7 @@ impl App {
     fn on_properties(&mut self, out: PropertiesOutput) {
         let Some(copy) = &self.copy else { return };
         let project = copy.document().project();
-        let comp = self.path.last().copied().unwrap_or(project.root);
+        let comp = self.path.last().copied().unwrap_or(project.home());
         let entry = match out {
             PropertiesOutput::EditRest { node, property, value } => {
                 properties::rest_edit(project, comp, node, property, value)
@@ -939,8 +944,8 @@ impl App {
         self.stage_ready = false;
         let load = copy.load_message();
         let project = copy.document().project();
-        self.playhead = Playhead::new(pick_animation(project, project.root, None));
-        self.path = vec![project.root];
+        self.playhead = Playhead::new(pick_animation(project, project.home(), None));
+        self.path = vec![project.home()];
         self.selection.clear();
         let Some(old) = self.copy.replace(copy) else {
             self.expand_all();
@@ -1231,7 +1236,7 @@ impl App {
             Some(SmokeStep::Select) => {
                 // The same path as clicking the first row in Layers.
                 let first = self.copy.as_ref().and_then(|c| {
-                    let comp = c.document().project().root_composition()?;
+                    let comp = c.document().project().home_composition()?;
                     comp.root_node()?.children.first().copied()
                 });
                 self.on_layers(LayersOutput::Select(first));
@@ -1242,7 +1247,7 @@ impl App {
                 // Into the first instance's composition, as a double-click in
                 // the Library does, and back out with the root crumb.
                 let target = self.copy.as_ref().and_then(|c| {
-                    let comp = c.document().project().root_composition()?;
+                    let comp = c.document().project().home_composition()?;
                     comp.root_node()?.children.iter().find_map(|n| match &comp.nodes.get(n)?.kind {
                         NodeKind::Instance(i) => Some(i.comp),
                         _ => None,

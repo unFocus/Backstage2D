@@ -2,7 +2,7 @@
 //! ([`Command`](crate::Command)) check them after every change.
 
 use crate::animation::{Property, Value, ValueKind};
-use crate::id::{AnimId, AssetId, ClockId, CompId, NodeId};
+use crate::id::{AnimId, AssetId, ClockId, CompId, NodeId, StateId};
 use crate::node::{NodeKind, Repeat, TimeMode};
 use crate::project::{Composition, Project};
 use crate::time::Time;
@@ -10,8 +10,20 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum ValidationError {
-    #[error("root composition {0} does not exist")]
-    MissingRootComposition(CompId),
+    #[error("the director starts at missing scene {0}")]
+    MissingStartScene(StateId),
+    #[error("scene {scene} loads missing composition {comp}")]
+    SceneMissingComposition { scene: StateId, comp: CompId },
+    #[error("a director transition goes from or to missing scene {0}")]
+    TransitionMissingScene(StateId),
+    #[error("more than one scene is named {0:?}")]
+    DuplicateSceneName(String),
+    #[error("scene {0} has an empty name")]
+    EmptySceneName(StateId),
+    #[error("a director transition waits no time (`After` must be positive)")]
+    NonPositiveAfter,
+    #[error("a director transition listens to action {0:?}, which the project doesn't define")]
+    UnknownAction(String),
     #[error("composition stored under {key} has id {id}")]
     CompositionIdMismatch { key: CompId, id: CompId },
     #[error("{comp}: root node {node} does not exist")]
@@ -91,9 +103,7 @@ impl Project {
     /// Checks every structural invariant. Returns all problems found.
     pub fn validate(&self) -> Result<(), Vec<ValidationError>> {
         let mut errors = Vec::new();
-        if !self.compositions.contains_key(&self.root) {
-            errors.push(ValidationError::MissingRootComposition(self.root));
-        }
+        check_director(self, &mut errors);
         for (&key, comp) in &self.compositions {
             if key != comp.id {
                 errors.push(ValidationError::CompositionIdMismatch { key, id: comp.id });
@@ -166,6 +176,41 @@ fn check_tree(comp: &Composition, errors: &mut Vec<ValidationError>) {
     for &node in comp.nodes.keys() {
         if !reached.contains(&node) {
             errors.push(ValidationError::Unreachable { comp: c, node });
+        }
+    }
+}
+
+/// The start scene and every transition's scenes exist, scenes load
+/// compositions that exist under unique names, and triggers make sense.
+fn check_director(project: &Project, errors: &mut Vec<ValidationError>) {
+    use crate::graph::Trigger;
+    let director = &project.director;
+    if !director.states.contains_key(&director.start) {
+        errors.push(ValidationError::MissingStartScene(director.start));
+    }
+    let mut names = BTreeSet::new();
+    for (&id, scene) in &director.states {
+        if !project.compositions.contains_key(&scene.comp) {
+            errors.push(ValidationError::SceneMissingComposition { scene: id, comp: scene.comp });
+        }
+        if scene.name.trim().is_empty() {
+            errors.push(ValidationError::EmptySceneName(id));
+        } else if !names.insert(scene.name.as_str()) {
+            errors.push(ValidationError::DuplicateSceneName(scene.name.clone()));
+        }
+    }
+    for t in &director.transitions {
+        for state in t.from.into_iter().chain([t.to]) {
+            if !director.states.contains_key(&state) {
+                errors.push(ValidationError::TransitionMissingScene(state));
+            }
+        }
+        match &t.on {
+            Trigger::After(d) if *d <= Time::ZERO => errors.push(ValidationError::NonPositiveAfter),
+            Trigger::Action(a) if !project.actions.contains_key(a) => {
+                errors.push(ValidationError::UnknownAction(a.clone()))
+            }
+            _ => {}
         }
     }
 }
@@ -398,7 +443,7 @@ fn check_recursion(project: &Project, errors: &mut Vec<ValidationError>) {
 mod tests {
     use super::ValidationError as E;
     use crate::animation::{Ease, Key, Marker, Property, Track, Value};
-    use crate::id::{AnimId, AssetId, CompId, NodeId};
+    use crate::id::{AnimId, AssetId, CompId, NodeId, StateId};
     use crate::node::{Node, NodeKind, Repeat, TimeMode};
     use crate::project::Project;
     use crate::sample::{self, ids::*};
@@ -420,10 +465,75 @@ mod tests {
         sample::bounce().validate().unwrap();
     }
 
+    fn scene(n: u64) -> StateId {
+        StateId::from_raw(n)
+    }
+
+    fn add_scene(p: &mut Project, n: u64, name: &str, comp: CompId) {
+        p.director.states.insert(scene(n), crate::project::Scene { name: name.into(), comp });
+    }
+
+    fn transition(p: &mut Project, from: Option<u64>, to: u64, on: crate::graph::Trigger) {
+        p.director.transitions.push(crate::graph::Transition { from: from.map(scene), to: scene(to), on });
+    }
+
     #[test]
-    fn missing_root_composition() {
-        let e = errors(|p| p.root = CompId::from_raw(1));
-        assert!(has(&e, |e| matches!(e, E::MissingRootComposition(_))));
+    fn a_director_of_several_scenes_is_valid() {
+        use crate::graph::Trigger;
+        let mut p = sample::bounce();
+        add_scene(&mut p, 1, "Title", BALL);
+        p.actions.insert("start".into(), vec![]);
+        let home = p.director.start.raw();
+        transition(&mut p, Some(1), home, Trigger::Action("start".into()));
+        transition(&mut p, None, 1, Trigger::After(Time::from_secs(10)));
+        p.validate().unwrap();
+    }
+
+    #[test]
+    fn missing_start_scene() {
+        let e = errors(|p| p.director.start = scene(9));
+        assert_eq!(e, [E::MissingStartScene(scene(9))]);
+    }
+
+    #[test]
+    fn scene_missing_composition() {
+        let e = errors(|p| add_scene(p, 1, "Gone", CompId::from_raw(9)));
+        assert_eq!(e, [E::SceneMissingComposition { scene: scene(1), comp: CompId::from_raw(9) }]);
+    }
+
+    #[test]
+    fn transition_missing_scene() {
+        let e = errors(|p| transition(p, Some(7), 8, crate::graph::Trigger::Event("x".into())));
+        assert_eq!(e, [E::TransitionMissingScene(scene(7)), E::TransitionMissingScene(scene(8))]);
+    }
+
+    #[test]
+    fn duplicate_and_empty_scene_names() {
+        let stage_name = |p: &Project| p.director.states[&p.director.start].name.clone();
+        let e = errors(|p| {
+            let name = stage_name(p);
+            add_scene(p, 1, &name, BALL);
+        });
+        assert_eq!(e, [E::DuplicateSceneName(stage_name(&sample::bounce()))]);
+        assert_eq!(errors(|p| add_scene(p, 1, " ", BALL)), [E::EmptySceneName(scene(1))]);
+    }
+
+    #[test]
+    fn non_positive_after() {
+        let e = errors(|p| {
+            let home = p.director.start.raw();
+            transition(p, None, home, crate::graph::Trigger::After(Time::ZERO));
+        });
+        assert_eq!(e, [E::NonPositiveAfter]);
+    }
+
+    #[test]
+    fn unknown_action() {
+        let e = errors(|p| {
+            let home = p.director.start.raw();
+            transition(p, None, home, crate::graph::Trigger::Action("jump".into()));
+        });
+        assert_eq!(e, [E::UnknownAction("jump".into())]);
     }
 
     #[test]

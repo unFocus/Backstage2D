@@ -11,6 +11,7 @@ pub mod edit;
 pub mod editor;
 pub mod eval;
 pub mod geom;
+pub mod graph;
 pub mod id;
 pub mod input;
 pub mod io;
@@ -30,7 +31,8 @@ pub use command::{Command, CommandError};
 pub use document::{Document, Entry, EntryError, ReplayError};
 pub use eval::{DrawContent, DrawItem, NodeState, Scene, evaluate, evaluate_from};
 pub use geom::{Color, ColorTransform, Transform, Vec2};
-pub use id::{AnimId, AssetId, ClockId, CompId, DrawingId, NodeId, ParseIdError};
+pub use graph::{Fired, Graph, Transition, Trigger};
+pub use id::{AnimId, AssetId, ClockId, CompId, DrawingId, NodeId, ParseIdError, StateId};
 pub use input::{Binding, InputEvent, InputFrame, InputState, PointerButton};
 pub use io::{LoadError, SaveError, from_files, load, save, to_files};
 pub use movie::{

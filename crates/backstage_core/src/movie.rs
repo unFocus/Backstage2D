@@ -15,12 +15,14 @@
 //! every node's editor flags (hidden nodes still play). The publish title
 //! stays: the player shows it.
 
+use crate::graph::Graph;
 use crate::id::{AssetId, ClockId, CompId};
 use crate::input::Binding;
 use crate::io::ron_options;
 use crate::node::NodeFlags;
 use crate::project::{
     Asset, ClockDef, Composition, EditorPrefs, FORMAT_VERSION, Project, ProjectSettings, PublishSettings,
+    Scene,
 };
 use crate::validate::ValidationError;
 use flate2::Compression;
@@ -76,7 +78,7 @@ struct MovieOut<'a> {
     settings: &'a ProjectSettings,
     #[serde(skip_serializing_if = "str::is_empty")]
     title: &'a str,
-    root: CompId,
+    director: &'a Graph<Scene>,
     compositions: Vec<&'a Composition>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     assets: &'a BTreeMap<AssetId, Asset>,
@@ -92,7 +94,12 @@ struct MovieIn {
     settings: ProjectSettings,
     #[serde(default)]
     title: String,
-    root: CompId,
+    /// Format 2 on.
+    #[serde(default)]
+    director: Option<Graph<Scene>>,
+    /// Format 1: a root composition instead of a director.
+    #[serde(default)]
+    root: Option<CompId>,
     compositions: Vec<Composition>,
     #[serde(default)]
     assets: BTreeMap<AssetId, Asset>,
@@ -126,7 +133,7 @@ pub fn publish(project: &Project) -> Result<Vec<u8>, PublishError> {
         format_version: FORMAT_VERSION,
         settings: &project.settings,
         title: &project.publish.title,
-        root: project.root,
+        director: &project.director,
         compositions: project.compositions.values().collect(),
         assets: &project.assets,
         clocks: &project.clocks,
@@ -239,7 +246,8 @@ pub fn read_movie(bytes: &[u8]) -> Result<Project, MovieError> {
     }
     let parse_err = |e: ron::error::SpannedError| MovieError::Parse(e.to_string());
     let version: VersionOnly = ron_options().from_str(&text).map_err(parse_err)?;
-    if version.format_version != FORMAT_VERSION {
+    // Movies published before the director (format 1) still play.
+    if !(1..=FORMAT_VERSION).contains(&version.format_version) {
         return Err(MovieError::UnsupportedFormat { found: version.format_version });
     }
     let data: MovieIn = ron_options().from_str(&text).map_err(parse_err)?;
@@ -250,11 +258,16 @@ pub fn read_movie(bytes: &[u8]) -> Result<Project, MovieError> {
             return Err(MovieError::Parse(format!("composition {id} appears twice")));
         }
     }
+    let director = match (version.format_version, data.director, data.root) {
+        (1, _, Some(root)) => Project::director_for(root, &compositions),
+        (2.., Some(director), _) => director,
+        (found, ..) => return Err(MovieError::Parse(format!("format {found}: no director or root"))),
+    };
     let project = Project {
         settings: data.settings,
         editor: EditorPrefs::default(),
         publish: PublishSettings { title: data.title, output: None },
-        root: data.root,
+        director,
         compositions,
         assets: data.assets,
         clocks: data.clocks,
@@ -386,7 +399,7 @@ mod tests {
     #[test]
     fn invalid_projects_are_not_published() {
         let mut project = sample::bounce();
-        project.root = CompId::from_raw(1);
+        project.director = Project::director_for(CompId::from_raw(1), &project.compositions);
         assert!(matches!(publish(&project), Err(PublishError::Invalid(_))));
     }
 
@@ -454,7 +467,7 @@ mod tests {
             format_version: FORMAT_VERSION + 1,
             settings: &project.settings,
             title: "",
-            root: project.root,
+            director: &project.director,
             compositions: project.compositions.values().collect(),
             assets: &project.assets,
             clocks: &project.clocks,
@@ -474,7 +487,7 @@ mod tests {
             format_version: FORMAT_VERSION,
             settings: &project.settings,
             title: "",
-            root: project.root,
+            director: &project.director,
             compositions,
             assets: &project.assets,
             clocks: &project.clocks,
@@ -493,7 +506,7 @@ mod tests {
             format_version: FORMAT_VERSION,
             settings: &project.settings,
             title: "",
-            root: CompId::from_raw(1),
+            director: &Project::director_for(CompId::from_raw(1), &project.compositions),
             compositions: project.compositions.values().collect(),
             assets: &project.assets,
             clocks: &project.clocks,
@@ -519,6 +532,15 @@ mod tests {
     /// read it. It's compared by payload, not bytes, so a compression library
     /// upgrade doesn't fail it. Rewrite it with
     /// `BACKSTAGE_BLESS=1 cargo test -p backstage_core sample_matches`.
+    #[test]
+    fn format_1_movies_still_play() {
+        // samples/compat/bounce-v1.bs2m: the sample published before the
+        // director. Its root becomes the director's only scene.
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples/compat/bounce-v1.bs2m");
+        let old = read_movie(&std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(old, sample::bounce());
+    }
+
     #[test]
     fn sample_matches_checked_in_movie() {
         let fresh = publish(&sample::bounce()).unwrap();

@@ -309,6 +309,35 @@ In `backstage_core::step` and `backstage_core::input`.
   so the protocol's `Committed`) over clippy's size limit, and boxing is
   invisible in RON and on the wire.
 
+### Scenes and the director (2026-11-28, M6)
+In `backstage_core::graph` and `Project.director`.
+- **One graph model** (`Graph<S>`), which the director uses now and state
+  machines will later: states by `StateId` (`"state_…"`), a start state, and
+  transitions in priority order. A transition leaves one state, or any state
+  but its target (`from: None`), and fires on a `Trigger`: `Action` (a
+  project input action pressed this tick), `Event` (a named event raised
+  this tick), or `After` (time spent in the state). The first matching
+  transition wins; at most one fires per tick.
+- **The director is `Graph<Scene>`,** a scene being a name and the
+  composition it loads (camera and bounds come with M8's camera). It
+  replaces `Project.root`: `project.home()` is the start scene's
+  composition, which the editor opens on and the stage shows by default, and
+  the Library labels compositions with the scenes that load them ("Start
+  scene: Title"). There's no editor UI for the director yet (it's the
+  director facet, with M8's editor facets).
+- **Format 2.** `project.ron` and movie payloads hold `director` instead of
+  `root`. Format 1 files and movies still load: their root becomes a
+  director of one scene named after the composition, with an ID taken from
+  the composition's, so converting twice gives equal projects. Saving
+  writes format 2. `MOVIE_VERSION` didn't change: the container is the same,
+  and an older reader refuses a format 2 payload by its version.
+  `samples/compat/` keeps the sample as it was in format 1 (project and
+  movie); both must keep loading, as today's sample.
+- **Validation:** a missing start scene, a scene loading a missing
+  composition, a transition to or from a missing scene, empty or duplicate
+  scene names, an `After` of no time, and an `Action` the project doesn't
+  define (better refused than silently dead).
+
 ## Addendum (2026-11-06): clocks and perception
 
 ### Clocks: independent playback speed

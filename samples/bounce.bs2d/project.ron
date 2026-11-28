@@ -1,7 +1,7 @@
 #![enable(implicit_some)]
 #![enable(unwrap_variant_newtypes)]
 (
-    format_version: 1,
+    format_version: 2,
     settings: (
         stage_width: 550,
         stage_height: 400,
@@ -13,7 +13,15 @@
         spatial_grid: 10.0,
         spatial_snap: false,
     ),
-    root: "comp_0000001bme001",
+    director: (
+        start: "state_0000001bme001",
+        states: {
+            "state_0000001bme001": (
+                name: "Stage",
+                comp: "comp_0000001bme001",
+            ),
+        },
+    ),
     compositions: [
         "comp_0000001bme001",
         "comp_0000002rhe001",

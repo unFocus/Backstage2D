@@ -21,7 +21,8 @@ use std::collections::BTreeMap;
 
 /// The project's stage at global time `now`.
 pub fn evaluate<'p>(project: &'p Project, world: &World, now: Time) -> Scene<'p> {
-    evaluate_from(project, world, project.root, now)
+    let root = world.root().and_then(|h| world.get(h)).map_or_else(|| project.home(), |i| i.comp);
+    evaluate_from(project, world, root, now)
 }
 
 /// Any composition as the root (the editor edits one composition at a
@@ -327,7 +328,7 @@ mod tests {
 
     /// The sample's world, and the live free ball in it.
     fn world_and_free_ball(p: &Project) -> (World, Handle) {
-        let world = World::load(p, p.root);
+        let world = World::load(p, p.home());
         let ball = world.child(world.root().unwrap(), FREE_BALL).unwrap();
         (world, ball)
     }
@@ -458,7 +459,7 @@ mod tests {
     #[test]
     fn empty_root_only_and_loaded_worlds_draw_alike() {
         let p = sample::bounce();
-        let mut loaded = World::load(&p, p.root);
+        let mut loaded = World::load(&p, p.home());
         for t in [Time::ZERO, s(7, 24), s(11, 10), s(3, 1)] {
             let want = evaluate(&p, &World::default(), t);
             run_until(&mut loaded, t);
@@ -468,7 +469,7 @@ mod tests {
             assert_eq!(drawn(&evaluate(&p, &root_only, Time::from_secs(99))), want, "{t:?}");
         }
         // The loaded world names the instances each item was drawn in.
-        let scene = evaluate(&p, &World::load(&p, p.root), Time::ZERO);
+        let scene = evaluate(&p, &World::load(&p, p.home()), Time::ZERO);
         let root = loaded.root().unwrap();
         for item in &scene.items {
             let want = if item.top == item.node { root } else { loaded.child(root, item.top).unwrap() };
@@ -517,7 +518,7 @@ mod tests {
     #[test]
     fn instances_draw_at_their_own_time() {
         let p = crate::test_util::clocked_sample();
-        let mut world = World::load(&p, p.root);
+        let mut world = World::load(&p, p.home());
         run_until(&mut world, s(2, 1));
         let scene = evaluate(&p, &world, s(2, 1));
         // The free ball is on `plants`: a quarter of real time.
@@ -657,7 +658,7 @@ mod tests {
         stage
             .animations
             .insert(second, Animation::new("second", Time::from_secs(1), crate::animation::LoopMode::Loop));
-        let mut state = World::load(&p, p.root);
+        let mut state = World::load(&p, p.home());
         run_until(&mut state, s(1, 1));
         state.crossfade(&p, state.root().unwrap(), second, s(1, 5));
 

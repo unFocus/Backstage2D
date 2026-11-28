@@ -8,7 +8,7 @@ fn s(n: i64, d: i64) -> Time {
 
 fn loaded() -> (Project, World, Handle) {
     let p = sample::bounce();
-    let world = World::load(&p, p.root);
+    let world = World::load(&p, p.home());
     let root = world.root().unwrap();
     (p, world, root)
 }
@@ -26,7 +26,7 @@ fn loading_spawns_the_authored_tree() {
         assert_eq!(world.node_path(h), Some(vec![node]));
     }
     assert_eq!(world.child(root, GROUND), None, "not an instance");
-    assert_eq!(World::load(&p, p.root), world, "deterministic");
+    assert_eq!(World::load(&p, p.home()), world, "deterministic");
 }
 
 #[test]
@@ -67,7 +67,7 @@ fn despawning_takes_the_subtree() {
     assert!(world.is_empty());
     assert_eq!((world.root(), world.get(ball)), (None, None));
     // A new root reuses the freed slots.
-    world.spawn(&p, p.root, None).unwrap();
+    world.spawn(&p, p.home(), None).unwrap();
     assert_eq!(world.len(), 4);
     assert_eq!(world.slots.len(), 4);
 }
@@ -160,7 +160,7 @@ fn rate(num: i64, den: i64) -> Rate {
 /// The world of [`clocked_sample`](crate::test_util::clocked_sample).
 fn clocked() -> (Project, World, Handle) {
     let p = crate::test_util::clocked_sample();
-    let world = World::load(&p, p.root);
+    let world = World::load(&p, p.home());
     let root = world.root().unwrap();
     (p, world, root)
 }

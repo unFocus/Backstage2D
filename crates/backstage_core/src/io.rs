@@ -10,10 +10,12 @@
 //! Output is canonical (sorted maps, fixed formatting), so saving the same
 //! project always produces the same bytes and diffs stay minimal.
 
+use crate::graph::Graph;
 use crate::id::{AssetId, ClockId, CompId};
 use crate::input::Binding;
 use crate::project::{
     Asset, ClockDef, Composition, EditorPrefs, FORMAT_VERSION, Project, ProjectSettings, PublishSettings,
+    Scene,
 };
 use crate::validate::ValidationError;
 use serde::{Deserialize, Serialize};
@@ -56,7 +58,12 @@ struct ProjectFile {
     editor: EditorPrefs,
     #[serde(default, skip_serializing_if = "PublishSettings::is_default")]
     publish: PublishSettings,
-    root: CompId,
+    /// Format 2 on. Format 1 had `root` instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    director: Option<Graph<Scene>>,
+    /// Format 1 only: read, never written.
+    #[serde(default, skip_serializing)]
+    root: Option<CompId>,
     compositions: Vec<CompId>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     assets: BTreeMap<AssetId, Asset>,
@@ -112,7 +119,8 @@ pub fn to_files(project: &Project) -> Result<Vec<(PathBuf, String)>, SaveError> 
         settings: project.settings,
         editor: project.editor,
         publish: project.publish.clone(),
-        root: project.root,
+        director: Some(project.director.clone()),
+        root: None,
         compositions: project.compositions.keys().copied().collect(),
         assets: project.assets.clone(),
         clocks: project.clocks.clone(),
@@ -208,10 +216,18 @@ fn load_with(dir: &Path, read: impl Fn(&Path) -> Result<String, LoadError>) -> R
         format_version: u32,
     }
     let version: VersionOnly = parse(&project_path, &text)?;
-    if version.format_version != FORMAT_VERSION {
+    if !(1..=FORMAT_VERSION).contains(&version.format_version) {
         return Err(LoadError::UnsupportedVersion { path: project_path, found: version.format_version });
     }
     let file: ProjectFile = parse(&project_path, &text)?;
+    let missing = |what: &str| LoadError::Parse {
+        path: project_path.clone(),
+        message: format!("format {} needs `{what}`", version.format_version),
+    };
+    let director = match version.format_version {
+        1 => Err(file.root.ok_or_else(|| missing("root"))?),
+        _ => Ok(file.director.ok_or_else(|| missing("director"))?),
+    };
 
     let mut compositions = BTreeMap::new();
     for id in file.compositions {
@@ -222,11 +238,13 @@ fn load_with(dir: &Path, read: impl Fn(&Path) -> Result<String, LoadError>) -> R
         }
         compositions.insert(id, comp);
     }
+    // Format 1: the old root becomes a director of one scene.
+    let director = director.unwrap_or_else(|root| Project::director_for(root, &compositions));
     let project = Project {
         settings: file.settings,
         editor: file.editor,
         publish: file.publish,
-        root: file.root,
+        director,
         compositions,
         assets: file.assets,
         clocks: file.clocks,
@@ -401,6 +419,53 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
+    fn compat(name: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples/compat").join(name)
+    }
+
+    #[test]
+    fn format_1_projects_load_as_one_scene() {
+        // samples/compat/bounce-v1.bs2d: the sample as saved before the
+        // director. Its root becomes the director's only scene.
+        let old = load(&compat("bounce-v1.bs2d")).unwrap();
+        assert_eq!(old, sample::bounce());
+        assert_eq!(load(&compat("bounce-v1.bs2d")).unwrap(), old, "the same project every time");
+        let scene = &old.director.states[&old.director.start];
+        assert_eq!((scene.name.as_str(), scene.comp), ("Stage", ids::STAGE));
+        // Saving writes the current format.
+        let dir = tempdir("upgrade");
+        save(&old, &dir).unwrap();
+        let text = fs::read_to_string(dir.join(PROJECT_FILE)).unwrap();
+        assert!(text.contains(&format!("format_version: {FORMAT_VERSION},")), "{text}");
+        assert!(text.contains("director: (") && !text.contains("root:"), "{text}");
+        assert_eq!(load(&dir).unwrap(), old);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn each_format_needs_its_entry_point() {
+        let dir = tempdir("entry");
+        save(&sample::bounce(), &dir).unwrap();
+        let project_ron = dir.join(PROJECT_FILE);
+        let text = fs::read_to_string(&project_ron).unwrap();
+        // Format 2 without a director: a clear parse error, not a default.
+        let start = text.find("    director:").unwrap();
+        let end = start + text[start..].find("\n    compositions:").unwrap() + 1;
+        let headless = format!("{}{}", &text[..start], &text[end..]);
+        fs::write(&project_ron, &headless).unwrap();
+        let err = load(&dir).unwrap_err();
+        assert!(err.to_string().contains("needs `director`"), "{err}");
+        // Format 1 without a root likewise.
+        fs::write(
+            &project_ron,
+            headless.replace(&format!("format_version: {FORMAT_VERSION}"), "format_version: 1"),
+        )
+        .unwrap();
+        let err = load(&dir).unwrap_err();
+        assert!(err.to_string().contains("needs `root`"), "{err}");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn clear_errors() {
         let dir = tempdir("errors");
@@ -409,8 +474,12 @@ mod tests {
         save(&sample::bounce(), &dir).unwrap();
         let project_ron = dir.join(PROJECT_FILE);
         let text = fs::read_to_string(&project_ron).unwrap();
-        fs::write(&project_ron, text.replace("format_version: 1", "format_version: 99")).unwrap();
+        let version = format!("format_version: {FORMAT_VERSION}");
+        assert!(text.contains(&version));
+        fs::write(&project_ron, text.replace(&version, "format_version: 99")).unwrap();
         assert!(matches!(load(&dir), Err(LoadError::UnsupportedVersion { found: 99, .. })));
+        fs::write(&project_ron, text.replace(&version, "format_version: 0")).unwrap();
+        assert!(matches!(load(&dir), Err(LoadError::UnsupportedVersion { found: 0, .. })));
 
         fs::write(&project_ron, &text).unwrap();
         let comp = composition_file(&dir, ids::BALL);

@@ -58,7 +58,8 @@ pub fn bounce() -> Project {
         settings: ProjectSettings::default(),
         editor: EditorPrefs::default(),
         publish: PublishSettings::default(),
-        root: STAGE,
+        // One scene, the stage: exactly what its format 1 file converts to.
+        director: Project::director_for(STAGE, &compositions),
         compositions,
         assets: BTreeMap::new(),
         clocks: BTreeMap::new(),
@@ -310,7 +311,7 @@ mod tests {
     fn crowds_load_and_draw_every_instance() {
         let project = crowd(40);
         project.validate().unwrap();
-        let world = crate::World::load(&project, project.root);
+        let world = crate::World::load(&project, project.home());
         assert_eq!(world.len(), 4 + 3 * 40);
         let scene = crate::evaluate(&project, &world, Time::from_secs(1));
         assert_eq!(scene.items.len(), 4 + 2 * 40);

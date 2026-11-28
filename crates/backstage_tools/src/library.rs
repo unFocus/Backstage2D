@@ -19,7 +19,7 @@ pub enum Item {
 pub struct LibraryRow {
     pub item: Item,
     pub name: String,
-    /// "Stage", "2 animations", "Bitmap", …
+    /// "Start scene: Title", "Scene: Play", "2 animations", "Bitmap", …
     pub detail: String,
 }
 
@@ -31,6 +31,18 @@ pub struct LibraryModel {
     pub editing: Option<CompId>,
 }
 
+/// What a composition is to the director: the scenes that load it, the
+/// start scene first. `None` if no scene does.
+fn scene_detail(project: &Project, comp: CompId) -> Option<String> {
+    let director = &project.director;
+    let mut scenes: Vec<_> = director.states.iter().filter(|(_, s)| s.comp == comp).collect();
+    scenes.sort_by_key(|(id, s)| (**id != director.start, s.name.to_lowercase()));
+    let names: Vec<&str> = scenes.iter().map(|(_, s)| s.name.as_str()).collect();
+    let first = scenes.first()?;
+    let label = if *first.0 == director.start { "Start scene" } else { "Scene" };
+    Some(format!("{label}: {}", names.join(", ")))
+}
+
 impl LibraryModel {
     pub fn build(project: &Project, editing: CompId) -> Self {
         let by_name = |a: &LibraryRow, b: &LibraryRow| a.name.to_lowercase().cmp(&b.name.to_lowercase());
@@ -40,14 +52,10 @@ impl LibraryModel {
             .map(|c| LibraryRow {
                 item: Item::Composition(c.id),
                 name: c.name.clone(),
-                detail: if c.id == project.root {
-                    "Stage".to_owned()
-                } else {
-                    match c.animations.len() {
-                        1 => "1 animation".to_owned(),
-                        n => format!("{n} animations"),
-                    }
-                },
+                detail: scene_detail(project, c.id).unwrap_or_else(|| match c.animations.len() {
+                    1 => "1 animation".to_owned(),
+                    n => format!("{n} animations"),
+                }),
             })
             .collect();
         comps.sort_by(by_name);
@@ -214,12 +222,27 @@ mod tests {
             [
                 ("Ball", "2 animations"),
                 ("Blinker", "1 animation"),
-                ("Stage", "Stage"),
+                ("Stage", "Start scene: Stage"),
                 ("Logo.png", "Bitmap"),
                 ("zap.wav", "Audio")
             ]
         );
         assert_eq!(model.editing, Some(BALL));
+    }
+
+    #[test]
+    fn scenes_are_marked_start_first() {
+        use backstage_core::{StateId, project::Scene};
+        let mut project = sample::bounce();
+        let scene = |name: &str, comp| Scene { name: name.into(), comp };
+        project.director.states.insert(StateId::from_raw(1), scene("Title", BALL));
+        project.director.states.insert(StateId::from_raw(2), scene("Attract", BALL));
+        project.director.states.insert(StateId::from_raw(3), scene("Bonus", STAGE));
+        let model = LibraryModel::build(&project, STAGE);
+        let detail = |name: &str| model.rows.iter().find(|r| r.name == name).unwrap().detail.clone();
+        assert_eq!(detail("Ball"), "Scene: Attract, Title");
+        assert_eq!(detail("Stage"), "Start scene: Stage, Bonus");
+        assert_eq!(detail("Blinker"), "1 animation");
     }
 
     #[test]

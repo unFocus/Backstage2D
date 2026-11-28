@@ -128,7 +128,7 @@ mod tests {
     #[test]
     fn step_moves_one_tick_of_the_projects_rate() {
         let mut p = sample::bounce();
-        let mut world = World::load(&p, p.root);
+        let mut world = World::load(&p, p.home());
         step(&p, &mut world, &InputFrame::default());
         assert_eq!((world.ticks(), world.instance_time(world.root().unwrap())), (1, Some(TICK)));
         p.settings.tick_rate = 30;
@@ -140,7 +140,7 @@ mod tests {
     /// Plays `world` for `seconds` with frames of `frame`, the way the
     /// player does, and returns the world and what the last frame drew from.
     fn play(project: &Project, frame: Time, seconds: i64) -> (World, World) {
-        let mut world = World::load(project, project.root);
+        let mut world = World::load(project, project.home());
         let mut ticker = Ticker::new(project.tick());
         let mut real = Time::ZERO;
         let end = Time::from_secs(seconds);
@@ -171,7 +171,7 @@ mod tests {
         // still exactly the world advanced by the real time so far.
         let p = crate::test_util::clocked_sample();
         let (_, shown) = play(&p, ms(7), 1);
-        let mut exact = World::load(&p, p.root);
+        let mut exact = World::load(&p, p.home());
         exact.advance(Time::from_secs(1));
         let times = |w: &World| (w.iter().map(|(_, i)| i.time).collect::<Vec<_>>(), w.clocks().clone());
         let (shown_times, exact_times) = (times(&shown), times(&exact));
