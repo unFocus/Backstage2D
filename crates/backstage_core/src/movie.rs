@@ -15,11 +15,11 @@
 //! every node's editor flags (hidden nodes still play). The publish title
 //! stays: the player shows it.
 
-use crate::id::{AssetId, CompId};
+use crate::id::{AssetId, ClockId, CompId};
 use crate::io::ron_options;
 use crate::node::NodeFlags;
 use crate::project::{
-    Asset, Composition, EditorPrefs, FORMAT_VERSION, Project, ProjectSettings, PublishSettings,
+    Asset, ClockDef, Composition, EditorPrefs, FORMAT_VERSION, Project, ProjectSettings, PublishSettings,
 };
 use crate::validate::ValidationError;
 use flate2::Compression;
@@ -79,6 +79,8 @@ struct MovieOut<'a> {
     compositions: Vec<&'a Composition>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     assets: &'a BTreeMap<AssetId, Asset>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    clocks: &'a BTreeMap<ClockId, ClockDef>,
 }
 
 /// The payload, as read. `format_version` is checked first, on its own.
@@ -91,6 +93,8 @@ struct MovieIn {
     compositions: Vec<Composition>,
     #[serde(default)]
     assets: BTreeMap<AssetId, Asset>,
+    #[serde(default)]
+    clocks: BTreeMap<ClockId, ClockDef>,
 }
 
 /// `project` as a movie plays it: no editor preferences, no publish output
@@ -120,6 +124,7 @@ pub fn publish(project: &Project) -> Result<Vec<u8>, PublishError> {
         root: project.root,
         compositions: project.compositions.values().collect(),
         assets: &project.assets,
+        clocks: &project.clocks,
     };
     let text = ron_options().to_string(&payload).map_err(|e| PublishError::Serialize(e.to_string()))?;
     wrap(MOVIE_VERSION, text.as_bytes()).map_err(PublishError::Serialize)
@@ -246,6 +251,7 @@ pub fn read_movie(bytes: &[u8]) -> Result<Project, MovieError> {
         root: data.root,
         compositions,
         assets: data.assets,
+        clocks: data.clocks,
     };
     project.validate().map_err(MovieError::Invalid)?;
     Ok(project)
@@ -293,6 +299,9 @@ mod tests {
         assert_eq!(read_movie(&publish(&project).unwrap()).unwrap(), strip_for_publishing(&project));
         // The sample has no editor-only data, so stripping changes nothing.
         assert_eq!(strip_for_publishing(&project), project);
+        // Clocks play, so they travel.
+        let clocked = crate::test_util::clocked_sample();
+        assert_eq!(read_movie(&publish(&clocked).unwrap()).unwrap(), clocked);
     }
 
     #[test]
@@ -441,6 +450,7 @@ mod tests {
             root: project.root,
             compositions: project.compositions.values().collect(),
             assets: &project.assets,
+            clocks: &project.clocks,
         };
         let e = movie_error(&wrapped(&payload_of(&data)));
         assert!(matches!(e, MovieError::UnsupportedFormat { found } if found == FORMAT_VERSION + 1), "{e}");
@@ -459,6 +469,7 @@ mod tests {
             root: project.root,
             compositions,
             assets: &project.assets,
+            clocks: &project.clocks,
         };
         assert!(
             matches!(movie_error(&wrapped(&payload_of(&data))), MovieError::Parse(m) if m.contains("twice"))
@@ -476,6 +487,7 @@ mod tests {
             root: CompId::from_raw(1),
             compositions: project.compositions.values().collect(),
             assets: &project.assets,
+            clocks: &project.clocks,
         };
         assert!(matches!(movie_error(&wrapped(&payload_of(&data))), MovieError::Invalid(_)));
     }

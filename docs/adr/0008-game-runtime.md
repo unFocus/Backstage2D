@@ -201,6 +201,42 @@ and run in `step`.
   Linear in items, and well inside a 16.7 ms frame at the sizes the
   templates need. No optimization was needed yet.
 
+### Clocks (2026-11-28, M6)
+The addendum's clocks, in `backstage_core::rate` and `world::clocks`.
+- **`Rate`** is an exact, non-negative rational (`num / den`, kept reduced),
+  written in files as `"1"`, `"1/3"`, or `"0.5"` (decimals only up to three
+  places; else a fraction). This is the lit vectors experiment's design,
+  promoted. An **`Accumulator`** turns elapsed time into elapsed time at a
+  rate in integer flicks, carrying what doesn't divide out, so even rates
+  that leave a remainder every tick (1/11 at 60 Hz) are exact over an hour.
+  Changing rate rebases the carried part, so a clock never jumps.
+- **The project declares clocks** (`Project.clocks`: a name, a rate, an
+  optional parent), and an `Instance` node can name one (`clock`), which
+  that instance and its subtree run on. Both are written only when set, so
+  `FORMAT_VERSION` stays 1, and both travel in movies. Validation: a missing
+  parent, a cycle, a duplicate name (game code finds clocks by name), and a
+  node naming a missing clock. There is no editor UI for clocks yet.
+- **`World::advance(dt)`** moves the clocks first, each by its *parent's
+  advance* times its rate (never a product of rates, so every level stays
+  exact), then every instance from the root down. Each instance moves by its
+  own clock's advance if it names one, else its parent instance's (the root:
+  `dt`), times its own `rate`. So slowing an instance slows its subtree,
+  except for children on a clock of their own. Clock and instance state
+  serialize, so they replay.
+- **Instances own their time.** `Instance.time` starts at zero when spawned.
+  Mixer layers start, and fades run, on it, so `play`, `crossfade`, and
+  `prune` no longer take a time: they act at the instance's now.
+- **`evaluate`** reads a live instance's `time`. An unbound free instance
+  plays on its parent's reading, and `now` only times a root the world
+  doesn't have. The editor's root-only world carries the playhead as the
+  root's time (`World::with_root(comp, mixer, time)`), so scrubbing is
+  unchanged.
+- Until `step` runs on a fixed tick, the player advances its world by the
+  time played since the last frame.
+- `AddNode` now boxes its node: the node's new field pushed `Command` (and
+  so the protocol's `Committed`) over clippy's size limit, and boxing is
+  invisible in RON and on the wire.
+
 ## Addendum (2026-11-06): clocks and perception
 
 ### Clocks: independent playback speed

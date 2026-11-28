@@ -61,6 +61,7 @@ pub fn bounce() -> Project {
         root: STAGE,
         compositions,
         assets: BTreeMap::new(),
+        clocks: BTreeMap::new(),
     }
 }
 
@@ -75,7 +76,7 @@ pub fn crowd(pairs: u32) -> Project {
     let ball = |name: &str, time, x| {
         let mut rest = Props::at(x, 0.0);
         rest.transform.scale = Vec2::splat(0.25);
-        Node::new(name, NodeKind::Instance(Instance { comp: BALL, time })).with_rest(rest)
+        Node::new(name, NodeKind::Instance(Instance::new(BALL, time))).with_rest(rest)
     };
     let pair = Composition {
         id: PAIR,
@@ -103,7 +104,7 @@ pub fn crowd(pairs: u32) -> Project {
         let (x, y) = ((i % 25) as f32 * 22.0, (i / 25) as f32 * 20.0 + 60.0);
         let node = Node::new(
             format!("pair {i}"),
-            NodeKind::Instance(Instance { comp: PAIR, time: TimeMode::Free { animation: None } }),
+            NodeKind::Instance(Instance::new(PAIR, TimeMode::Free { animation: None })),
         )
         .with_rest(Props::at(x, y));
         stage.nodes.insert(id, node);
@@ -139,6 +140,7 @@ fn stage() -> Composition {
                 NodeKind::Instance(Instance {
                     comp: BALL,
                     time: TimeMode::Free { animation: Some(BALL_BOUNCE) },
+                    clock: None,
                 }),
             )
             .with_rest(Props::at(400.0, 300.0)),
@@ -154,6 +156,7 @@ fn stage() -> Composition {
                         offset: secs(1, 4),
                         repeat: Repeat::Natural,
                     },
+                    clock: None,
                 }),
             )
             .with_rest(Props::at(120.0, 300.0)),
@@ -169,6 +172,7 @@ fn stage() -> Composition {
                         offset: Time::ZERO,
                         repeat: Repeat::Natural,
                     },
+                    clock: None,
                 }),
             )
             .with_rest(Props::at(275.0, 90.0)),

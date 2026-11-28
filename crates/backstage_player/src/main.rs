@@ -135,6 +135,8 @@ struct App {
     project: Project,
     title: String,
     world: World,
+    /// How far the world has been advanced, on `clock`.
+    advanced: Time,
     instance: wgpu::Instance,
     gpu: Option<Gpu>,
     clock: Clock,
@@ -155,6 +157,7 @@ impl App {
             project,
             title,
             world,
+            advanced: Time::ZERO,
             instance,
             gpu: None,
             clock: Clock::new(),
@@ -225,7 +228,12 @@ impl App {
             format: Some(gpu.view_format),
             ..Default::default()
         });
-        let scene = evaluate(&self.project, &self.world, self.clock.now());
+        // Until `step` runs on a fixed tick (M6), the world advances by
+        // whatever played since the last frame.
+        let now = self.clock.now();
+        self.world.advance(now - self.advanced);
+        self.advanced = now;
+        let scene = evaluate(&self.project, &self.world, now);
         let frame = Frame {
             project: &self.project,
             scene: &scene,

@@ -61,7 +61,8 @@ pub enum Command {
         parent: NodeId,
         index: usize,
         id: NodeId,
-        node: Node,
+        /// Boxed: a node is by far the largest thing a command carries.
+        node: Box<Node>,
     },
     /// Removes a node, its subtree, and every track that targets them.
     RemoveNode {
@@ -274,7 +275,7 @@ impl Command {
                 let p = node_mut(c, *parent)?;
                 check_index(*index, p.children.len())?;
                 p.children.insert(*index, id);
-                c.nodes.insert(id, node.clone());
+                c.nodes.insert(id, Node::clone(node));
                 RemoveNode { comp, node: id }
             }
             RemoveNode { comp, node } => {
@@ -442,7 +443,7 @@ fn readd(c: &Composition, id: NodeId, parent: NodeId, index: usize, out: &mut Ve
         parent,
         index,
         id,
-        node: Node { children: Vec::new(), ..node.clone() },
+        node: Box::new(Node { children: Vec::new(), ..node.clone() }),
     });
     for (i, &child) in node.children.iter().enumerate() {
         readd(c, child, id, i, out);
@@ -592,7 +593,8 @@ mod tests {
     #[test]
     fn add_node() {
         let node = Node::new("new", NodeKind::Group).with_rest(Props::at(5.0, 5.0));
-        let (p, inverse) = round_trip(AddNode { comp: STAGE, parent: STAGE_ROOT, index: 1, id: NEW, node });
+        let (p, inverse) =
+            round_trip(AddNode { comp: STAGE, parent: STAGE_ROOT, index: 1, id: NEW, node: Box::new(node) });
         let stage = &p.compositions[&STAGE];
         assert_eq!(stage.nodes[&STAGE_ROOT].children[1], NEW);
         assert_eq!(stage.nodes[&NEW].name, "new");
@@ -611,9 +613,15 @@ mod tests {
 
         // A group with a child: add one under GROUND, then remove GROUND.
         let mut p = sample::bounce();
-        AddNode { comp: STAGE, parent: GROUND, index: 0, id: NEW, node: Node::new("child", NodeKind::Group) }
-            .apply(&mut p)
-            .unwrap();
+        AddNode {
+            comp: STAGE,
+            parent: GROUND,
+            index: 0,
+            id: NEW,
+            node: Box::new(Node::new("child", NodeKind::Group)),
+        }
+        .apply(&mut p)
+        .unwrap();
         let before = p.clone();
         let inverse = RemoveNode { comp: STAGE, node: GROUND }.apply(&mut p).unwrap();
         assert!(!p.compositions[&STAGE].nodes.contains_key(&NEW));
@@ -695,7 +703,7 @@ mod tests {
                 parent: STAGE_ROOT,
                 index: 0,
                 id: NEW,
-                node: Node::new("n", NodeKind::Group),
+                node: Box::new(Node::new("n", NodeKind::Group)),
             },
             RenameNode { comp: STAGE, node: NEW, name: "renamed".into() },
             MoveNode { comp: STAGE, node: NEW, parent: GROUND, index: 0 },
@@ -715,7 +723,7 @@ mod tests {
                 parent: STAGE_ROOT,
                 index: 0,
                 id: NEW,
-                node: Node::new("n", NodeKind::Group),
+                node: Box::new(Node::new("n", NodeKind::Group)),
             },
             RemoveNode { comp: STAGE, node: STAGE_ROOT },
         ]));
@@ -792,7 +800,7 @@ mod tests {
 
     #[test]
     fn structural_edits_that_fail() {
-        let group = || Node::new("n", NodeKind::Group);
+        let group = || Box::new(Node::new("n", NodeKind::Group));
         assert!(matches!(
             fails(AddNode { comp: STAGE, parent: STAGE_ROOT, index: 0, id: GROUND, node: group() }),
             E::NodeExists { .. }
@@ -803,7 +811,7 @@ mod tests {
                 parent: STAGE_ROOT,
                 index: 0,
                 id: NEW,
-                node: group().with_children(vec![GROUND])
+                node: Box::new(group().with_children(vec![GROUND]))
             }),
             E::NodeHasChildren { .. }
         ));
@@ -863,14 +871,14 @@ mod tests {
             |e| matches!(e, ValidationError::KeyOutOfRange { .. }),
         );
         // A composition that contains itself.
-        let instance = NodeKind::Instance(Instance { comp: STAGE, time: TimeMode::Free { animation: None } });
+        let instance = NodeKind::Instance(Instance::new(STAGE, TimeMode::Free { animation: None }));
         invalid(
             fails(AddNode {
                 comp: BALL,
                 parent: BALL_ROOT,
                 index: 0,
                 id: NEW,
-                node: Node::new("loop", instance),
+                node: Box::new(Node::new("loop", instance)),
             }),
             |e| matches!(e, ValidationError::RecursiveComposition(_)),
         );

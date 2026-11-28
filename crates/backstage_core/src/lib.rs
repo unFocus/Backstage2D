@@ -16,6 +16,7 @@ pub mod io;
 pub mod movie;
 pub mod node;
 pub mod project;
+pub mod rate;
 pub mod sample;
 pub mod shape;
 pub mod time;
@@ -27,7 +28,7 @@ pub use command::{Command, CommandError};
 pub use document::{Document, Entry, EntryError, ReplayError};
 pub use eval::{DrawContent, DrawItem, NodeState, Scene, evaluate, evaluate_from};
 pub use geom::{Color, ColorTransform, Transform, Vec2};
-pub use id::{AnimId, AssetId, CompId, DrawingId, NodeId, ParseIdError};
+pub use id::{AnimId, AssetId, ClockId, CompId, DrawingId, NodeId, ParseIdError};
 pub use io::{LoadError, SaveError, from_files, load, save, to_files};
 pub use movie::{
     MOVIE_EXTENSION, MOVIE_VERSION, MovieError, PublishError, default_movie_name, movie_path, publish,
@@ -35,8 +36,10 @@ pub use movie::{
 };
 pub use node::{BlendMode, Drawing, Instance, Node, NodeFlags, NodeKind, Props, Repeat, TimeMode};
 pub use project::{
-    Asset, AssetKind, Composition, EditorPrefs, FORMAT_VERSION, Project, ProjectSettings, PublishSettings,
+    Asset, AssetKind, ClockDef, Composition, EditorPrefs, FORMAT_VERSION, Project, ProjectSettings,
+    PublishSettings,
 };
+pub use rate::{Accumulator, ParseRateError, Rate};
 pub use shape::{GradientStop, LineCap, LineJoin, Paint, PathCmd, Shape, Stroke, StyledPath};
 pub use time::{FLICKS_PER_SECOND, ParseTimeError, Time, TimeGrid};
 pub use validate::ValidationError;

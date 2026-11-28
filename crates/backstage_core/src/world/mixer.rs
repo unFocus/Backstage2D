@@ -1,5 +1,6 @@
 //! Mixers: which animations a free-running instance is playing, since when,
-//! and how strongly. Small, data-only, serializable.
+//! and how strongly. Small, data-only, serializable. Every time here is on
+//! the instance's own clock (`Instance::time`), never global time.
 
 use crate::id::AnimId;
 use crate::time::Time;
@@ -9,7 +10,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum Weight {
     Fixed(f32),
-    /// Linear fade from `from` to `to` over `duration`, starting at `start`.
+    /// Linear fade from `from` to `to` over `duration` of the instance's
+    /// time, starting at `start`.
     Fade {
         from: f32,
         to: f32,
@@ -45,7 +47,7 @@ impl Weight {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Layer {
     pub animation: AnimId,
-    /// Global time at which this layer's clock read zero.
+    /// The instance's time at which this layer's clock read zero.
     pub started: Time,
     pub weight: Weight,
 }

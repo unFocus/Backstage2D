@@ -2,7 +2,7 @@
 //! ([`Command`](crate::Command)) check them after every change.
 
 use crate::animation::{Property, Value, ValueKind};
-use crate::id::{AnimId, AssetId, CompId, NodeId};
+use crate::id::{AnimId, AssetId, ClockId, CompId, NodeId};
 use crate::node::{NodeKind, Repeat, TimeMode};
 use crate::project::{Composition, Project};
 use crate::time::Time;
@@ -65,10 +65,22 @@ pub enum ValidationError {
     KeyOutOfRange { comp: CompId, anim: AnimId, at: Time, duration: Time },
     #[error("{comp}/{anim}: marker {name:?} at {at} is outside 0..={duration}")]
     MarkerOutOfRange { comp: CompId, anim: AnimId, name: String, at: Time, duration: Time },
+    #[error("{comp}: node {node} runs on missing clock {clock}")]
+    MissingClock { comp: CompId, node: NodeId, clock: ClockId },
+    #[error("clock {clock} has missing parent {parent}")]
+    MissingParentClock { clock: ClockId, parent: ClockId },
+    #[error("clocks are their own parents: {}", fmt_ids(.0))]
+    RecursiveClock(Vec<ClockId>),
+    #[error("more than one clock is named {0:?}")]
+    DuplicateClockName(String),
 }
 
 fn fmt_cycle(cycle: &[CompId]) -> String {
-    cycle.iter().map(ToString::to_string).collect::<Vec<_>>().join(" → ")
+    fmt_ids(cycle)
+}
+
+fn fmt_ids<T: ToString>(ids: &[T]) -> String {
+    ids.iter().map(ToString::to_string).collect::<Vec<_>>().join(" → ")
 }
 
 impl Project {
@@ -87,6 +99,7 @@ impl Project {
             check_animations(comp, &mut errors);
         }
         check_recursion(self, &mut errors);
+        check_clocks(self, &mut errors);
         if errors.is_empty() { Ok(()) } else { Err(errors) }
     }
 
@@ -146,6 +159,40 @@ fn check_tree(comp: &Composition, errors: &mut Vec<ValidationError>) {
     }
 }
 
+/// Parents exist, parent chains end, and names are unique (game code finds
+/// clocks by name).
+fn check_clocks(project: &Project, errors: &mut Vec<ValidationError>) {
+    let mut names = BTreeSet::new();
+    for (&id, clock) in &project.clocks {
+        if !names.insert(clock.name.as_str()) {
+            errors.push(ValidationError::DuplicateClockName(clock.name.clone()));
+        }
+        if let Some(parent) = clock.parent
+            && !project.clocks.contains_key(&parent)
+        {
+            errors.push(ValidationError::MissingParentClock { clock: id, parent });
+        }
+    }
+    // Each cycle once, reported from its smallest ID.
+    for &start in project.clocks.keys() {
+        let mut chain = vec![start];
+        let mut at = project.clocks[&start].parent;
+        while let Some(next) = at.filter(|n| project.clocks.contains_key(n)) {
+            if next == start {
+                if chain.iter().all(|&c| c >= start) {
+                    errors.push(ValidationError::RecursiveClock(chain));
+                }
+                break;
+            }
+            if chain.contains(&next) {
+                break; // A cycle further up, reported from its own start.
+            }
+            chain.push(next);
+            at = project.clocks[&next].parent;
+        }
+    }
+}
+
 fn check_nodes(project: &Project, comp: &Composition, errors: &mut Vec<ValidationError>) {
     let c = comp.id;
     for (&id, node) in &comp.nodes {
@@ -179,6 +226,11 @@ fn check_nodes(project: &Project, comp: &Composition, errors: &mut Vec<Validatio
                     && at.is_negative()
                 {
                     errors.push(ValidationError::NegativeHold { comp: c, node: id, at });
+                }
+                if let Some(clock) = instance.clock
+                    && !project.clocks.contains_key(&clock)
+                {
+                    errors.push(ValidationError::MissingClock { comp: c, node: id, clock });
                 }
             }
             NodeKind::Bitmap(asset) if !project.assets.contains_key(asset) => {
@@ -458,7 +510,7 @@ mod tests {
             // Ball now contains the stage, which contains balls.
             let c = p.compositions.get_mut(&BALL).unwrap();
             let n = NodeId::from_raw(1);
-            let instance = crate::node::Instance { comp: STAGE, time: TimeMode::Free { animation: None } };
+            let instance = crate::node::Instance::new(STAGE, TimeMode::Free { animation: None });
             c.nodes.insert(n, Node::new("loop", NodeKind::Instance(instance)));
             c.nodes.get_mut(&BALL_ROOT).unwrap().children.push(n);
         });
@@ -555,6 +607,66 @@ mod tests {
             a.tracks.push(Track { node: FREE_BALL, property: Property::TimeOffset, keys });
         });
         assert!(has(&e, |e| matches!(e, E::PropertyNotApplicable { property: Property::TimeOffset, .. })));
+    }
+
+    fn clock(n: u64) -> crate::ClockId {
+        crate::ClockId::from_raw(n)
+    }
+
+    fn with_clocks(p: &mut Project, clocks: &[(u64, &str, Option<u64>)]) {
+        for &(id, name, parent) in clocks {
+            let mut def = crate::ClockDef::new(name);
+            def.parent = parent.map(clock);
+            p.clocks.insert(clock(id), def);
+        }
+    }
+
+    #[test]
+    fn clocks_with_parents_are_valid() {
+        let mut p = sample::bounce();
+        with_clocks(&mut p, &[(1, "world", None), (2, "plants", Some(1)), (3, "ui", None)]);
+        let NodeKind::Instance(i) =
+            &mut p.compositions.get_mut(&STAGE).unwrap().nodes.get_mut(&FREE_BALL).unwrap().kind
+        else {
+            unreachable!()
+        };
+        i.clock = Some(clock(2));
+        p.validate().unwrap();
+    }
+
+    #[test]
+    fn missing_clock() {
+        let e = errors(|p| {
+            let node = p.compositions.get_mut(&STAGE).unwrap().nodes.get_mut(&FREE_BALL).unwrap();
+            let NodeKind::Instance(i) = &mut node.kind else { unreachable!() };
+            i.clock = Some(clock(9));
+        });
+        assert!(has(
+            &e,
+            |e| matches!(e, E::MissingClock { node, clock: c, .. } if *node == FREE_BALL && *c == clock(9))
+        ));
+    }
+
+    #[test]
+    fn missing_parent_clock() {
+        let e = errors(|p| with_clocks(p, &[(1, "world", Some(9))]));
+        assert_eq!(e, [E::MissingParentClock { clock: clock(1), parent: clock(9) }]);
+    }
+
+    #[test]
+    fn recursive_clock() {
+        let e = errors(|p| {
+            with_clocks(p, &[(1, "a", Some(2)), (2, "b", Some(3)), (3, "c", Some(1)), (4, "d", Some(1))])
+        });
+        assert_eq!(e, [E::RecursiveClock(vec![clock(1), clock(2), clock(3)])], "one cycle, once");
+        let e = errors(|p| with_clocks(p, &[(5, "self", Some(5))]));
+        assert_eq!(e, [E::RecursiveClock(vec![clock(5)])]);
+    }
+
+    #[test]
+    fn duplicate_clock_name() {
+        let e = errors(|p| with_clocks(p, &[(1, "world", None), (2, "world", None)]));
+        assert_eq!(e, [E::DuplicateClockName("world".into())]);
     }
 
     #[test]

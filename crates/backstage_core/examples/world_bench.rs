@@ -37,16 +37,17 @@ fn main() {
         })
         .map(|(h, _)| h)
         .collect();
-    let (start, fade) = (Time::ZERO, Time::from_secs(10));
+    let fade = Time::from_secs(10);
     for (n, h) in free.into_iter().enumerate() {
         if n % 2 == 0 {
-            world.crossfade(&project, h, sample::ids::BALL_SQUASH, start, fade);
+            world.crossfade(&project, h, sample::ids::BALL_SQUASH, fade);
         }
     }
 
     let frames = 600;
     let tick = Time::from_ratio(1, 60);
     let mut times: Vec<Duration> = Vec::with_capacity(frames);
+    let mut advances: Vec<Duration> = Vec::with_capacity(frames);
     let mut items = 0;
     for frame in 0..frames {
         let now = tick * frame as i64;
@@ -54,16 +55,21 @@ fn main() {
         let scene = evaluate(&project, &world, now);
         times.push(t.elapsed());
         items = std::hint::black_box(scene).items.len();
+        let t = Instant::now();
+        world.advance(tick);
+        advances.push(t.elapsed());
     }
     times.sort();
-    let at = |q: f64| times[((times.len() - 1) as f64 * q) as usize];
+    advances.sort();
+    let at = |times: &[Duration], q: f64| times[((times.len() - 1) as f64 * q) as usize];
     let ms = |d: Duration| d.as_secs_f64() * 1e3;
     println!(
-        "{} instances, {items} items: load {:.3} ms; evaluate over {frames} frames: median {:.3} ms, p99 {:.3} ms, max {:.3} ms",
+        "{} instances, {items} items: load {:.3} ms; evaluate over {frames} frames: median {:.3} ms, p99 {:.3} ms, max {:.3} ms; advance: median {:.3} ms",
         world.len(),
         ms(load),
-        ms(at(0.5)),
-        ms(at(0.99)),
-        ms(at(1.0)),
+        ms(at(&times, 0.5)),
+        ms(at(&times, 0.99)),
+        ms(at(&times, 1.0)),
+        ms(at(&advances, 0.5)),
     );
 }

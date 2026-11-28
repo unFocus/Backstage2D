@@ -2,7 +2,7 @@
 
 use crate::animation::{Property, Value};
 use crate::geom::{ColorTransform, Transform};
-use crate::id::{AnimId, AssetId, CompId, DrawingId, NodeId};
+use crate::id::{AnimId, AssetId, ClockId, CompId, DrawingId, NodeId};
 use crate::shape::Shape;
 use crate::time::Time;
 use serde::{Deserialize, Serialize};
@@ -89,6 +89,17 @@ pub struct Drawing {
 pub struct Instance {
     pub comp: CompId,
     pub time: TimeMode,
+    /// The clock this instance and everything under it runs on, instead of
+    /// its parent's. `None` inherits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock: Option<ClockId>,
+}
+
+impl Instance {
+    /// An instance of `comp` on its parent's clock.
+    pub fn new(comp: CompId, time: TimeMode) -> Self {
+        Self { comp, time, clock: None }
+    }
 }
 
 /// How a nested composition's clock relates to its parent's.

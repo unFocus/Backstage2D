@@ -137,6 +137,10 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   `step` mutates the world; `evaluate` stays pure.
 - **Clocks accumulate in `step`.** Instances, mixer layers, and fades read
   their clock, never global time, so rates can change during play.
+  `World::advance(dt)` moves the project's clocks, then each instance's own
+  `time` (its clock's advance, else its parent's, times its `rate`); `play`,
+  `crossfade`, and `prune` act at the instance's `time`. Rates are exact
+  rationals (`Rate`, `"1/3"` in files) accumulated in integer flicks.
 - Templates are original games in each genre (our own names, art, and
   levels), not copies of existing games.
 

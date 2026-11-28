@@ -2,8 +2,9 @@
 
 use crate::animation::{Animation, LoopMode};
 use crate::geom::Color;
-use crate::id::{AnimId, AssetId, CompId, NodeId};
+use crate::id::{AnimId, AssetId, ClockId, CompId, NodeId};
 use crate::node::{Node, NodeKind};
+use crate::rate::Rate;
 use crate::time::{Time, TimeGrid};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -22,6 +23,9 @@ pub struct Project {
     pub root: CompId,
     pub compositions: BTreeMap<CompId, Composition>,
     pub assets: BTreeMap<AssetId, Asset>,
+    /// Named clocks instances can run on (ADR 0008's addendum). Instances
+    /// on no clock run on real time.
+    pub clocks: BTreeMap<ClockId, ClockDef>,
 }
 
 impl Project {
@@ -45,6 +49,7 @@ impl Project {
             root: comp,
             compositions: BTreeMap::from([(comp, stage)]),
             assets: BTreeMap::new(),
+            clocks: BTreeMap::new(),
         }
     }
 
@@ -105,6 +110,36 @@ impl PublishSettings {
     pub fn is_default(&self) -> bool {
         *self == Self::default()
     }
+}
+
+/// A named clock: how fast it runs relative to its parent clock, or to real
+/// time if it has none. Game code can change the rate while playing; this
+/// is where it starts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClockDef {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "is_one")]
+    pub rate: Rate,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<ClockId>,
+}
+
+impl ClockDef {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self { name: name.into(), rate: Rate::ONE, parent: None }
+    }
+
+    pub fn with_rate(self, rate: Rate) -> Self {
+        Self { rate, ..self }
+    }
+
+    pub fn under(self, parent: ClockId) -> Self {
+        Self { parent: Some(parent), ..self }
+    }
+}
+
+fn is_one(rate: &Rate) -> bool {
+    *rate == Rate::ONE
 }
 
 /// A reusable unit: a fixed node tree plus named animations.

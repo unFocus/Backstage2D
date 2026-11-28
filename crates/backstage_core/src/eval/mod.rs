@@ -27,13 +27,17 @@ pub fn evaluate<'p>(project: &'p Project, world: &World, now: Time) -> Scene<'p>
 /// Any composition as the root (the editor edits one composition at a
 /// time). The root runs as a free instance; the world's root plays it if it
 /// is an instance of `root`, and its defaults play otherwise.
+///
+/// Live instances play on their own `time` (see [`World::advance`]). `now`
+/// times only what the world doesn't: with no live root, the root reads
+/// `now`, and so does everything under it that has no live instance.
 pub fn evaluate_from<'p>(project: &'p Project, world: &World, root: CompId, now: Time) -> Scene<'p> {
-    let mut eval = Evaluator { project, world, now, items: Vec::new(), nodes: BTreeMap::new() };
+    let mut eval = Evaluator { project, world, items: Vec::new(), nodes: BTreeMap::new() };
     if let Some(comp) = project.compositions.get(&root) {
         let handle = world.root().filter(|&h| world.get(h).is_some_and(|i| i.comp == root));
         let default = comp.default_animation;
-        let layers = eval.free_layers(comp, handle, default);
-        eval.composition(comp, layers, Place { handle, top: None }, &Inherited::ROOT, 0);
+        let (layers, reading) = eval.free_layers(comp, handle, default, now);
+        eval.composition(comp, layers, Place { handle, top: None, reading }, &Inherited::ROOT, 0);
     }
     Scene { items: eval.items, nodes: eval.nodes }
 }
@@ -78,6 +82,9 @@ struct Place {
     /// The node of the evaluated composition it sits under; `None` for the
     /// evaluated composition itself.
     top: Option<NodeId>,
+    /// Its clock reading: the live instance's time, or else its parent's
+    /// reading. Free children with no live instance play on it.
+    reading: Time,
 }
 
 /// One composition instance being walked.
@@ -93,30 +100,33 @@ struct Frame<'p> {
 struct Evaluator<'p, 'w> {
     project: &'p Project,
     world: &'w World,
-    now: Time,
     items: Vec<DrawItem<'p>>,
     nodes: BTreeMap<NodeId, scene::NodeState>,
 }
 
 impl<'p> Evaluator<'p, '_> {
-    /// Layers of a free instance: from its mixer, or else its default
-    /// animation at full weight from time zero.
+    /// Layers of a free instance, and its clock reading: the live
+    /// instance's time (else `inherited`), played through its mixer, or
+    /// else its default animation at full weight from time zero.
     fn free_layers(
         &self,
         comp: &'p Composition,
         handle: Option<Handle>,
         default: Option<crate::id::AnimId>,
-    ) -> Vec<LayerInput<'p>> {
-        match handle.and_then(|h| self.world.get(h)).and_then(|i| i.mixer.as_ref()) {
+        inherited: Time,
+    ) -> (Vec<LayerInput<'p>>, Time) {
+        let instance = handle.and_then(|h| self.world.get(h));
+        let now = instance.map_or(inherited, |i| i.time);
+        let layers = match instance.and_then(|i| i.mixer.as_ref()) {
             Some(mixer) => mixer
                 .layers
                 .iter()
                 .filter_map(|layer| {
                     let anim = comp.animations.get(&layer.animation)?;
-                    let weight = layer.weight.at(self.now);
+                    let weight = layer.weight.at(now);
                     (weight > 0.0).then_some(LayerInput {
                         anim,
-                        clock: self.now - layer.started,
+                        clock: now - layer.started,
                         repeat: Repeat::Natural,
                         weight,
                     })
@@ -124,10 +134,11 @@ impl<'p> Evaluator<'p, '_> {
                 .collect(),
             None => default
                 .and_then(|a| comp.animations.get(&a))
-                .map(|anim| LayerInput { anim, clock: self.now, repeat: Repeat::Natural, weight: 1.0 })
+                .map(|anim| LayerInput { anim, clock: now, repeat: Repeat::Natural, weight: 1.0 })
                 .into_iter()
                 .collect(),
-        }
+        };
+        (layers, now)
     }
 
     fn composition(
@@ -234,23 +245,28 @@ impl<'p> Evaluator<'p, '_> {
                         .handle
                         .and_then(|h| self.world.child(h, id))
                         .filter(|&h| self.world.get(h).is_some_and(|i| i.comp == instance.comp));
-                    let place = Place { handle, top: frame.place.top.or(Some(id)) };
-                    let inputs = match instance.time {
+                    let top = frame.place.top.or(Some(id));
+                    let inherited = frame.place.reading;
+                    let (inputs, reading) = match instance.time {
                         TimeMode::Free { animation } => {
-                            self.free_layers(child, handle, animation.or(child.default_animation))
+                            self.free_layers(child, handle, animation.or(child.default_animation), inherited)
                         }
-                        TimeMode::Synced { animation, offset, repeat } => child
-                            .animations
-                            .get(&animation)
-                            .map(|anim| LayerInput {
-                                anim,
-                                clock: frame.dominant_local + time_offset.unwrap_or(offset),
-                                repeat,
-                                weight: 1.0,
-                            })
-                            .into_iter()
-                            .collect(),
+                        TimeMode::Synced { animation, offset, repeat } => (
+                            child
+                                .animations
+                                .get(&animation)
+                                .map(|anim| LayerInput {
+                                    anim,
+                                    clock: frame.dominant_local + time_offset.unwrap_or(offset),
+                                    repeat,
+                                    weight: 1.0,
+                                })
+                                .into_iter()
+                                .collect(),
+                            handle.and_then(|h| self.world.get(h)).map_or(inherited, |i| i.time),
+                        ),
                     };
+                    let place = Place { handle, top, reading };
                     self.composition(child, inputs, place, &here, frame.depth + 1);
                 }
             }
@@ -288,6 +304,7 @@ mod tests {
     use crate::animation::EasePreset;
     use crate::node::Node;
     use crate::sample::{self, ids::*};
+    use crate::test_util::run_until;
 
     const EPS: f32 = 1e-3;
 
@@ -416,7 +433,9 @@ mod tests {
     fn mixers_shift_free_instances() {
         let p = sample::bounce();
         let (mut state, ball) = world_and_free_ball(&p);
-        state.play(ball, BALL_BOUNCE, s(1, 4));
+        run_until(&mut state, s(1, 4));
+        state.play(ball, BALL_BOUNCE);
+        run_until(&mut state, s(3, 4));
         let scene = evaluate(&p, &state, s(3, 4));
         assert!(close(origin(item(&scene, FREE_BALL, BALL_BODY)), Vec2::new(400.0, 300.0)));
         // The synced ball ignores mixers: it follows its parent.
@@ -439,15 +458,17 @@ mod tests {
     #[test]
     fn empty_root_only_and_loaded_worlds_draw_alike() {
         let p = sample::bounce();
-        let loaded = World::load(&p, p.root);
-        let root_only = World::with_root(STAGE, None);
+        let mut loaded = World::load(&p, p.root);
         for t in [Time::ZERO, s(7, 24), s(11, 10), s(3, 1)] {
             let want = evaluate(&p, &World::default(), t);
-            assert_eq!(drawn(&evaluate(&p, &loaded, t)), want);
-            assert_eq!(drawn(&evaluate(&p, &root_only, t)), want);
+            run_until(&mut loaded, t);
+            // Live instances play on their own time, not on `now`.
+            assert_eq!(drawn(&evaluate(&p, &loaded, Time::from_secs(99))), want, "{t:?}");
+            let root_only = World::with_root(STAGE, None, t);
+            assert_eq!(drawn(&evaluate(&p, &root_only, Time::from_secs(99))), want, "{t:?}");
         }
         // The loaded world names the instances each item was drawn in.
-        let scene = evaluate(&p, &loaded, Time::ZERO);
+        let scene = evaluate(&p, &World::load(&p, p.root), Time::ZERO);
         let root = loaded.root().unwrap();
         for item in &scene.items {
             let want = if item.top == item.node { root } else { loaded.child(root, item.top).unwrap() };
@@ -459,8 +480,8 @@ mod tests {
     fn a_world_of_another_composition_plays_defaults() {
         let p = sample::bounce();
         let (mut world, ball) = world_and_free_ball(&p);
-        world.play(world.root().unwrap(), crate::id::AnimId::from_raw(1), Time::ZERO);
-        world.play(ball, BALL_SQUASH, Time::ZERO);
+        world.play(world.root().unwrap(), crate::id::AnimId::from_raw(1));
+        world.play(ball, BALL_SQUASH);
         // Showing the ball composition: the world's root is the stage, so it doesn't apply.
         assert_eq!(
             evaluate_from(&p, &world, BALL, s(1, 2)),
@@ -472,7 +493,7 @@ mod tests {
     fn instances_added_after_loading_play_their_defaults() {
         let mut p = sample::bounce();
         let (mut world, ball) = world_and_free_ball(&p);
-        world.play(ball, BALL_SQUASH, Time::ZERO);
+        world.play(ball, BALL_SQUASH);
         let extra = NodeId::from_raw(0x5747_1999);
         let stage = p.compositions.get_mut(&STAGE).unwrap();
         let free = stage.nodes[&FREE_BALL].clone();
@@ -480,6 +501,7 @@ mod tests {
         stage.nodes.get_mut(&STAGE_ROOT).unwrap().children.push(extra);
 
         let at = s(1, 10);
+        run_until(&mut world, at);
         let scene = evaluate(&p, &world, at);
         let added = item(&scene, extra, BALL_BODY);
         assert_eq!(added.instance, None, "nothing bound to it");
@@ -490,6 +512,38 @@ mod tests {
             added.transform,
             "the bound one plays squash"
         );
+    }
+
+    #[test]
+    fn instances_draw_at_their_own_time() {
+        let p = crate::test_util::clocked_sample();
+        let mut world = World::load(&p, p.root);
+        run_until(&mut world, s(2, 1));
+        let scene = evaluate(&p, &world, s(2, 1));
+        // The free ball is on `plants`: a quarter of real time.
+        let quarter = evaluate(&p, &World::default(), s(1, 2));
+        assert_eq!(
+            drawn_item(item(&scene, FREE_BALL, BALL_BODY)),
+            drawn_item(item(&quarter, FREE_BALL, BALL_BODY))
+        );
+        let real = evaluate(&p, &World::default(), s(2, 1));
+        assert_ne!(
+            drawn_item(item(&scene, FREE_BALL, BALL_BODY)),
+            drawn_item(item(&real, FREE_BALL, BALL_BODY))
+        );
+        for (top, node) in [(GROUND, GROUND), (SYNCED_BALL, BALL_BODY), (EYES, BLINKER_EYE)] {
+            assert_eq!(drawn_item(item(&scene, top, node)), drawn_item(item(&real, top, node)), "{top:?}");
+        }
+    }
+
+    #[test]
+    fn unbound_free_children_play_on_their_parents_reading() {
+        // A root at 1 s with nothing under it bound: the free ball reads 1 s
+        // too, whatever `now` says.
+        let p = sample::bounce();
+        let scene = evaluate(&p, &World::with_root(STAGE, None, s(1, 1)), s(5, 1));
+        let want = evaluate(&p, &World::default(), s(1, 1));
+        assert_eq!(drawn(&scene), want);
     }
 
     #[test]
@@ -551,8 +605,9 @@ mod tests {
     fn explicit_full_weight_layer_matches_the_implicit_default() {
         let p = sample::bounce();
         let (mut state, ball) = world_and_free_ball(&p);
-        state.play(ball, BALL_BOUNCE, Time::ZERO);
+        state.play(ball, BALL_BOUNCE);
         for t in [Time::ZERO, s(1, 3), s(5, 4)] {
+            run_until(&mut state, t);
             assert_eq!(drawn(&evaluate(&p, &state, t)), drawn(&evaluate(&p, &World::default(), t)));
         }
     }
@@ -562,20 +617,24 @@ mod tests {
         let p = sample::bounce();
         let (mut state, ball) = world_and_free_ball(&p);
         let (start, dur) = (s(1, 1), s(1, 5));
-        state.crossfade(&p, ball, BALL_SQUASH, start, dur);
+        run_until(&mut state, start);
+        state.crossfade(&p, ball, BALL_SQUASH, dur);
 
         // Midpoint: bounce (started at 0) is 1.1 s in, squash (started at 1 s) is 0.1 s in,
         // each at weight 0.5. Bounce doesn't key ScaleX, so its half falls back to rest (1).
         let mid = start + s(1, 10);
         let bounce_y = raw(&p, BALL, BALL_BOUNCE, BALL_BODY, Property::Y, mid);
         let squash_sx = raw(&p, BALL, BALL_SQUASH, BALL_BODY, Property::ScaleX, mid - start);
-        let (y, sx) = body_y_and_scale_x(&evaluate(&p, &state, mid));
+        let mut at_mid = state.clone();
+        run_until(&mut at_mid, mid);
+        let (y, sx) = body_y_and_scale_x(&evaluate(&p, &at_mid, mid));
         // Squash doesn't key Y either: its half of Y falls back to rest (0).
         assert!((y - (300.0 + 0.5 * bounce_y)).abs() < EPS, "y {y}");
         assert!((sx - (0.5 * 1.0 + 0.5 * squash_sx)).abs() < EPS, "scale x {sx}");
 
         // After the fade, it's squash alone (and squash holds its end once finished).
         let after = start + s(1, 2);
+        run_until(&mut state, after);
         let (y, sx) = body_y_and_scale_x(&evaluate(&p, &state, after));
         let alone_sx = raw(&p, BALL, BALL_SQUASH, BALL_BODY, Property::ScaleX, after - start);
         assert!((y - 300.0).abs() < EPS && (sx - alone_sx).abs() < EPS, "y {y}, sx {sx}");
@@ -583,10 +642,10 @@ mod tests {
         // The synced ball follows its parent, not the free ball's mixer.
         let plain = evaluate(&p, &World::default(), mid);
         assert_eq!(
-            drawn_item(item(&evaluate(&p, &state, mid), SYNCED_BALL, BALL_BODY)),
+            drawn_item(item(&evaluate(&p, &at_mid, mid), SYNCED_BALL, BALL_BODY)),
             drawn_item(item(&plain, SYNCED_BALL, BALL_BODY))
         );
-        assert_eq!(evaluate(&p, &state, mid), evaluate(&p, &state, mid));
+        assert_eq!(evaluate(&p, &at_mid, mid), evaluate(&p, &at_mid, mid));
     }
 
     #[test]
@@ -599,9 +658,11 @@ mod tests {
             .animations
             .insert(second, Animation::new("second", Time::from_secs(1), crate::animation::LoopMode::Loop));
         let mut state = World::load(&p, p.root);
-        state.crossfade(&p, state.root().unwrap(), second, s(1, 1), s(1, 5));
+        run_until(&mut state, s(1, 1));
+        state.crossfade(&p, state.root().unwrap(), second, s(1, 5));
 
-        let eyes_drawing = |t: Time| {
+        let mut eyes_drawing = |t: Time| {
+            run_until(&mut state, t);
             let scene = evaluate(&p, &state, t);
             let DrawContent::Shape(shape) = item(&scene, EYES, BLINKER_EYE).content else { panic!() };
             let NodeKind::Flipbook(d) = &p.compositions[&BLINKER].nodes[&BLINKER_EYE].kind else { panic!() };

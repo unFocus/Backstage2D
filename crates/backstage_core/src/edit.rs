@@ -35,10 +35,10 @@ impl At {
     }
 
     /// What `evaluate_from` needs to show this playhead on `comp`: a root
-    /// playing the chosen animation from time zero, or (with none) its
-    /// default. Everything inside plays its defaults.
+    /// at the playhead, playing the chosen animation from time zero, or
+    /// (with none) its default. Everything inside plays its defaults.
     pub fn state(&self, comp: CompId) -> World {
-        World::with_root(comp, self.anim.map(|anim| Mixer::playing(anim, Time::ZERO)))
+        World::with_root(comp, self.anim.map(|anim| Mixer::playing(anim, Time::ZERO)), self.clock)
     }
 }
 

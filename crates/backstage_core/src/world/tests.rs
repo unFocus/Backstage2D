@@ -1,5 +1,6 @@
 use super::*;
 use crate::sample::{self, ids::*};
+use crate::test_util::run_until;
 
 fn s(n: i64, d: i64) -> Time {
     Time::from_ratio(n, d)
@@ -32,7 +33,8 @@ fn loading_spawns_the_authored_tree() {
 fn worlds_round_trip_through_ron() {
     let (p, mut world, root) = loaded();
     let ball = world.child(root, FREE_BALL).unwrap();
-    world.crossfade(&p, ball, BALL_SQUASH, s(1, 1), s(1, 5));
+    run_until(&mut world, s(1, 1));
+    world.crossfade(&p, ball, BALL_SQUASH, s(1, 5));
     world.despawn(world.child(root, EYES).unwrap());
     let text = ron::to_string(&world).unwrap();
     assert_eq!(ron::from_str::<World>(&text).unwrap(), world);
@@ -54,7 +56,7 @@ fn stale_handles_read_as_gone() {
     assert_eq!(again.generation, ball.generation + 1);
     assert_eq!(world.get(ball), None);
     assert!(world.get(again).is_some());
-    assert!(!world.play(ball, BALL_SQUASH, Time::ZERO));
+    assert!(!world.play(ball, BALL_SQUASH));
 }
 
 #[test]
@@ -93,7 +95,8 @@ fn default_animations_follow_the_authored_nodes() {
 fn crossfade_from_implicit_default() {
     let (p, mut world, root) = loaded();
     let ball = world.child(root, FREE_BALL).unwrap();
-    world.crossfade(&p, ball, BALL_SQUASH, s(1, 1), s(1, 5));
+    run_until(&mut world, s(1, 1));
+    world.crossfade(&p, ball, BALL_SQUASH, s(1, 5));
     let layers = &world.get(ball).unwrap().mixer.as_ref().unwrap().layers;
     assert_eq!(layers.len(), 2);
     assert_eq!((layers[0].animation, layers[0].started), (BALL_BOUNCE, Time::ZERO));
@@ -106,9 +109,11 @@ fn crossfade_from_implicit_default() {
 fn crossfading_back_reuses_the_layer() {
     let (p, mut world, root) = loaded();
     let ball = world.child(root, FREE_BALL).unwrap();
-    world.crossfade(&p, ball, BALL_SQUASH, s(1, 1), s(1, 5));
+    run_until(&mut world, s(1, 1));
+    world.crossfade(&p, ball, BALL_SQUASH, s(1, 5));
     // Halfway through, go back to bounce: it fades up from 0.5, not restarting.
-    world.crossfade(&p, ball, BALL_BOUNCE, s(11, 10), s(1, 5));
+    run_until(&mut world, s(11, 10));
+    world.crossfade(&p, ball, BALL_BOUNCE, s(1, 5));
     let layers = &world.get(ball).unwrap().mixer.as_ref().unwrap().layers;
     assert_eq!(layers.len(), 2);
     assert_eq!(layers[0].started, Time::ZERO);
@@ -121,11 +126,14 @@ fn crossfading_back_reuses_the_layer() {
 fn prune_drops_only_finished_fade_outs() {
     let (p, mut world, root) = loaded();
     let ball = world.child(root, FREE_BALL).unwrap();
-    world.crossfade(&p, ball, BALL_SQUASH, s(1, 1), s(1, 5));
+    run_until(&mut world, s(1, 1));
+    world.crossfade(&p, ball, BALL_SQUASH, s(1, 5));
     let layers = |w: &World| w.get(ball).unwrap().mixer.clone().unwrap().layers;
-    world.prune(s(11, 10));
+    run_until(&mut world, s(11, 10));
+    world.prune();
     assert_eq!(layers(&world).len(), 2, "still fading");
-    world.prune(s(6, 5));
+    run_until(&mut world, s(6, 5));
+    world.prune();
     assert_eq!(layers(&world).len(), 1);
     assert_eq!(layers(&world)[0].animation, BALL_SQUASH);
 }
@@ -133,9 +141,109 @@ fn prune_drops_only_finished_fade_outs() {
 #[test]
 fn zero_duration_crossfade_is_play() {
     let (p, mut a, root) = loaded();
+    run_until(&mut a, s(1, 1));
     let mut b = a.clone();
     let ball = a.child(root, FREE_BALL).unwrap();
-    a.crossfade(&p, ball, BALL_SQUASH, s(1, 1), Time::ZERO);
-    b.play(ball, BALL_SQUASH, s(1, 1));
+    a.crossfade(&p, ball, BALL_SQUASH, Time::ZERO);
+    b.play(ball, BALL_SQUASH);
     assert_eq!(a, b);
+}
+
+// Clocks (ADR 0008's addendum).
+
+use crate::test_util::clocks::*;
+
+fn rate(num: i64, den: i64) -> Rate {
+    Rate::new(num, den).unwrap()
+}
+
+/// The world of [`clocked_sample`](crate::test_util::clocked_sample).
+fn clocked() -> (Project, World, Handle) {
+    let p = crate::test_util::clocked_sample();
+    let world = World::load(&p, p.root);
+    let root = world.root().unwrap();
+    (p, world, root)
+}
+
+fn time(world: &World, h: Handle) -> Time {
+    world.get(h).unwrap().time
+}
+
+#[test]
+fn loading_starts_the_projects_clocks_at_zero() {
+    let (_, world, root) = clocked();
+    assert_eq!(world.clocks().keys().copied().collect::<Vec<_>>(), [WORLD, PLANTS, UI]);
+    let plants = world.clock(PLANTS).unwrap();
+    assert_eq!((plants.now, plants.rate, plants.parent), (Time::ZERO, rate(1, 2), Some(WORLD)));
+    assert_eq!(
+        world.get(world.child(root, FREE_BALL).unwrap()).unwrap().clock,
+        Some(PLANTS),
+        "from its node"
+    );
+    assert_eq!(world.get(world.child(root, SYNCED_BALL).unwrap()).unwrap().clock, None);
+    assert_eq!(world.get(root).unwrap().clock, None);
+}
+
+#[test]
+fn clocks_run_at_their_parents_advance_times_their_rate() {
+    let (_, mut world, _) = clocked();
+    crate::test_util::run(&mut world, s(4, 1));
+    let now = |id| world.clock(id).unwrap().now;
+    assert_eq!((now(WORLD), now(PLANTS), now(UI)), (s(2, 1), s(1, 1), s(4, 1)));
+}
+
+#[test]
+fn instances_run_on_their_clock_or_their_parent() {
+    let (_, mut world, root) = clocked();
+    let (free, synced) = (world.child(root, FREE_BALL).unwrap(), world.child(root, SYNCED_BALL).unwrap());
+    crate::test_util::run(&mut world, s(4, 1));
+    assert_eq!(time(&world, root), s(4, 1), "the root runs on real time");
+    assert_eq!(time(&world, synced), s(4, 1), "inherits the root's");
+    assert_eq!(time(&world, free), s(1, 1), "on plants: a quarter");
+}
+
+#[test]
+fn an_instance_rate_slows_its_subtree_but_not_a_clocked_child() {
+    let (_, mut world, root) = clocked();
+    let (free, synced) = (world.child(root, FREE_BALL).unwrap(), world.child(root, SYNCED_BALL).unwrap());
+    world.get_mut(root).unwrap().rate = rate(1, 3);
+    crate::test_util::run(&mut world, s(3, 1));
+    assert_eq!(time(&world, root), s(1, 1));
+    assert_eq!(time(&world, synced), s(1, 1), "under the root: a third too");
+    assert_eq!(time(&world, free), s(3, 4), "its own clock ignores the root's rate");
+}
+
+#[test]
+fn instance_times_are_exact_at_awkward_rates() {
+    let (_, mut world, root) = loaded();
+    let free = world.child(root, FREE_BALL).unwrap();
+    // A tick doesn't divide by 11: exact only if every remainder carries.
+    world.get_mut(free).unwrap().rate = rate(1, 11);
+    crate::test_util::run(&mut world, Time::from_secs(60));
+    assert_eq!(time(&world, free), Time::from_flicks(60 * crate::time::FLICKS_PER_SECOND / 11));
+}
+
+#[test]
+fn a_crossfade_on_a_slowed_instance_takes_longer_in_real_time() {
+    let (p, mut world, root) = loaded();
+    let ball = world.child(root, FREE_BALL).unwrap();
+    world.get_mut(ball).unwrap().rate = rate(1, 2);
+    world.crossfade(&p, ball, BALL_SQUASH, s(1, 5));
+    let squash = |w: &World| w.get(ball).unwrap().mixer.as_ref().unwrap().layers[1].weight.at(time(w, ball));
+    run_until(&mut world, s(1, 5));
+    assert_eq!(squash(&world), 0.5, "half way after 0.2 s");
+    run_until(&mut world, s(2, 5));
+    assert_eq!(squash(&world), 1.0);
+}
+
+#[test]
+fn clocked_worlds_round_trip_and_replay_identically() {
+    let (_, mut a, root) = clocked();
+    a.get_mut(root).unwrap().rate = rate(2, 3);
+    let mut b = a.clone();
+    crate::test_util::run(&mut a, s(7, 3));
+    crate::test_util::run(&mut b, s(7, 3));
+    assert_eq!(a, b, "deterministic");
+    let text = ron::to_string(&a).unwrap();
+    assert_eq!(ron::from_str::<World>(&text).unwrap(), a);
 }

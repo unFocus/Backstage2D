@@ -10,9 +10,9 @@
 //! Output is canonical (sorted maps, fixed formatting), so saving the same
 //! project always produces the same bytes and diffs stay minimal.
 
-use crate::id::{AssetId, CompId};
+use crate::id::{AssetId, ClockId, CompId};
 use crate::project::{
-    Asset, Composition, EditorPrefs, FORMAT_VERSION, Project, ProjectSettings, PublishSettings,
+    Asset, ClockDef, Composition, EditorPrefs, FORMAT_VERSION, Project, ProjectSettings, PublishSettings,
 };
 use crate::validate::ValidationError;
 use serde::{Deserialize, Serialize};
@@ -59,6 +59,8 @@ struct ProjectFile {
     compositions: Vec<CompId>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     assets: BTreeMap<AssetId, Asset>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    clocks: BTreeMap<ClockId, ClockDef>,
 }
 
 fn pretty() -> ron::ser::PrettyConfig {
@@ -110,6 +112,7 @@ pub fn to_files(project: &Project) -> Result<Vec<(PathBuf, String)>, SaveError> 
         root: project.root,
         compositions: project.compositions.keys().copied().collect(),
         assets: project.assets.clone(),
+        clocks: project.clocks.clone(),
     };
     files.push((PathBuf::from(PROJECT_FILE), to_ron(&file, PROJECT_FILE)?));
     Ok(files)
@@ -222,6 +225,7 @@ fn load_with(dir: &Path, read: impl Fn(&Path) -> Result<String, LoadError>) -> R
         root: file.root,
         compositions,
         assets: file.assets,
+        clocks: file.clocks,
     };
     project.validate().map_err(LoadError::Invalid)?;
     Ok(project)
@@ -328,6 +332,21 @@ mod tests {
             text(&project)
         );
         project.publish.output = Some("out/bounce.bs2m".into());
+        assert_eq!(from_files(&to_files(&project).unwrap()).unwrap(), project);
+    }
+
+    #[test]
+    fn clocks_are_saved_only_when_set() {
+        let text = |p: &Project| to_files(p).unwrap().into_iter().map(|(_, t)| t).collect::<String>();
+        assert!(!text(&sample::bounce()).contains("clock"), "none aren't written");
+        let project = crate::test_util::clocked_sample();
+        let all = text(&project);
+        assert!(
+            all.contains("name: \"plants\",\n            rate: \"0.5\",\n            parent: \"clock_"),
+            "{all}"
+        );
+        assert!(all.contains("name: \"ui\",\n        ),"), "a rate of 1 and no parent aren't written: {all}");
+        assert!(all.contains("clock: \"clock_"), "the free ball's clock: {all}");
         assert_eq!(from_files(&to_files(&project).unwrap()).unwrap(), project);
     }
 

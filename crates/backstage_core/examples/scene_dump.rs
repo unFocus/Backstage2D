@@ -29,12 +29,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let project = load(&PathBuf::from(dir))?;
     let now: Time = positional.get(1).map_or("0s", String::as_str).parse()?;
 
+    // The world runs from zero to `now` in 60 Hz ticks, then the rest.
     let mut world = World::load(&project, project.root);
+    let run = |world: &mut World, mut span: Time| {
+        let tick = Time::from_ratio(1, 60);
+        while span > Time::ZERO {
+            let dt = if span < tick { span } else { tick };
+            world.advance(dt);
+            span -= dt;
+        }
+    };
     let scene_root = world.root().expect("the root composition exists");
+    let mut ran = Time::ZERO;
     if let Some(spec) = crossfade {
         let (name, timing) = spec.split_once('@').unwrap_or_else(|| usage());
         let (start, duration) = timing.split_once('/').unwrap_or_else(|| usage());
         let (start, duration): (Time, Time) = (start.parse()?, duration.parse()?);
+        if start > now {
+            eprintln!("the crossfade starts after {now}");
+            std::process::exit(2);
+        }
+        run(&mut world, start);
+        ran = start;
         let root = &project.compositions[&project.root];
         for (id, node) in &root.nodes {
             let backstage_core::NodeKind::Instance(i) = &node.kind else { continue };
@@ -44,11 +60,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let comp = &project.compositions[&i.comp];
             if let Some((anim, _)) = comp.animations.iter().find(|(_, a)| a.name == name) {
                 let instance = world.child(scene_root, *id).expect("loading spawns every instance");
-                world.crossfade(&project, instance, *anim, start, duration);
+                world.crossfade(&project, instance, *anim, duration);
                 println!("crossfading {} ({}) to {name:?} at {start} over {duration}", node.name, comp.name);
             }
         }
     }
+    run(&mut world, now - ran);
     let scene = evaluate(&project, &world, now);
     println!("t = {now}: {} items", scene.items.len());
     for item in &scene.items {

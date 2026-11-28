@@ -112,6 +112,8 @@ define_ids! {
     DrawingId => "draw";
     /// A bitmap, font, or audio asset.
     AssetId => "asset";
+    /// A named clock (ADR 0008's addendum).
+    ClockId => "clock";
 }
 
 #[cfg(test)]

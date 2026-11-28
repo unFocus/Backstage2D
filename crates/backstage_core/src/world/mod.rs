@@ -6,14 +6,22 @@
 //! `evaluate` reads the world but tolerates a partial one: an `Instance` node
 //! with no live instance bound to it plays its default animation, so an empty
 //! world is valid (and is what the editor mostly uses).
+//!
+//! Time in the world is accumulated, never read from a global clock:
+//! [`World::advance`] moves the project's named clocks and then every
+//! instance's own `time`, each at its rate. Mixer layers and fades are timed
+//! on their instance's `time`. See ADR 0008's addendum.
 
+pub mod clocks;
 pub mod mixer;
 
+pub use clocks::ClockState;
 pub use mixer::{Layer, Mixer, Weight};
 
-use crate::id::{AnimId, CompId, NodeId};
+use crate::id::{AnimId, ClockId, CompId, NodeId};
 use crate::node::{NodeKind, TimeMode};
 use crate::project::Project;
+use crate::rate::{Accumulator, Rate};
 use crate::time::Time;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -50,6 +58,53 @@ pub struct Instance {
     /// What a free-running instance plays. `None` is its default animation
     /// at full weight from time zero. Synced instances ignore it.
     pub mixer: Option<Mixer>,
+    /// This instance's own time: zero when spawned, then advanced by
+    /// [`World::advance`]. Its mixer's layers and fades are timed on it.
+    #[serde(default, skip_serializing_if = "is_zero_time")]
+    pub time: Time,
+    /// How fast `time` runs relative to what drives it, and so how fast
+    /// everything under it runs too.
+    #[serde(default, skip_serializing_if = "is_one")]
+    pub rate: Rate,
+    /// The clock that drives this instance, from its node. `None` follows
+    /// its parent instance (or, for the root, real time).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock: Option<ClockId>,
+    #[serde(default, skip_serializing_if = "is_default_acc")]
+    acc: Accumulator,
+}
+
+impl Instance {
+    fn new(
+        comp: CompId,
+        parent: Option<(Handle, NodeId)>,
+        clock: Option<ClockId>,
+        mixer: Option<Mixer>,
+    ) -> Self {
+        Instance {
+            comp,
+            parent: parent.map(|(p, _)| p),
+            node: parent.map(|(_, n)| n),
+            children: BTreeMap::new(),
+            mixer,
+            time: Time::ZERO,
+            rate: Rate::ONE,
+            clock,
+            acc: Accumulator::default(),
+        }
+    }
+}
+
+fn is_zero_time(t: &Time) -> bool {
+    *t == Time::ZERO
+}
+
+fn is_one(r: &Rate) -> bool {
+    *r == Rate::ONE
+}
+
+fn is_default_acc(a: &Accumulator) -> bool {
+    *a == Accumulator::default()
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -64,23 +119,26 @@ pub struct World {
     /// Freed slot indices, reused last-freed first.
     free: Vec<u32>,
     root: Option<Handle>,
+    /// The project's named clocks, as they run now.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    clocks: BTreeMap<ClockId, ClockState>,
 }
 
 impl World {
     /// A world with `comp` as its scene: the root and its authored tree.
+    /// The project's clocks start at zero at their authored rates.
     pub fn load(project: &Project, comp: CompId) -> World {
-        let mut world = World::default();
+        let mut world = World { clocks: clocks::from_project(project), ..World::default() };
         world.spawn(project, comp, None);
         world
     }
 
-    /// Only a root instance of `comp`, with nothing spawned under it, so
-    /// everything inside plays its defaults. What the editor needs to show
-    /// an animation on the composition it edits.
-    pub fn with_root(comp: CompId, mixer: Option<Mixer>) -> World {
+    /// Only a root instance of `comp` at `time`, with nothing spawned under
+    /// it, so everything inside plays its defaults on the root's time. What
+    /// the editor needs to show an animation at its playhead.
+    pub fn with_root(comp: CompId, mixer: Option<Mixer>, time: Time) -> World {
         let mut world = World::default();
-        let root =
-            world.insert(Instance { comp, parent: None, node: None, children: BTreeMap::new(), mixer });
+        let root = world.insert(Instance { time, ..Instance::new(comp, None, None, mixer) });
         world.root = Some(root);
         world
     }
@@ -133,13 +191,14 @@ impl World {
         parent: Option<(Handle, NodeId)>,
         depth: usize,
     ) -> Handle {
-        let handle = self.insert(Instance {
-            comp,
-            parent: parent.map(|(p, _)| p),
-            node: parent.map(|(_, n)| n),
-            children: BTreeMap::new(),
-            mixer: None,
+        let clock = parent.and_then(|(p, n)| {
+            let owner = self.get(p)?;
+            match &project.compositions.get(&owner.comp)?.nodes.get(&n)?.kind {
+                NodeKind::Instance(i) => i.clock,
+                _ => None,
+            }
         });
+        let handle = self.insert(Instance::new(comp, parent, clock, None));
         if let Some((p, n)) = parent {
             self.get_mut(p).expect("parent is live").children.insert(n, handle);
         }
@@ -279,36 +338,66 @@ impl World {
 
     /// Switches an instance to `anim` immediately, from its start. False if
     /// the instance is gone.
-    pub fn play(&mut self, handle: Handle, anim: AnimId, now: Time) -> bool {
+    pub fn play(&mut self, handle: Handle, anim: AnimId) -> bool {
         let Some(instance) = self.get_mut(handle) else { return false };
-        instance.mixer = Some(Mixer::playing(anim, now));
+        instance.mixer = Some(Mixer::playing(anim, instance.time));
         true
     }
 
-    /// Fades an instance over to `anim` across `duration` (see
-    /// `Mixer::crossfade`), starting from its default if it has no mixer
-    /// yet. False if the instance is gone.
-    pub fn crossfade(
-        &mut self,
-        project: &Project,
-        handle: Handle,
-        anim: AnimId,
-        now: Time,
-        duration: Time,
-    ) -> bool {
+    /// Fades an instance over to `anim` across `duration` of its own time
+    /// (see `Mixer::crossfade`), starting from its default if it has no
+    /// mixer yet. False if the instance is gone.
+    pub fn crossfade(&mut self, project: &Project, handle: Handle, anim: AnimId, duration: Time) -> bool {
         let default = self.default_animation(project, handle);
         let Some(instance) = self.get_mut(handle) else { return false };
+        let now = instance.time;
         instance.mixer.get_or_insert_with(|| Mixer::implicit(default)).crossfade(anim, now, duration);
         true
     }
 
     /// Drops mixer layers that have faded out for good.
-    pub fn prune(&mut self, now: Time) {
+    pub fn prune(&mut self) {
         for slot in &mut self.slots {
-            if let Some(mixer) = slot.instance.as_mut().and_then(|i| i.mixer.as_mut()) {
-                mixer.prune(now);
+            if let Some(instance) = slot.instance.as_mut()
+                && let Some(mixer) = instance.mixer.as_mut()
+            {
+                mixer.prune(instance.time);
             }
         }
+    }
+
+    /// Moves time forward by `dt` of real time: first the clocks, each by
+    /// its parent's advance (or `dt`) at its rate, then every instance from
+    /// the root down, each by its clock's advance (or else its parent
+    /// instance's, or `dt` for the root) at its own rate. Exact: rates are
+    /// rational and what doesn't divide out carries to the next call.
+    pub fn advance(&mut self, dt: Time) {
+        let deltas = clocks::advance(&mut self.clocks, dt);
+        if let Some(root) = self.root {
+            self.advance_instance(root, dt, &deltas);
+        }
+    }
+
+    fn advance_instance(&mut self, handle: Handle, parent_delta: Time, clocks: &BTreeMap<ClockId, Time>) {
+        let Some(instance) = self.get_mut(handle) else { return };
+        let source = instance.clock.and_then(|c| clocks.get(&c).copied()).unwrap_or(parent_delta);
+        let rate = instance.rate;
+        let delta = instance.acc.scale(source, rate);
+        instance.time += delta;
+        let children: Vec<Handle> = instance.children.values().copied().collect();
+        for child in children {
+            self.advance_instance(child, delta, clocks);
+        }
+    }
+
+    /// A clock's state, if the world has it.
+    pub fn clock(&self, id: ClockId) -> Option<&ClockState> {
+        self.clocks.get(&id)
+    }
+
+    /// Every clock, by ID.
+    pub fn clocks(&self) -> &BTreeMap<ClockId, ClockState> {
+        &self.clocks
     }
 }
 

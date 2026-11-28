@@ -140,7 +140,7 @@ mod tests {
             parent: STAGE_ROOT,
             index: 0,
             id: GROUP,
-            node: Node::new("group", NodeKind::Group),
+            node: Box::new(Node::new("group", NodeKind::Group)),
         };
         let mv = Command::MoveNode { comp: STAGE, node: GROUND, parent: GROUP, index: 0 };
         Command::Batch(vec![add, mv]).apply(&mut project).unwrap();
