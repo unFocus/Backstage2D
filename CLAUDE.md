@@ -155,6 +155,14 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   keyframe), the pointer in stage coordinates, and the project's named
   `actions` (`input.held(project, "left")`). The player keeps Space, F/F11,
   Escape, and Ctrl+Q for itself for now.
+- **Game code is a `Game`** (`backstage_core::game`): a serializable value
+  with `start`, `scene_started`, and `tick(&mut self, cx: &mut Cx)`.
+  `step(project, world, game, input)` runs it after the director;
+  `game::start` starts one. `Cx` is the engine API: names in (nodes, clips,
+  clocks, scenes, actions), handles out. Movies without code run `NoGame`.
+  A game binary calls `backstage_player::run(game)`.
+- **Script overrides** (`World::set` for an instance's placement,
+  `set_node` inside it) beat animation, which beats rest values.
 - Templates are original games in each genre (our own names, art, and
   levels), not copies of existing games.
 

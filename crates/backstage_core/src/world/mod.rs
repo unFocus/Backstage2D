@@ -19,6 +19,7 @@ pub use clocks::ClockState;
 
 pub use mixer::{Layer, Mixer, Weight};
 
+use crate::animation::{Property, Value};
 use crate::id::{AnimId, ClockId, CompId, NodeId, StateId};
 use crate::node::{NodeKind, TimeMode};
 use crate::project::Project;
@@ -71,6 +72,11 @@ pub struct Instance {
     /// its parent instance (or, for the root, real time).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clock: Option<ClockId>,
+    /// Values game code set on nodes of this instance's composition. They
+    /// beat animation, which beats rest values (ADR 0008's precedence).
+    /// Set through [`World::set_node`], which checks them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub overrides: BTreeMap<NodeId, BTreeMap<Property, Value>>,
     #[serde(default, skip_serializing_if = "is_default_acc")]
     acc: Accumulator,
 }
@@ -91,6 +97,7 @@ impl Instance {
             time: Time::ZERO,
             rate: Rate::ONE,
             clock,
+            overrides: BTreeMap::new(),
             acc: Accumulator::default(),
         }
     }
@@ -132,6 +139,14 @@ pub struct World {
     /// Events raised since the director last ran (`raise`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) events: Vec<String>,
+    /// A scene was entered (`go_to`) that game code hasn't yet been told
+    /// about; `step` calls `Game::scene_started` and clears it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) entered: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// Where the director is.
@@ -176,6 +191,7 @@ impl World {
         let Some(comp) = project.director.states.get(&scene).map(|s| s.comp) else { return false };
         let Some(director) = self.director.as_mut() else { return false };
         *director = DirectorState { scene, since: Time::ZERO };
+        self.entered = true;
         self.spawn(project, comp, None).is_some()
     }
 
@@ -506,6 +522,94 @@ impl World {
     /// its own) runs relative to what drives it. False if it's gone.
     pub fn set_rate(&mut self, handle: Handle, rate: Rate) -> bool {
         self.get_mut(handle).map(|i| i.rate = rate).is_some()
+    }
+
+    /// Overrides `prop` on `node` of an instance's composition until it's
+    /// cleared: the value wins over animation and the rest value. False,
+    /// changing nothing, if the instance is gone, the node isn't in its
+    /// composition or lacks the property, the value is the wrong kind, or
+    /// the property is `TimeOffset` (a synced instance follows its parent's
+    /// clip; set its rate or play something instead).
+    pub fn set_node(
+        &mut self,
+        project: &Project,
+        handle: Handle,
+        node: NodeId,
+        prop: Property,
+        value: Value,
+    ) -> bool {
+        let Some(instance) = self.get(handle) else { return false };
+        let Some(n) = project.compositions.get(&instance.comp).and_then(|c| c.nodes.get(&node)) else {
+            return false;
+        };
+        if prop == Property::TimeOffset || !prop.applies_to(&n.kind) || value.kind() != prop.value_kind() {
+            return false;
+        }
+        let instance = self.get_mut(handle).expect("checked above");
+        instance.overrides.entry(node).or_default().insert(prop, value);
+        true
+    }
+
+    /// Drops an override, so animation (or the rest value) shows again.
+    /// False if there was none.
+    pub fn clear_node(&mut self, handle: Handle, node: NodeId, prop: Property) -> bool {
+        let Some(instance) = self.get_mut(handle) else { return false };
+        let Some(props) = instance.overrides.get_mut(&node) else { return false };
+        let had = props.remove(&prop).is_some();
+        if props.is_empty() {
+            instance.overrides.remove(&node);
+        }
+        had
+    }
+
+    /// The override on `node`'s `prop`, if game code set one. What the node
+    /// shows (animation included) is `evaluate`'s to say: its `NodeState`s.
+    pub fn node_override(&self, handle: Handle, node: NodeId, prop: Property) -> Option<Value> {
+        self.get(handle)?.overrides.get(&node)?.get(&prop).copied()
+    }
+
+    /// Overrides a property of an instance's own placement, which lives on
+    /// the `Instance` node its parent spawned it for: `set_node` there.
+    /// False for the root, which has no placement.
+    pub fn set(&mut self, project: &Project, handle: Handle, prop: Property, value: Value) -> bool {
+        match self.placement(handle) {
+            Some((parent, node)) => self.set_node(project, parent, node, prop, value),
+            None => false,
+        }
+    }
+
+    /// Drops an override of an instance's placement (see [`World::set`]).
+    pub fn clear(&mut self, handle: Handle, prop: Property) -> bool {
+        match self.placement(handle) {
+            Some((parent, node)) => self.clear_node(parent, node, prop),
+            None => false,
+        }
+    }
+
+    /// The override of an instance's placement, if any (see [`World::set`]).
+    pub fn placement_override(&self, handle: Handle, prop: Property) -> Option<Value> {
+        let (parent, node) = self.placement(handle)?;
+        self.node_override(parent, node, prop)
+    }
+
+    /// The parent and the `Instance` node an instance was spawned for.
+    fn placement(&self, handle: Handle) -> Option<(Handle, NodeId)> {
+        let instance = self.get(handle)?;
+        Some((instance.parent?, instance.node?))
+    }
+
+    /// The instance at a `/`-separated path of node names under `from`, as
+    /// game code finds things: `"hud/score"` is the instance on the node
+    /// named `score` inside the one on `hud`. Each name is the first node of
+    /// that name in its composition's tree order (see
+    /// [`Composition::node_named`](crate::Composition::node_named)).
+    pub fn find(&self, project: &Project, from: Handle, path: &str) -> Option<Handle> {
+        let mut at = from;
+        for name in path.split('/') {
+            let comp = project.compositions.get(&self.get(at)?.comp)?;
+            at = self.child(at, comp.node_named(name)?)?;
+        }
+        Some(at)
     }
 
     /// Every clock, by ID.

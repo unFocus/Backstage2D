@@ -354,11 +354,61 @@ In `backstage_core::graph` and `Project.director`.
 - **Events** (`World::raise`) wait in the world until the director next runs,
   which takes them, so each counts once. Game code runs after the director
   in a tick, so what it raises reaches the next tick.
-- **Deferred:** what persists across scenes (game code's own state will,
-  with the engine API; persistent world state is M9), per-scene cameras
+- **Deferred:** what persists across scenes (game code's own state does,
+  since the engine API: it's the `Game` value; persistent world state is M9), per-scene cameras
   and bounds (M8), and the director panel (M8's editor facets).
 - The player runs `World::start`, and `--input-log` also prints each scene
   change ("tick 699: scene Play → Title").
+
+### The engine API, part 1 (2026-11-28, M6)
+Game code runs in `step` and can move things.
+- **Script overrides** (`Instance.overrides`, by node and property) hold
+  the values game code sets on nodes of an instance's composition.
+  `evaluate` applies them after blending, so ADR 0003's precedence holds:
+  **override > animation > rest**. `World::set_node` checks before it
+  changes anything (a live instance, a node of its composition that has the
+  property, a value of the right kind) and refuses `TimeOffset`. An
+  instance's own placement lives on its parent's `Instance` node, so
+  `World::set(handle, ..)` writes there. The root has no placement. Overrides
+  go when their instance is despawned, and a scene change starts clean.
+  An empty override map isn't serialized, so worlds without game code are
+  unchanged.
+- **Names, not IDs:** `World::find(project, from, "hud/score")` follows node
+  names down through instances, and `Composition::node_named` takes the first
+  match in tree order (depth first, z-order), because names needn't be
+  unique. Clips, clocks, and scenes are found by name too.
+- **`Game`** (`backstage_core::game`) is a value (`Clone + Serialize +
+  Deserialize`) with three hooks: `start` (once), `scene_started` (the start
+  scene and each scene entered after it), and `tick`. `game::start(project,
+  &mut game)` is `World::start` plus the start hooks. Waiting is done in
+  game state (ticks counted, a phase remembered), not with coroutines: that
+  answers scripting.md's question for now. State machines (M8) and timers
+  (M7) will take some of it over.
+- **`Cx`** is the engine API that game code receives as `cx: &mut Cx`, a
+  parameter, which fits ADR 0009's borrowing rule. It takes names and gives
+  out handles. It offers input by action name, `dt` and tick count, scene and
+  `go_to`, `raise`, `find`, `spawn` and `despawn` by node name, placement and
+  node properties (`set`, `set_position`, `get`, `set_node`, `clear`), clips by
+  name (`play`, `crossfade`), and clocks by name (rates, ramps, pause,
+  hit-stop). `get` reads back an override or the rest value, never the
+  animation: code that drives a property should own it.
+- **`step(project, world, game, input)`** runs the director, then
+  `scene_started` if a scene was entered since game code last ran, then
+  `tick`, then the clocks. A director change calls `scene_started` in the
+  same tick, before `tick`. A `go_to` from game code takes effect at once,
+  and its `scene_started` comes at the start of the next tick (the world's
+  `entered` flag, which serializes). `NoGame` is the code of a movie
+  without any.
+- **The player is a library:** `backstage_player::run(game)` is the whole
+  player, generic over the game. A game is a binary crate whose `main` calls
+  it; the `backstage_player` binary is `run(NoGame)`. No dylibs and no ABI.
+  Play in the editor still runs `backstage_player` on a movie; Play for a
+  project with code (building its crate) comes later.
+- **Parity still to come:** creating nodes at runtime, tweens, the camera,
+  and state machine inputs, each with its feature. Code-driven motion
+  doesn't yet interpolate between ticks (`looking_ahead` only moves
+  clocks), so on a display faster than the tick it moves in tick steps.
+  That's part 2.
 
 ## Addendum (2026-11-06): clocks and perception
 

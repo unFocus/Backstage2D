@@ -6,6 +6,7 @@
 //! give the same world at any frame rate. Rendering between ticks evaluates
 //! a look-ahead copy ([`World::looking_ahead`]) and never feeds back.
 
+use crate::game::{Cx, Game};
 use crate::graph::Fired;
 use crate::input::InputFrame;
 use crate::project::Project;
@@ -19,13 +20,22 @@ pub const MAX_TICKS_PER_FRAME: u32 = 8;
 
 /// Runs one logic tick of `project.tick()`, in ADR 0008's order:
 /// input, the director, state machines, game code, collision, then the
-/// clocks. Input, the director, and the clocks exist so far.
-pub fn step(project: &Project, world: &mut World, input: &InputFrame) {
+/// clocks. State machines and collision come later.
+pub fn step(project: &Project, world: &mut World, game: &mut impl Game, input: &InputFrame) {
     let tick = project.tick();
-    // 1. Input: game code will read `input` here.
+    // 1. Input is this tick's frame; game code reads it below.
     // 2. The director: at most one scene change.
     direct(project, world, input, tick);
-    // 3–5. State machines, game code, and collision come with their items.
+    // 3. State machines come with their item.
+    // 4. Game code: first news of a scene entered since it last ran (by the
+    //    director just now, or by its own `go_to` last tick), then its tick.
+    let entered = std::mem::take(&mut world.entered);
+    let mut cx = Cx::new(project, world, input);
+    if entered {
+        game.scene_started(&mut cx);
+    }
+    game.tick(&mut cx);
+    // 5. Collision comes with its item.
     // 6. Clocks, and with them every instance's time. After a scene change
     //    this is the new scene's first tick.
     world.advance(tick);
@@ -116,6 +126,7 @@ impl Ticker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::NoGame;
     use crate::sample;
     use crate::time::FLICKS_PER_SECOND;
 
@@ -166,10 +177,10 @@ mod tests {
     fn step_moves_one_tick_of_the_projects_rate() {
         let mut p = sample::bounce();
         let mut world = World::load(&p, p.home());
-        step(&p, &mut world, &InputFrame::default());
+        step(&p, &mut world, &mut NoGame, &InputFrame::default());
         assert_eq!((world.ticks(), world.instance_time(world.root().unwrap())), (1, Some(TICK)));
         p.settings.tick_rate = 30;
-        step(&p, &mut world, &InputFrame::default());
+        step(&p, &mut world, &mut NoGame, &InputFrame::default());
         assert_eq!(world.instance_time(world.root().unwrap()), Some(TICK + Time::from_ratio(1, 30)));
         assert_eq!(world.ticks(), 2);
     }
@@ -185,7 +196,7 @@ mod tests {
             let dt = frame.min(end - real);
             real += dt;
             for _ in 0..ticker.elapse(dt).ticks {
-                step(project, &mut world, &InputFrame::default());
+                step(project, &mut world, &mut NoGame, &InputFrame::default());
             }
         }
         let shown = world.looking_ahead(ticker.leftover());
@@ -230,13 +241,13 @@ mod tests {
         use crate::sample::ids::*;
 
         fn tick(p: &Project, w: &mut World, input: &InputFrame) -> Option<crate::StateId> {
-            step(p, w, input);
+            step(p, w, &mut NoGame, input);
             w.scene()
         }
 
         fn idle(p: &Project, w: &mut World, n: u64) {
             for _ in 0..n {
-                step(p, w, &InputFrame::default());
+                step(p, w, &mut NoGame, &InputFrame::default());
             }
         }
 
@@ -376,6 +387,152 @@ mod tests {
             assert_eq!(changes, [10, 610, 700], "play, back to the title after 10 s, play again");
             let text = ron::to_string(&a).unwrap();
             assert_eq!(ron::from_str::<World>(&text).unwrap(), a, "director state included");
+        }
+    }
+
+    mod game {
+        use super::*;
+        use crate::animation::Property;
+        use crate::game::{self, Cx, Game};
+        use crate::graph::{Transition, Trigger};
+        use crate::input::{Binding, InputEvent, InputState, Key};
+        use crate::sample::ids::*;
+        use serde::{Deserialize, Serialize};
+
+        /// Moves the play scene's free ball right while "right" is held,
+        /// and after 30 ticks in Play raises "done", which takes the
+        /// director back to the title.
+        #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+        struct Mover {
+            started: u32,
+            /// Each `scene_started`: the scene, and the ticks run before it.
+            entered: Vec<(String, u64)>,
+            in_play: u32,
+            ticks: u64,
+        }
+
+        impl Game for Mover {
+            fn start(&mut self, _cx: &mut Cx) {
+                self.started += 1;
+            }
+            fn scene_started(&mut self, cx: &mut Cx) {
+                self.entered.push((cx.scene().unwrap().to_owned(), cx.ticks()));
+                self.in_play = 0;
+            }
+            fn tick(&mut self, cx: &mut Cx) {
+                self.ticks += 1;
+                if cx.scene() != Some("Play") {
+                    return;
+                }
+                self.in_play += 1;
+                let ball = cx.find("free ball").expect("the play scene has a free ball");
+                if cx.held("right") {
+                    let x = cx.number(ball, Property::X).unwrap();
+                    cx.set_number(ball, Property::X, x + 2.0);
+                }
+                if self.in_play == 30 {
+                    cx.raise("done");
+                }
+            }
+        }
+
+        fn project() -> Project {
+            let mut p = sample::scenes();
+            p.actions.insert("right".into(), vec![Binding::Key(Key::ArrowRight)]);
+            p.director.transitions.push(Transition {
+                from: Some(PLAY_SCENE),
+                to: TITLE_SCENE,
+                on: Trigger::Event("done".into()),
+            });
+            p
+        }
+
+        /// Enter on tick 3, the right arrow held over ticks 5..15.
+        fn script() -> Vec<InputFrame> {
+            let mut keys = InputState::default();
+            (0..60u32)
+                .map(|t| {
+                    match t {
+                        3 => keys.apply(InputEvent::KeyDown(Key::Enter)),
+                        4 => keys.apply(InputEvent::KeyUp(Key::Enter)),
+                        5 => keys.apply(InputEvent::KeyDown(Key::ArrowRight)),
+                        15 => keys.apply(InputEvent::KeyUp(Key::ArrowRight)),
+                        _ => {}
+                    }
+                    keys.take_frame()
+                })
+                .collect()
+        }
+
+        fn run(p: &Project, frames: &[InputFrame]) -> (World, Mover) {
+            let mut mover = Mover::default();
+            let mut world = game::start(p, &mut mover);
+            for frame in frames {
+                step(p, &mut world, &mut mover, frame);
+            }
+            (world, mover)
+        }
+
+        #[test]
+        fn hooks_run_in_order_and_code_moves_things() {
+            let p = project();
+            let frames = script();
+            let (world, mover) = run(&p, &frames[..20]);
+            assert_eq!(mover.started, 1);
+            // The start scene at once; Play on the tick Enter was pressed,
+            // before that tick's `tick` (which counts toward `in_play`).
+            assert_eq!(mover.entered, [("Title".into(), 0), ("Play".into(), 3)]);
+            assert_eq!(mover.ticks, 20);
+            assert_eq!(mover.in_play, 17);
+            // Ten ticks held, 2 px each, from the rest x of 400.
+            let ball = world.child(world.root().unwrap(), FREE_BALL).unwrap();
+            assert_eq!(world.placement_override(ball, Property::X), Some(crate::Value::Number(420.0)));
+            let ball_x = crate::evaluate(&p, &world, Time::ZERO).nodes[&FREE_BALL].props.transform.position.x;
+            assert_eq!(ball_x, 420.0, "and the scene shows it");
+        }
+
+        #[test]
+        fn an_event_game_code_raises_reaches_the_director_next_tick() {
+            let p = project();
+            let (_, mover) = run(&p, &script());
+            // Play entered with 3 ticks run; its 30th tick (ticks 3..=32)
+            // raises "done"; the director takes it on the next.
+            assert_eq!(mover.entered.last(), Some(&("Title".into(), 33)));
+        }
+
+        #[test]
+        fn a_scene_game_code_enters_is_announced_next_tick() {
+            #[derive(Clone, Default, Serialize, Deserialize)]
+            struct Jumper(Vec<(String, u64)>);
+            impl Game for Jumper {
+                fn scene_started(&mut self, cx: &mut Cx) {
+                    self.0.push((cx.scene().unwrap().into(), cx.ticks()));
+                }
+                fn tick(&mut self, cx: &mut Cx) {
+                    if cx.ticks() == 2 {
+                        assert!(cx.go_to("Play"));
+                        assert_eq!(cx.scene(), Some("Play"), "at once");
+                        assert!(!cx.go_to("Nowhere"));
+                    }
+                }
+            }
+            let p = project();
+            let mut jumper = Jumper::default();
+            let mut world = game::start(&p, &mut jumper);
+            for _ in 0..5 {
+                step(&p, &mut world, &mut jumper, &InputFrame::default());
+            }
+            assert_eq!(jumper.0, [("Title".into(), 0), ("Play".into(), 3)]);
+        }
+
+        #[test]
+        fn the_same_inputs_give_the_same_world_and_game() {
+            let p = project();
+            let frames = script();
+            let (world, mover) = run(&p, &frames);
+            assert_eq!(run(&p, &frames), (world.clone(), mover.clone()));
+            let text = ron::to_string(&(&world, &mover)).unwrap();
+            assert_eq!(ron::from_str::<(World, Mover)>(&text).unwrap(), (world, mover), "both serialize");
         }
     }
 }

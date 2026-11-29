@@ -315,3 +315,97 @@ fn unknown_clocks_and_gone_instances_are_refused() {
     assert!(!world.set_rate(ball, Rate::ONE));
     assert_eq!(world.instance_time(ball), None);
 }
+
+mod overrides {
+    use super::*;
+    use crate::animation::{Property, Value};
+
+    #[test]
+    fn set_node_checks_before_changing_anything() {
+        let (p, mut world, root) = loaded();
+        let ball = world.child(root, FREE_BALL).unwrap();
+        let before = world.clone();
+        let refused = [
+            (ball, GROUND, Property::Y, Value::Number(1.0)), // not in the ball's composition
+            (ball, BALL_BODY, Property::Y, Value::Bool(true)), // wrong kind
+            (ball, BALL_BODY, Property::Drawing, Value::Index(0)), // not a flipbook
+            (root, SYNCED_BALL, Property::TimeOffset, Value::Time(Time::ZERO)), // never
+        ];
+        for (h, node, prop, value) in refused {
+            assert!(!world.set_node(&p, h, node, prop, value), "{node:?} {prop:?}");
+        }
+        assert!(!world.set(&p, root, Property::X, Value::Number(1.0)), "the root has no placement");
+        world.despawn(ball);
+        let stale = world.clone();
+        assert!(!world.set(&p, ball, Property::X, Value::Number(1.0)), "stale");
+        assert_eq!(world, stale);
+        assert_eq!(before.len(), world.len() + 1);
+    }
+
+    #[test]
+    fn set_writes_the_placement_on_the_parent_and_clear_removes_it() {
+        let (p, mut world, root) = loaded();
+        let ball = world.child(root, FREE_BALL).unwrap();
+        assert!(world.set(&p, ball, Property::X, Value::Number(10.0)));
+        assert_eq!(world.node_override(root, FREE_BALL, Property::X), Some(Value::Number(10.0)));
+        assert_eq!(world.placement_override(ball, Property::X), Some(Value::Number(10.0)));
+        assert!(world.clear(ball, Property::X));
+        assert!(!world.clear(ball, Property::X), "already cleared");
+        assert!(world.get(root).unwrap().overrides.is_empty(), "no empty maps left behind");
+        assert_eq!(world, World::load(&p, p.home()));
+    }
+
+    #[test]
+    fn overrides_round_trip_and_cost_nothing_when_unset() {
+        let (p, mut world, root) = loaded();
+        let plain = ron::to_string(&world).unwrap();
+        assert!(!plain.contains("overrides"));
+        let ball = world.child(root, FREE_BALL).unwrap();
+        world.set(&p, ball, Property::Visible, Value::Bool(false));
+        world.set_node(&p, ball, BALL_BODY, Property::Opacity, Value::Number(0.5));
+        let text = ron::to_string(&world).unwrap();
+        assert_eq!(ron::from_str::<World>(&text).unwrap(), world);
+    }
+
+    #[test]
+    fn despawning_drops_an_instances_overrides() {
+        let (p, mut world, root) = loaded();
+        let ball = world.child(root, FREE_BALL).unwrap();
+        world.set_node(&p, ball, BALL_BODY, Property::Y, Value::Number(0.0));
+        world.despawn(ball);
+        let again = world.spawn(&p, BALL, Some((root, FREE_BALL))).unwrap();
+        assert!(world.get(again).unwrap().overrides.is_empty());
+    }
+}
+
+mod find {
+    use super::*;
+
+    #[test]
+    fn instances_by_name_and_path() {
+        let p = sample::crowd(2);
+        let world = World::load(&p, p.home());
+        let root = world.root().unwrap();
+        assert_eq!(world.find(&p, root, "free ball"), world.child(root, FREE_BALL));
+        let pair = world.find(&p, root, "pair 1").unwrap();
+        let synced = world.find(&p, root, "pair 1/synced").unwrap();
+        assert_eq!(world.get(synced).unwrap().parent, Some(pair));
+        assert_eq!(world.find(&p, pair, "synced"), Some(synced));
+        for missing in ["nobody", "pair 1/nobody", "ground", "free ball/body", ""] {
+            assert_eq!(world.find(&p, root, missing), None, "{missing:?}");
+        }
+    }
+
+    #[test]
+    fn duplicate_names_find_the_first_in_tree_order() {
+        let mut p = sample::bounce();
+        let stage = p.compositions.get_mut(&STAGE).unwrap();
+        // Name both balls alike; the free ball comes first among the stage's children.
+        stage.nodes.get_mut(&SYNCED_BALL).unwrap().name = "free ball".into();
+        assert_eq!(stage.node_named("free ball"), Some(FREE_BALL));
+        let children = &mut stage.nodes.get_mut(&STAGE_ROOT).unwrap().children;
+        children.retain(|&c| c != SYNCED_BALL);
+        children.insert(0, SYNCED_BALL);
+        assert_eq!(stage.node_named("free ball"), Some(SYNCED_BALL), "tree order, not ID order");
+    }
+}

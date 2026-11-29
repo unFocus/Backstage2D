@@ -233,6 +233,26 @@ impl Composition {
     pub fn root_node(&self) -> Option<&Node> {
         self.nodes.get(&self.root)
     }
+
+    /// The first node named `name` in tree order (depth first from the
+    /// root, children in z-order). Names needn't be unique, so this is the
+    /// deterministic choice game code gets.
+    pub fn node_named(&self, name: &str) -> Option<NodeId> {
+        let mut stack = vec![self.root];
+        while let Some(id) = stack.pop() {
+            let Some(node) = self.nodes.get(&id) else { continue };
+            if node.name == name {
+                return Some(id);
+            }
+            stack.extend(node.children.iter().rev());
+        }
+        None
+    }
+
+    /// The animation named `name` (the first by ID, if names repeat).
+    pub fn animation_named(&self, name: &str) -> Option<AnimId> {
+        self.animations.iter().find(|(_, a)| a.name == name).map(|(&id, _)| id)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

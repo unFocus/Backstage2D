@@ -10,6 +10,7 @@ pub mod document;
 pub mod edit;
 pub mod editor;
 pub mod eval;
+pub mod game;
 pub mod geom;
 pub mod graph;
 pub mod id;
@@ -30,6 +31,7 @@ pub use animation::{Animation, Ease, EasePreset, Key, LoopMode, Marker, Property
 pub use command::{Command, CommandError};
 pub use document::{Document, Entry, EntryError, ReplayError};
 pub use eval::{DrawContent, DrawItem, NodeState, Scene, evaluate, evaluate_from};
+pub use game::{Cx, Game, NoGame};
 pub use geom::{Color, ColorTransform, Transform, Vec2};
 pub use graph::{Fired, Graph, Transition, Trigger};
 pub use id::{AnimId, AssetId, ClockId, CompId, DrawingId, NodeId, ParseIdError, StateId};

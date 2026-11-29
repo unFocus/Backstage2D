@@ -22,15 +22,18 @@ open questions.
   track (see the roadmap).
 
 ## Open questions
-- **Events and time in plain Rust.** The earlier strawman had
-  `on update(dt)`, `on marker("land")`, `on click(btn)`, and coroutines
-  (`await seconds(0.5)`, `await tween(..)`, `await marker("land")`). What
-  is their Rust shape: trait methods per instance kind, a per-tick
-  function over the world, state machines doing the waiting, or a small
-  `async`-like facility the checker allows?
+- **Events and time in plain Rust.** *Answered for now (engine API part 1,
+  ADR 0008's implementation notes):* a `Game` value with `start`,
+  `scene_started`, and `tick(&mut self, cx: &mut Cx)` hooks. Waiting lives
+  in game state. Timers (M7) and state machines (M8) will cover more; a
+  small `async`-like facility stays open. The earlier strawman had
+  `on marker("land")`, `on click(btn)`, and `await tween(..)`; markers and
+  UI listeners don't reach game code yet.
 - **How much of generics and traits** the subset keeps, and which closures
   and iterator adapters.
 - **Edge-case semantics** both backends must share: integer overflow,
   evaluation order, stale handles.
-- **Where game code lives in a project** (a `code/` folder in the project
-  directory, as a crate), and how the editor shows a scene as code.
+- **Where game code lives in a project.** For M6 a game is a binary crate
+  whose `main` calls `backstage_player::run(game)`. Whether it moves into a
+  `code/` folder in the project directory, and how the editor shows a scene
+  as code, is still open.

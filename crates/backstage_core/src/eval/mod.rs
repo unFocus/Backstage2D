@@ -204,6 +204,14 @@ impl<'p> Evaluator<'p, '_> {
                 props.set(*property, value);
             }
         }
+        // Game code's overrides win over animation (ADR 0008's precedence).
+        if let Some(set) =
+            frame.place.handle.and_then(|h| self.world.get(h)).and_then(|i| i.overrides.get(&id))
+        {
+            for (&property, &value) in set {
+                props.set(property, value);
+            }
+        }
         let here = Inherited {
             transform: parent.transform * local_matrix(&props.transform),
             opacity: parent.opacity * props.opacity,
@@ -545,6 +553,40 @@ mod tests {
         let scene = evaluate(&p, &World::with_root(STAGE, None, s(1, 1)), s(5, 1));
         let want = evaluate(&p, &World::default(), s(1, 1));
         assert_eq!(drawn(&scene), want);
+    }
+
+    #[test]
+    fn overrides_beat_animation_and_rest() {
+        let p = sample::bounce();
+        let (mut world, ball) = world_and_free_ball(&p);
+        let root = world.root().unwrap();
+        run_until(&mut world, s(1, 4));
+        let animated = origin(item(&evaluate(&p, &world, Time::ZERO), FREE_BALL, BALL_BODY));
+
+        // The bounce keys the body's Y; an override replaces it, X stays animated (rest 0).
+        assert!(world.set_node(&p, ball, BALL_BODY, Property::Y, Value::Number(-50.0)));
+        // And the ball's placement moves, over its rest value.
+        assert!(world.set(&p, ball, Property::X, Value::Number(100.0)));
+        let scene = evaluate(&p, &world, Time::ZERO);
+        assert!(close(origin(item(&scene, FREE_BALL, BALL_BODY)), Vec2::new(100.0, 250.0)));
+        let synced = origin(item(&scene, SYNCED_BALL, BALL_BODY));
+        assert!(synced.x != 100.0, "other instances of the ball are untouched");
+        assert!(scene.nodes[&FREE_BALL].props.transform.position.x == 100.0, "node states see it");
+
+        // Cleared, the animation shows again.
+        world.clear_node(ball, BALL_BODY, Property::Y);
+        world.clear(ball, Property::X);
+        assert!(world.get(root).unwrap().overrides.is_empty());
+        assert!(close(origin(item(&evaluate(&p, &world, Time::ZERO), FREE_BALL, BALL_BODY)), animated));
+    }
+
+    #[test]
+    fn a_hidden_override_skips_the_subtree() {
+        let p = sample::bounce();
+        let (mut world, ball) = world_and_free_ball(&p);
+        world.set(&p, ball, Property::Visible, Value::Bool(false));
+        let scene = evaluate(&p, &world, Time::ZERO);
+        assert!(!scene.items.iter().any(|i| i.top == FREE_BALL));
     }
 
     #[test]
