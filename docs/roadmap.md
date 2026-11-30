@@ -223,6 +223,25 @@ frames). The steps inside each milestone get planned when it starts.
     for M6; otherwise the template ships without music.
 - [ ] **The template**, with replay tests, and a hit-stop when the ball
   breaks a brick.
+- [ ] **A look that shows off the engine.** Even this first template should
+  look like nothing else, using what makes Backstage2D different rather than
+  flat shapes:
+  - **Light:** the lit vectors technique
+    ([ADR 0010's findings](adr/0010-render-policies.md#findings-the-lit-vectors-experiment-2026-11-07)):
+    relief on the walls, paddle, and bricks, and the ball as a moving light
+    that lights what it passes, with glow (bloom) so emission doesn't read as
+    a sticker.
+  - **Stained-glass bricks:** coloured panes in lead came, lit from behind and
+    by the ball, with relief from the panes' edges. A broken brick could
+    flash or shatter.
+  - **Items:** power-ups that fall from broken bricks (new to the template:
+    the game decides which and what they do), as glowing, lit pieces.
+  - **Custom shaders are fine where the engine has no general feature yet.**
+    Planning decides how a game supplies one (a render hook or a material,
+    and how it stays out of `evaluate`). What proves out feeds ADR 0010's
+    materials, lighting, and final pass in M8, pulled forward here as far as
+    this needs.
+  - Goldens for the look, reviewed by eye before blessing.
 
 ### M7: dynamic content → the falling-block template
 - [ ] Spawning and destroying instances from game code; timers.
