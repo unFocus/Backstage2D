@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc a785c3da8f0380ce55ace115aabd634972bc6546f55a64c93dc2b61156447dbf # shrinks to c = Vec2(14.914302, 9.154029), r = 6.5809584, motion = Vec2(-35.798264, 26.70427), shape = Aabb(Aabb { min: Vec2(-13.609716, 0.0), max: Vec2(-11.815794, 17.73242) })
