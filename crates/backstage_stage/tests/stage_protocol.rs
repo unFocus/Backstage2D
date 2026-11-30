@@ -436,7 +436,7 @@ fn bounds_of(node: backstage_core::NodeId) -> backstage_render::pick::Rect {
         .items
         .iter()
         .filter(|i| i.top == node)
-        .filter_map(backstage_render::pick::item_bounds)
+        .filter_map(|i| backstage_render::pick::item_bounds(i, &Default::default()))
         .reduce(backstage_render::pick::Rect::union)
         .unwrap()
 }
@@ -797,7 +797,7 @@ fn centre_at(node: backstage_core::NodeId, secs: f64) -> backstage_core::Vec2 {
         .items
         .iter()
         .filter(|i| i.top == node)
-        .filter_map(backstage_render::pick::item_bounds)
+        .filter_map(|i| backstage_render::pick::item_bounds(i, &Default::default()))
         .reduce(backstage_render::pick::Rect::union)
         .unwrap();
     (b.min + b.max) / 2.0
@@ -1045,7 +1045,7 @@ fn with_snapping_a_handle_puts_the_true_corner_on_the_grid() {
         .items
         .iter()
         .filter(|i| i.top == ids::FREE_BALL)
-        .filter_map(backstage_render::pick::item_bounds)
+        .filter_map(|i| backstage_render::pick::item_bounds(i, &Default::default()))
         .reduce(backstage_render::pick::Rect::union)
         .unwrap();
     let on_grid = |v: f32| ((v / 10.0).round() * 10.0 - v).abs() < 0.05;

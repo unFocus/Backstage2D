@@ -505,7 +505,7 @@ pub fn stage_point(project: &Project, comp: CompId, time: Time, target: ClickTar
     };
     let scene = evaluate_from(project, &World::default(), comp, time);
     let item = scene.items.iter().find(|i| i.top == node)?;
-    let backstage_core::DrawContent::Shape(shape) = item.content else { return None };
+    let &backstage_core::DrawContent::Shape(shape) = &item.content else { return None };
     let ends = shape.paths.first()?.path.iter().filter_map(|cmd| match *cmd {
         backstage_core::PathCmd::MoveTo(p)
         | backstage_core::PathCmd::LineTo(p)

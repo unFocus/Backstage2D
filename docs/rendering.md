@@ -10,7 +10,8 @@
   non-zero rule; strokes use their width, caps, joins, and miter limit. The
   tolerance is 0.05 local units.
 - **Mesh cache:** each mesh is built once, keyed by the shape's address in
-  the loaded project and its outline colour (if drawn as an outline). The
+  the loaded project (or a glyph, below) and its outline colour (if drawn
+  as an outline). The
   cache clears when the project changes and after every commit.
 - **Paints:** solid, linear, and radial gradients (up to 8 stops),
   evaluated per fragment from local coordinates, with clamped spread.
@@ -32,6 +33,13 @@
   - **Player:** the stage fills the window, keeping its aspect ratio,
     between black bars. In pixel-art mode it scales by whole numbers once
     the window is big enough.
+- **Text** (ADR 0010's first path): `text::Typesetter` shapes a line with
+  harfrust and reads each glyph's outline with skrifa, from the font in
+  `Frame.assets`. Each glyph is tessellated like a shape and cached (keyed
+  by font, glyph, size, weight, and colour), then drawn as an instance at
+  its place on the line. Hit testing uses the line's box (advance by the
+  font's ascent and descent). A font that's missing or unreadable draws
+  nothing and logs once.
 - **Pixel-art mode:** item translations are rounded to whole physical
   pixels.
 - **Not yet:**

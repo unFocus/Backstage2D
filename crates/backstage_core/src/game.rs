@@ -238,6 +238,23 @@ impl<'a> Cx<'a> {
         }
     }
 
+    /// Shows `text` on the text node named `node` inside an instance's
+    /// composition, in place of its own string, until cleared.
+    pub fn set_text(&mut self, handle: Handle, node: &str, text: &str) -> bool {
+        match self.node_id(handle, node) {
+            Some(id) => self.world.set_text(self.project, handle, id, text),
+            None => false,
+        }
+    }
+
+    /// Shows a text node's own string again.
+    pub fn clear_text(&mut self, handle: Handle, node: &str) -> bool {
+        match self.node_id(handle, node) {
+            Some(id) => self.world.clear_text(handle, id),
+            None => false,
+        }
+    }
+
     // Clips.
 
     /// Plays the clip named `clip` on an instance from its start.

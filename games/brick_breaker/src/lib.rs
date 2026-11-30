@@ -12,7 +12,8 @@
 //! `backstage_core::collide`'s swept queries, so a fast ball can't pass
 //! through anything. A ball past the bottom costs a life, and after the last
 //! one the game raises `lost`, which takes the director back to the title.
-//! Clearing every brick does nothing special yet.
+//! A broken brick scores more the higher its row ([`points`]), shown by the
+//! play scene's `score` text. Clearing every brick does nothing special yet.
 
 pub mod project;
 
@@ -21,7 +22,7 @@ use backstage_core::{Cx, Game, Handle, Property, Value, Vec2};
 use project::layout::*;
 use serde::{Deserialize, Serialize};
 
-pub use project::project;
+pub use project::{asset_files, project};
 
 /// How fast the paddle moves on keys, in px/s.
 pub const PADDLE_SPEED: f32 = 420.0;
@@ -37,6 +38,7 @@ pub const PADDLE_SLOPE: f32 = 1.732_050_8;
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct BrickBreaker {
     pub lives: u32,
+    pub score: u32,
     /// The ball rides on the paddle until `launch`.
     pub serving: bool,
     pub paddle_x: f32,
@@ -96,6 +98,8 @@ impl Game for BrickBreaker {
         let lives = (1..=LIVES).filter_map(|n| cx.find(&format!("life {n}"))).collect();
         self.handles = Handles { paddle: cx.find("paddle"), ball: cx.find("ball"), lives, bricks };
         self.lives = LIVES;
+        self.score = 0;
+        self.show_score(cx);
         self.paddle_x = STAGE_W / 2.0;
         self.pointer_x = cx.input().pointer().map(|p| p.x);
         self.just_started = true;
@@ -187,8 +191,16 @@ impl BrickBreaker {
             Obstacle::Brick(i) => {
                 let brick = self.standing.remove(i);
                 cx.set(brick.handle, Property::Visible, Value::Bool(false));
+                self.score += points(brick.row);
+                self.show_score(cx);
                 self.velocity = collide::reflect(self.velocity, hit.normal);
             }
+        }
+    }
+
+    fn show_score(&self, cx: &mut Cx) {
+        if let Some(root) = cx.root() {
+            cx.set_text(root, "score", &project::score_text(self.score));
         }
     }
 
@@ -213,6 +225,17 @@ impl BrickBreaker {
             cx.set_position(ball, self.ball.x, self.ball.y);
             cx.snap(ball);
         }
+    }
+}
+
+/// What breaking a brick in `row` scores: the top rows, harder to reach,
+/// are worth more (7, 5, 3, then 1).
+pub fn points(row: usize) -> u32 {
+    match row {
+        0 => 7,
+        1 => 5,
+        2 => 3,
+        _ => 1,
     }
 }
 

@@ -409,3 +409,91 @@ mod find {
         assert_eq!(stage.node_named("free ball"), Some(SYNCED_BALL), "tree order, not ID order");
     }
 }
+
+mod texts {
+    use super::*;
+    use crate::eval::{DrawContent, evaluate};
+    use crate::input::InputFrame;
+    use crate::node::{NodeKind, Text};
+
+    /// The sample with its ground turned into the text "0", in a font.
+    fn with_text() -> (Project, World, Handle) {
+        let mut p = sample::bounce();
+        let font = crate::AssetId::from_raw(1);
+        let asset =
+            crate::Asset { name: "Font".into(), path: "assets/f.ttf".into(), kind: crate::AssetKind::Font };
+        p.assets.insert(font, asset);
+        let ground = p.compositions.get_mut(&STAGE).unwrap().nodes.get_mut(&GROUND).unwrap();
+        ground.kind = NodeKind::Text(Text::new("0", font, 24.0, crate::Color::BLACK));
+        p.validate().unwrap();
+        let world = World::load(&p, p.home());
+        let root = world.root().unwrap();
+        (p, world, root)
+    }
+
+    /// The strings the scene shows for `node`.
+    fn shown(p: &Project, world: &World, node: NodeId) -> Vec<String> {
+        let scene = evaluate(p, world, Time::ZERO);
+        let strings = scene.items.iter().filter(|i| i.node == node).filter_map(|i| match &i.content {
+            DrawContent::Text { string, .. } => Some(string.to_string()),
+            _ => None,
+        });
+        strings.collect()
+    }
+
+    #[test]
+    fn code_shows_its_string_over_the_nodes_own() {
+        let (p, mut world, root) = with_text();
+        assert_eq!(shown(&p, &world, GROUND), ["0"]);
+        assert!(world.set_text(&p, root, GROUND, "120"));
+        assert_eq!(world.text_override(root, GROUND), Some("120"));
+        assert_eq!(shown(&p, &world, GROUND), ["120"]);
+        assert!(world.set_text(&p, root, GROUND, "130"));
+        assert_eq!(shown(&p, &world, GROUND), ["130"]);
+        // Frames between ticks show it as set: strings don't interpolate.
+        let ahead = world.looking_ahead(&p, Time::from_ratio(1, 120));
+        assert_eq!(shown(&p, &ahead, GROUND), ["130"]);
+
+        assert!(world.clear_text(root, GROUND));
+        assert!(!world.clear_text(root, GROUND), "already cleared");
+        assert_eq!(shown(&p, &world, GROUND), ["0"]);
+        assert_eq!(world, World::load(&p, p.home()), "nothing left behind");
+    }
+
+    #[test]
+    fn set_text_is_only_for_text_nodes_of_live_instances() {
+        let (p, mut world, root) = with_text();
+        let ball = world.child(root, FREE_BALL).unwrap();
+        let before = world.clone();
+        assert!(!world.set_text(&p, ball, BALL_BODY, "x"), "a shape");
+        assert!(!world.set_text(&p, ball, GROUND, "x"), "not in the ball's composition");
+        assert!(!world.set_text(&p, root, NodeId::from_raw(12345), "x"), "no such node");
+        world.despawn(ball);
+        assert!(!world.set_text(&p, ball, BALL_BODY, "x"), "stale");
+        assert_eq!(world.len() + 1, before.len());
+        assert!(world.get(root).unwrap().texts.is_empty());
+    }
+
+    #[test]
+    fn texts_round_trip_and_cost_nothing_when_unset() {
+        let (p, mut world, root) = with_text();
+        assert!(!ron::to_string(&world).unwrap().contains("texts"));
+        world.set_text(&p, root, GROUND, "Score: 7");
+        let text = ron::to_string(&world).unwrap();
+        assert_eq!(ron::from_str::<World>(&text).unwrap(), world);
+    }
+
+    #[test]
+    fn game_code_sets_text_by_node_name() {
+        let (p, mut world, root) = with_text();
+        let input = InputFrame::default();
+        let mut cx = crate::Cx::new(&p, &mut world, &input);
+        assert!(cx.set_text(root, "ground", "42"));
+        assert!(!cx.set_text(root, "eyes", "42"), "an instance node");
+        assert!(!cx.set_text(root, "nothing", "42"));
+        assert_eq!(shown(&p, &world, GROUND), ["42"]);
+        let mut cx = crate::Cx::new(&p, &mut world, &input);
+        assert!(cx.clear_text(root, "ground"));
+        assert_eq!(shown(&p, &world, GROUND), ["0"]);
+    }
+}

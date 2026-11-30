@@ -67,6 +67,7 @@
                 "node_0000002xg449h",
                 "node_0000002xg4404",
                 "node_0000002xg4405",
+                "node_0000002xg4406",
             ],
         ),
         "node_0000002xg4401": (
@@ -141,6 +142,22 @@
             rest: (
                 transform: (
                     position: (275.0, 357.0),
+                ),
+            ),
+        ),
+        "node_0000002xg4406": (
+            name: "score",
+            kind: Text(
+                text: "Score 0",
+                font: "asset_0000002xg0g01",
+                size: 20.0,
+                weight: 700.0,
+                color: "#1d2433",
+                figures: Tabular,
+            ),
+            rest: (
+                transform: (
+                    position: (20.0, 36.0),
                 ),
             ),
         ),

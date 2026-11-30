@@ -17,6 +17,7 @@ use crate::project::{Composition, Project};
 use crate::time::Time;
 use crate::world::{Handle, MAX_DEPTH, World};
 use glam::{Affine2, Mat2, Vec2};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 /// The project's stage at global time `now`.
@@ -245,6 +246,12 @@ impl<'p> Evaluator<'p, '_> {
                 }
             }
             NodeKind::Bitmap(asset) => emit(self, DrawContent::Bitmap(*asset)),
+            NodeKind::Text(text) => {
+                // Game code's string wins over the node's own.
+                let set = frame.place.handle.and_then(|h| self.world.text_override(h, id));
+                let string = set.map_or(Cow::Borrowed(text.text.as_str()), |s| Cow::Owned(s.to_owned()));
+                emit(self, DrawContent::Text { text, string });
+            }
             NodeKind::Mask => return, // Not yet supported: mask and its children are skipped.
             NodeKind::Instance(instance) => {
                 if let Some(child) = self.project.compositions.get(&instance.comp) {

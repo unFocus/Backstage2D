@@ -5,6 +5,6 @@ fn main() -> anyhow::Result<()> {
     backstage_player::run_project(
         brick_breaker::BrickBreaker::default(),
         brick_breaker::project(),
-        Default::default(),
+        brick_breaker::asset_files(),
     )
 }

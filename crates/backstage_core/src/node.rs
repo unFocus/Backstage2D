@@ -1,7 +1,7 @@
 //! Nodes: the fixed content tree of a composition.
 
 use crate::animation::{Property, Value};
-use crate::geom::{ColorTransform, Transform};
+use crate::geom::{Color, ColorTransform, Transform};
 use crate::id::{AnimId, AssetId, ClockId, CompId, DrawingId, NodeId};
 use crate::shape::Shape;
 use crate::time::Time;
@@ -73,10 +73,81 @@ pub enum NodeKind {
     Flipbook(Vec<Drawing>),
     /// A bitmap asset.
     Bitmap(AssetId),
+    /// One line of text in a font asset.
+    Text(Text),
     /// A nested composition.
     Instance(Instance),
     /// Clips the siblings drawn after it to its children's coverage.
     Mask,
+}
+
+/// One line of text, set in a font asset. The node's origin sits on the
+/// baseline: at the text's start, middle, or end, per `align`. Size changes
+/// with scale and colour with the colour transform, as for shapes. Game code
+/// can show another string in its place (`Cx::set_text`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Text {
+    pub text: String,
+    /// A `Font` asset.
+    pub font: AssetId,
+    /// The em size, in stage pixels.
+    pub size: f32,
+    /// The weight on the font's `wght` axis (400 regular, 700 bold), where
+    /// it has one.
+    #[serde(default = "Text::regular", skip_serializing_if = "Text::is_regular")]
+    pub weight: f32,
+    pub color: Color,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub align: Align,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub figures: Figures,
+}
+
+impl Text {
+    pub const REGULAR: f32 = 400.0;
+
+    /// Regular, start-aligned, proportional figures.
+    pub fn new(text: impl Into<String>, font: AssetId, size: f32, color: Color) -> Self {
+        Self {
+            text: text.into(),
+            font,
+            size,
+            weight: Self::REGULAR,
+            color,
+            align: Align::default(),
+            figures: Figures::default(),
+        }
+    }
+
+    fn regular() -> f32 {
+        Self::REGULAR
+    }
+
+    fn is_regular(weight: &f32) -> bool {
+        *weight == Self::REGULAR
+    }
+}
+
+/// Where a line of text sits against its node's origin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum Align {
+    /// The text starts at the origin.
+    #[default]
+    Start,
+    /// The text is centred on the origin.
+    Center,
+    /// The text ends at the origin.
+    End,
+}
+
+/// Which digits a font draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum Figures {
+    /// The font's default widths.
+    #[default]
+    Proportional,
+    /// Digits of one width (`tnum`), so a changing number doesn't shift.
+    Tabular,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

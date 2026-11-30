@@ -45,7 +45,9 @@ pub use movie::{
     MOVIE_EXTENSION, MOVIE_VERSION, Movie, MovieError, PublishError, default_movie_name, movie_path, publish,
     publish_to, read_movie,
 };
-pub use node::{BlendMode, Drawing, Instance, Node, NodeFlags, NodeKind, Props, Repeat, TimeMode};
+pub use node::{
+    Align, BlendMode, Drawing, Figures, Instance, Node, NodeFlags, NodeKind, Props, Repeat, Text, TimeMode,
+};
 pub use project::{
     Asset, AssetKind, ClockDef, Composition, DEFAULT_TICK_RATE, EditorPrefs, FORMAT_VERSION, Project,
     ProjectSettings, PublishSettings,

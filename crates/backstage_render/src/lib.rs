@@ -9,10 +9,11 @@
 mod offscreen;
 pub mod pick;
 pub mod tessellate;
+pub mod text;
 
 pub use offscreen::{Error, FALLBACK_ENV, HeadlessGpu, OFFSCREEN_FORMAT, OffscreenTarget, adapter_options};
 
-use backstage_core::{AssetFiles, Color, DrawContent, Project, Scene, Shape};
+use backstage_core::{AssetFiles, AssetId, Color, DrawContent, Project, Scene, Shape};
 use bytemuck::{Pod, Zeroable};
 use glam::{Affine2, Vec2};
 use std::collections::HashMap;
@@ -203,7 +204,23 @@ struct GpuMesh {
     paints: wgpu::BindGroup,
 }
 
-type MeshKey = (usize, Option<[u8; 4]>);
+/// What a cached mesh was tessellated from, and its outline colour when
+/// drawn as an outline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum MeshKey {
+    /// A shape, by its address in `cache_owner`.
+    Shape { addr: usize, outline: Option<[u8; 4]> },
+    /// A glyph of a font at a size and weight (as bits), in a colour.
+    Glyph { font: AssetId, glyph: u32, size: u32, weight: u32, color: [u8; 4], outline: Option<[u8; 4]> },
+}
+
+impl MeshKey {
+    fn outline(self) -> Option<[u8; 4]> {
+        match self {
+            MeshKey::Shape { outline, .. } | MeshKey::Glyph { outline, .. } => outline,
+        }
+    }
+}
 
 pub struct Renderer {
     format: wgpu::TextureFormat,
@@ -214,10 +231,11 @@ pub struct Renderer {
     paints_layout: wgpu::BindGroupLayout,
     quads: GrowBuffer,
     items: GrowBuffer,
-    /// Tessellated shapes, keyed by the shape's address in `cache_owner`
-    /// and its outline colour, if drawn as an outline.
-    meshes: HashMap<MeshKey, GpuMesh>,
+    /// Tessellated shapes and glyphs. `None`: nothing to draw (an empty
+    /// shape, a space).
+    meshes: HashMap<MeshKey, Option<GpuMesh>>,
     cache_owner: usize,
+    typesetter: text::Typesetter,
     msaa: Option<((u32, u32), wgpu::TextureView)>,
 }
 
@@ -359,6 +377,7 @@ impl Renderer {
             items: GrowBuffer::new("item instances"),
             meshes: HashMap::new(),
             cache_owner: 0,
+            typesetter: text::Typesetter::new(),
             msaa: None,
         }
     }
@@ -369,39 +388,55 @@ impl Renderer {
         self.meshes.clear();
     }
 
-    fn mesh_for(&mut self, device: &wgpu::Device, key: MeshKey, shape: &Shape) -> Option<&GpuMesh> {
+    /// Shapes and lays out text for drawing and for hit testing, from the
+    /// asset files of the last frame drawn (or [`Typesetter::set_files`]).
+    pub fn typesetter(&self) -> &text::Typesetter {
+        &self.typesetter
+    }
+
+    /// Whether `key` has a mesh to draw, tessellating `shape` the first
+    /// time (`None`: nothing to draw).
+    fn mesh_for(
+        &mut self,
+        device: &wgpu::Device,
+        key: MeshKey,
+        shape: impl FnOnce(&Self) -> Option<Shape>,
+    ) -> bool {
         if !self.meshes.contains_key(&key) {
-            let mesh = match key.1 {
-                Some([r, g, b, a]) => tessellate::tessellate_outline(shape, Color::rgba8(r, g, b, a)),
-                None => tessellate::tessellate(shape),
-            };
-            if mesh.indices.is_empty() || mesh.paints.is_empty() {
-                return None;
-            }
-            let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("mesh vertices"),
-                contents: bytemuck::cast_slice(&mesh.vertices),
-                usage: wgpu::BufferUsages::VERTEX,
+            let mesh = shape(self).map(|shape| match key.outline() {
+                Some([r, g, b, a]) => tessellate::tessellate_outline(&shape, Color::rgba8(r, g, b, a)),
+                None => tessellate::tessellate(&shape),
             });
-            let indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("mesh indices"),
-                contents: bytemuck::cast_slice(&mesh.indices),
-                usage: wgpu::BufferUsages::INDEX,
-            });
-            let paint_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("mesh paints"),
-                contents: bytemuck::cast_slice(&mesh.paints),
-                usage: wgpu::BufferUsages::STORAGE,
-            });
-            let paints = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("mesh paints"),
-                layout: &self.paints_layout,
-                entries: &[wgpu::BindGroupEntry { binding: 0, resource: paint_buffer.as_entire_binding() }],
-            });
-            let gpu = GpuMesh { vertices, indices, index_count: mesh.indices.len() as u32, paints };
+            let gpu = mesh
+                .filter(|m| !m.indices.is_empty() && !m.paints.is_empty())
+                .map(|mesh| self.upload(device, &mesh));
             self.meshes.insert(key, gpu);
         }
-        self.meshes.get(&key)
+        self.meshes[&key].is_some()
+    }
+
+    fn upload(&self, device: &wgpu::Device, mesh: &tessellate::Mesh) -> GpuMesh {
+        let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("mesh vertices"),
+            contents: bytemuck::cast_slice(&mesh.vertices),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("mesh indices"),
+            contents: bytemuck::cast_slice(&mesh.indices),
+            usage: wgpu::BufferUsages::INDEX,
+        });
+        let paint_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("mesh paints"),
+            contents: bytemuck::cast_slice(&mesh.paints),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let paints = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("mesh paints"),
+            layout: &self.paints_layout,
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: paint_buffer.as_entire_binding() }],
+        });
+        GpuMesh { vertices, indices, index_count: mesh.indices.len() as u32, paints }
     }
 
     fn msaa_view(&mut self, device: &wgpu::Device, size: (u32, u32)) -> wgpu::TextureView {
@@ -439,6 +474,7 @@ impl Renderer {
             self.clear_cache();
             self.cache_owner = owner;
         }
+        self.typesetter.set_files(frame.assets);
         let settings = &frame.project.settings;
         let framing = frame_stage(
             size,
@@ -453,26 +489,49 @@ impl Renderer {
         let mut instances = Vec::with_capacity(frame.scene.items.len());
         let mut draws = Vec::with_capacity(frame.scene.items.len());
         for (i, item) in frame.scene.items.iter().enumerate() {
-            let DrawContent::Shape(shape) = item.content else { continue }; // Bitmaps: not yet.
             let outline = frame.outlines.get(i).copied().flatten().map(Color::to_rgba8);
-            let key = (shape as *const Shape as usize, outline);
-            if self.mesh_for(device, key, shape).is_none() {
-                continue;
+            let mut push = |key: MeshKey, local: Affine2| {
+                let mut m = framing.view * item.transform * local;
+                if settings.pixel_art {
+                    m = snap_to_pixels(m);
+                }
+                draws.push((key, instances.len() as u32));
+                instances.push(ItemInstance {
+                    m0: m.matrix2.x_axis.to_array(),
+                    m1: m.matrix2.y_axis.to_array(),
+                    m2: m.translation.to_array(),
+                    multiply: item.color.multiply,
+                    add: item.color.add,
+                    opacity: item.opacity,
+                    _pad: 0.0,
+                });
+            };
+            match &item.content {
+                &DrawContent::Shape(shape) => {
+                    let key = MeshKey::Shape { addr: shape as *const Shape as usize, outline };
+                    if self.mesh_for(device, key, |_| Some(shape.clone())) {
+                        push(key, Affine2::IDENTITY);
+                    }
+                }
+                DrawContent::Text { text, string } => {
+                    let Some(layout) = self.typesetter.layout(text, string) else { continue };
+                    let shift = Vec2::new(layout.shift(text.align), 0.0);
+                    for glyph in &layout.glyphs {
+                        let key = MeshKey::Glyph {
+                            font: text.font,
+                            glyph: glyph.id,
+                            size: text.size.to_bits(),
+                            weight: text.weight.to_bits(),
+                            color: text.color.to_rgba8(),
+                            outline,
+                        };
+                        if self.mesh_for(device, key, |this| this.typesetter.glyph_shape(text, glyph.id)) {
+                            push(key, Affine2::from_translation(glyph.offset + shift));
+                        }
+                    }
+                }
+                DrawContent::Bitmap(_) => {} // Not yet.
             }
-            let mut m = framing.view * item.transform;
-            if settings.pixel_art {
-                m = snap_to_pixels(m);
-            }
-            draws.push((key, instances.len() as u32));
-            instances.push(ItemInstance {
-                m0: m.matrix2.x_axis.to_array(),
-                m1: m.matrix2.y_axis.to_array(),
-                m2: m.translation.to_array(),
-                multiply: item.color.multiply,
-                add: item.color.add,
-                opacity: item.opacity,
-                _pad: 0.0,
-            });
         }
 
         queue.write_buffer(
@@ -513,7 +572,7 @@ impl Renderer {
             pass.set_pipeline(&self.scene_pipeline);
             pass.set_vertex_buffer(1, item_buffer.slice(..));
             for (key, instance) in &draws {
-                let mesh = &self.meshes[key];
+                let mesh = self.meshes[key].as_ref().expect("only drawn with a mesh");
                 pass.set_bind_group(1, &mesh.paints, &[]);
                 pass.set_vertex_buffer(0, mesh.vertices.slice(..));
                 pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);

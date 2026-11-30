@@ -48,6 +48,13 @@
         "comp_0000002xg8001",
         "comp_0000002xga001",
     ],
+    assets: {
+        "asset_0000002xg0g01": (
+            name: "Atkinson Hyperlegible Next",
+            path: "assets/fonts/AtkinsonHyperlegibleNext-wght.ttf",
+            kind: Font,
+        ),
+    },
     actions: {
         "launch": [
             Key("ArrowUp"),

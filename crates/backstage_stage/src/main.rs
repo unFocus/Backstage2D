@@ -245,6 +245,7 @@ impl Stage {
             ToStage::Load { base, assets, log } => match self.host.load(&base, &log) {
                 Ok(reply) => {
                     self.assets = assets.files();
+                    self.renderer.typesetter().set_files(&self.assets);
                     self.gesture = None;
                     self.renderer.clear_cache();
                     self.dirty = true;
@@ -417,7 +418,7 @@ impl Stage {
         let project = shown_project(&self.gesture, &self.host)?;
         let shown = Shown::now(project, &self.transport);
         let nodes = self.selection.shown(project, shown.comp);
-        let picker = pick::Picker::new(&project.compositions[&shown.comp]);
+        let picker = pick::Picker::new(&project.compositions[&shown.comp], self.renderer.typesetter());
         let view = self.framing(project)?.view;
         let handles = match nodes[..] {
             [] => return None,
@@ -463,7 +464,7 @@ impl Stage {
         let project = shown_project(&self.gesture, &self.host)?;
         let framing = self.framing(project)?;
         let shown = Shown::now(project, &self.transport);
-        let picker = pick::Picker::new(&project.compositions[&shown.comp]);
+        let picker = pick::Picker::new(&project.compositions[&shown.comp], self.renderer.typesetter());
         let point = framing.view.inverse().transform_point2(Vec2::new(at.x, at.y) * self.scale as f32);
         // The view maps stage units to physical pixels.
         let per_pixel = self.scale as f32 / framing.view.matrix2.x_axis.x;
@@ -500,7 +501,11 @@ impl Stage {
         if shown.comp != comp {
             return None;
         }
-        let nodes = pick::Picker::new(&project.compositions[&comp]).in_rect(&shown.scene, rect, deep);
+        let nodes = pick::Picker::new(&project.compositions[&comp], self.renderer.typesetter()).in_rect(
+            &shown.scene,
+            rect,
+            deep,
+        );
         let current = self.selection.shown(project, comp);
         let mode = if shift { PickMode::Add } else { PickMode::Replace };
         let after = mode.apply(&current, &nodes);
@@ -537,7 +542,7 @@ impl Stage {
         let project = shown_project(&self.gesture, &self.host);
         let (Some(t), Some(project)) = (self.target.as_mut(), project) else { return Ok(()) };
         let shown = Shown::now(project, &self.transport);
-        let picker = pick::Picker::new(&project.compositions[&shown.comp]);
+        let picker = pick::Picker::new(&project.compositions[&shown.comp], self.renderer.typesetter());
         let selected = self.selection.shown(project, shown.comp);
         // A live marquee previews what it would pick; otherwise the hover.
         let marquee = match &self.gesture {

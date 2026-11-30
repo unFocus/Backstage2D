@@ -52,6 +52,20 @@ fn render_project(
     outline: impl Fn(&backstage_core::DrawItem) -> Option<backstage_core::Color>,
     overlay: impl Fn(&backstage_core::Scene) -> Vec<Overlay>,
 ) -> RgbaImage {
+    render_project_with(project, &AssetFiles::new(), presentation, size, at, scale, outline, overlay)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_project_with(
+    project: &backstage_core::Project,
+    assets: &AssetFiles,
+    presentation: Presentation,
+    size: (u32, u32),
+    at: Time,
+    scale: f32,
+    outline: impl Fn(&backstage_core::DrawItem) -> Option<backstage_core::Color>,
+    overlay: impl Fn(&backstage_core::Scene) -> Vec<Overlay>,
+) -> RgbaImage {
     // SAFETY: set before any threads of ours read the environment.
     unsafe { std::env::set_var(FALLBACK_ENV, "1") };
     let gpu = pollster::block_on(HeadlessGpu::new("golden test")).expect("software adapter (lavapipe)");
@@ -60,10 +74,9 @@ fn render_project(
     let scene = evaluate(project, &World::default(), at);
     let outlines: Vec<_> = scene.items.iter().map(outline).collect();
     let overlay = overlay(&scene);
-    let assets = AssetFiles::new();
     let frame = Frame {
         project,
-        assets: &assets,
+        assets,
         scene: &scene,
         scale,
         presentation,
@@ -218,7 +231,13 @@ fn bounds(
     owned: &dyn Fn(&backstage_core::DrawItem) -> bool,
 ) -> backstage_render::pick::Rect {
     use backstage_render::pick::{Rect, item_bounds};
-    scene.items.iter().filter(|i| owned(i)).filter_map(item_bounds).reduce(Rect::union).unwrap()
+    scene
+        .items
+        .iter()
+        .filter(|i| owned(i))
+        .filter_map(|i| item_bounds(i, &Default::default()))
+        .reduce(Rect::union)
+        .unwrap()
 }
 
 /// The sample at time zero in the editor, with `marks` drawn over it.
@@ -254,7 +273,7 @@ fn handles_on_a_rotated_node() {
         .items
         .iter()
         .filter(|i| i.top == ids::FREE_BALL)
-        .filter_map(|i| item_bounds_in(i, world.inverse()))
+        .filter_map(|i| item_bounds_in(i, world.inverse(), &Default::default()))
         .reduce(Rect::union)
         .unwrap();
     let corners = local.corners().map(|c| world.transform_point2(c));
@@ -306,4 +325,85 @@ fn shared_handles() {
         marks
     });
     check("sample_t0_shared_handles_550x400_1x", image);
+}
+
+/// Text in the repository's font: start, centred, and end aligned on a
+/// guide line; bold; tabular digits; and a line scaled, turned, and tinted
+/// by its node, outlined beside its plain twin.
+#[test]
+fn text() {
+    use backstage_core::{
+        Align, Asset, AssetId, AssetKind, Color, Figures, Node, NodeId, NodeKind, Paint, Props, Shape, Text,
+    };
+    let mut project = backstage_core::Project::blank();
+    let font = AssetId::from_raw(1);
+    let path = "assets/fonts/AtkinsonHyperlegibleNext-wght.ttf";
+    project.assets.insert(
+        font,
+        Asset { name: "Atkinson Hyperlegible Next".into(), path: path.into(), kind: AssetKind::Font },
+    );
+    let bytes = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/fonts/atkinson-hyperlegible-next/AtkinsonHyperlegibleNext-wght.ttf"),
+    )
+    .unwrap();
+    let mut assets = AssetFiles::new();
+    assets.insert(font, bytes);
+
+    let ink = Color::rgb8(0x20, 0x24, 0x30);
+    let line = |s: &str, size: f32, align: Align| {
+        let mut t = Text::new(s, font, size, ink);
+        t.align = align;
+        t
+    };
+    let mut bold = line("Bold 800", 30.0, Align::Center);
+    bold.weight = 800.0;
+    let mut digits = line("1111 8888", 30.0, Align::Center);
+    digits.figures = Figures::Tabular;
+    let mut turned = Props::at(150.0, 340.0);
+    turned.transform.rotation = -15.0;
+    turned.transform.scale = backstage_core::Vec2::new(1.5, 1.5);
+    turned.color.multiply = [1.0, 0.2, 0.2, 1.0];
+    let guide = Shape::rect(
+        backstage_core::Vec2::new(274.5, 20.0),
+        backstage_core::Vec2::new(1.0, 260.0),
+        Some(Paint::Solid(Color::rgb8(0x9a, 0xc8, 0xff))),
+        None,
+    );
+    let nodes = [
+        Node::new("guide", NodeKind::Shape(guide)),
+        Node::new("start", NodeKind::Text(line("Start, then on", 32.0, Align::Start)))
+            .with_rest(Props::at(275.0, 60.0)),
+        Node::new("centre", NodeKind::Text(line("Centred", 32.0, Align::Center)))
+            .with_rest(Props::at(275.0, 110.0)),
+        Node::new("end", NodeKind::Text(line("Ends here", 32.0, Align::End)))
+            .with_rest(Props::at(275.0, 160.0)),
+        Node::new("bold", NodeKind::Text(bold)).with_rest(Props::at(275.0, 210.0)),
+        Node::new("digits", NodeKind::Text(digits)).with_rest(Props::at(275.0, 260.0)),
+        Node::new("turned", NodeKind::Text(Text::new("Turned", font, 24.0, Color::rgb8(0xd0, 0xd0, 0xd0))))
+            .with_rest(turned),
+        Node::new("outlined", NodeKind::Text(line("Outlined", 24.0, Align::Start)))
+            .with_rest(Props::at(340.0, 340.0)),
+    ];
+    let comp = project.compositions.values_mut().next().unwrap();
+    let mut ids = Vec::new();
+    for (i, node) in nodes.into_iter().enumerate() {
+        let id = NodeId::from_raw(1000 + i as u64);
+        comp.nodes.insert(id, node);
+        comp.nodes.get_mut(&comp.root).unwrap().children.push(id);
+        ids.push(id);
+    }
+    project.validate().unwrap();
+    let outlined = *ids.last().unwrap();
+    let image = render_project_with(
+        &project,
+        &assets,
+        Presentation::Player,
+        (550, 400),
+        Time::ZERO,
+        1.0,
+        |item| (item.node == outlined).then_some(Color::rgb8(0x2f, 0x7d, 0xff)),
+        |_| Vec::new(),
+    );
+    check("text_550x400_1x", image);
 }

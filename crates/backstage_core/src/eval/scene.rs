@@ -2,10 +2,11 @@
 
 use crate::geom::ColorTransform;
 use crate::id::{AssetId, NodeId};
-use crate::node::{BlendMode, Props};
+use crate::node::{BlendMode, Props, Text};
 use crate::shape::Shape;
 use crate::world::Handle;
 use glam::Affine2;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -49,8 +50,13 @@ pub struct DrawItem<'p> {
     pub content: DrawContent<'p>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum DrawContent<'p> {
     Shape(&'p Shape),
     Bitmap(AssetId),
+    /// A text node, showing `string`: its own text, or what game code set.
+    Text {
+        text: &'p Text,
+        string: Cow<'p, str>,
+    },
 }

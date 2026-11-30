@@ -5,14 +5,20 @@
 //! - **Title** (the start): a big paddle under a hopping ball and three rows
 //!   of bricks. `start` (Enter, or a click) goes to Play.
 //! - **Play**: walls on three sides, 5 × 10 bricks tinted per row, the
-//!   paddle, the ball, and three life markers. The game raises `lost` when
-//!   the last ball falls, which goes back to Title.
+//!   paddle, the ball, three life markers, and the score. The game raises
+//!   `lost` when the last ball falls, which goes back to Title.
+//!
+//! Text is set in Atkinson Hyperlegible Next (SIL Open Font License; see
+//! `assets/fonts/atkinson-hyperlegible-next/OFL.txt` at the repository's
+//! root), a project asset built into the game with [`asset_files`].
 
+use backstage_core::Figures;
 use backstage_core::input::Key;
 use backstage_core::{
-    AnimId, Animation, Binding, Color, CompId, Composition, Ease, EasePreset, Graph, Instance,
-    Key as Keyframe, LoopMode, Node, NodeId, NodeKind, Paint, PointerButton, Project, Property, Props, Shape,
-    StateId, Stroke, TimeMode, Track, Transition, Trigger, Value, Vec2,
+    Align, AnimId, Animation, Asset, AssetFiles, AssetId, AssetKind, Binding, Color, CompId, Composition,
+    Ease, EasePreset, Graph, Instance, Key as Keyframe, LoopMode, Node, NodeId, NodeKind, Paint,
+    PointerButton, Project, Property, Props, Shape, StateId, Stroke, Text, TimeMode, Track, Transition,
+    Trigger, Value, Vec2,
 };
 use backstage_core::{EditorPrefs, ProjectSettings, PublishSettings, Time};
 use std::collections::BTreeMap;
@@ -51,6 +57,25 @@ pub mod ids {
 
     pub const TITLE_SCENE: StateId = StateId::from_raw(0xbb01_3000);
     pub const PLAY_SCENE: StateId = StateId::from_raw(0xbb02_3000);
+
+    pub const FONT: AssetId = AssetId::from_raw(0xbb00_4001);
+}
+
+/// Where the font sits in the project folder.
+pub const FONT_PATH: &str = "assets/fonts/AtkinsonHyperlegibleNext-wght.ttf";
+
+/// The project's asset files: the font, built into the game.
+pub fn asset_files() -> AssetFiles {
+    let font =
+        include_bytes!("../../../assets/fonts/atkinson-hyperlegible-next/AtkinsonHyperlegibleNext-wght.ttf");
+    let mut files = AssetFiles::new();
+    files.insert(FONT, font.to_vec());
+    files
+}
+
+/// The score as the play scene shows it.
+pub fn score_text(score: u32) -> String {
+    format!("Score {score}")
 }
 
 use ids::*;
@@ -110,7 +135,14 @@ pub fn project() -> Project {
         publish: PublishSettings { title: "Brick Breaker".into(), ..PublishSettings::default() },
         director,
         compositions,
-        assets: BTreeMap::new(),
+        assets: BTreeMap::from([(
+            FONT,
+            Asset {
+                name: "Atkinson Hyperlegible Next".into(),
+                path: FONT_PATH.into(),
+                kind: AssetKind::Font,
+            },
+        )]),
         clocks: BTreeMap::new(),
         actions,
     }
@@ -128,6 +160,15 @@ fn composition(id: CompId, name: &str, nodes: Vec<(NodeId, Node)>, children: Vec
         animations: BTreeMap::new(),
         default_animation: None,
     }
+}
+
+/// A line of text in the project's font, in ink, at `(x, y)` on its baseline.
+fn text(name: &str, line: &str, size: f32, weight: f32, align: Align, at: Vec2) -> Node {
+    let ink = Color::rgb8((INK >> 16) as u8, (INK >> 8) as u8, INK as u8);
+    let mut text = Text::new(line, FONT, size, ink);
+    text.weight = weight;
+    text.align = align;
+    Node::new(name, NodeKind::Text(text)).with_rest(Props::at(at.x, at.y))
 }
 
 fn instance(name: impl Into<String>, comp: CompId, animation: Option<AnimId>, rest: Props) -> Node {
@@ -216,7 +257,13 @@ fn play() -> Composition {
     let serve_y = PADDLE_Y - PADDLE_HALF_H - BALL_R;
     nodes.push((node(PLAY, 4), instance("paddle", PADDLE, None, Props::at(STAGE_W / 2.0, PADDLE_Y))));
     nodes.push((node(PLAY, 5), instance("ball", BALL, None, Props::at(STAGE_W / 2.0, serve_y))));
-    // Painter's order: walls, lives, bricks, then the paddle and ball on top.
+    // Tabular figures, so the score doesn't shift as its digits change.
+    let mut score = text("score", &score_text(0), 20.0, 700.0, Align::Start, Vec2::new(LEFT + 10.0, 36.0));
+    if let NodeKind::Text(t) = &mut score.kind {
+        t.figures = Figures::Tabular;
+    }
+    nodes.push((node(PLAY, 6), score));
+    // Painter's order: walls, lives, bricks, then the paddle, ball, and score.
     let children = nodes.iter().map(|(id, _)| *id).collect();
     composition(PLAY, "Play", nodes, children)
 }
@@ -236,6 +283,15 @@ fn title() -> Composition {
     let mut ball = Props::at(STAGE_W / 2.0, 300.0 - 1.5 * PADDLE_HALF_H - 1.5 * BALL_R);
     ball.transform.scale = Vec2::splat(1.5);
     nodes.push((node(TITLE, 2), instance("ball", BALL, Some(BALL_HOP), ball)));
+    let middle = STAGE_W / 2.0;
+    nodes.push((
+        node(TITLE, 3),
+        text("name", "Brick Breaker", 40.0, 800.0, Align::Center, Vec2::new(middle, 58.0)),
+    ));
+    nodes.push((
+        node(TITLE, 4),
+        text("prompt", "Press Enter", 22.0, 400.0, Align::Center, Vec2::new(middle, 362.0)),
+    ));
     let children = nodes.iter().map(|(id, _)| *id).collect();
     composition(TITLE, "Title", nodes, children)
 }
@@ -260,10 +316,14 @@ mod tests {
     #[test]
     fn the_checked_in_project_matches_the_code() {
         if std::env::var("BACKSTAGE_BLESS").is_ok_and(|v| v == "1") {
+            backstage_core::save_asset_files(&project(), &asset_files(), &checked_in()).unwrap();
             backstage_core::save(&project(), &checked_in()).unwrap();
         }
         let loaded = backstage_core::load(&checked_in()).expect("bless to create it");
         assert!(loaded == project(), "samples/brick_breaker.bs2d differs from project() (bless to update)");
+        // Its font too, byte for byte.
+        let files = backstage_core::load_asset_files(&loaded, &checked_in()).expect("bless to copy the font");
+        assert!(files == asset_files(), "samples/brick_breaker.bs2d's font differs (bless to update)");
     }
 
     #[test]

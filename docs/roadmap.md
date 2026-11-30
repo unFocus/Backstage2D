@@ -194,13 +194,17 @@ frames). The steps inside each milestone get planned when it starts.
   (`backstage_core::collide`: overlaps, contacts, and swept tests, so fast
   balls and fast clocks don't tunnel). The brick breaker's ball bounces off
   the paddle (aimed by where it lands) and breaks bricks.
-- [ ] **Text, first path:** one font for a score
+- [x] **Text, first path:** one font for a score
   ([ADR 0010](adr/0010-render-policies.md)).
   - [x] Asset files travel: `AssetFiles` beside the project, read from and
     saved to the project folder, carried in movies (version 2), sent to the
     stage with `Load` (protocol 10), and built into game binaries.
-  - [ ] Text: fonts as project assets, a text node, game code setting its
-    string, glyph outlines drawn, and the brick breaker's score.
+  - [x] Text: fonts as project assets (Atkinson Hyperlegible Next, OFL, in
+    `assets/fonts/`), a one-line text node, `Cx::set_text`, glyph outlines
+    shaped with harfrust and drawn from skrifa, picking on the stage, and the
+    brick breaker's score (7/5/3/1 a brick by row) and title.
+  - Later: a text tool and editing a text's string in the editor (it needs
+    a command), several lines, and a glyph atlas for small text.
 - [ ] **Audio** ([ADR 0012](adr/0012-audio.md), proposed):
   - [ ] Sound files play: WAV and Opus (assets already travel in movies), the mixer,
     `play_sound` and music as world state, clocks followed by resampling.

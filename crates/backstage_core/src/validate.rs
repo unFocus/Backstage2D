@@ -4,7 +4,7 @@
 use crate::animation::{Property, Value, ValueKind};
 use crate::id::{AnimId, AssetId, ClockId, CompId, NodeId, StateId};
 use crate::node::{NodeKind, Repeat, TimeMode};
-use crate::project::{Composition, Project};
+use crate::project::{AssetKind, Composition, Project};
 use crate::time::Time;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -44,6 +44,10 @@ pub enum ValidationError {
     MissingAnimation { comp: CompId, context: String, target: CompId, anim: AnimId },
     #[error("{comp}: node {node} refers to missing asset {asset}")]
     MissingAsset { comp: CompId, node: NodeId, asset: AssetId },
+    #[error("{comp}: text {node} uses asset {asset}, which isn't a font")]
+    NotAFont { comp: CompId, node: NodeId, asset: AssetId },
+    #[error("{comp}: text {node} has size {size} and weight {weight} (the size must be over 0)")]
+    BadTextSize { comp: CompId, node: NodeId, size: f32, weight: f32 },
     #[error("{comp}: flipbook {node} has no drawings")]
     EmptyFlipbook { comp: CompId, node: NodeId },
     #[error("{comp}: node {node} uses drawing {index}, but has {len}")]
@@ -291,6 +295,25 @@ fn check_nodes(project: &Project, comp: &Composition, errors: &mut Vec<Validatio
             }
             NodeKind::Bitmap(asset) if !project.assets.contains_key(asset) => {
                 errors.push(ValidationError::MissingAsset { comp: c, node: id, asset: *asset });
+            }
+            NodeKind::Text(text) => {
+                match project.assets.get(&text.font) {
+                    None => {
+                        errors.push(ValidationError::MissingAsset { comp: c, node: id, asset: text.font })
+                    }
+                    Some(asset) if asset.kind != AssetKind::Font => {
+                        errors.push(ValidationError::NotAFont { comp: c, node: id, asset: text.font });
+                    }
+                    Some(_) => {}
+                }
+                if !(text.size.is_finite() && text.size > 0.0 && text.weight.is_finite()) {
+                    errors.push(ValidationError::BadTextSize {
+                        comp: c,
+                        node: id,
+                        size: text.size,
+                        weight: text.weight,
+                    });
+                }
             }
             NodeKind::Flipbook(drawings) if drawings.is_empty() => {
                 errors.push(ValidationError::EmptyFlipbook { comp: c, node: id });
@@ -639,6 +662,34 @@ mod tests {
             &e,
             |e| matches!(e, E::RecursiveComposition(cycle) if cycle.contains(&STAGE) && cycle.contains(&BALL))
         ));
+    }
+
+    #[test]
+    fn text_needs_a_font_and_a_size() {
+        let font = AssetId::from_raw(1);
+        let text = |p: &mut Project, size: f32, weight: f32, kind: Option<crate::AssetKind>| {
+            if let Some(kind) = kind {
+                let asset = crate::Asset { name: "f".into(), path: "assets/f.ttf".into(), kind };
+                p.assets.insert(font, asset);
+            }
+            let mut t = crate::Text::new("12", font, size, crate::Color::BLACK);
+            t.weight = weight;
+            p.compositions.get_mut(&BALL).unwrap().nodes.get_mut(&BALL_BODY).unwrap().kind =
+                NodeKind::Text(t);
+        };
+        let mut valid = sample::bounce();
+        text(&mut valid, 20.0, 700.0, Some(crate::AssetKind::Font));
+        valid.validate().unwrap();
+        let e = errors(|p| text(p, 20.0, 400.0, None));
+        assert!(has(&e, |e| matches!(e, E::MissingAsset { asset, .. } if *asset == font)));
+        let e = errors(|p| text(p, 20.0, 400.0, Some(crate::AssetKind::Bitmap)));
+        assert!(has(&e, |e| matches!(e, E::NotAFont { .. })));
+        for (size, weight) in
+            [(0.0, 400.0), (-1.0, 400.0), (f32::NAN, 400.0), (f32::INFINITY, 400.0), (9.0, f32::NAN)]
+        {
+            let e = errors(|p| text(p, size, weight, Some(crate::AssetKind::Font)));
+            assert!(has(&e, |e| matches!(e, E::BadTextSize { .. })), "{size} {weight}");
+        }
     }
 
     #[test]

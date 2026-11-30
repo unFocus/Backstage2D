@@ -92,6 +92,32 @@ Normals rotate with the item's transform, including flips.
 - Bitmap fonts for pixel art.
 - M6 needs only a first path: a score in one font.
 
+#### Implementation notes: the first path (M6)
+- **Fonts are project assets** (`AssetKind::Font`, any OpenType font the
+  user has the right to embed), never an engine built-in. They travel as
+  `AssetFiles` (movie version 2, ADR 0007). Our examples use Atkinson
+  Hyperlegible Next (OFL), kept once under `assets/fonts/` with its licence.
+- **A text node** (`NodeKind::Text`): one line, a font, an em size in stage
+  pixels, a `wght` weight, a colour, an alignment (start, centre, end on
+  the origin, which sits on the baseline), and proportional or tabular
+  figures. Size changes by scale and colour by the colour transform, as for
+  shapes. Game code shows another string with `Cx::set_text` (a world
+  override like `set_node`, which doesn't interpolate).
+- **Shaping with harfrust** (HarfBuzz's official Rust port; MIT) and
+  **outlines with skrifa** (Google's fontations, as in Chrome; MIT/Apache).
+  Both pure Rust on one `read-fonts`. The layout is cached per font,
+  string, size, weight, and figures.
+- **Each glyph is a tessellated outline**, cached as a mesh per font,
+  glyph, size, weight, and colour, and drawn as its own instance. The
+  editor's outline view and hit testing (the line's box, so the gaps
+  between letters select it) work as for shapes. No atlas yet: fine for a
+  score and titles; small text and lots of it want the atlas above.
+- `evaluate` emits `DrawContent::Text { text, string }`, the string a
+  `Cow` (borrowed from the node, owned when game code set one), so
+  `evaluate`'s signature didn't change.
+- Not yet: editing text in the editor (a text tool, and a command to change
+  the string), several lines, and bitmap fonts.
+
 ## Consequences
 - `Scene` items gain a policy, a layer, a material, and channel data, and the
   renderer gains a sprite batcher and an atlas manager. Goldens cover each

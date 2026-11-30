@@ -117,6 +117,7 @@ impl PropertiesModel {
             NodeKind::Shape(_) => "Shape".to_owned(),
             NodeKind::Flipbook(_) => "Flipbook".to_owned(),
             NodeKind::Bitmap(_) => "Bitmap".to_owned(),
+            NodeKind::Text(_) => "Text".to_owned(),
             NodeKind::Instance(i) => match project.compositions.get(&i.comp) {
                 Some(c) => format!("Instance of {}", c.name),
                 None => "Instance".to_owned(),

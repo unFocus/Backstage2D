@@ -82,6 +82,11 @@ pub struct Instance {
     /// from there (see [`World::looking_ahead`]).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub previous: BTreeMap<NodeId, BTreeMap<Property, Value>>,
+    /// Strings game code shows on text nodes of this instance's
+    /// composition, in place of their own. Set through [`World::set_text`].
+    /// Strings don't interpolate: frames between ticks show them as set.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub texts: BTreeMap<NodeId, String>,
     #[serde(default, skip_serializing_if = "is_default_acc")]
     acc: Accumulator,
 }
@@ -104,6 +109,7 @@ impl Instance {
             clock,
             overrides: BTreeMap::new(),
             previous: BTreeMap::new(),
+            texts: BTreeMap::new(),
             acc: Accumulator::default(),
         }
     }
@@ -619,6 +625,41 @@ impl World {
             instance.overrides.remove(&node);
         }
         had
+    }
+
+    /// Shows `text` on the text node `node` of an instance's composition, in
+    /// place of the node's own string, until cleared. False, changing
+    /// nothing, if the instance is gone or the node isn't a text node of its
+    /// composition.
+    pub fn set_text(&mut self, project: &Project, handle: Handle, node: NodeId, text: &str) -> bool {
+        let Some(instance) = self.get(handle) else { return false };
+        let is_text = project
+            .compositions
+            .get(&instance.comp)
+            .and_then(|c| c.nodes.get(&node))
+            .is_some_and(|n| matches!(n.kind, crate::node::NodeKind::Text(_)));
+        if !is_text {
+            return false;
+        }
+        let texts = &mut self.get_mut(handle).expect("checked above").texts;
+        match texts.get_mut(&node) {
+            Some(old) if old == text => {}
+            Some(old) => text.clone_into(old),
+            None => {
+                texts.insert(node, text.to_owned());
+            }
+        }
+        true
+    }
+
+    /// Shows a text node's own string again. False if code set none.
+    pub fn clear_text(&mut self, handle: Handle, node: NodeId) -> bool {
+        self.get_mut(handle).is_some_and(|i| i.texts.remove(&node).is_some())
+    }
+
+    /// The string game code set on `node`, if any.
+    pub fn text_override(&self, handle: Handle, node: NodeId) -> Option<&str> {
+        self.get(handle)?.texts.get(&node).map(String::as_str)
     }
 
     /// The override on `node`'s `prop`, if game code set one. What the node

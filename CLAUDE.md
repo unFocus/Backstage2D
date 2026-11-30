@@ -168,6 +168,11 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   `game::start` starts one. `Cx` is the engine API: names in (nodes, clips,
   clocks, scenes, actions), handles out. Movies without code run `NoGame`.
   A game binary calls `backstage_player::run(game)`.
+- **Text:** a `NodeKind::Text` node (one line in a `Font` asset; origin on
+  the baseline). Game code shows another string with
+  `cx.set_text(handle, "node", &string)`, an override that beats the node's
+  own text. Fonts in the repository live under `assets/fonts/<name>/` with
+  their OFL; projects embed their own copy as an asset file.
 - **Script overrides** (`World::set` for an instance's placement,
   `set_node` inside it) beat animation, which beats rest values. Frames
   between ticks interpolate them from the tick's start
@@ -213,8 +218,9 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   `load_asset_files`/`save_asset_files` for project folders (paths relative,
   inside the folder), after the payload in movies (`read_movie` returns a
   `Movie { project, files }`; `publish(project, files)`), in
-  `ToStage::Load`'s `assets`, and in the renderer's `Frame.assets`. The
-  editor's `WorkingCopy` holds them.
+  `ToStage::Load`'s `assets`, and in the renderer's `Frame.assets` (its
+  `Typesetter`, shared with picking, reads fonts from them). The editor's
+  `WorkingCopy` holds them. Game binaries pass theirs to `run_project`.
 - Protocol changes show up in the insta wire snapshot. Bump
   `PROTOCOL_VERSION` (now 10) with them.
 - Core types never go through postcard directly: they skip default fields,

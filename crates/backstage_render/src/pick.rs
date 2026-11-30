@@ -3,6 +3,7 @@
 //! editing stage uses these for picking and selection boxes.
 
 use crate::tessellate::{TOLERANCE, lyon_path};
+use crate::text::Typesetter;
 use backstage_core::{DrawContent, DrawItem, Shape};
 use glam::Vec2;
 use lyon::algorithms::aabb::bounding_box;
@@ -45,10 +46,11 @@ impl Rect {
 }
 
 /// Whether stage point `p` hits `item`: inside a filled path, or within
-/// half a stroke's width (plus `slop`, in stage units) of a stroked one.
-/// Bitmaps aren't drawn yet, so they never hit.
-pub fn hit_item(item: &DrawItem, p: Vec2, slop: f32) -> bool {
-    let DrawContent::Shape(shape) = item.content else { return false };
+/// half a stroke's width (plus `slop`, in stage units) of a stroked one,
+/// or inside a line of text's box (its advance, and the font's ascent to
+/// descent, so the gaps between letters hit too). Bitmaps aren't drawn
+/// yet, so they never hit.
+pub fn hit_item(item: &DrawItem, p: Vec2, slop: f32, typesetter: &Typesetter) -> bool {
     let det = item.transform.matrix2.determinant();
     if det.abs() < 1e-12 {
         return false; // Scaled to nothing.
@@ -57,7 +59,19 @@ pub fn hit_item(item: &DrawItem, p: Vec2, slop: f32) -> bool {
     // Slop is in stage units; scale it into local ones (an average for a
     // non-uniform scale).
     let local_slop = slop / det.abs().sqrt();
-    hit_shape(shape, local, local_slop)
+    match &item.content {
+        &DrawContent::Shape(shape) => hit_shape(shape, local, local_slop),
+        DrawContent::Text { .. } => text_box(item, typesetter)
+            .is_some_and(|r| r.min.cmple(local + local_slop).all() && local.cmple(r.max + local_slop).all()),
+        DrawContent::Bitmap(_) => false,
+    }
+}
+
+/// A text item's box in its own space. `None` if its font can't be used.
+fn text_box(item: &DrawItem, typesetter: &Typesetter) -> Option<Rect> {
+    let DrawContent::Text { text, string } = &item.content else { return None };
+    let (min, max) = typesetter.layout(text, string)?.bounds(text.align);
+    Some(Rect { min, max })
 }
 
 fn hit_shape(shape: &Shape, p: Vec2, slop: f32) -> bool {
@@ -94,17 +108,20 @@ fn segment_distance(p: Vec2, a: Vec2, b: Vec2) -> f32 {
 }
 
 /// `item`'s bounds on the stage: its shape's tight local bounds, grown by
-/// half the widest stroke, then transformed. `None` for an empty shape or
-/// a bitmap.
-pub fn item_bounds(item: &DrawItem) -> Option<Rect> {
-    item_bounds_in(item, glam::Affine2::IDENTITY)
+/// half the widest stroke, or its text's box, then transformed. `None` for
+/// an empty shape, a bitmap, or text in a font that can't be used.
+pub fn item_bounds(item: &DrawItem, typesetter: &Typesetter) -> Option<Rect> {
+    item_bounds_in(item, glam::Affine2::IDENTITY, typesetter)
 }
 
 /// `item`'s bounds in another space: `to` maps stage coordinates there
 /// (say, a node's inverse world transform, for its own box).
-pub fn item_bounds_in(item: &DrawItem, to: glam::Affine2) -> Option<Rect> {
-    let DrawContent::Shape(shape) = item.content else { return None };
-    let local = shape_bounds(shape)?;
+pub fn item_bounds_in(item: &DrawItem, to: glam::Affine2, typesetter: &Typesetter) -> Option<Rect> {
+    let local = match &item.content {
+        &DrawContent::Shape(shape) => shape_bounds(shape)?,
+        DrawContent::Text { .. } => text_box(item, typesetter)?,
+        DrawContent::Bitmap(_) => return None,
+    };
     let m = to * item.transform;
     Rect::around(local.corners().map(|c| m.transform_point2(c)))
 }
@@ -131,6 +148,11 @@ mod tests {
     use backstage_core::{BlendMode, Color, ColorTransform, NodeId, Paint, Stroke};
     use glam::Affine2;
 
+    /// No fonts: enough for shapes.
+    fn none() -> Typesetter {
+        Typesetter::new()
+    }
+
     fn item(shape: &Shape, transform: Affine2) -> DrawItem<'_> {
         DrawItem {
             instance: None,
@@ -144,6 +166,30 @@ mod tests {
         }
     }
 
+    #[test]
+    fn text_hits_its_line_box() {
+        use crate::text::tests::{FONT, typesetter};
+        let t = typesetter();
+        let mut text = backstage_core::Text::new("", FONT, 40.0, Color::BLACK);
+        text.align = backstage_core::Align::Center;
+        let empty = Shape::default();
+        let mut item = item(&empty, Affine2::from_translation(Vec2::new(200.0, 100.0)));
+        item.content = DrawContent::Text { text: &text, string: "Score".into() };
+        let layout = t.layout(&text, "Score").unwrap();
+        let half = layout.advance / 2.0;
+        assert!(hit_item(&item, Vec2::new(200.0, 90.0), 0.0, &t), "the middle, above the baseline");
+        assert!(hit_item(&item, Vec2::new(200.0 - half + 1.0, 100.0 + layout.descent - 1.0), 0.0, &t));
+        assert!(!hit_item(&item, Vec2::new(200.0 + half + 2.0, 90.0), 0.0, &t), "past the end");
+        assert!(hit_item(&item, Vec2::new(200.0 + half + 2.0, 90.0), 3.0, &t), "within the slop");
+        assert!(!hit_item(&item, Vec2::new(200.0, 100.0 - layout.ascent - 2.0), 0.0, &t), "above the line");
+        assert!(!hit_item(&item, Vec2::new(200.0, 90.0), 0.0, &none()), "no font, no hit");
+
+        let b = item_bounds(&item, &t).unwrap();
+        assert!((b.min - Vec2::new(200.0 - half, 100.0 - layout.ascent)).length() < 1e-3, "{b:?}");
+        assert!((b.max - Vec2::new(200.0 + half, 100.0 + layout.descent)).length() < 1e-3, "{b:?}");
+        assert_eq!(item_bounds(&item, &none()), None);
+    }
+
     fn red() -> Option<Paint> {
         Some(Paint::Solid(Color::rgb8(255, 0, 0)))
     }
@@ -152,10 +198,10 @@ mod tests {
     fn fills_hit_inside_their_outline_only() {
         let disc = Shape::ellipse(Vec2::ZERO, Vec2::splat(10.0), red(), None);
         let disc = item(&disc, Affine2::from_translation(Vec2::new(100.0, 50.0)));
-        assert!(hit_item(&disc, Vec2::new(100.0, 50.0), 0.0), "centre");
-        assert!(hit_item(&disc, Vec2::new(109.0, 50.0), 0.0), "just inside the edge");
-        assert!(!hit_item(&disc, Vec2::new(111.0, 50.0), 0.0), "just outside");
-        assert!(!hit_item(&disc, Vec2::new(108.0, 58.0), 0.0), "inside the bounding box's corner");
+        assert!(hit_item(&disc, Vec2::new(100.0, 50.0), 0.0, &none()), "centre");
+        assert!(hit_item(&disc, Vec2::new(109.0, 50.0), 0.0, &none()), "just inside the edge");
+        assert!(!hit_item(&disc, Vec2::new(111.0, 50.0), 0.0, &none()), "just outside");
+        assert!(!hit_item(&disc, Vec2::new(108.0, 58.0), 0.0, &none()), "inside the bounding box's corner");
     }
 
     #[test]
@@ -163,10 +209,10 @@ mod tests {
         let ring =
             Shape::ellipse(Vec2::ZERO, Vec2::splat(10.0), None, Some(Stroke::solid(Color::BLACK, 4.0)));
         let ring = item(&ring, Affine2::IDENTITY);
-        assert!(!hit_item(&ring, Vec2::ZERO, 0.0), "an unfilled middle");
-        assert!(hit_item(&ring, Vec2::new(11.9, 0.0), 0.0), "on the stroke");
-        assert!(!hit_item(&ring, Vec2::new(13.0, 0.0), 0.0), "past it");
-        assert!(hit_item(&ring, Vec2::new(13.0, 0.0), 1.5), "within the slop");
+        assert!(!hit_item(&ring, Vec2::ZERO, 0.0, &none()), "an unfilled middle");
+        assert!(hit_item(&ring, Vec2::new(11.9, 0.0), 0.0, &none()), "on the stroke");
+        assert!(!hit_item(&ring, Vec2::new(13.0, 0.0), 0.0, &none()), "past it");
+        assert!(hit_item(&ring, Vec2::new(13.0, 0.0), 1.5, &none()), "within the slop");
     }
 
     #[test]
@@ -178,11 +224,11 @@ mod tests {
             * Affine2::from_angle(90f32.to_radians())
             * Affine2::from_scale(Vec2::splat(2.0));
         let rect = item(&rect, m);
-        assert!(hit_item(&rect, Vec2::new(90.0, 120.0), 0.0));
-        assert!(!hit_item(&rect, Vec2::new(110.0, 120.0), 0.0));
-        assert!(!hit_item(&rect, Vec2::new(90.0, 145.0), 0.0));
+        assert!(hit_item(&rect, Vec2::new(90.0, 120.0), 0.0, &none()));
+        assert!(!hit_item(&rect, Vec2::new(110.0, 120.0), 0.0, &none()));
+        assert!(!hit_item(&rect, Vec2::new(90.0, 145.0), 0.0, &none()));
 
-        let b = item_bounds(&rect).unwrap();
+        let b = item_bounds(&rect, &none()).unwrap();
         assert!(b.min.abs_diff_eq(Vec2::new(80.0, 100.0), 1e-3), "{b:?}");
         assert!(b.max.abs_diff_eq(Vec2::new(100.0, 140.0), 1e-3), "{b:?}");
     }
@@ -191,12 +237,12 @@ mod tests {
     fn bounds_are_tight_and_include_strokes() {
         let disc =
             Shape::ellipse(Vec2::ZERO, Vec2::splat(10.0), red(), Some(Stroke::solid(Color::BLACK, 2.0)));
-        let b = item_bounds(&item(&disc, Affine2::IDENTITY)).unwrap();
+        let b = item_bounds(&item(&disc, Affine2::IDENTITY), &none()).unwrap();
         // Tight: the curve, not its control points (which reach 10 too
         // here, but would overshoot on a diagonal arc).
         assert!(b.min.abs_diff_eq(Vec2::splat(-11.0), 1e-3), "{b:?}");
         assert!(b.max.abs_diff_eq(Vec2::splat(11.0), 1e-3), "{b:?}");
-        assert_eq!(item_bounds(&item(&Shape::default(), Affine2::IDENTITY)), None, "empty");
+        assert_eq!(item_bounds(&item(&Shape::default(), Affine2::IDENTITY), &none()), None, "empty");
     }
 
     #[test]
@@ -215,6 +261,6 @@ mod tests {
     fn squashed_flat_items_never_hit() {
         let rect = Shape::rect(Vec2::ZERO, Vec2::splat(10.0), red(), None);
         let flat = item(&rect, Affine2::from_scale(Vec2::new(1.0, 0.0)));
-        assert!(!hit_item(&flat, Vec2::new(5.0, 0.0), 1.0));
+        assert!(!hit_item(&flat, Vec2::new(5.0, 0.0), 1.0, &none()));
     }
 }

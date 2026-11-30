@@ -11,20 +11,23 @@
 
 use backstage_core::{Composition, DrawItem, NodeFlags, NodeId, Scene, Vec2};
 use backstage_render::pick::{Rect, hit_item, item_bounds, item_bounds_in};
+use backstage_render::text::Typesetter;
 use std::collections::BTreeMap;
 
 /// The edited composition's structure, for mapping items to nodes.
 pub struct Picker<'c> {
     comp: &'c Composition,
+    /// Lays out text, for its boxes.
+    typesetter: &'c Typesetter,
     flags: BTreeMap<NodeId, NodeFlags>,
     parents: BTreeMap<NodeId, NodeId>,
 }
 
 impl<'c> Picker<'c> {
-    pub fn new(comp: &'c Composition) -> Self {
+    pub fn new(comp: &'c Composition, typesetter: &'c Typesetter) -> Self {
         let parents =
             comp.nodes.iter().flat_map(|(&id, node)| node.children.iter().map(move |&c| (c, id))).collect();
-        Self { comp, flags: backstage_core::editor::effective(comp), parents }
+        Self { comp, typesetter, flags: backstage_core::editor::effective(comp), parents }
     }
 
     /// The node of this composition that drew `item`: itself, or the
@@ -56,7 +59,7 @@ impl<'c> Picker<'c> {
             .iter()
             .rev()
             .filter(|item| !self.flags.get(&Self::owner(item)).is_some_and(|f| f.locked))
-            .find(|item| hit_item(item, at, slop))
+            .find(|item| hit_item(item, at, slop, self.typesetter))
             .map(|item| self.target(Self::owner(item), deep))
     }
 
@@ -69,7 +72,7 @@ impl<'c> Picker<'c> {
             if self.flags.get(&Self::owner(item)).is_some_and(|f| f.locked) {
                 continue;
             }
-            if !item_bounds(item).is_some_and(|b| b.intersects(rect)) {
+            if !item_bounds(item, self.typesetter).is_some_and(|b| b.intersects(rect)) {
                 continue;
             }
             let node = self.target(Self::owner(item), deep);
@@ -87,7 +90,7 @@ impl<'c> Picker<'c> {
             .items
             .iter()
             .filter(|item| self.is_within(Self::owner(item), node))
-            .filter_map(item_bounds)
+            .filter_map(|item| item_bounds(item, self.typesetter))
             .reduce(Rect::union)
     }
 
@@ -103,7 +106,7 @@ impl<'c> Picker<'c> {
             .items
             .iter()
             .filter(|item| self.is_within(Self::owner(item), node))
-            .filter_map(|item| item_bounds_in(item, into_node))
+            .filter_map(|item| item_bounds_in(item, into_node, self.typesetter))
             .reduce(Rect::union)
     }
 
@@ -123,7 +126,7 @@ impl<'c> Picker<'c> {
 
 #[cfg(test)]
 mod tests {
-    use super::Picker;
+    use super::{Picker, Typesetter};
     use backstage_core::sample::{self, ids::*};
     use backstage_core::{
         Command, Node, NodeFlags, NodeId, NodeKind, Project, Scene, Time, Vec2, World, evaluate,
@@ -154,13 +157,13 @@ mod tests {
     /// The centre of what `node` draws.
     fn centre(project: &Project, node: NodeId) -> Vec2 {
         let scene = scene(project);
-        let b = Picker::new(&project.compositions[&STAGE]).bounds(&scene, node).unwrap();
+        let b = Picker::new(&project.compositions[&STAGE], &Typesetter::new()).bounds(&scene, node).unwrap();
         (b.min + b.max) / 2.0
     }
 
     fn pick(project: &Project, at: Vec2, deep: bool) -> Option<NodeId> {
         let scene = scene(project);
-        Picker::new(&project.compositions[&STAGE]).pick(&scene, at, deep, 0.0)
+        Picker::new(&project.compositions[&STAGE], &Typesetter::new()).pick(&scene, at, deep, 0.0)
     }
 
     #[test]
@@ -204,7 +207,9 @@ mod tests {
         Command::Batch(vec![top, Command::SetRest { comp: STAGE, node: GROUND, rest: over }])
             .apply(&mut project)
             .unwrap();
-        let ground = Picker::new(&project.compositions[&STAGE]).bounds(&scene(&project), GROUND).unwrap();
+        let ground = Picker::new(&project.compositions[&STAGE], &Typesetter::new())
+            .bounds(&scene(&project), GROUND)
+            .unwrap();
         assert!(ground.min.y <= ball.y && ball.y <= ground.max.y, "the ground now covers the ball");
         assert_eq!(pick(&project, ball, false), Some(GROUND), "the ground is on top");
         Command::SetNodeFlags { comp: STAGE, node: GROUND, flags: lock }.apply(&mut project).unwrap();
@@ -213,7 +218,7 @@ mod tests {
 
     fn marquee(project: &Project, min: Vec2, max: Vec2, deep: bool) -> Vec<NodeId> {
         let scene = scene(project);
-        Picker::new(&project.compositions[&STAGE]).in_rect(
+        Picker::new(&project.compositions[&STAGE], &Typesetter::new()).in_rect(
             &scene,
             backstage_render::pick::Rect { min, max },
             deep,
@@ -254,7 +259,9 @@ mod tests {
         ground.rest.transform.rotation = 30.0;
         ground.rest.transform.position = Vec2::new(5.0, 7.0);
         let scene = scene(&project);
-        let local = Picker::new(&project.compositions[&STAGE]).local_bounds(&scene, GROUND).unwrap();
+        let local = Picker::new(&project.compositions[&STAGE], &Typesetter::new())
+            .local_bounds(&scene, GROUND)
+            .unwrap();
         // The rect as drawn in its shape, whatever the node's transform.
         assert!(local.min.abs_diff_eq(Vec2::new(0.0, 340.0), 1e-3), "{local:?}");
         assert!(local.max.abs_diff_eq(Vec2::new(550.0, 400.0), 1e-3), "{local:?}");
@@ -264,8 +271,14 @@ mod tests {
     fn bounds_cover_a_nodes_whole_subtree() {
         let project = grouped();
         let scene = scene(&project);
-        let picker = Picker::new(&project.compositions[&STAGE]);
-        let ground = scene.items.iter().find(|i| i.node == GROUND).and_then(item_bounds).unwrap();
+        let typesetter = Typesetter::new();
+        let picker = Picker::new(&project.compositions[&STAGE], &typesetter);
+        let ground = scene
+            .items
+            .iter()
+            .find(|i| i.node == GROUND)
+            .and_then(|i| item_bounds(i, &Typesetter::new()))
+            .unwrap();
         assert_eq!(picker.bounds(&scene, GROUP), Some(ground), "the group around its only child");
         assert_eq!(picker.bounds(&scene, GROUND), Some(ground));
         let all = picker.bounds(&scene, STAGE_ROOT).unwrap();

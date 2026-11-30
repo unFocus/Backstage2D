@@ -73,15 +73,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let comp = &project.compositions[&world.get(instance).unwrap().comp];
         let depth = world.node_path(instance).unwrap().len();
         let pos = item.transform.transform_point2(backstage_core::Vec2::ZERO);
-        let content = match item.content {
+        let content = match &item.content {
             DrawContent::Shape(shape) => match &comp.nodes[&item.node].kind {
                 backstage_core::NodeKind::Flipbook(drawings) => {
-                    let index = drawings.iter().position(|d| std::ptr::eq(&d.shape, shape)).unwrap_or(0);
+                    let index = drawings.iter().position(|d| std::ptr::eq(&d.shape, *shape)).unwrap_or(0);
                     format!("flipbook drawing {index} of {}", drawings.len())
                 }
                 _ => format!("shape ({} paths)", shape.paths.len()),
             },
             DrawContent::Bitmap(asset) => format!("bitmap {asset}"),
+            DrawContent::Text { text, string } => {
+                format!("text {string:?} ({} px, {})", text.size, text.weight)
+            }
         };
         println!(
             "  {:<28} {:<10} at ({:7.2}, {:7.2})  scale ({:.3}, {:.3})  opacity {:.2}  {}",

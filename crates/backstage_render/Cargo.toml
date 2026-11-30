@@ -9,7 +9,9 @@ publish.workspace = true
 backstage_core.workspace = true
 bytemuck.workspace = true
 glam.workspace = true
+harfrust.workspace = true
 lyon.workspace = true
+skrifa.workspace = true
 wgpu.workspace = true
 
 [dev-dependencies]

@@ -265,3 +265,56 @@ fn a_ball_too_fast_to_see_still_hits_what_it_meets() {
     assert!(!s.game.serving && s.game.velocity.y < 0.0, "the paddle sends it back");
     assert!(s.game.ball.y < PADDLE_Y, "{}", s.game.ball);
 }
+
+/// The string the play scene's `score` shows.
+fn score_shown(s: &Session) -> String {
+    let scene = backstage_core::evaluate(&s.project, &s.world, backstage_core::Time::ZERO);
+    let score = s.project.compositions[&project::ids::PLAY].node_named("score").unwrap();
+    let item = scene.items.iter().find(|i| i.node == score).expect("the score is drawn");
+    match &item.content {
+        backstage_core::DrawContent::Text { string, .. } => string.to_string(),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_top_row_brick_scores_more_and_the_score_shows_it() {
+    let column = 4;
+    let mut s = started();
+    assert_eq!((s.game.score, score_shown(&s)), (0, project::score_text(0)));
+    // Clear the column below the top row, so the ball reaches it.
+    s.game.standing.retain(|b| b.column != column || b.row == 0);
+    let under = brick_box(1, column);
+    s.game.serving = false;
+    s.game.ball = Vec2::new(under.center().x, under.center().y);
+    s.game.velocity = Vec2::new(0.0, -300.0);
+    let before = s.game.standing.len();
+    until(&mut s, 60, |g| g.standing.len() < before);
+    assert!(!s.game.standing.iter().any(|b| b.row == 0 && b.column == column), "the top brick broke");
+    assert_eq!(s.game.score, points(0));
+    assert_eq!(points(0), 7);
+    assert_eq!(score_shown(&s), "Score 7");
+
+    // A bottom-row brick is worth 1.
+    let under = brick_box(ROWS - 1, 8);
+    s.game.ball = Vec2::new(under.center().x, under.max.y + 40.0);
+    s.game.velocity = Vec2::new(0.0, -300.0);
+    let before = s.game.standing.len();
+    until(&mut s, 60, |g| g.standing.len() < before);
+    assert_eq!(score_shown(&s), "Score 8");
+}
+
+#[test]
+fn the_score_starts_over_with_each_game() {
+    let mut s = started();
+    s.game.score = 41;
+    s.game.lives = 1;
+    s.game.serving = false;
+    s.game.ball = Vec2::new(STAGE_W / 2.0, STAGE_H + 50.0);
+    s.game.velocity = Vec2::new(0.0, 100.0);
+    s.ticks(2);
+    assert_eq!(s.scene(), "Title");
+    s.tap(Key::Enter);
+    assert_eq!(s.scene(), "Play");
+    assert_eq!((s.game.score, score_shown(&s)), (0, "Score 0".to_owned()));
+}
