@@ -22,8 +22,9 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 step "cargo test"
 cargo test --workspace --locked
 
-step "UI smoke tests (headless cage): editor and player"
+step "UI smoke tests (headless cage): editor, player, and the brick breaker"
 cargo test -p backstage_tools --test ui_smoke --locked -- --ignored
 cargo test -p backstage_player --test player_smoke --locked -- --ignored
+cargo test -p brick_breaker --test smoke --locked -- --ignored
 
 step "all checks passed"

@@ -190,6 +190,12 @@ impl<'a> Cx<'a> {
         self.set_number(handle, Property::X, x) && self.set_number(handle, Property::Y, y)
     }
 
+    /// Shows an instance where code has put it on the frames until the
+    /// next tick, without the in-between motion: call it after a teleport.
+    pub fn snap(&mut self, handle: Handle) -> bool {
+        self.world.snap(handle)
+    }
+
     /// Hands a placement property back to animation and the rest value.
     pub fn clear(&mut self, handle: Handle, prop: Property) -> bool {
         self.world.clear(handle, prop)

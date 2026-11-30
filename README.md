@@ -29,12 +29,13 @@ the [`archive`](https://github.com/unFocus/Backstage2D/tree/archive) branch.
 |---|---|
 | `crates/backstage_core` | Document model (projects, compositions, animations), time, project files, `evaluate`, and the mixer. No GPU or GUI dependencies. |
 | `crates/backstage_render` | Draws an evaluated scene with wgpu (lyon meshes, gradients, MSAA). |
-| `crates/backstage_script` | Placeholder for the game-code language ([ADR 0009](docs/adr/0009-game-code.md)). |
+| `crates/backstage_script` | The game-code language ([ADR 0009](docs/adr/0009-game-code.md)): so far, an early lint of the subset. |
 | `crates/backstage_protocol` | Messages and shared-memory frames between stage and tools. |
 | `crates/backstage_stage` | Editing engine process: renders the stage and streams frames. (runtime side) |
-| `crates/backstage_player` | Standalone player: plays a published movie (or a project folder) in its own window (winit + wgpu). |
+| `crates/backstage_player` | Standalone player: plays a published movie (or a project folder) in its own window (winit + wgpu). A library too: a game binary is `run_project(game, project)`. |
 | `crates/backstage_tools` | Editor GUI (GTK 4 + Relm4). Starts and supervises the stage. (editor side) |
 | `crates/backstage_uidriver` | Test-only: drives an app in a headless compositor with real input and takes screenshots. |
+| `games/brick_breaker` | The M6 template game: game code against the engine API, and its project. |
 | `samples/` | Sample projects. `bounce.bs2d` is also the file-format snapshot. |
 | `scripts/check.sh` | Every check CI runs: fmt, clippy, tests, and headless smoke tests. |
 | `docs/` | Vision, architecture, decision records, roadmap, dev setup, and testing. |
@@ -49,6 +50,7 @@ export PKG_CONFIG=/home/linuxbrew/.linuxbrew/bin/pkgconf   # Homebrew GTK on Baz
 cargo build --workspace
 cargo run -p backstage_tools     # editor; starts backstage_stage itself
 cargo run -p backstage_player -- samples/bounce.bs2m   # play a movie (or a project folder) in a window
+cargo run -p brick_breaker                             # the brick breaker template
 cargo run -p backstage_core --example scene_dump -- samples/bounce.bs2d 0.5s   # print a scene
 scripts/check.sh                 # everything CI checks (see docs/testing.md)
 ```

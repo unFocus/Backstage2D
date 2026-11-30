@@ -1,0 +1,37 @@
+#![enable(implicit_some)]
+#![enable(unwrap_variant_newtypes)]
+(
+    id: "comp_0000002xg6001",
+    name: "Paddle",
+    root: "node_0000002xg6400",
+    nodes: {
+        "node_0000002xg6400": (
+            name: "paddle",
+            kind: Group,
+            children: [
+                "node_0000002xg6401",
+            ],
+        ),
+        "node_0000002xg6401": (
+            name: "body",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(-40.0, -6.0),
+                            LineTo(40.0, -6.0),
+                            LineTo(40.0, 6.0),
+                            LineTo(-40.0, 6.0),
+                            Close,
+                        ],
+                        fill: Solid("#2e3a55"),
+                        stroke: (
+                            paint: Solid("#1d2433"),
+                            width: 2.0,
+                        ),
+                    ),
+                ],
+            ),
+        ),
+    },
+)

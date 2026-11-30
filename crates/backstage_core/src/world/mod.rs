@@ -77,6 +77,11 @@ pub struct Instance {
     /// Set through [`World::set_node`], which checks them.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub overrides: BTreeMap<NodeId, BTreeMap<Property, Value>>,
+    /// The overrides as they stood when this tick's game code began, so
+    /// frames between ticks can show code-driven motion moving smoothly
+    /// from there (see [`World::looking_ahead`]).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub previous: BTreeMap<NodeId, BTreeMap<Property, Value>>,
     #[serde(default, skip_serializing_if = "is_default_acc")]
     acc: Accumulator,
 }
@@ -98,6 +103,7 @@ impl Instance {
             rate: Rate::ONE,
             clock,
             overrides: BTreeMap::new(),
+            previous: BTreeMap::new(),
             acc: Accumulator::default(),
         }
     }
@@ -450,10 +456,63 @@ impl World {
     /// A copy of this world moved on by `dt`: what to draw `dt` after the
     /// last tick. Only time moves in it (no `step`), so drawing it never
     /// runs logic ahead, and it never feeds back into the world.
-    pub fn looking_ahead(&self, dt: Time) -> World {
+    ///
+    /// Clocks, and so clips, are exact at `dt`. Game code's overrides are
+    /// interpolated instead: a number or colour shows `dt / tick` of the way
+    /// from where the last tick's code began to where it left it, so code
+    /// motion runs up to one tick behind and never overshoots. Discrete
+    /// values, and ones with nothing to come from (just set, or `snap`ped),
+    /// show as they are. Angles interpolate as plain numbers.
+    pub fn looking_ahead(&self, project: &Project, dt: Time) -> World {
         let mut ahead = self.clone();
         ahead.advance(dt);
+        let tick = project.tick().flicks();
+        let w = if tick > 0 { (dt.flicks() as f64 / tick as f64).clamp(0.0, 1.0) as f32 } else { 1.0 };
+        for slot in &mut ahead.slots {
+            let Some(instance) = slot.instance.as_mut() else { continue };
+            for (node, props) in &mut instance.overrides {
+                let Some(before) = instance.previous.get(node) else { continue };
+                for (prop, value) in props.iter_mut() {
+                    if let Some(&from) = before.get(prop)
+                        && !prop.is_discrete()
+                    {
+                        *value = crate::eval::track::interpolate(from, *value, w);
+                    }
+                }
+            }
+        }
         ahead
+    }
+
+    /// Starts a tick's game code: each instance remembers its overrides as
+    /// they are now, for [`World::looking_ahead`].
+    pub(crate) fn remember_overrides(&mut self) {
+        for slot in &mut self.slots {
+            if let Some(i) = slot.instance.as_mut()
+                && (!i.overrides.is_empty() || !i.previous.is_empty())
+            {
+                i.previous.clone_from(&i.overrides);
+            }
+        }
+    }
+
+    /// Shows an instance's placement and its nodes' overrides where they
+    /// are now on the frames until the next tick, without moving there from
+    /// where they were: for a teleport. False if it's gone.
+    pub fn snap(&mut self, handle: Handle) -> bool {
+        let Some(instance) = self.get(handle) else { return false };
+        let placement = instance.parent.zip(instance.node);
+        let own = instance.overrides.clone();
+        self.get_mut(handle).expect("live").previous = own;
+        if let Some((parent, node)) = placement
+            && let Some(p) = self.get_mut(parent)
+        {
+            match p.overrides.get(&node).cloned() {
+                Some(now) => p.previous.insert(node, now),
+                None => p.previous.remove(&node),
+            };
+        }
+        true
     }
 
     /// How many logic ticks `step` has run on this world.

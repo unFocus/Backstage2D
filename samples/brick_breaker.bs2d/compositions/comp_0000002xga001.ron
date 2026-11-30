@@ -1,0 +1,37 @@
+#![enable(implicit_some)]
+#![enable(unwrap_variant_newtypes)]
+(
+    id: "comp_0000002xga001",
+    name: "Brick",
+    root: "node_0000002xga400",
+    nodes: {
+        "node_0000002xga400": (
+            name: "brick",
+            kind: Group,
+            children: [
+                "node_0000002xga401",
+            ],
+        ),
+        "node_0000002xga401": (
+            name: "body",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(-25.0, -9.0),
+                            LineTo(25.0, -9.0),
+                            LineTo(25.0, 9.0),
+                            LineTo(-25.0, 9.0),
+                            Close,
+                        ],
+                        fill: Solid("#ffffff"),
+                        stroke: (
+                            paint: Solid("#1d2433"),
+                            width: 2.0,
+                        ),
+                    ),
+                ],
+            ),
+        ),
+    },
+)

@@ -1,0 +1,67 @@
+#![enable(implicit_some)]
+#![enable(unwrap_variant_newtypes)]
+(
+    id: "comp_0000002xg8001",
+    name: "Ball",
+    root: "node_0000002xg8400",
+    nodes: {
+        "node_0000002xg8400": (
+            name: "ball",
+            kind: Group,
+            children: [
+                "node_0000002xg8401",
+            ],
+        ),
+        "node_0000002xg8401": (
+            name: "body",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(7.0, 0.0),
+                            CubicTo((7.0, 3.8659935), (3.8659935, 7.0), (0.0, 7.0)),
+                            CubicTo((-3.8659935, 7.0), (-7.0, 3.8659935), (-7.0, 0.0)),
+                            CubicTo((-7.0, -3.8659935), (-3.8659935, -7.0), (0.0, -7.0)),
+                            CubicTo((3.8659935, -7.0), (7.0, -3.8659935), (7.0, 0.0)),
+                            Close,
+                        ],
+                        fill: Solid("#fafafa"),
+                        stroke: (
+                            paint: Solid("#1d2433"),
+                            width: 2.0,
+                        ),
+                    ),
+                ],
+            ),
+        ),
+    },
+    animations: {
+        "anim_0000002xg8800": (
+            name: "hop",
+            duration: "0.8s",
+            looping: Loop,
+            tracks: [
+                (
+                    node: "node_0000002xg8401",
+                    property: Y,
+                    keys: [
+                        (
+                            at: "0s",
+                            value: Number(0.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.4s",
+                            value: Number(-60.0),
+                            ease: Preset(EaseIn),
+                        ),
+                        (
+                            at: "0.8s",
+                            value: Number(0.0),
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    },
+)

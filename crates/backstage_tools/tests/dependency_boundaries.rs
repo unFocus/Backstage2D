@@ -111,3 +111,33 @@ fn core_is_pure_data() {
     // The document model is shared by every process and must stay headless.
     assert_excludes(&Graph::load(), "backstage_core", &["wgpu", "gtk4", "relm4", "lyon", "winit"]);
 }
+
+#[test]
+fn nothing_depends_on_a_game() {
+    // Games (`games/*`) sit on top: they use the engine; the engine never
+    // uses them.
+    let graph = Graph::load();
+    for root in [
+        "backstage_core",
+        "backstage_protocol",
+        "backstage_render",
+        "backstage_script",
+        "backstage_stage",
+        "backstage_player",
+        "backstage_tools",
+        "backstage_uidriver",
+    ] {
+        assert_excludes(&graph, root, &["brick_breaker"]);
+    }
+}
+
+#[test]
+fn games_are_runtime_crates() {
+    // A game ships the player, not the editor, the test driver, or the
+    // subset lint (its tests use that as a dev-dependency).
+    assert_excludes(
+        &Graph::load(),
+        "brick_breaker",
+        &["gtk4", "relm4", "backstage_tools", "backstage_uidriver", "backstage_script"],
+    );
+}

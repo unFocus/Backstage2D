@@ -180,6 +180,10 @@ dependencies = [
 [[package]]
 name = "backstage_script"
 version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "syn 2.0.119",
+]
 
 [[package]]
 name = "backstage_stage"
@@ -281,6 +285,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cdeb9d870516001442e364c5220d3574d2da8dc765554b4a617230d33fa58ef5"
 dependencies = [
  "objc2 0.6.4",
+]
+
+[[package]]
+name = "brick_breaker"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "backstage_core",
+ "backstage_player",
+ "backstage_script",
+ "ron",
+ "serde",
 ]
 
 [[package]]

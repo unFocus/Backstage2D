@@ -177,7 +177,7 @@ frames). The steps inside each milestone get planned when it starts.
   switched in `step` by input actions, events, or time in the scene.
   `FORMAT_VERSION` 2; old projects and movies load as one scene
   (`samples/compat/`). `samples/scenes.bs2d` tries it: Title → Play → Title.
-- **The engine API** (code parity: everything the editor authors), and
+- [x] **The engine API** (code parity: everything the editor authors), and
   the template's game code as a plain Rust crate in the subset style,
   run natively by the player ([ADR 0009](adr/0009-game-code.md) staging):
   - [x] Part 1: script overrides (override > animation > rest), finding
@@ -185,9 +185,11 @@ frames). The steps inside each milestone get planned when it starts.
     `scene_started`, `tick`) and `Cx`, the engine API it calls, run by
     `step`. The player is a library (`backstage_player::run(game)`), so a
     game is one binary (see ADR 0008's implementation notes).
-  - [ ] Part 2: code-driven motion interpolated between ticks, the brick
-    breaker's game crate (paddle and ball, no collision yet), and an early
-    subset lint over game crates.
+  - [x] Part 2: code-driven motion interpolated between ticks (`snap` for
+    teleports), the brick breaker's game crate (`games/brick_breaker`:
+    paddle, serve, walls, lives, title and play scenes; no paddle or brick
+    hits until collision), and an early subset lint
+    (`backstage_script::subset`) that its tests run over its code.
 - [ ] **Collision queries:** circles and boxes, in core, deterministic.
 - [ ] **Text, first path:** one font for a score
   ([ADR 0010](adr/0010-render-policies.md)).

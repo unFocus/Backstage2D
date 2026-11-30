@@ -1,0 +1,71 @@
+#![enable(implicit_some)]
+#![enable(unwrap_variant_newtypes)]
+(
+    format_version: 2,
+    settings: (
+        stage_width: 550,
+        stage_height: 400,
+        background: "#f4f1ea",
+    ),
+    editor: (
+        time_grid: 60,
+        time_snap: true,
+        spatial_grid: 10.0,
+        spatial_snap: false,
+    ),
+    publish: (
+        title: "Brick Breaker",
+    ),
+    director: (
+        start: "state_0000002xg2c00",
+        states: {
+            "state_0000002xg2c00": (
+                name: "Title",
+                comp: "comp_0000002xg2001",
+            ),
+            "state_0000002xg4c00": (
+                name: "Play",
+                comp: "comp_0000002xg4001",
+            ),
+        },
+        transitions: [
+            (
+                from: "state_0000002xg2c00",
+                to: "state_0000002xg4c00",
+                on: Action("start"),
+            ),
+            (
+                from: "state_0000002xg4c00",
+                to: "state_0000002xg2c00",
+                on: Event("lost"),
+            ),
+        ],
+    ),
+    compositions: [
+        "comp_0000002xg2001",
+        "comp_0000002xg4001",
+        "comp_0000002xg6001",
+        "comp_0000002xg8001",
+        "comp_0000002xga001",
+    ],
+    actions: {
+        "launch": [
+            Key("ArrowUp"),
+            Key("KeyW"),
+            Key("Enter"),
+            Pointer(Primary),
+        ],
+        "left": [
+            Key("ArrowLeft"),
+            Key("KeyA"),
+        ],
+        "right": [
+            Key("ArrowRight"),
+            Key("KeyD"),
+        ],
+        "start": [
+            Key("Enter"),
+            Pointer(Primary),
+        ],
+    },
+)

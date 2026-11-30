@@ -410,7 +410,36 @@ Game code runs in `step` and can move things.
   clocks), so on a display faster than the tick it moves in tick steps.
   That's part 2.
 
-## Addendum (2026-11-06): clocks and perception
+### The engine API, part 2 (2026-11-29, M6)
+- **Code-driven motion is interpolated between ticks.** At the start of its
+  game stage, `step` has each instance copy its overrides into `previous`.
+  `looking_ahead(project, dt)` then shows each number or colour override
+  `dt / tick` of the way from `previous` to now. Discrete values, and
+  overrides with no previous value, show as they are. So code motion is
+  drawn up to one tick behind and never overshoots, while clocks (and so
+  clips) stay exact at `dt`. Mixing the two is off by at most one tick
+  (16.7 ms at 60 Hz). Angles interpolate as plain numbers.
+  `World::snap` / `Cx::snap` is for teleports: the new place shows at once.
+  `previous` serializes with the world.
+- **Game crates live in `games/`** (workspace members). The first is
+  `games/brick_breaker`: a library holding the game code and its project
+  (built in code, with fixed IDs, and checked in at
+  `samples/brick_breaker.bs2d/` so the editor can open it), plus a binary
+  that is `backstage_player::run_project(game, project())`. A project path
+  on the command line still wins. Nothing depends on a game, and a game
+  ships the player but never the editor or the lint
+  (`dependency_boundaries.rs`).
+- **The brick breaker so far:**
+  - The paddle moves on keys or follows the pointer.
+  - The ball rides on the paddle until `launch` (the press that started
+    the scene doesn't count), then bounces off three walls with plain
+    arithmetic.
+  - Each lost ball hides a life marker and re-serves (snapped). The last
+    raises `lost`, and the director goes back to Title.
+  - The ball passes through the paddle and the bricks until collision
+    queries land.
+
+
 
 ### Clocks: independent playback speed
 Different things need to run at different speeds: a hit-stop (a brief pause

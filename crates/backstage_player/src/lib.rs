@@ -98,10 +98,22 @@ fn title(path: Option<&Path>, project: &Project) -> String {
 /// Plays the movie or project named on the command line (or the built-in
 /// sample) with `game` as its code, until the window closes.
 pub fn run<G: Game>(game: G) -> Result<()> {
+    play(game, None)
+}
+
+/// Plays `project` with `game` as its code: a game binary with its project
+/// built in. A movie or project named on the command line still wins, so an
+/// edited copy can be tried with the same code.
+pub fn run_project<G: Game>(game: G, project: Project) -> Result<()> {
+    play(game, Some(project))
+}
+
+fn play<G: Game>(game: G, built_in: Option<Project>) -> Result<()> {
     let args = parse_args(std::env::args().skip(1))?;
-    let project = match &args.path {
-        Some(path) => open(path)?,
-        None => backstage_core::sample::bounce(),
+    let project = match (&args.path, built_in) {
+        (Some(path), _) => open(path)?,
+        (None, Some(project)) => project,
+        (None, None) => backstage_core::sample::bounce(),
     };
     let title = title(args.path.as_deref(), &project);
     let event_loop = EventLoop::new().context("opening a Wayland connection")?;
@@ -280,7 +292,7 @@ impl<G: Game> App<G> {
                 log_scene(&self.project, self.world.ticks(), before, self.world.scene());
             }
         }
-        let shown = self.world.looking_ahead(self.ticker.leftover());
+        let shown = self.world.looking_ahead(&self.project, self.ticker.leftover());
         let scene = evaluate(&self.project, &shown, now);
         let frame = Frame {
             project: &self.project,

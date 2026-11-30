@@ -22,6 +22,14 @@ open questions.
   track (see the roadmap).
 
 ## Open questions
+- **References bound by loops and iterators.** `for b in &bricks` binds a
+  reference to a local, and iterator adapters pass references to closures.
+  The early lint treats both as parameters (they can't outlive the loop
+  body or the call). The real checker has to decide whether that's the
+  rule, or whether loops bind by value or inout as Hylo does. Promising that
+  the checker refuses everything rustc would is the expensive part of the
+  language track; using rustc as the referee (`cargo check` in the
+  background and in CI) is the cheaper alternative to weigh when it starts.
 - **Events and time in plain Rust.** *Answered for now (engine API part 1,
   ADR 0008's implementation notes):* a `Game` value with `start`,
   `scene_started`, and `tick(&mut self, cx: &mut Cx)` hooks. Waiting lives

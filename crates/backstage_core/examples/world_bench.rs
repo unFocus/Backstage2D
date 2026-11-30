@@ -61,7 +61,7 @@ fn main() {
         advances.push(t.elapsed());
         // What the player draws between ticks: a copy moved on a little.
         let t = Instant::now();
-        std::hint::black_box(world.looking_ahead(Time::from_ratio(1, 120)));
+        std::hint::black_box(world.looking_ahead(&project, Time::from_ratio(1, 120)));
         lookaheads.push(t.elapsed());
     }
     times.sort();

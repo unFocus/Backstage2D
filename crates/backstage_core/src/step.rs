@@ -30,6 +30,7 @@ pub fn step(project: &Project, world: &mut World, game: &mut impl Game, input: &
     // 4. Game code: first news of a scene entered since it last ran (by the
     //    director just now, or by its own `go_to` last tick), then its tick.
     let entered = std::mem::take(&mut world.entered);
+    world.remember_overrides();
     let mut cx = Cx::new(project, world, input);
     if entered {
         game.scene_started(&mut cx);
@@ -199,7 +200,7 @@ mod tests {
                 step(project, &mut world, &mut NoGame, &InputFrame::default());
             }
         }
-        let shown = world.looking_ahead(ticker.leftover());
+        let shown = world.looking_ahead(project, ticker.leftover());
         (world, shown)
     }
 
@@ -523,6 +524,57 @@ mod tests {
                 step(&p, &mut world, &mut jumper, &InputFrame::default());
             }
             assert_eq!(jumper.0, [("Title".into(), 0), ("Play".into(), 3)]);
+        }
+
+        /// Moves the free ball 6 px right a tick, hides it on tick 3,
+        /// and teleports it back to x = 0 on tick 5.
+        #[derive(Clone, Default, Serialize, Deserialize)]
+        struct Slider;
+        impl Game for Slider {
+            fn tick(&mut self, cx: &mut Cx) {
+                let Some(ball) = cx.find("free ball") else { return };
+                let x = cx.number(ball, Property::X).unwrap();
+                cx.set_number(ball, Property::X, x + 6.0);
+                if cx.ticks() == 2 {
+                    cx.set(ball, Property::Visible, crate::Value::Bool(false));
+                }
+                if cx.ticks() == 4 {
+                    cx.set_number(ball, Property::X, 0.0);
+                    cx.snap(ball);
+                }
+            }
+        }
+
+        #[test]
+        fn code_motion_is_interpolated_between_ticks() {
+            let mut p = project();
+            p.director.start = PLAY_SCENE;
+            let mut slider = Slider;
+            let mut world = game::start(&p, &mut slider);
+            let ball = world.child(world.root().unwrap(), FREE_BALL).unwrap();
+            let shown_x = |w: &World, dt: Time| {
+                let x = w.looking_ahead(&p, dt).placement_override(ball, Property::X);
+                let Some(crate::Value::Number(x)) = x else { panic!("no x override") };
+                x
+            };
+            let half = Time::from_flicks(p.tick().flicks() / 2);
+            step(&p, &mut world, &mut slider, &InputFrame::default());
+            // Just set: nothing to come from, so it shows where it is.
+            assert_eq!(shown_x(&world, half), 406.0);
+            step(&p, &mut world, &mut slider, &InputFrame::default());
+            assert_eq!(shown_x(&world, Time::ZERO), 406.0, "a tick behind at the tick");
+            assert_eq!(shown_x(&world, half), 409.0, "halfway from 406 to 412");
+            assert_eq!(shown_x(&world, p.tick()), 412.0);
+            assert_eq!(world.placement_override(ball, Property::X), Some(crate::Value::Number(412.0)));
+
+            step(&p, &mut world, &mut slider, &InputFrame::default());
+            let hidden = world.looking_ahead(&p, Time::ZERO).placement_override(ball, Property::Visible);
+            assert_eq!(hidden, Some(crate::Value::Bool(false)), "discrete values snap");
+
+            step(&p, &mut world, &mut slider, &InputFrame::default());
+            step(&p, &mut world, &mut slider, &InputFrame::default());
+            assert_eq!(shown_x(&world, Time::ZERO), 0.0, "a snapped teleport doesn't streak");
+            assert_eq!(world.looking_ahead(&p, half), world.looking_ahead(&p, half), "deterministic");
         }
 
         #[test]

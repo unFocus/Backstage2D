@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "games/*"]
 
 [workspace.package]
 version = "0.1.0"
@@ -12,6 +12,7 @@ repository = ""
 [workspace.dependencies]
 backstage_core = { path = "crates/backstage_core" }
 backstage_protocol = { path = "crates/backstage_protocol" }
+backstage_player = { path = "crates/backstage_player" }
 backstage_render = { path = "crates/backstage_render" }
 backstage_script = { path = "crates/backstage_script" }
 
@@ -28,6 +29,9 @@ memmap2 = "0.9.11"
 pollster = "1.0.1"
 postcard = { version = "1.1.3", features = ["use-std"] }
 serde = { version = "1.0.229", features = ["derive"] }
+# The game-code subset lint (backstage_script, ADR 0009). Already in the tree through serde.
+syn = { version = "2.0.119", default-features = false, features = ["full", "visit", "parsing", "printing"] }
+proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
 wgpu = "30.0.1"
 # Wayland only on Linux (docs/platforms.md): no X11 backend.
 winit = { version = "0.30.13", default-features = false, features = ["wayland", "wayland-dlopen", "wayland-csd-adwaita", "rwh_06"] }

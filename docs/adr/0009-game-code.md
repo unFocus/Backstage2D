@@ -81,7 +81,13 @@ source ──► parser (syn) ──► subset and ownership checker ──┬�
 1. **M6 (brick breaker):** the template's game code is a plain Rust crate in
    this style, against the engine API, run natively by the player. That
    proves the API and the style before any language work. A lint or a
-   simple checker can enforce the subset early.
+   simple checker can enforce the subset early. *Done:*
+   `backstage_script::subset` (syn, no types) refuses named lifetimes,
+   `unsafe`, `static mut`, shared ownership (`Rc`, `Arc`, `RefCell`, `Cell`,
+   …), raw pointers, and references stored in fields, returned, or kept in
+   a `let`. The brick breaker's tests run it over the crate's `src/`.
+   Loop and closure bindings of references are allowed as parameters (see
+   scripting.md's open questions).
 2. **The language track** (after M6): parser, checker, and tree-walking
    interpreter, with hot reload in the player. The brick breaker's game code
    is the first test program, and its native build is the first differential

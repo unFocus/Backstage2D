@@ -49,6 +49,8 @@ scripts/check.sh                                   # everything CI runs; must pa
 cargo run -p backstage_tools [-- project.bs2d]     # editor (starts backstage_stage itself)
 cargo run -p backstage_player -- samples/bounce.bs2m      # a movie, or a project folder
 cargo run -p backstage_player -- samples/scenes.bs2d --input-log   # the director: Enter or click starts; back after 10 s
+cargo run -p brick_breaker                                # the M6 template game (arrows or pointer; Enter/Up launches)
+BACKSTAGE_BLESS=1 cargo test -p brick_breaker checked_in  # rewrite samples/brick_breaker.bs2d from its code
 cargo run -p backstage_core --example scene_dump -- samples/bounce.bs2d 0.5s [--crossfade squash@1s/0.2s]
 BACKSTAGE_BLESS=1 cargo test -p backstage_render --test golden        # re-bless golden images
 BACKSTAGE_BLESS=1 cargo test -p backstage_core sample_matches        # re-bless the sample projects and movie
@@ -162,7 +164,13 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   clocks, scenes, actions), handles out. Movies without code run `NoGame`.
   A game binary calls `backstage_player::run(game)`.
 - **Script overrides** (`World::set` for an instance's placement,
-  `set_node` inside it) beat animation, which beats rest values.
+  `set_node` inside it) beat animation, which beats rest values. Frames
+  between ticks interpolate them from the tick's start
+  (`looking_ahead(project, dt)`); call `snap` after a teleport.
+- **Games live in `games/`**, one crate each: a library (code and a project
+  built in code) plus a binary calling `backstage_player::run_project`.
+  Nothing depends on a game. Their tests run `backstage_script::subset`
+  over `src/`, so game code must keep to the subset (tests in `tests/`).
 - Templates are original games in each genre (our own names, art, and
   levels), not copies of existing games.
 

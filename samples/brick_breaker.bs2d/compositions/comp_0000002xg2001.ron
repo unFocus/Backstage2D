@@ -1,0 +1,333 @@
+#![enable(implicit_some)]
+#![enable(unwrap_variant_newtypes)]
+(
+    id: "comp_0000002xg2001",
+    name: "Title",
+    root: "node_0000002xg2400",
+    nodes: {
+        "node_0000002xg2400": (
+            name: "title",
+            kind: Group,
+            children: [
+                "node_0000002xg2482",
+                "node_0000002xg2483",
+                "node_0000002xg2484",
+                "node_0000002xg2485",
+                "node_0000002xg2486",
+                "node_0000002xg2487",
+                "node_0000002xg248c",
+                "node_0000002xg248d",
+                "node_0000002xg248e",
+                "node_0000002xg248f",
+                "node_0000002xg248g",
+                "node_0000002xg248h",
+                "node_0000002xg248p",
+                "node_0000002xg248q",
+                "node_0000002xg248r",
+                "node_0000002xg248s",
+                "node_0000002xg248t",
+                "node_0000002xg248v",
+                "node_0000002xg2401",
+                "node_0000002xg2402",
+            ],
+        ),
+        "node_0000002xg2401": (
+            name: "paddle",
+            kind: Instance(
+                comp: "comp_0000002xg6001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (275.0, 300.0),
+                    scale: (2.0, 1.5),
+                ),
+            ),
+        ),
+        "node_0000002xg2402": (
+            name: "ball",
+            kind: Instance(
+                comp: "comp_0000002xg8001",
+                time: Free(
+                    animation: "anim_0000002xg8800",
+                ),
+            ),
+            rest: (
+                transform: (
+                    position: (275.0, 280.5),
+                    scale: (1.5, 1.5),
+                ),
+            ),
+        ),
+        "node_0000002xg2482": (
+            name: "brick 0-2",
+            kind: Instance(
+                comp: "comp_0000002xga001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (145.0, 90.0),
+                ),
+                color: (
+                    multiply: (0.93, 0.33, 0.36, 1.0),
+                ),
+            ),
+        ),
+        "node_0000002xg2483": (
+            name: "brick 0-3",
+            kind: Instance(
+                comp: "comp_0000002xga001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (197.0, 90.0),
+                ),
+                color: (
+                    multiply: (0.93, 0.33, 0.36, 1.0),
+                ),
+            ),
+        ),
+        "node_0000002xg2484": (
+            name: "brick 0-4",
+            kind: Instance(
+                comp: "comp_0000002xga001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (249.0, 90.0),
+                ),
+                color: (
+                    multiply: (0.93, 0.33, 0.36, 1.0),
+                ),
+            ),
+        ),
+        "node_0000002xg2485": (
+            name: "brick 0-5",
+            kind: Instance(
+                comp: "comp_0000002xga001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (301.0, 90.0),
+                ),
+                color: (
+                    multiply: (0.93, 0.33, 0.36, 1.0),
+                ),
+            ),
+        ),
+        "node_0000002xg2486": (
+            name: "brick 0-6",
+            kind: Instance(
+                comp: "comp_0000002xga001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (353.0, 90.0),
+                ),
+                color: (
+                    multiply: (0.93, 0.33, 0.36, 1.0),
+                ),
+            ),
+        ),
+        "node_0000002xg2487": (
+            name: "brick 0-7",
+            kind: Instance(
+                comp: "comp_0000002xga001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (405.0, 90.0),
+                ),
+                color: (
+                    multiply: (0.93, 0.33, 0.36, 1.0),
+                ),
+            ),
+        ),
+        "node_0000002xg248c": (
+            name: "brick 1-2",
+            kind: Instance(
+                comp: "comp_0000002xga001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (145.0, 112.0),
+                ),
+                color: (
+                    multiply: (0.97, 0.6, 0.25, 1.0),
+                ),
+            ),
+        ),
+        "node_0000002xg248d": (
+            name: "brick 1-3",
+            kind: Instance(
+                comp: "comp_0000002xga001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (197.0, 112.0),
+                ),
+                color: (
+                    multiply: (0.97, 0.6, 0.25, 1.0),
+                ),
+            ),
+        ),
+        "node_0000002xg248e": (
+            name: "brick 1-4",
+            kind: Instance(
+                comp: "comp_0000002xga001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (249.0, 112.0),
+                ),
+                color: (
+                    multiply: (0.97, 0.6, 0.25, 1.0),
+                ),
+            ),
+        ),
+        "node_0000002xg248f": (
+            name: "brick 1-5",
+            kind: Instance(
+                comp: "comp_0000002xga001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (301.0, 112.0),
+                ),
+                color: (
+                    multiply: (0.97, 0.6, 0.25, 1.0),
+                ),
+            ),
+        ),
+        "node_0000002xg248g": (
+            name: "brick 1-6",
+            kind: Instance(
+                comp: "comp_0000002xga001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (353.0, 112.0),
+                ),
+                color: (
+                    multiply: (0.97, 0.6, 0.25, 1.0),
+                ),
+            ),
+        ),
+        "node_0000002xg248h": (
+            name: "brick 1-7",
+            kind: Instance(
+                comp: "comp_0000002xga001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (405.0, 112.0),
+                ),
+                color: (
+                    multiply: (0.97, 0.6, 0.25, 1.0),
+                ),
+            ),
+        ),
+        "node_0000002xg248p": (
+            name: "brick 2-2",
+            kind: Instance(
+                comp: "comp_0000002xga001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (145.0, 134.0),
+                ),
+                color: (
+                    multiply: (0.98, 0.83, 0.3, 1.0),
+                ),
+            ),
+        ),
+        "node_0000002xg248q": (
+            name: "brick 2-3",
+            kind: Instance(
+                comp: "comp_0000002xga001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (197.0, 134.0),
+                ),
+                color: (
+                    multiply: (0.98, 0.83, 0.3, 1.0),
+                ),
+            ),
+        ),
+        "node_0000002xg248r": (
+            name: "brick 2-4",
+            kind: Instance(
+                comp: "comp_0000002xga001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (249.0, 134.0),
+                ),
+                color: (
+                    multiply: (0.98, 0.83, 0.3, 1.0),
+                ),
+            ),
+        ),
+        "node_0000002xg248s": (
+            name: "brick 2-5",
+            kind: Instance(
+                comp: "comp_0000002xga001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (301.0, 134.0),
+                ),
+                color: (
+                    multiply: (0.98, 0.83, 0.3, 1.0),
+                ),
+            ),
+        ),
+        "node_0000002xg248t": (
+            name: "brick 2-6",
+            kind: Instance(
+                comp: "comp_0000002xga001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (353.0, 134.0),
+                ),
+                color: (
+                    multiply: (0.98, 0.83, 0.3, 1.0),
+                ),
+            ),
+        ),
+        "node_0000002xg248v": (
+            name: "brick 2-7",
+            kind: Instance(
+                comp: "comp_0000002xga001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (405.0, 134.0),
+                ),
+                color: (
+                    multiply: (0.98, 0.83, 0.3, 1.0),
+                ),
+            ),
+        ),
+    },
+)
