@@ -208,26 +208,35 @@ frames). The steps inside each milestone get planned when it starts.
 
 ### Before M8: getting art in
 Templates need art, and channel layers need drawing.
-- [ ] Vector drawing tools in the editor, or SVG import, whichever the
-  experiment and M6 show is needed first.
+- [ ] **SVG import** first (ADR 0010's Round 2 findings: test real artist SVGs
+  before committing to full authoring UI).
+- [ ] Vector drawing tools, relief sculpting, and material painting in the
+  editor.
 
 The direction is [ADR 0011](adr/0011-art-with-relief.md) (proposed): drawings
 with sculpted relief and painted materials. Drawing tools start by choosing a
 planar map or paths with boolean operations.
 
 ### M8: sprites and characters → the platformer template
-- [ ] Bitmaps, sprite sheets, and the cached and baked render policies;
-  render layers (a pixel-art world under vector UI) (ADR 0010).
-- [ ] Channels, channel layers, materials, and the lighting and final passes
-  (ADR 0010, shaped by the experiment).
-- [ ] Tilemaps and tile collision; a kinematic character controller.
-- [ ] A camera that follows.
-- [ ] **State machines** (inputs, states, transitions, blend spaces,
-  listeners), with a graph panel and a simulate preview.
-- [ ] **Editor facets:** the panel under the stage follows what you
-  entered; entering by double-clicking on the stage. Includes the director
-  graph panel (scenes are authored in files until then).
-- [ ] The template.
+Split into three vertical slices:
+- **M8a (sprites, layers, and camera):**
+  - [ ] Bitmaps, sprite sheets, and bundling assets in `.bs2m` (ADR 0007);
+    render layers (a pixel-art world under vector UI) (ADR 0010).
+  - [ ] Tilemaps and tile collision; a kinematic character controller.
+  - [ ] A camera that follows.
+- **M8b (state machines and editor facets):**
+  - [ ] **State machines** (inputs, states, transitions, blend spaces,
+    listeners), with a graph panel and a simulate preview.
+  - [ ] **Editor facets:** the panel under the stage follows what you
+    entered; entering by double-clicking on the stage. Includes the director
+    graph panel (scenes are authored in files until then).
+- **M8c (channels, relief, lighting, and the template):**
+  - [ ] Cached and baked render policies, channels, channel layers,
+    materials, and the lighting and final passes (ADR 0010/0011: bloom,
+    tone mapping, proportional bevel width, and non-MSAA/lower-resolution
+    channels). Retire `crates/backstage_render/examples/lit_vectors/` once
+    its pieces land in `backstage_render`.
+  - [ ] The template.
 
 ### M9: worlds → the top-down adventure template
 - [ ] Sorting by y; room transitions (camera snaps and scene changes).
@@ -237,7 +246,10 @@ planar map or paths with boolean operations.
 - [ ] Perception modes (ADR 0008's addendum), as a candidate mechanic.
 - [ ] The template.
 
-### Language track (in parallel, after M6)
+### Language track (in parallel, after M7)
+Deferred until after M7 so `Cx` stabilizes across spawning, timers, RNG,
+text, and audio before generating dual bindings. See [scripting.md](scripting.md)
+on weighing `rustc` as the referee vs. a full custom checker.
 The game-code language of [ADR 0009](adr/0009-game-code.md):
 - [ ] Parser (`syn`) and the subset and ownership checker
 - [ ] A tree-walking interpreter in the player, with hot reload
