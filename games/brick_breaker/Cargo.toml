@@ -13,5 +13,6 @@ backstage_player.workspace = true
 serde.workspace = true
 
 [dev-dependencies]
+backstage_audio.workspace = true
 backstage_script.workspace = true
 ron.workspace = true

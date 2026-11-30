@@ -1,5 +1,6 @@
 //! The audio thread must never allocate or free (ADR 0012, "Output"): a
-//! counting allocator watches `Mixer::send` and `Mixer::render` through
+//! counting allocator watches `Mixer::send`, `Mixer::render`, and the
+//! device `Adapter` through
 //! everything they do, voices starting, stealing, looping, fading, and
 //! ending. Its own binary, so no other test allocates meanwhile.
 
@@ -38,6 +39,7 @@ static ALLOCATOR: Counting = Counting;
 fn the_mixer_never_allocates_or_frees() {
     let mut m = mixer();
     let mut out = vec![0.0f32; 2 * 512];
+    let mut adapter = backstage_audio::Adapter::new(44_100, 2);
     // Everything sent and rendered while watched.
     let script: Vec<Vec<Message>> = (0..40u64)
         .map(|t| match t {
@@ -61,6 +63,7 @@ fn the_mixer_never_allocates_or_frees() {
         }
         m.render(&mut out);
         m.render(&mut out[..2 * 288]);
+        adapter.fill(&mut m, 300, |_, _, _| {});
     }
     WATCHING.store(false, Ordering::Relaxed);
     assert_eq!(CALLS.load(Ordering::Relaxed), 0);

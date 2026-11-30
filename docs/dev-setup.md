@@ -12,11 +12,17 @@ containers or `rpm-ostree` layering.
 - cmake and a C compiler: `backstage_audio` builds libopus (BSD) from
   source and links it statically (ADR 0012). The system has `cc`; cmake
   comes from brew.
+- ALSA dev files (`alsa.pc` and headers) for cpal, the player's audio
+  device layer. The system image ships `libasound.so.2` but not the dev
+  files; brew's `alsa-lib` provides them. As with GTK, the binary is built
+  against brew's headers and loads the system's library (no rpath into
+  brew); on Bazzite, ALSA reaches PipeWire through its ALSA plugin.
+  `ldd target/debug/backstage_player | grep asound` shows `/usr/lib64`.
 - A Vulkan driver. The system Mesa RADV works; wgpu picks the GPU itself.
 
 ## Install
 ```sh
-brew install gtk4 pkgconf cmake
+brew install gtk4 pkgconf cmake alsa-lib
 ```
 
 The system `/usr/bin/pkg-config` comes first on `PATH` and can't see brew's

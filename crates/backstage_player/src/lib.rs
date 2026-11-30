@@ -12,11 +12,15 @@
 //! and the project's actions then held), and each scene change, to stderr,
 //! for checking input and the director by hand.
 //!
+//! Sound plays on the default output device when the project has sounds
+//! (`backstage_audio`); `BACKSTAGE_AUDIO=off` keeps it silent.
+//!
 //! Keys: Space pauses, F / F11 toggles fullscreen, Escape or Ctrl+Q quits.
 //! Every other key, and the pointer, is game input (`backstage_core::input`).
 //! The player's own keys move behind a development flag when games need them.
 
 use anyhow::{Context, Result, bail};
+use backstage_audio::{Bank, Feed, Message, Output, OutputError};
 use backstage_core::input::Key as GameKey;
 use backstage_core::{
     AssetFiles, Game, InputEvent, InputState, Movie, PointerButton, Project, Ticker, Time, Vec2, World,
@@ -153,11 +157,13 @@ impl Clock {
         Self { started: Instant::now(), paused_at: None, paused_total: Duration::ZERO }
     }
 
-    fn toggle_pause(&mut self) {
+    /// Pauses or resumes; true if now paused.
+    fn toggle_pause(&mut self) -> bool {
         match self.paused_at.take() {
             Some(at) => self.paused_total += at.elapsed(),
             None => self.paused_at = Some(Instant::now()),
         }
+        self.paused_at.is_some()
     }
 
     fn now(&self) -> Time {
@@ -188,7 +194,42 @@ struct App<G> {
     next_frame: Instant,
     frames_left: Option<u64>,
     input_log: bool,
+    /// The game's sound, if it has any and a device is there.
+    sound: Option<Sound>,
     error: Option<anyhow::Error>,
+}
+
+/// The audio device and what it was last told about the world.
+struct Sound {
+    output: Output,
+    feed: Feed,
+}
+
+impl Sound {
+    /// Decodes the project's sounds and opens the device; `None` (after
+    /// saying why, unless audio is off) if there's nothing to play or
+    /// nowhere to play it. Files that don't decode are reported and play
+    /// nothing.
+    fn open(project: &Project, files: &AssetFiles, world: &World) -> Option<Sound> {
+        if project.sounds.is_empty() {
+            return None;
+        }
+        let (bank, problems) = Bank::load(project, files);
+        for problem in problems {
+            eprintln!("backstage_player: a sound file won't play: {problem}");
+        }
+        match Output::open(Arc::new(bank), project.tick()) {
+            Ok(output) => {
+                eprintln!("backstage_player: sound at {}", output.description);
+                Some(Sound { output, feed: Feed::new(world) })
+            }
+            Err(OutputError::Off) => None,
+            Err(e) => {
+                eprintln!("backstage_player: playing without sound: {e}");
+                None
+            }
+        }
+    }
 }
 
 impl<G: Game> App<G> {
@@ -207,6 +248,7 @@ impl<G: Game> App<G> {
         // game's start hooks.
         let world = backstage_core::game::start(&project, &mut game);
         let ticker = Ticker::new(project.tick());
+        let sound = Sound::open(&project, &assets, &world);
         Self {
             project,
             assets,
@@ -224,6 +266,7 @@ impl<G: Game> App<G> {
             next_frame: Instant::now(),
             frames_left: args.frames,
             input_log: args.input_log,
+            sound,
             error: None,
         }
     }
@@ -295,6 +338,7 @@ impl<G: Game> App<G> {
         if elapsed.dropped > Time::ZERO {
             eprintln!("backstage_player: fell behind; skipped {} of play", elapsed.dropped);
         }
+        let mut heard = Vec::new();
         for _ in 0..elapsed.ticks {
             let input = self.input.take_frame();
             if self.input_log {
@@ -304,6 +348,18 @@ impl<G: Game> App<G> {
             step(&self.project, &mut self.world, &mut self.game, &input);
             if self.input_log && self.world.scene() != before {
                 log_scene(&self.project, self.world.ticks(), before, self.world.scene());
+            }
+            if let Some(sound) = self.sound.as_mut() {
+                heard.extend(sound.feed.tick(&self.project, &self.world));
+            }
+        }
+        // The frame's sound, placed by the last tick it ran.
+        if let Some(sound) = self.sound.as_mut()
+            && elapsed.ticks > 0
+        {
+            sound.output.send(Message::Frame(self.world.ticks() - 1));
+            for message in heard {
+                sound.output.send(message);
             }
         }
         let shown = self.world.looking_ahead(&self.project, self.ticker.leftover());
@@ -356,7 +412,12 @@ impl<G: Game> App<G> {
         match event.logical_key.as_ref() {
             Key::Named(NamedKey::Escape) => event_loop.exit(),
             Key::Character("q") if self.modifiers.control_key() => event_loop.exit(),
-            Key::Named(NamedKey::Space) => self.clock.toggle_pause(),
+            Key::Named(NamedKey::Space) => {
+                let paused = self.clock.toggle_pause();
+                if let Some(sound) = self.sound.as_mut() {
+                    sound.output.send(if paused { Message::Pause } else { Message::Resume });
+                }
+            }
             Key::Named(NamedKey::F11) | Key::Character("f") => {
                 if let Some(gpu) = &self.gpu {
                     let full = gpu.window.fullscreen().is_some();

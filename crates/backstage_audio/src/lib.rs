@@ -2,15 +2,18 @@
 //! follows the world's clocks, and the feed from `step` to the mixer.
 //!
 //! Only the player links it; the editor's tools never do. The mixer renders
-//! into any buffer, so tests run it offline with no device.
+//! into any buffer, so tests run it offline with no device; [`Output`]
+//! plays it on the device.
 
 pub mod decode;
 pub mod feed;
 pub mod mixer;
+pub mod output;
 
 pub use decode::{Clip, DecodeError, decode};
 pub use feed::Feed;
 pub use mixer::{Bank, BankSound, LoadProblem, Message, Mixer, RATE};
+pub use output::{Adapter, Output, OutputError};
 
 #[cfg(test)]
 pub(crate) mod tests {

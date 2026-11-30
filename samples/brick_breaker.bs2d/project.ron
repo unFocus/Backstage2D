@@ -54,6 +54,31 @@
             path: "assets/fonts/AtkinsonHyperlegibleNext-wght.ttf",
             kind: Font,
         ),
+        "asset_0000002xg0g02": (
+            name: "launch",
+            path: "assets/sounds/launch.opus",
+            kind: Audio,
+        ),
+        "asset_0000002xg0g03": (
+            name: "paddle",
+            path: "assets/sounds/paddle.opus",
+            kind: Audio,
+        ),
+        "asset_0000002xg0g04": (
+            name: "wall",
+            path: "assets/sounds/wall.wav",
+            kind: Audio,
+        ),
+        "asset_0000002xg0g05": (
+            name: "brick",
+            path: "assets/sounds/brick.opus",
+            kind: Audio,
+        ),
+        "asset_0000002xg0g06": (
+            name: "lost",
+            path: "assets/sounds/lost.opus",
+            kind: Audio,
+        ),
     },
     actions: {
         "launch": [
@@ -74,5 +99,39 @@
             Key("Enter"),
             Pointer(Primary),
         ],
+    },
+    sounds: {
+        "sound_0000002xg0m01": (
+            name: "launch",
+            sources: [
+                File("asset_0000002xg0g02"),
+            ],
+        ),
+        "sound_0000002xg0m02": (
+            name: "paddle",
+            sources: [
+                File("asset_0000002xg0g03"),
+            ],
+        ),
+        "sound_0000002xg0m03": (
+            name: "wall",
+            sources: [
+                File("asset_0000002xg0g04"),
+            ],
+            pitch_variation: 1.0,
+        ),
+        "sound_0000002xg0m04": (
+            name: "brick",
+            sources: [
+                File("asset_0000002xg0g05"),
+            ],
+            pitch_variation: 0.5,
+        ),
+        "sound_0000002xg0m05": (
+            name: "lost",
+            sources: [
+                File("asset_0000002xg0g06"),
+            ],
+        ),
     },
 )

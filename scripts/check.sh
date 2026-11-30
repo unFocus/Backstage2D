@@ -10,6 +10,8 @@ if [[ -z "${PKG_CONFIG:-}" && -x /home/linuxbrew/.linuxbrew/bin/pkgconf ]]; then
 fi
 # Tests render on the software adapter (lavapipe): no GPU needed, deterministic.
 export BACKSTAGE_WGPU_FALLBACK=1
+# Tests play no sound through the speakers (the mixer is tested offline).
+export BACKSTAGE_AUDIO=off
 
 step() { printf '\n==> %s\n' "$*"; }
 

@@ -10,6 +10,7 @@ publish = false
 repository = ""
 
 [workspace.dependencies]
+backstage_audio = { path = "crates/backstage_audio" }
 backstage_core = { path = "crates/backstage_core" }
 backstage_protocol = { path = "crates/backstage_protocol" }
 backstage_player = { path = "crates/backstage_player" }
@@ -43,9 +44,15 @@ winit = { version = "0.30.13", default-features = false, features = ["wayland", 
 # Audio (ADR 0012), player only. WAV (Apache-2.0); Ogg demuxing (BSD-3);
 # libopus (BSD-3, built from source with cmake and linked statically) through
 # MIT/Apache bindings.
+# The audio device (Apache-2.0): WASAPI, Core Audio, ALSA (through
+# PipeWire's bridge on Linux), Web Audio later. Builds against the ALSA
+# headers (brew's alsa-lib) and runs on the system's libasound.
+cpal = "0.18.2"
 hound = "3.5.1"
 ogg = "0.9.2"
 opus = "0.4.0"
+# The lock-free queue from the player to the audio thread (MIT/Apache).
+rtrb = "0.4.1"
 
 # Test-only.
 image = { version = "0.25.10", default-features = false, features = ["png"] }

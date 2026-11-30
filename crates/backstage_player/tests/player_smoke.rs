@@ -24,6 +24,7 @@ fn plays_frames_in_a_headless_compositor() {
         .env("WLR_RENDERER", "pixman")
         .env("WLR_LIBINPUT_NO_DEVICES", "1")
         .env("BACKSTAGE_WGPU_FALLBACK", "1")
+        .env("BACKSTAGE_AUDIO", "off")
         .output()
         .expect("running cage");
     let log = String::from_utf8_lossy(&output.stderr);

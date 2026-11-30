@@ -288,13 +288,43 @@ editor's stage (`ToStage::Load` carries them), and game binaries
     from `step`, and a golden render of a scripted game
     (`tests/golden/scene.wav`, compared within 2/1000).
 
+### Stage 1, part 2: the device and the brick breaker (2026-11-30)
+- **`Output`** is the seam: the player sends it `Message`s and never sees
+  the device. Behind it, cpal's default output device (ALSA on Linux, which
+  reaches PipeWire through its ALSA plugin; the native `pipewire` feature
+  would need libpipewire's headers and bindgen, not worth it yet). The
+  callback drains an `rtrb` queue (4,096 messages) into the mixer and
+  renders through an `Adapter`, which converts 48 kHz stereo to the
+  device's rate (linear interpolation, only when it isn't 48 kHz; we ask for
+  48 kHz first), channels (mono mixes down, extra channels are silent), and
+  sample format (`f32`, `i16`, `i32`, `u16`). The `Bank` is held beside the
+  stream, so the audio thread never frees a clip.
+- **Latency** is 50 ms to start. On the dev host the device runs at 48 kHz,
+  stereo, `f32`. Whether 50 ms feels late is still to be judged by ear.
+- **No device, no sound:** `BACKSTAGE_AUDIO=off` (set by `scripts/check.sh`
+  and the smoke tests), a project without sounds, or a device that won't
+  open: the player says why (except for `off`) and plays on silently.
+  Sound files that fail to decode are reported and play nothing.
+- **The player** feeds each tick through `Feed` after `step`, then sends a
+  frame's messages after its `Frame(last tick)`. Space sends `Pause` and
+  `Resume`.
+- **The brick breaker** plays `launch`, `paddle`, `wall`, `brick` (±0.5
+  semitone), and `lost` (±1 for the wall): original sounds synthesized with
+  ffmpeg's `aevalsrc` (decaying sines and chirps), four in Opus and the
+  wall's in WAV, about 18 KB in all, built into the game and copied into
+  `samples/brick_breaker.bs2d/assets/sounds/`. Stage 2 replaces them with
+  synths.
+
 ## Open questions
-- **Hit-stop and effects:** effects follow the game clock by default, so a
-  brick's hit-stop freezes the hit sound it started. That may feel punchy or
-  wrong. Decide by listening in stage 1.
+- **Hit-stop and effects:** a sound on a clock that hit-stops now drops in
+  pitch and fades to silence, then resumes (stage 1's notes). Whether
+  effects should follow the game's clock at all, or play in real time
+  through a hit-stop, is decided by listening when the template adds its
+  hit-stop.
 - **Publishing:** should publish transcode WAV to Opus (that needs the
   encoder too), or ship files as they are?
-- **Latency:** how many milliseconds of buffer, and does it vary by platform?
+- **Latency:** 50 ms to start (stage 1). Is it short enough, and does it
+  vary by platform?
 - **The web build:** libopus compiled to `wasm32-unknown-unknown`, or a pure
   Rust decoder by then? And cpal's AudioWorklet backend needs nightly Rust
   (`-Zbuild-std`) for now; the plain Web Audio backend may do.

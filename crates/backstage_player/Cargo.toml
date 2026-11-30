@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+backstage_audio.workspace = true
 backstage_core.workspace = true
 backstage_render.workspace = true
 pollster.workspace = true

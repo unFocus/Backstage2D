@@ -14,6 +14,8 @@
 //! one the game raises `lost`, which takes the director back to the title.
 //! A broken brick scores more the higher its row ([`points`]), shown by the
 //! play scene's `score` text. Clearing every brick does nothing special yet.
+//! Launching, every bounce (paddle, wall, brick), and a lost ball play
+//! their sounds ([`project::SOUNDS`]).
 
 pub mod project;
 
@@ -117,6 +119,7 @@ impl Game for BrickBreaker {
             if cx.pressed("launch") && !self.just_started {
                 self.serving = false;
                 self.velocity = LAUNCH_VELOCITY;
+                cx.play_sound("launch");
             }
         } else {
             self.move_ball(cx, dt);
@@ -185,10 +188,19 @@ impl BrickBreaker {
     fn bounce(&mut self, cx: &mut Cx, what: Obstacle, hit: Hit) {
         match what {
             Obstacle::Paddle if hit.normal.y < 0.0 => {
-                self.velocity = aim(self.ball.x - self.paddle_x, self.velocity.length())
+                self.velocity = aim(self.ball.x - self.paddle_x, self.velocity.length());
+                cx.play_sound("paddle");
             }
-            Obstacle::Wall | Obstacle::Paddle => self.velocity = collide::reflect(self.velocity, hit.normal),
+            Obstacle::Paddle => {
+                self.velocity = collide::reflect(self.velocity, hit.normal);
+                cx.play_sound("paddle");
+            }
+            Obstacle::Wall => {
+                self.velocity = collide::reflect(self.velocity, hit.normal);
+                cx.play_sound("wall");
+            }
             Obstacle::Brick(i) => {
+                cx.play_sound("brick");
                 let brick = self.standing.remove(i);
                 cx.set(brick.handle, Property::Visible, Value::Bool(false));
                 self.score += points(brick.row);
@@ -205,6 +217,7 @@ impl BrickBreaker {
     }
 
     fn lose_ball(&mut self, cx: &mut Cx) {
+        cx.play_sound("lost");
         self.lives = self.lives.saturating_sub(1);
         if let Some(&marker) = self.handles.lives.get(self.lives as usize) {
             cx.set(marker, Property::Visible, Value::Bool(false));

@@ -25,7 +25,7 @@ jobs:
       - name: Install system packages
         run: |
           dnf install -y --setopt=install_weak_deps=False \
-            git gcc cmake pkgconf-pkg-config gtk4-devel \
+            git gcc cmake pkgconf-pkg-config gtk4-devel alsa-lib-devel \
             mesa-vulkan-drivers vulkan-loader cage xorg-x11-server-Xwayland
           mkdir -m 0700 -p "$XDG_RUNTIME_DIR"
 
@@ -43,6 +43,7 @@ jobs:
           rustc --version
           pkg-config --modversion gtk4
           cmake --version | head -1
+          pkg-config --modversion alsa
           cage -v
 
       - name: Run all checks

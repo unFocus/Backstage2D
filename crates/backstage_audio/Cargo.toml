@@ -7,12 +7,13 @@ publish.workspace = true
 
 [dependencies]
 backstage_core.workspace = true
+cpal.workspace = true
 hound.workspace = true
 ogg.workspace = true
 opus.workspace = true
+rtrb.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-hound.workspace = true
 proptest.workspace = true
 serde.workspace = true

@@ -14,6 +14,8 @@ struct Session {
     world: World,
     game: BrickBreaker,
     keys: InputState,
+    /// Each sound played, by name, with its tick.
+    heard: Vec<(u64, String)>,
 }
 
 impl Session {
@@ -21,7 +23,7 @@ impl Session {
         let project = project();
         let mut game = BrickBreaker::default();
         let world = game::start(&project, &mut game);
-        Session { project, world, game, keys: InputState::default() }
+        Session { project, world, game, keys: InputState::default(), heard: Vec::new() }
     }
 
     fn tick_with(&mut self, events: &[InputEvent]) -> InputFrame {
@@ -30,6 +32,10 @@ impl Session {
         }
         let frame = self.keys.take_frame();
         step(&self.project, &mut self.world, &mut self.game, &frame);
+        let tick = self.world.ticks() - 1;
+        for id in self.world.sounds_played() {
+            self.heard.push((tick, self.project.sounds[id].name.clone()));
+        }
         frame
     }
 
@@ -317,4 +323,62 @@ fn the_score_starts_over_with_each_game() {
     s.tap(Key::Enter);
     assert_eq!(s.scene(), "Play");
     assert_eq!((s.game.score, score_shown(&s)), (0, "Score 0".to_owned()));
+}
+
+fn names(heard: &[(u64, String)]) -> Vec<&str> {
+    heard.iter().map(|(_, name)| name.as_str()).collect()
+}
+
+#[test]
+fn launching_bouncing_breaking_and_losing_play_their_sounds() {
+    let play = || {
+        let mut s = started();
+        s.heard.clear();
+        s.tap(Key::ArrowUp);
+        let launched = s.world.ticks() - 2;
+        let mut broke = Vec::new();
+        while !s.game.serving {
+            let standing = s.game.standing.len();
+            s.ticks(1);
+            if s.game.standing.len() < standing {
+                broke.push(s.world.ticks() - 1);
+            }
+            assert!(s.world.ticks() < 1200, "the ball never fell");
+        }
+        (s.heard, launched, broke, s.world.ticks() - 1)
+    };
+    let (heard, launched, broke, lost) = play();
+    assert_eq!(heard.first(), Some(&(launched, "launch".to_owned())), "{heard:?}");
+    assert_eq!(heard.last(), Some(&(lost, "lost".to_owned())));
+    let names = names(&heard);
+    assert!(names.contains(&"wall") && !broke.is_empty(), "{names:?}");
+    for tick in broke {
+        assert!(heard.contains(&(tick, "brick".to_owned())), "a brick broke at tick {tick} without a sound");
+    }
+    assert_eq!(play().0, heard, "the same inputs, the same sounds");
+}
+
+#[test]
+fn the_paddle_sounds_when_the_ball_lands_on_it() {
+    let mut s = in_flight(Vec2::new(200.0, PADDLE_Y - 60.0), Vec2::new(0.0, 300.0));
+    s.game.paddle_x = 200.0;
+    s.heard.clear();
+    until(&mut s, 60, |g| g.velocity.y < 0.0);
+    assert_eq!(names(&s.heard), ["paddle"]);
+}
+
+#[test]
+fn every_sound_the_game_plays_is_in_the_project_and_its_files_decode() {
+    let project = project();
+    let files = asset_files();
+    for (name, ..) in project::SOUNDS {
+        assert!(project.sound_named(name).is_some(), "{name}");
+    }
+    for sound in project.sounds.values() {
+        for &backstage_core::SoundSource::File(asset) in &sound.sources {
+            let bytes = files.get(asset).unwrap();
+            let clip = backstage_audio::decode(bytes).unwrap_or_else(|e| panic!("{}: {e}", sound.name));
+            assert!(clip.frames() > 1000, "{}", sound.name);
+        }
+    }
 }

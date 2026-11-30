@@ -10,15 +10,16 @@
 //!
 //! Text is set in Atkinson Hyperlegible Next (SIL Open Font License; see
 //! `assets/fonts/atkinson-hyperlegible-next/OFL.txt` at the repository's
-//! root), a project asset built into the game with [`asset_files`].
+//! root), a project asset built into the game with [`asset_files`], like
+//! the sound effects ([`SOUNDS`], `games/brick_breaker/assets/sounds/`).
 
 use backstage_core::Figures;
 use backstage_core::input::Key;
 use backstage_core::{
     Align, AnimId, Animation, Asset, AssetFiles, AssetId, AssetKind, Binding, Color, CompId, Composition,
     Ease, EasePreset, Graph, Instance, Key as Keyframe, LoopMode, Node, NodeId, NodeKind, Paint,
-    PointerButton, Project, Property, Props, Shape, StateId, Stroke, Text, TimeMode, Track, Transition,
-    Trigger, Value, Vec2,
+    PointerButton, Project, Property, Props, Shape, Sound, SoundId, StateId, Stroke, Text, TimeMode, Track,
+    Transition, Trigger, Value, Vec2,
 };
 use backstage_core::{EditorPrefs, ProjectSettings, PublishSettings, Time};
 use std::collections::BTreeMap;
@@ -61,15 +62,39 @@ pub mod ids {
     pub const FONT: AssetId = AssetId::from_raw(0xbb00_4001);
 }
 
+/// The sound effects: original, synthesized for the game, four in Ogg Opus
+/// and the wall's in WAV (so both formats ship). Each is an asset and a
+/// sound of the same name, which the game code plays.
+pub const SOUNDS: [(&str, &str, AssetId, SoundId); 5] = [
+    ("launch", "assets/sounds/launch.opus", AssetId::from_raw(0xbb00_4002), SoundId::from_raw(0xbb00_5001)),
+    ("paddle", "assets/sounds/paddle.opus", AssetId::from_raw(0xbb00_4003), SoundId::from_raw(0xbb00_5002)),
+    ("wall", "assets/sounds/wall.wav", AssetId::from_raw(0xbb00_4004), SoundId::from_raw(0xbb00_5003)),
+    ("brick", "assets/sounds/brick.opus", AssetId::from_raw(0xbb00_4005), SoundId::from_raw(0xbb00_5004)),
+    ("lost", "assets/sounds/lost.opus", AssetId::from_raw(0xbb00_4006), SoundId::from_raw(0xbb00_5005)),
+];
+
+/// The sound files, in `SOUNDS`' order.
+const SOUND_FILES: [&[u8]; 5] = [
+    include_bytes!("../assets/sounds/launch.opus"),
+    include_bytes!("../assets/sounds/paddle.opus"),
+    include_bytes!("../assets/sounds/wall.wav"),
+    include_bytes!("../assets/sounds/brick.opus"),
+    include_bytes!("../assets/sounds/lost.opus"),
+];
+
 /// Where the font sits in the project folder.
 pub const FONT_PATH: &str = "assets/fonts/AtkinsonHyperlegibleNext-wght.ttf";
 
-/// The project's asset files: the font, built into the game.
+/// The project's asset files, built into the game: the font and the sound
+/// effects.
 pub fn asset_files() -> AssetFiles {
     let font =
         include_bytes!("../../../assets/fonts/atkinson-hyperlegible-next/AtkinsonHyperlegibleNext-wght.ttf");
     let mut files = AssetFiles::new();
     files.insert(FONT, font.to_vec());
+    for ((_, _, asset, _), bytes) in SOUNDS.iter().zip(SOUND_FILES) {
+        files.insert(*asset, bytes.to_vec());
+    }
     files
 }
 
@@ -124,6 +149,20 @@ pub fn project() -> Project {
         ("launch".into(), launch),
         ("start".into(), vec![Binding::Key(Key::Enter), Binding::Pointer(PointerButton::Primary)]),
     ]);
+    let mut assets = BTreeMap::from([(
+        FONT,
+        Asset { name: "Atkinson Hyperlegible Next".into(), path: FONT_PATH.into(), kind: AssetKind::Font },
+    )]);
+    let mut sounds = BTreeMap::new();
+    for &(name, path, asset, sound) in &SOUNDS {
+        assets.insert(asset, Asset { name: name.into(), path: path.into(), kind: AssetKind::Audio });
+        sounds.insert(sound, Sound::file(name, asset));
+    }
+    // A little variety where a sound repeats a lot.
+    for (name, semitones) in [("brick", 0.5), ("wall", 1.0)] {
+        let id = SOUNDS.iter().find(|s| s.0 == name).unwrap().3;
+        sounds.get_mut(&id).unwrap().pitch_variation = semitones;
+    }
     Project {
         settings: ProjectSettings {
             stage_width: STAGE_W as u32,
@@ -135,17 +174,10 @@ pub fn project() -> Project {
         publish: PublishSettings { title: "Brick Breaker".into(), ..PublishSettings::default() },
         director,
         compositions,
-        assets: BTreeMap::from([(
-            FONT,
-            Asset {
-                name: "Atkinson Hyperlegible Next".into(),
-                path: FONT_PATH.into(),
-                kind: AssetKind::Font,
-            },
-        )]),
+        assets,
         clocks: BTreeMap::new(),
         actions,
-        sounds: BTreeMap::new(),
+        sounds,
     }
 }
 

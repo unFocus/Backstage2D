@@ -37,6 +37,8 @@ changing anything architectural.
 
 ## Environment
 - **Dev host:** Bazzite (immutable Fedora 44), KDE on Wayland, AMD RX 6800.
+- **Audio build deps:** brew's `cmake` (libopus is built from source) and
+  `alsa-lib` (headers for cpal; the binary loads the system's libasound).
 - **Installing system libraries:** use **Homebrew or ujust**, never
   distrobox, toolbox, or `rpm-ostree`. Check what's available with
   `brew info` / `ujust --list` rather than assuming.
@@ -66,7 +68,8 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
 # lit_vectors keys: I stats overlay (FPS, CPU/GPU ms per pass, memory), P vsync; --low-power picks the integrated GPU
 ```
 - `BACKSTAGE_WGPU_FALLBACK=1` forces the software renderer (lavapipe). Tests
-  set it.
+  set it. `BACKSTAGE_AUDIO=off` keeps the player silent; `scripts/check.sh`
+  and the smoke tests set it.
 - A project path on the command line (or `BACKSTAGE_PROJECT=<dir>`; the
   argument wins) makes the editor open that project at startup instead of
   the built-in sample. File → Open (Ctrl+O) sends another one to the
@@ -181,7 +184,9 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   `stop_music` and its fade end. `backstage_audio` (player only) decodes WAV
   and Ogg Opus at load and mixes offline-testably; `Feed` turns each tick
   into mixer `Message`s, after a `Message::Frame(last_tick)` per frame. The
-  mixer must never allocate (`tests/no_alloc.rs`).
+  mixer must never allocate (`tests/no_alloc.rs`). The player plays them
+  through `backstage_audio::Output` (cpal); the brick breaker's sound files
+  live in `games/brick_breaker/assets/sounds/`.
 - **Script overrides** (`World::set` for an instance's placement,
   `set_node` inside it) beat animation, which beats rest values. Frames
   between ticks interpolate them from the tick's start
