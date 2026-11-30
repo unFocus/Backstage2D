@@ -436,8 +436,38 @@ Game code runs in `step` and can move things.
     arithmetic.
   - Each lost ball hides a life marker and re-serves (snapped). The last
     raises `lost`, and the director goes back to Title.
-  - The ball passes through the paddle and the bricks until collision
-    queries land.
+  - The ball passed through the paddle and the bricks until collision
+    queries landed (below).
+
+### Collision queries (2026-11-29, M6)
+- **`backstage_core::collide` is plain geometry:** `Aabb`, `Circle`, and
+  `Collider` values, with overlap tests, contacts (a push-out normal and
+  depth), and swept tests (`Circle::sweep`, `Aabb::sweep`) that return a
+  `Hit` (the fraction of the motion and the surface normal). `first_hit`
+  picks the earliest of a list, the first listed on a tie. Overlaps are
+  strict, so a shape moved to a hit only touches and can move away; a shape
+  that starts overlapping hits at once going in and never going out.
+  Corners of a box are rounded for a circle, as they should be.
+- **Game code holds its shapes.** Nothing reads the world or the art:
+  colliders aren't authored yet, and art bounds come from tessellation,
+  which core can't use. Authored colliders (and ones from art) come with
+  tiles in M8. So there's no `Cx` change, and code parity is unaffected.
+- **Deterministic:** only `+ - * /` and `sqrt` (correctly rounded in IEEE
+  754), no trigonometry or fused multiply-adds, fixed tie orders. The
+  brick breaker's paddle aims with a slope, not an angle, for the same
+  reason.
+- **Fast rates (the open question in the clocks addendum):** sweeps, not
+  substeps. A tick tests its whole motion, so no speed or clock rate
+  tunnels. Code resolves a tick by sweeping, moving to the hit, responding,
+  and sweeping again with the time left, a bounded number of times (the
+  brick breaker's `MAX_BOUNCES`, 8); any motion left after that is dropped.
+- **The brick breaker** now bounces off three walls (boxes outside the
+  field), the paddle, and the bricks. The paddle aims the ball by where it
+  lands (straight up in the middle, up to 60° from vertical at the ends, at
+  the same speed); side hits just reflect, so a missed ball still falls. A
+  broken brick is hidden, not despawned: an `Instance` node with nothing
+  bound plays its defaults, so a despawned brick would come back. Clearing
+  every brick does nothing special until the template.
 
 
 
@@ -465,8 +495,8 @@ during play. So:
   - **hit-stop:** pausing a clock for a duration measured on its parent, so
     the pause itself can end
 - **The logic tick stays fixed in real time.** Game code receives the `dt` of
-  the clock it runs on. Open question for M6: how collision handles fast
-  rates (substeps, or a limit).
+  the clock it runs on. Collision handles fast rates with swept tests (see
+  the implementation notes, "Collision queries").
 - **Scrubbing is unaffected:** the timeline samples a clip at a time value. A
   simulation preview gets controls for clock rates.
 - **Audio** can follow a clock or ignore it, per sound (decided with audio).

@@ -18,8 +18,9 @@ and in the standalone player. Every edit is an undoable command that survives
 stage and editor crashes. The editor has a timeline, Layers, Properties, and
 a Library, with editing on the stage itself (selection, marquee, move, scale
 and rotate handles, grid snapping). Projects publish to movies that the
-player opens. M6 (a playable brick breaker) is under way: the runtime world
-is built, and clocks and a fixed `step` come next. See the
+player opens. M6 (a playable brick breaker) is under way: the world, clocks,
+a fixed `step`, the director, the engine API, and collision are built, and
+text, audio, and the finished template come next. See the
 [roadmap](docs/roadmap.md), and start with [`docs/`](docs/README.md). The original 2012 AS3 Backstage2D is preserved on
 the [`archive`](https://github.com/unFocus/Backstage2D/tree/archive) branch.
 

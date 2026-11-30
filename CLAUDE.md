@@ -167,6 +167,11 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   `set_node` inside it) beat animation, which beats rest values. Frames
   between ticks interpolate them from the tick's start
   (`looking_ahead(project, dt)`); call `snap` after a teleport.
+- **Collision is `backstage_core::collide`:** plain values (`Aabb`,
+  `Circle`), overlaps, contacts, and swept tests; game code builds its own
+  shapes (nothing is authored yet). Resolve motion by sweeping, moving to
+  the hit, and sweeping the rest, a bounded number of times a tick, never
+  by substeps. Keep it to `+ - * /` and `sqrt`.
 - **Games live in `games/`**, one crate each: a library (code and a project
   built in code) plus a binary calling `backstage_player::run_project`.
   Nothing depends on a game. Their tests run `backstage_script::subset`

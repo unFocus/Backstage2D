@@ -190,7 +190,10 @@ frames). The steps inside each milestone get planned when it starts.
     paddle, serve, walls, lives, title and play scenes; no paddle or brick
     hits until collision), and an early subset lint
     (`backstage_script::subset`) that its tests run over its code.
-- [ ] **Collision queries:** circles and boxes, in core, deterministic.
+- [x] **Collision queries:** circles and boxes, in core, deterministic
+  (`backstage_core::collide`: overlaps, contacts, and swept tests, so fast
+  balls and fast clocks don't tunnel). The brick breaker's ball bounces off
+  the paddle (aimed by where it lands) and breaks bricks.
 - [ ] **Text, first path:** one font for a score
   ([ADR 0010](adr/0010-render-policies.md)).
 - [ ] **Audio:** sound effects and music.

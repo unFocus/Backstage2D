@@ -7,14 +7,17 @@
 //!
 //! What it does so far: the paddle follows the arrow keys (or A and D) or
 //! the pointer, and the ball rides on it until `launch`. The ball then
-//! bounces off the walls. A ball past the bottom costs a life, and after the
-//! last one the game raises `lost`, which takes the director back to the
-//! title. The ball passes through the paddle and the bricks for now:
-//! hitting them comes with collision queries, the next roadmap item.
+//! bounces off the walls, the paddle (which aims it: the further from the
+//! middle, the steeper), and the bricks, which break. Collision is
+//! `backstage_core::collide`'s swept queries, so a fast ball can't pass
+//! through anything. A ball past the bottom costs a life, and after the last
+//! one the game raises `lost`, which takes the director back to the title.
+//! Clearing every brick does nothing special yet.
 
 pub mod project;
 
-use backstage_core::{Cx, Game, Handle, Vec2};
+use backstage_core::collide::{self, Circle, Collider, Hit};
+use backstage_core::{Cx, Game, Handle, Property, Value, Vec2};
 use project::layout::*;
 use serde::{Deserialize, Serialize};
 
@@ -24,6 +27,12 @@ pub use project::project;
 pub const PADDLE_SPEED: f32 = 420.0;
 /// The ball's velocity when launched, in px/s (up and to the right).
 pub const LAUNCH_VELOCITY: Vec2 = Vec2::new(170.0, -280.0);
+/// How many bounces one tick resolves; any motion left after them is
+/// dropped, which bounds the work in a tick.
+pub const MAX_BOUNCES: u32 = 8;
+/// How steeply the paddle's ends send the ball: across per unit up
+/// (tan 60°), so no hit leaves flatter than 30° from horizontal.
+pub const PADDLE_SLOPE: f32 = 1.732_050_8;
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct BrickBreaker {
@@ -37,7 +46,24 @@ pub struct BrickBreaker {
     pub pointer_x: Option<f32>,
     /// The press that started the scene doesn't also launch.
     pub just_started: bool,
+    /// The bricks not yet broken, top row first.
+    pub standing: Vec<Brick>,
     pub handles: Handles,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Brick {
+    pub row: usize,
+    pub column: usize,
+    pub handle: Handle,
+}
+
+/// What the ball can hit; a brick by its place in `standing`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Obstacle {
+    Wall,
+    Paddle,
+    Brick(usize),
 }
 
 /// The play scene's instances, found when it starts. A scene change
@@ -54,13 +80,16 @@ impl Game for BrickBreaker {
     fn scene_started(&mut self, cx: &mut Cx) {
         if cx.scene() != Some("Play") {
             self.handles = Handles::default();
+            self.standing.clear();
             return;
         }
         let mut bricks = Vec::new();
+        self.standing.clear();
         for row in 0..ROWS {
             for column in 0..COLUMNS {
-                if let Some(h) = cx.find(&format!("brick {row}-{column}")) {
-                    bricks.push(h);
+                if let Some(handle) = cx.find(&format!("brick {row}-{column}")) {
+                    bricks.push(handle);
+                    self.standing.push(Brick { row, column, handle });
                 }
             }
         }
@@ -113,31 +142,60 @@ impl BrickBreaker {
         }
     }
 
+    /// Moves the ball a tick, bouncing off whatever it meets first, then
+    /// moving on with the time left.
     fn move_ball(&mut self, cx: &mut Cx, dt: f32) {
-        let mut at = self.ball + self.velocity * dt;
-        // Reflect off the walls: the ball's edge never passes one.
-        if at.x - BALL_R < LEFT {
-            at.x = 2.0 * (LEFT + BALL_R) - at.x;
-            self.velocity.x = self.velocity.x.abs();
+        let mut left = 1.0;
+        for _ in 0..MAX_BOUNCES {
+            let motion = self.velocity * (dt * left);
+            let ball = Circle::new(self.ball, BALL_R);
+            let Some((what, hit)) = collide::first_hit(ball, motion, self.obstacles()) else {
+                self.ball += motion;
+                break;
+            };
+            self.ball += motion * hit.t;
+            left *= 1.0 - hit.t;
+            self.bounce(cx, what, hit);
         }
-        if at.x + BALL_R > RIGHT {
-            at.x = 2.0 * (RIGHT - BALL_R) - at.x;
-            self.velocity.x = -self.velocity.x.abs();
-        }
-        if at.y - BALL_R < TOP {
-            at.y = 2.0 * (TOP + BALL_R) - at.y;
-            self.velocity.y = self.velocity.y.abs();
-        }
-        self.ball = at;
-        if at.y - BALL_R > STAGE_H {
+        if self.ball.y - BALL_R > STAGE_H {
             self.lose_ball(cx);
+        }
+    }
+
+    /// The walls (as boxes outside the field), the paddle, and the bricks
+    /// still standing, in that order.
+    pub fn obstacles(&self) -> Vec<(Obstacle, Collider)> {
+        let far = 100.0;
+        let mut list = vec![
+            (Obstacle::Wall, Collider::aabb(Vec2::new(LEFT - far, -far), Vec2::new(LEFT, STAGE_H + far))),
+            (Obstacle::Wall, Collider::aabb(Vec2::new(RIGHT, -far), Vec2::new(RIGHT + far, STAGE_H + far))),
+            (Obstacle::Wall, Collider::aabb(Vec2::new(-far, -far), Vec2::new(STAGE_W + far, TOP))),
+            (Obstacle::Paddle, Collider::Aabb(paddle_box(self.paddle_x))),
+        ];
+        for (i, brick) in self.standing.iter().enumerate() {
+            list.push((Obstacle::Brick(i), Collider::Aabb(brick_box(brick.row, brick.column))));
+        }
+        list
+    }
+
+    fn bounce(&mut self, cx: &mut Cx, what: Obstacle, hit: Hit) {
+        match what {
+            Obstacle::Paddle if hit.normal.y < 0.0 => {
+                self.velocity = aim(self.ball.x - self.paddle_x, self.velocity.length())
+            }
+            Obstacle::Wall | Obstacle::Paddle => self.velocity = collide::reflect(self.velocity, hit.normal),
+            Obstacle::Brick(i) => {
+                let brick = self.standing.remove(i);
+                cx.set(brick.handle, Property::Visible, Value::Bool(false));
+                self.velocity = collide::reflect(self.velocity, hit.normal);
+            }
         }
     }
 
     fn lose_ball(&mut self, cx: &mut Cx) {
         self.lives = self.lives.saturating_sub(1);
         if let Some(&marker) = self.handles.lives.get(self.lives as usize) {
-            cx.set(marker, backstage_core::Property::Visible, backstage_core::Value::Bool(false));
+            cx.set(marker, Property::Visible, Value::Bool(false));
         }
         if self.lives == 0 {
             cx.raise("lost");
@@ -161,4 +219,22 @@ impl BrickBreaker {
 /// Where the ball rests on a paddle at `paddle_x`.
 pub fn serve_point(paddle_x: f32) -> Vec2 {
     Vec2::new(paddle_x, PADDLE_Y - PADDLE_HALF_H - BALL_R)
+}
+
+/// The paddle's box at `paddle_x`.
+pub fn paddle_box(paddle_x: f32) -> collide::Aabb {
+    collide::Aabb::from_center(Vec2::new(paddle_x, PADDLE_Y), Vec2::new(PADDLE_HALF_W, PADDLE_HALF_H))
+}
+
+/// Brick `(row, column)`'s box, where the project puts it.
+pub fn brick_box(row: usize, column: usize) -> collide::Aabb {
+    collide::Aabb::from_center(project::brick_position(row, column), Vec2::new(BRICK_W, BRICK_H) * 0.5)
+}
+
+/// The velocity off the paddle for a hit `offset` px from its middle:
+/// straight up in the middle, up to `PADDLE_SLOPE` across at the ends
+/// (and past them, on the rounded corners), at `speed`.
+pub fn aim(offset: f32, speed: f32) -> Vec2 {
+    let across = (offset / PADDLE_HALF_W).clamp(-1.0, 1.0) * PADDLE_SLOPE;
+    Vec2::new(across, -1.0).normalize() * speed
 }

@@ -69,6 +69,30 @@ impl Session {
     }
 }
 
+/// A game in play with the ball set going from `at` at `velocity`.
+fn in_flight(at: Vec2, velocity: Vec2) -> Session {
+    let mut s = started();
+    s.game.serving = false;
+    s.game.ball = at;
+    s.game.velocity = velocity;
+    s
+}
+
+/// Ticks until `done`, at most `limit` times.
+fn until(s: &mut Session, limit: u32, done: impl Fn(&BrickBreaker) -> bool) {
+    for _ in 0..limit {
+        s.ticks(1);
+        if done(&s.game) {
+            return;
+        }
+    }
+    panic!("not within {limit} ticks: {:?}", (s.game.ball, s.game.velocity));
+}
+
+fn hidden(s: &Session, handle: Handle) -> bool {
+    s.world.placement_override(handle, Property::Visible) == Some(Value::Bool(false))
+}
+
 fn started() -> Session {
     let mut s = Session::new();
     assert_eq!(s.scene(), "Title");
@@ -171,7 +195,73 @@ fn the_same_inputs_give_the_same_game() {
         (s.world, s.game)
     };
     let (world, game) = play();
+    assert!(game.standing.len() < ROWS * COLUMNS, "bricks broke along the way");
     assert_eq!(play(), (world.clone(), game.clone()));
     let text = ron::to_string(&(&world, &game)).unwrap();
     assert_eq!(ron::from_str::<(World, BrickBreaker)>(&text).unwrap(), (world, game), "and it serializes");
+}
+
+#[test]
+fn the_paddle_sends_the_ball_back_up_aimed_by_where_it_hits() {
+    let mid = STAGE_W / 2.0;
+    let mut s = in_flight(Vec2::new(mid, PADDLE_Y - 60.0), Vec2::new(0.0, 300.0));
+    until(&mut s, 60, |g| g.velocity.y < 0.0);
+    assert!((s.game.velocity - Vec2::new(0.0, -300.0)).length() < 1e-3, "the middle: straight up");
+    assert!(s.game.ball.y + BALL_R <= PADDLE_Y - PADDLE_HALF_H + 1e-3, "on top, not inside: {}", s.game.ball);
+
+    let mut s = in_flight(Vec2::new(mid - 20.0, PADDLE_Y - 60.0), Vec2::new(100.0, 300.0));
+    until(&mut s, 60, |g| g.velocity.y < 0.0);
+    let v = s.game.velocity;
+    assert!(v.x < 0.0, "the left part sends it left, whichever way it came: {v}");
+    assert!((v.length() - Vec2::new(100.0, 300.0).length()).abs() < 1e-2, "at the same speed");
+
+    let mut s = in_flight(Vec2::new(mid + PADDLE_HALF_W, PADDLE_Y - 60.0), Vec2::new(0.0, 300.0));
+    until(&mut s, 60, |g| g.velocity.y < 0.0);
+    let v = s.game.velocity;
+    assert!((v.x / -v.y - PADDLE_SLOPE).abs() < 1e-3, "the end: the steepest: {v}");
+}
+
+#[test]
+fn a_ball_past_the_paddle_still_falls() {
+    let x = STAGE_W / 2.0 + PADDLE_HALF_W + BALL_R + 1.0;
+    let mut s = in_flight(Vec2::new(x, PADDLE_Y - 60.0), Vec2::new(0.0, 300.0));
+    s.until_served(120);
+    assert_eq!(s.game.lives, 2);
+}
+
+#[test]
+fn a_brick_hit_breaks_that_brick_and_turns_the_ball() {
+    let (row, column) = (ROWS - 1, 3);
+    let under = brick_box(row, column);
+    let mut s = in_flight(Vec2::new(under.center().x, under.max.y + 40.0), Vec2::new(0.0, -300.0));
+    until(&mut s, 60, |g| g.standing.len() < ROWS * COLUMNS);
+    assert_eq!(s.game.standing.len(), ROWS * COLUMNS - 1, "one brick");
+    let gone = s.game.handles.bricks[row * COLUMNS + column];
+    assert!(hidden(&s, gone), "it's hidden");
+    assert!(!s.game.standing.iter().any(|b| b.handle == gone));
+    assert_eq!(s.game.handles.bricks.iter().filter(|&&h| hidden(&s, h)).count(), 1, "and only it");
+    assert_eq!(s.game.velocity, Vec2::new(0.0, 300.0), "it bounces back down");
+    assert!(s.game.ball.y - BALL_R >= under.max.y - 1e-3, "from under the brick: {}", s.game.ball);
+}
+
+#[test]
+fn a_ball_too_fast_to_see_still_hits_what_it_meets() {
+    // 200 px a tick, past all five rows of bricks in one without sweeps.
+    let under = brick_box(ROWS - 1, 6);
+    let mut s = in_flight(Vec2::new(under.center().x, PADDLE_Y - 30.0), Vec2::new(0.0, -12_000.0));
+    s.ticks(1);
+    let broken: Vec<_> = s.game.handles.bricks.iter().filter(|&&h| hidden(&s, h)).collect();
+    assert_eq!(
+        broken,
+        [&s.game.handles.bricks[(ROWS - 1) * COLUMNS + 6]],
+        "the bottom brick, none behind it"
+    );
+    assert!(s.game.velocity.y > 0.0, "and turns there");
+    assert!(s.game.ball.y - BALL_R > under.max.y, "{}", s.game.ball);
+
+    // And down onto the paddle.
+    let mut s = in_flight(Vec2::new(STAGE_W / 2.0, PADDLE_Y - 30.0), Vec2::new(0.0, 12_000.0));
+    s.ticks(1);
+    assert!(!s.game.serving && s.game.velocity.y < 0.0, "the paddle sends it back");
+    assert!(s.game.ball.y < PADDLE_Y, "{}", s.game.ball);
 }

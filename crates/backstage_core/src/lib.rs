@@ -5,6 +5,7 @@
 //! `docs/architecture.md`.
 
 pub mod animation;
+pub mod collide;
 pub mod command;
 pub mod document;
 pub mod edit;
@@ -28,6 +29,7 @@ pub mod validate;
 pub mod world;
 
 pub use animation::{Animation, Ease, EasePreset, Key, LoopMode, Marker, Property, Track, Value, ValueKind};
+pub use collide::{Aabb, Circle, Collider, Contact, Hit};
 pub use command::{Command, CommandError};
 pub use document::{Document, Entry, EntryError, ReplayError};
 pub use eval::{DrawContent, DrawItem, NodeState, Scene, evaluate, evaluate_from};
