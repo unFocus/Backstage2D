@@ -145,6 +145,7 @@ pub fn project() -> Project {
         )]),
         clocks: BTreeMap::new(),
         actions,
+        sounds: BTreeMap::new(),
     }
 }
 

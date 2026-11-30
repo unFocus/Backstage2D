@@ -25,7 +25,7 @@
 
 use crate::assets::AssetFiles;
 use crate::graph::Graph;
-use crate::id::{AssetId, ClockId, CompId};
+use crate::id::{AssetId, ClockId, CompId, SoundId};
 use crate::input::Binding;
 use crate::io::ron_options;
 use crate::node::NodeFlags;
@@ -33,6 +33,7 @@ use crate::project::{
     Asset, ClockDef, Composition, EditorPrefs, FORMAT_VERSION, Project, ProjectSettings, PublishSettings,
     Scene,
 };
+use crate::sound::Sound;
 use crate::validate::ValidationError;
 use flate2::Compression;
 use serde::{Deserialize, Serialize};
@@ -106,6 +107,8 @@ struct MovieOut<'a> {
     clocks: &'a BTreeMap<ClockId, ClockDef>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     actions: &'a BTreeMap<String, Vec<Binding>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    sounds: &'a BTreeMap<SoundId, Sound>,
 }
 
 /// The payload, as read. `format_version` is checked first, on its own.
@@ -127,6 +130,8 @@ struct MovieIn {
     clocks: BTreeMap<ClockId, ClockDef>,
     #[serde(default)]
     actions: BTreeMap<String, Vec<Binding>>,
+    #[serde(default)]
+    sounds: BTreeMap<SoundId, Sound>,
 }
 
 /// `project` as a movie plays it: no editor preferences, no publish output
@@ -169,6 +174,7 @@ pub fn publish(project: &Project, files: &AssetFiles) -> Result<Vec<u8>, Publish
         assets: &project.assets,
         clocks: &project.clocks,
         actions: &project.actions,
+        sounds: &project.sounds,
     };
     let text = ron_options().to_string(&payload).map_err(|e| PublishError::Serialize(e.to_string()))?;
     wrap(text.as_bytes(), &assets).map_err(PublishError::Serialize)
@@ -373,6 +379,7 @@ pub fn read_movie(bytes: &[u8]) -> Result<Movie, MovieError> {
         assets: data.assets,
         clocks: data.clocks,
         actions: data.actions,
+        sounds: data.sounds,
     };
     project.validate().map_err(MovieError::Invalid)?;
     let Some(files) = files else {
@@ -698,6 +705,7 @@ mod tests {
             assets: &project.assets,
             clocks: &project.clocks,
             actions: &project.actions,
+            sounds: &project.sounds,
         };
         let e = movie_error(&wrapped(&payload_of(&data)));
         assert!(matches!(e, MovieError::UnsupportedFormat { found } if found == FORMAT_VERSION + 1), "{e}");
@@ -718,6 +726,7 @@ mod tests {
             assets: &project.assets,
             clocks: &project.clocks,
             actions: &project.actions,
+            sounds: &project.sounds,
         };
         assert!(
             matches!(movie_error(&wrapped(&payload_of(&data))), MovieError::Parse(m) if m.contains("twice"))
@@ -737,6 +746,7 @@ mod tests {
             assets: &project.assets,
             clocks: &project.clocks,
             actions: &project.actions,
+            sounds: &project.sounds,
         };
         assert!(matches!(movie_error(&wrapped(&payload_of(&data))), MovieError::Invalid(_)));
     }

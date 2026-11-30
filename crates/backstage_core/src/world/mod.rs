@@ -20,10 +20,11 @@ pub use clocks::ClockState;
 pub use mixer::{Layer, Mixer, Weight};
 
 use crate::animation::{Property, Value};
-use crate::id::{AnimId, ClockId, CompId, NodeId, StateId};
+use crate::id::{AnimId, ClockId, CompId, NodeId, SoundId, StateId};
 use crate::node::{NodeKind, TimeMode};
 use crate::project::Project;
 use crate::rate::{Accumulator, Rate};
+use crate::sound::{Music, MusicId};
 use crate::time::Time;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -155,6 +156,19 @@ pub struct World {
     /// about; `step` calls `Game::scene_started` and clears it.
     #[serde(default, skip_serializing_if = "is_false")]
     pub(crate) entered: bool,
+    /// The one-shot sounds this tick played, in order: `step` clears them as
+    /// a tick starts, so after it they are that tick's sound events.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) played: Vec<SoundId>,
+    /// Music game code started and hasn't finished stopping.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    music: BTreeMap<MusicId, Music>,
+    #[serde(default, skip_serializing_if = "is_zero_count")]
+    next_music: u32,
+}
+
+fn is_zero_count(n: &u32) -> bool {
+    *n == 0
 }
 
 fn is_false(b: &bool) -> bool {
@@ -471,6 +485,8 @@ impl World {
     /// show as they are. Angles interpolate as plain numbers.
     pub fn looking_ahead(&self, project: &Project, dt: Time) -> World {
         let mut ahead = self.clone();
+        // It plays nothing: sound comes from ticks only.
+        ahead.played.clear();
         ahead.advance(dt);
         let tick = project.tick().flicks();
         let w = if tick > 0 { (dt.flicks() as f64 / tick as f64).clamp(0.0, 1.0) as f32 } else { 1.0 };
@@ -519,6 +535,54 @@ impl World {
             };
         }
         true
+    }
+
+    // Sound (ADR 0012).
+
+    /// Plays a sound once, as this tick's event.
+    pub fn play_sound(&mut self, sound: SoundId) {
+        self.played.push(sound);
+    }
+
+    /// The one-shot sounds the last tick played, in order.
+    pub fn sounds_played(&self) -> &[SoundId] {
+        &self.played
+    }
+
+    /// Starts a sound as music: world state until stopped.
+    pub fn play_music(&mut self, sound: SoundId) -> MusicId {
+        let id = MusicId(self.next_music);
+        self.next_music += 1;
+        self.music.insert(id, Music { sound, started: self.ticks, stopping: None });
+        id
+    }
+
+    /// Fades music out over `fade` of real time from this tick; the world
+    /// forgets it when the fade is over (at the end of this tick for no
+    /// fade). False if it's gone or already stopping.
+    pub fn stop_music(&mut self, id: MusicId, fade: Time) -> bool {
+        match self.music.get_mut(&id) {
+            Some(music) if music.stopping.is_none() => {
+                music.stopping = Some((self.ticks, fade.max(Time::ZERO)));
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The music playing (or fading out), by its handle.
+    pub fn music(&self) -> &BTreeMap<MusicId, Music> {
+        &self.music
+    }
+
+    /// Ends a tick's sound: drops music whose fade-out is over by the end
+    /// of the tick `tick` long.
+    pub(crate) fn finish_music(&mut self, tick: Time) {
+        let end = self.ticks + 1;
+        self.music.retain(|_, music| match music.stopping {
+            Some((since, fade)) => tick * ((end - since) as i64) < fade,
+            None => true,
+        });
     }
 
     /// How many logic ticks `step` has run on this world.

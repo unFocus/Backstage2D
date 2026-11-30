@@ -9,11 +9,14 @@ containers or `rpm-ostree` layering.
   components.
 - GTK 4 dev files (headers and `.pc`), needed to build `backstage_tools`.
   The system image ships the GTK runtime but not the dev files.
+- cmake and a C compiler: `backstage_audio` builds libopus (BSD) from
+  source and links it statically (ADR 0012). The system has `cc`; cmake
+  comes from brew.
 - A Vulkan driver. The system Mesa RADV works; wgpu picks the GPU itself.
 
 ## Install
 ```sh
-brew install gtk4 pkgconf
+brew install gtk4 pkgconf cmake
 ```
 
 The system `/usr/bin/pkg-config` comes first on `PATH` and can't see brew's

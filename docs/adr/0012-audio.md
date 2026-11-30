@@ -223,6 +223,71 @@ editor's stage (`ToStage::Load` carries them), and game binaries
 - New dependencies get a licence check. LGPL and MPL are acceptable
   (statically linked LGPL code has to be relinkable by users); GPL isn't.
 
+## Implementation notes
+
+### Stage 1, part 1: sounds, decoding, and the mixer offline (2026-11-30)
+- **No Firewheel.** The spike (firewheel 0.15) found a sampler that can
+  follow our clocks (a playback speed, pausing, events scheduled to the
+  sample), but each voice is a graph node, so we would write the voice pool
+  anyway; per-tick rate changes become events to every node on a clock; and
+  it brings about 79 crates, symphonia among them, which we don't need. Our
+  needs (a few dozen voices, two buses, fades, one rate per clock per tick,
+  deterministic offline renders) took a few hundred lines that we test
+  fully. Firewheel stays a candidate for stage 4's effects.
+- **A sound's clock is explicit:** `Sound.clock: Option<ClockId>`, and
+  `None` plays in real time. "Effects follow the game's clock" had no
+  referent: no clock is the game's (the brick breaker has none), so the
+  per-bus defaults are dropped.
+- **Data.** `project.sounds: BTreeMap<SoundId, Sound>` in `project.ron` and
+  movies, left out when empty (so `FORMAT_VERSION` stays 2). A `Sound` has
+  sources (`SoundSource::File(AssetId)`, an `Audio` asset; synths join the
+  enum), a volume, `pitch_variation` (± semitones) and `volume_variation`
+  (± fraction), a bus, a clock, and `looping` (for music; one-shots play
+  once). Names are unique.
+- **World.** `World::sounds_played()` is the last tick's one-shots: `step`
+  clears it as a tick starts, and look-ahead copies are silent.
+  `World::music()` holds music game code started (`MusicId` handles, never
+  reused), with the tick it started and, once stopped, the tick and a fade
+  in real time; the world forgets it when the fade has run. Engine API:
+  `cx.play_sound(name)`, `cx.play_music(name) -> Option<MusicId>`,
+  `cx.stop_music(id, fade)`, `cx.music_playing(id)`.
+- **`backstage_audio`** (player only, enforced by `dependency_boundaries`):
+  - **Decoding** sniffs the first bytes. WAV through `hound` (8 to 32-bit
+    integer, 32-bit float; mono or stereo; any rate, resampled as it
+    plays). Ogg Opus through `ogg` and `opus` (libopus, built from source
+    with cmake and linked statically): the first stream, decoded at 48 kHz,
+    trimmed by pre-skip and the last granule position, output gain applied.
+    Channel mapping family 0 only.
+  - **Everything decodes at load**, music included (`Bank::load`). Streaming
+    music on a worker thread waits for a game with long recorded music;
+    stage 3's music is sequences.
+  - **The mixer** is 48 kHz stereo `f32`: 64 voices (a new one-shot replaces
+    the oldest one-shot, never music), Catmull-Rom interpolation, two buses,
+    linear fades, a xorshift generator for the random choices. `send` and
+    `render` never allocate or free (a test with a counting allocator
+    checks); clips are shared with the bank.
+  - **Clock rates:** the feed measures how far each clock moved over a tick,
+    divided by the tick. That captures parents, ramps, pauses, and
+    hit-stops exactly, with no clock API of its own. The mixer eases each
+    clock's speed to the new rate over one tick, so changes don't click.
+  - **Hit-stop (open question 1):** a stopped clock first held its voices at
+    their current sample, a DC level that clicked at both ends (seen in the
+    golden render's waveform). Now a voice's gain falls in proportion below
+    a tenth of normal speed, so a hit-stop sounds like a fast tape stop,
+    then silence, then the sound resumes where it was. Whether that is the
+    right feel is still to be judged by ear in the brick breaker.
+  - **Timing.** Messages carry their tick. The player sends `Frame(last)`
+    before each frame's messages, naming the last tick it ran; the mixer
+    places that tick `latency` frames ahead of what it has rendered, and
+    other ticks at their distance from it, so a frame's ticks keep their
+    spacing. A frame whose last tick would land in the past, or more than
+    twice the latency ahead (drift between the player's clock and the
+    device's), is placed afresh. Placing each tick as it arrived failed:
+    in a frame of several ticks, the later ones looked far ahead.
+  - **Tests** render offline: the mixer's behaviours one by one, the feed
+    from `step`, and a golden render of a scripted game
+    (`tests/golden/scene.wav`, compared within 2/1000).
+
 ## Open questions
 - **Hit-stop and effects:** effects follow the game clock by default, so a
   brick's hit-stop freezes the hit sound it started. That may feel punchy or

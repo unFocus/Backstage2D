@@ -17,6 +17,7 @@ use crate::input::InputFrame;
 use crate::node::NodeKind;
 use crate::project::{Composition, Project};
 use crate::rate::Rate;
+use crate::sound::MusicId;
 use crate::time::Time;
 use crate::world::{Handle, World};
 use serde::de::DeserializeOwned;
@@ -300,6 +301,32 @@ impl<'a> Cx<'a> {
     /// Holds a clock still for `duration` of its parent's time.
     pub fn hit_stop(&mut self, clock: &str, duration: Time) -> bool {
         self.project.clock_named(clock).is_some_and(|id| self.world.hit_stop(id, duration))
+    }
+
+    // Sound (ADR 0012).
+
+    /// Plays the sound named `name` once, fire and forget. False if there's
+    /// no such sound.
+    pub fn play_sound(&mut self, name: &str) -> bool {
+        self.project.sound_named(name).map(|id| self.world.play_sound(id)).is_some()
+    }
+
+    /// Starts the sound named `name` as music (it loops if the sound does),
+    /// and gives its handle to keep. `None` if there's no such sound.
+    pub fn play_music(&mut self, name: &str) -> Option<MusicId> {
+        let id = self.project.sound_named(name)?;
+        Some(self.world.play_music(id))
+    }
+
+    /// Fades music out over `fade` of real time (zero stops it at once).
+    /// False if it's gone or already stopping.
+    pub fn stop_music(&mut self, music: MusicId, fade: Time) -> bool {
+        self.world.stop_music(music, fade)
+    }
+
+    /// Whether music is still playing (or fading out).
+    pub fn music_playing(&self, music: MusicId) -> bool {
+        self.world.music().contains_key(&music)
     }
 
     fn composition(&self, handle: Handle) -> Option<&'a Composition> {

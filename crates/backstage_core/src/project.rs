@@ -3,10 +3,11 @@
 use crate::animation::{Animation, LoopMode};
 use crate::geom::Color;
 use crate::graph::Graph;
-use crate::id::{AnimId, AssetId, ClockId, CompId, NodeId, StateId};
+use crate::id::{AnimId, AssetId, ClockId, CompId, NodeId, SoundId, StateId};
 use crate::input::Binding;
 use crate::node::{Node, NodeKind};
 use crate::rate::Rate;
+use crate::sound::Sound;
 use crate::time::{Time, TimeGrid};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -33,6 +34,8 @@ pub struct Project {
     /// Named input actions game code asks about (`input.held(project,
     /// "left")`), each listening to any of its bindings.
     pub actions: BTreeMap<String, Vec<Binding>>,
+    /// Named sounds game code plays (ADR 0012).
+    pub sounds: BTreeMap<SoundId, Sound>,
 }
 
 impl Project {
@@ -58,6 +61,7 @@ impl Project {
             assets: BTreeMap::new(),
             clocks: BTreeMap::new(),
             actions: BTreeMap::new(),
+            sounds: BTreeMap::new(),
         }
     }
 
@@ -69,6 +73,11 @@ impl Project {
     /// The clock named `name`, for game code that finds clocks by name.
     pub fn clock_named(&self, name: &str) -> Option<ClockId> {
         self.clocks.iter().find(|(_, c)| c.name == name).map(|(&id, _)| id)
+    }
+
+    /// The sound named `name`.
+    pub fn sound_named(&self, name: &str) -> Option<SoundId> {
+        self.sounds.iter().find(|(_, s)| s.name == name).map(|(&id, _)| id)
     }
 
     /// The composition the project starts on (its start scene's) and the

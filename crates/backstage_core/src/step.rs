@@ -23,6 +23,7 @@ pub const MAX_TICKS_PER_FRAME: u32 = 8;
 /// clocks. State machines and collision come later.
 pub fn step(project: &Project, world: &mut World, game: &mut impl Game, input: &InputFrame) {
     let tick = project.tick();
+    world.played.clear();
     // 1. Input is this tick's frame; game code reads it below.
     // 2. The director: at most one scene change.
     direct(project, world, input, tick);
@@ -40,6 +41,7 @@ pub fn step(project: &Project, world: &mut World, game: &mut impl Game, input: &
     // 6. Clocks, and with them every instance's time. After a scene change
     //    this is the new scene's first tick.
     world.advance(tick);
+    world.finish_music(tick);
     world.ticks += 1;
 }
 
@@ -585,6 +587,121 @@ mod tests {
             assert_eq!(run(&p, &frames), (world.clone(), mover.clone()));
             let text = ron::to_string(&(&world, &mover)).unwrap();
             assert_eq!(ron::from_str::<(World, Mover)>(&text).unwrap(), (world, mover), "both serialize");
+        }
+    }
+
+    mod sound {
+        use super::*;
+        use crate::game::{self, Cx, Game};
+        use crate::id::{AssetId, SoundId};
+        use crate::sound::{MusicId, Sound};
+        use crate::{Asset, AssetKind};
+        use serde::{Deserialize, Serialize};
+
+        const HIT: SoundId = SoundId::from_raw(1);
+        const THEME: SoundId = SoundId::from_raw(2);
+
+        fn project() -> Project {
+            let mut p = sample::bounce();
+            let asset = AssetId::from_raw(1);
+            p.assets.insert(
+                asset,
+                Asset { name: "blip".into(), path: "assets/blip.wav".into(), kind: AssetKind::Audio },
+            );
+            p.sounds.insert(HIT, Sound::file("hit", asset));
+            p.sounds.insert(THEME, Sound { looping: true, ..Sound::file("theme", asset) });
+            p
+        }
+
+        /// Hits twice on tick 2 and once on tick 5; starts the theme on tick
+        /// 1, and stops it on tick 6 with a fade of 3 ticks (50 ms).
+        #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+        struct Band {
+            theme: Option<MusicId>,
+            unknown: Option<bool>,
+        }
+
+        impl Game for Band {
+            fn tick(&mut self, cx: &mut Cx) {
+                match cx.ticks() {
+                    1 => self.theme = cx.play_music("theme"),
+                    2 => {
+                        cx.play_sound("hit");
+                        cx.play_sound("hit");
+                        self.unknown = Some(cx.play_sound("nope"));
+                    }
+                    5 => _ = cx.play_sound("hit"),
+                    6 => assert!(cx.stop_music(self.theme.unwrap(), Time::from_ratio(1, 20))),
+                    7 => assert!(!cx.stop_music(self.theme.unwrap(), Time::ZERO), "already stopping"),
+                    _ => {}
+                }
+            }
+        }
+
+        /// Each tick's one-shots and music after it.
+        fn run(p: &Project, ticks: usize) -> Vec<(Vec<SoundId>, Vec<MusicId>)> {
+            let mut band = Band::default();
+            let mut world = game::start(p, &mut band);
+            (0..ticks)
+                .map(|_| {
+                    step(p, &mut world, &mut band, &InputFrame::default());
+                    assert!(
+                        world
+                            .looking_ahead(p, Time::from_flicks(TICK.flicks() / 2))
+                            .sounds_played()
+                            .is_empty(),
+                        "look-ahead is silent"
+                    );
+                    (world.sounds_played().to_vec(), world.music().keys().copied().collect())
+                })
+                .collect()
+        }
+
+        #[test]
+        fn one_shots_are_their_ticks_events_and_music_is_state() {
+            let p = project();
+            let ticks = run(&p, 12);
+            let played: Vec<_> = ticks.iter().map(|(s, _)| s.clone()).collect();
+            let mut expected = vec![vec![]; 12];
+            expected[2] = vec![HIT, HIT];
+            expected[5] = vec![HIT];
+            assert_eq!(played, expected);
+
+            let playing: Vec<bool> = ticks.iter().map(|(_, m)| m == &[MusicId(0)]).collect();
+            // Stopped in tick 6 with a 3-tick fade, which ends with tick 8:
+            // forgotten as tick 8 ends.
+            let expected: Vec<bool> = (0..12).map(|t| (1..=7).contains(&t)).collect();
+            assert_eq!(playing, expected);
+        }
+
+        #[test]
+        fn music_survives_scene_changes_and_serializes() {
+            let p = project();
+            let mut band = Band::default();
+            let mut world = game::start(&p, &mut band);
+            for _ in 0..3 {
+                step(&p, &mut world, &mut band, &InputFrame::default());
+            }
+            assert_eq!(band.unknown, Some(false), "an unknown sound plays nothing");
+            let theme = *world.music().get(&MusicId(0)).unwrap();
+            assert_eq!((theme.sound, theme.started, theme.stopping), (THEME, 1, None));
+            assert!(world.go_to(&p, p.director.start));
+            assert_eq!(world.music().len(), 1);
+            let text = ron::to_string(&world).unwrap();
+            assert_eq!(ron::from_str::<World>(&text).unwrap(), world);
+            assert_eq!(run(&p, 12), run(&p, 12), "deterministic");
+        }
+
+        #[test]
+        fn music_stopped_without_a_fade_ends_with_its_tick() {
+            let p = project();
+            let mut world = World::start(&p);
+            let id = world.play_music(THEME);
+            assert_eq!(world.play_music(THEME), MusicId(1), "handles aren't reused");
+            assert!(world.stop_music(id, Time::ZERO));
+            step(&p, &mut world, &mut crate::game::NoGame, &InputFrame::default());
+            assert_eq!(world.music().keys().copied().collect::<Vec<_>>(), [MusicId(1)]);
+            assert!(!world.stop_music(id, Time::ZERO), "gone");
         }
     }
 }

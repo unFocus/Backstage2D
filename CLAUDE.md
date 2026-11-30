@@ -33,7 +33,7 @@ changing anything architectural.
 - ADR 0012 (proposed): audio. WAV and Opus files; synths (sound as math)
   baked at load; sequences whose tempo follows a clock. Sounds are named
   project data; `step` emits one-shots as events, and music is world state.
-  Our own mixer on cpal, in the player only.
+  Our own mixer on cpal, in the player only. Building libopus needs cmake (brew).
 
 ## Environment
 - **Dev host:** Bazzite (immutable Fedora 44), KDE on Wayland, AMD RX 6800.
@@ -58,6 +58,7 @@ BACKSTAGE_BLESS=1 cargo test -p brick_breaker checked_in  # rewrite samples/bric
 cargo run -p backstage_core --example scene_dump -- samples/bounce.bs2d 0.5s [--crossfade squash@1s/0.2s]
 BACKSTAGE_BLESS=1 cargo test -p backstage_render --test golden        # re-bless golden images
 BACKSTAGE_BLESS=1 cargo test -p backstage_core sample_matches        # re-bless the sample projects and movie
+BACKSTAGE_BLESS=1 cargo test -p backstage_audio --test golden         # re-bless golden audio (listen first)
 cargo test -p backstage_stage --test stage_protocol -- --ignored --nocapture latency
 cargo run --release -p backstage_core --example world_bench -- 500   # evaluate over ~1,500 world instances
 cargo run --release -p backstage_render --example lit_vectors    # ADR 0010's experiment; also --shot out.png, --bench N
@@ -173,6 +174,14 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   `cx.set_text(handle, "node", &string)`, an override that beats the node's
   own text. Fonts in the repository live under `assets/fonts/<name>/` with
   their OFL; projects embed their own copy as an asset file.
+- **Sound** (ADR 0012): `project.sounds` are named; game code plays them by
+  name. `cx.play_sound("hit")` is a one-shot, an event of that tick
+  (`world.sounds_played()`, cleared as `step` starts; look-ahead is silent).
+  `cx.play_music("theme")` returns a `MusicId`; music is world state until
+  `stop_music` and its fade end. `backstage_audio` (player only) decodes WAV
+  and Ogg Opus at load and mixes offline-testably; `Feed` turns each tick
+  into mixer `Message`s, after a `Message::Frame(last_tick)` per frame. The
+  mixer must never allocate (`tests/no_alloc.rs`).
 - **Script overrides** (`World::set` for an instance's placement,
   `set_node` inside it) beat animation, which beats rest values. Frames
   between ticks interpolate them from the tick's start

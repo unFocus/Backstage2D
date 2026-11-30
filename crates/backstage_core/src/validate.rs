@@ -2,9 +2,10 @@
 //! ([`Command`](crate::Command)) check them after every change.
 
 use crate::animation::{Property, Value, ValueKind};
-use crate::id::{AnimId, AssetId, ClockId, CompId, NodeId, StateId};
+use crate::id::{AnimId, AssetId, ClockId, CompId, NodeId, SoundId, StateId};
 use crate::node::{NodeKind, Repeat, TimeMode};
 use crate::project::{AssetKind, Composition, Project};
+use crate::sound::SoundSource;
 use crate::time::Time;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -93,6 +94,20 @@ pub enum ValidationError {
     BadTickRate(u32),
     #[error("an input action has an empty name")]
     EmptyActionName,
+    #[error("sound {0} has an empty name")]
+    EmptySoundName(SoundId),
+    #[error("more than one sound is named {0:?}")]
+    DuplicateSoundName(String),
+    #[error("sound {0} has no sources")]
+    SoundWithoutSources(SoundId),
+    #[error("sound {sound} plays missing asset {asset}")]
+    SoundMissingAsset { sound: SoundId, asset: AssetId },
+    #[error("sound {sound} plays asset {asset}, which isn't audio")]
+    NotAudio { sound: SoundId, asset: AssetId },
+    #[error("sound {sound} follows missing clock {clock}")]
+    SoundMissingClock { sound: SoundId, clock: ClockId },
+    #[error("sound {0}: volume must be 0 or more, and variations 0 or more (volume's at most 1)")]
+    BadSoundLevels(SoundId),
 }
 
 fn fmt_cycle(cycle: &[CompId]) -> String {
@@ -118,6 +133,7 @@ impl Project {
         }
         check_recursion(self, &mut errors);
         check_clocks(self, &mut errors);
+        check_sounds(self, &mut errors);
         let rate = self.settings.tick_rate;
         if rate == 0 || crate::time::FLICKS_PER_SECOND % rate as i64 != 0 {
             errors.push(ValidationError::BadTickRate(rate));
@@ -249,6 +265,45 @@ fn check_clocks(project: &Project, errors: &mut Vec<ValidationError>) {
             }
             chain.push(next);
             at = project.clocks[&next].parent;
+        }
+    }
+}
+
+/// Names are unique (game code plays sounds by name), sources are audio
+/// assets, clocks exist, and levels make sense.
+fn check_sounds(project: &Project, errors: &mut Vec<ValidationError>) {
+    let mut names = BTreeSet::new();
+    for (&id, sound) in &project.sounds {
+        if sound.name.trim().is_empty() {
+            errors.push(ValidationError::EmptySoundName(id));
+        } else if !names.insert(sound.name.as_str()) {
+            errors.push(ValidationError::DuplicateSoundName(sound.name.clone()));
+        }
+        if sound.sources.is_empty() {
+            errors.push(ValidationError::SoundWithoutSources(id));
+        }
+        for source in &sound.sources {
+            let SoundSource::File(asset) = *source;
+            match project.assets.get(&asset) {
+                None => errors.push(ValidationError::SoundMissingAsset { sound: id, asset }),
+                Some(a) if a.kind != AssetKind::Audio => {
+                    errors.push(ValidationError::NotAudio { sound: id, asset })
+                }
+                Some(_) => {}
+            }
+        }
+        if let Some(clock) = sound.clock
+            && !project.clocks.contains_key(&clock)
+        {
+            errors.push(ValidationError::SoundMissingClock { sound: id, clock });
+        }
+        let level = |v: f32| v.is_finite() && v >= 0.0;
+        if !(level(sound.volume)
+            && level(sound.pitch_variation)
+            && level(sound.volume_variation)
+            && sound.volume_variation <= 1.0)
+        {
+            errors.push(ValidationError::BadSoundLevels(id));
         }
     }
 }
@@ -839,6 +894,67 @@ mod tests {
     fn duplicate_clock_name() {
         let e = errors(|p| with_clocks(p, &[(1, "world", None), (2, "world", None)]));
         assert_eq!(e, [E::DuplicateClockName("world".into())]);
+    }
+
+    /// Two audio assets (1, 2), a font (3), and a clock (1).
+    fn with_sound(p: &mut Project, sound: crate::Sound) {
+        for (id, kind) in
+            [(1, crate::AssetKind::Audio), (2, crate::AssetKind::Audio), (3, crate::AssetKind::Font)]
+        {
+            let asset = crate::Asset { name: format!("a{id}"), path: format!("assets/{id}").into(), kind };
+            p.assets.insert(AssetId::from_raw(id), asset);
+        }
+        with_clocks(p, &[(1, "game", None)]);
+        let id = crate::SoundId::from_raw(p.sounds.len() as u64 + 1);
+        p.sounds.insert(id, sound);
+    }
+
+    #[test]
+    fn sounds() {
+        let sound = crate::Sound::file("hit", AssetId::from_raw(1));
+        let sound_id = crate::SoundId::from_raw(1);
+        let mut valid = sample::bounce();
+        let mut two = sound.clone();
+        two.sources.push(crate::SoundSource::File(AssetId::from_raw(2)));
+        two.clock = Some(clock(1));
+        two.volume_variation = 1.0;
+        with_sound(&mut valid, two);
+        valid.validate().unwrap();
+
+        let with = |f: &dyn Fn(&mut crate::Sound)| {
+            let mut s = sound.clone();
+            f(&mut s);
+            errors(|p| with_sound(p, s.clone()))
+        };
+        assert_eq!(with(&|s| s.name = " ".into()), [E::EmptySoundName(sound_id)]);
+        assert_eq!(with(&|s| s.sources.clear()), [E::SoundWithoutSources(sound_id)]);
+        let asset = AssetId::from_raw(9);
+        assert_eq!(
+            with(&|s| s.sources = vec![crate::SoundSource::File(asset)]),
+            [E::SoundMissingAsset { sound: sound_id, asset }]
+        );
+        let font = AssetId::from_raw(3);
+        assert_eq!(
+            with(&|s| s.sources = vec![crate::SoundSource::File(font)]),
+            [E::NotAudio { sound: sound_id, asset: font }]
+        );
+        assert_eq!(
+            with(&|s| s.clock = Some(clock(9))),
+            [E::SoundMissingClock { sound: sound_id, clock: clock(9) }]
+        );
+        for bad in [
+            &(|s: &mut crate::Sound| s.volume = -0.1) as &dyn Fn(&mut crate::Sound),
+            &|s| s.volume = f32::NAN,
+            &|s| s.pitch_variation = -1.0,
+            &|s| s.volume_variation = 1.5,
+        ] {
+            assert_eq!(with(bad), [E::BadSoundLevels(sound_id)]);
+        }
+        let e = errors(|p| {
+            with_sound(p, sound.clone());
+            with_sound(p, sound.clone());
+        });
+        assert_eq!(e, [E::DuplicateSoundName("hit".into())]);
     }
 
     #[test]

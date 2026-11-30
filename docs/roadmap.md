@@ -208,6 +208,14 @@ frames). The steps inside each milestone get planned when it starts.
 - [ ] **Audio** ([ADR 0012](adr/0012-audio.md), proposed):
   - [ ] Sound files play: WAV and Opus (assets already travel in movies), the mixer,
     `play_sound` and music as world state, clocks followed by resampling.
+    - [x] Part 1: sounds in the project (`project.sounds`), one-shots as each
+      tick's events and music as world state (`Cx::play_sound`,
+      `play_music`, `stop_music`), and `backstage_audio`: WAV and Ogg Opus
+      decoding (libopus), and the mixer, tested offline (clocks followed by
+      resampling, a golden render). Our own mixer, not Firewheel (see ADR
+      0012's implementation notes).
+    - [ ] Part 2: device output (cpal), the player plays sound, and the brick
+      breaker's sound effects as files.
   - [ ] Synths, baked at load; the brick breaker's sound effects.
   - [ ] Sequences (notes on instruments, tempo on a clock), if small enough
     for M6; otherwise the template ships without music.

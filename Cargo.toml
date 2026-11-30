@@ -40,6 +40,13 @@ wgpu = "30.0.1"
 # Wayland only on Linux (docs/platforms.md): no X11 backend.
 winit = { version = "0.30.13", default-features = false, features = ["wayland", "wayland-dlopen", "wayland-csd-adwaita", "rwh_06"] }
 
+# Audio (ADR 0012), player only. WAV (Apache-2.0); Ogg demuxing (BSD-3);
+# libopus (BSD-3, built from source with cmake and linked statically) through
+# MIT/Apache bindings.
+hound = "3.5.1"
+ogg = "0.9.2"
+opus = "0.4.0"
+
 # Test-only.
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 # The UI test driver (backstage_uidriver): virtual input and screenshots.

@@ -24,6 +24,7 @@ pub mod project;
 pub mod rate;
 pub mod sample;
 pub mod shape;
+pub mod sound;
 pub mod step;
 pub mod time;
 pub mod validate;
@@ -38,7 +39,7 @@ pub use eval::{DrawContent, DrawItem, NodeState, Scene, evaluate, evaluate_from}
 pub use game::{Cx, Game, NoGame};
 pub use geom::{Color, ColorTransform, Transform, Vec2};
 pub use graph::{Fired, Graph, Transition, Trigger};
-pub use id::{AnimId, AssetId, ClockId, CompId, DrawingId, NodeId, ParseIdError, StateId};
+pub use id::{AnimId, AssetId, ClockId, CompId, DrawingId, NodeId, ParseIdError, SoundId, StateId};
 pub use input::{Binding, InputEvent, InputFrame, InputState, PointerButton};
 pub use io::{LoadError, SaveError, from_files, load, load_asset_files, save, save_asset_files, to_files};
 pub use movie::{
@@ -54,6 +55,7 @@ pub use project::{
 };
 pub use rate::{Accumulator, ParseRateError, Rate};
 pub use shape::{GradientStop, LineCap, LineJoin, Paint, PathCmd, Shape, Stroke, StyledPath};
+pub use sound::{Bus, Music, MusicId, Sound, SoundSource};
 pub use step::{Elapsed, MAX_TICKS_PER_FRAME, Ticker, step};
 pub use time::{FLICKS_PER_SECOND, ParseTimeError, Time, TimeGrid};
 pub use validate::ValidationError;

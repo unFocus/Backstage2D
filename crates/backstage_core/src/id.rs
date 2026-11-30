@@ -116,6 +116,8 @@ define_ids! {
     ClockId => "clock";
     /// A state of a graph: a director's scene, or (later) a state machine's.
     StateId => "state";
+    /// A named sound (ADR 0012).
+    SoundId => "sound";
 }
 
 #[cfg(test)]

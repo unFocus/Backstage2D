@@ -75,6 +75,7 @@ fn runtime_crates_never_link_the_gui() {
         "backstage_script",
         "backstage_stage",
         "backstage_player",
+        "backstage_audio",
     ] {
         assert_excludes(&graph, root, &["gtk4", "relm4", "backstage_tools"]);
     }
@@ -107,6 +108,23 @@ fn nothing_ships_the_ui_test_driver() {
 }
 
 #[test]
+fn only_the_player_links_audio() {
+    // ADR 0012: decoding and the mixer are the player's; the editor's tools
+    // never link audio, and the stage stays silent for now.
+    let graph = Graph::load();
+    for root in [
+        "backstage_core",
+        "backstage_protocol",
+        "backstage_render",
+        "backstage_script",
+        "backstage_stage",
+        "backstage_tools",
+    ] {
+        assert_excludes(&graph, root, &["backstage_audio", "opus", "ogg", "hound"]);
+    }
+}
+
+#[test]
 fn core_is_pure_data() {
     // The document model is shared by every process and must stay headless.
     assert_excludes(&Graph::load(), "backstage_core", &["wgpu", "gtk4", "relm4", "lyon", "winit"]);
@@ -126,6 +144,7 @@ fn nothing_depends_on_a_game() {
         "backstage_player",
         "backstage_tools",
         "backstage_uidriver",
+        "backstage_audio",
     ] {
         assert_excludes(&graph, root, &["brick_breaker"]);
     }
