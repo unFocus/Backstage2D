@@ -114,10 +114,7 @@ impl Project {
         }
         check_recursion(self, &mut errors);
         check_clocks(self, &mut errors);
-        let rate = self.settings.tick_rate;
-        if rate == 0 || crate::time::FLICKS_PER_SECOND % rate as i64 != 0 {
-            errors.push(ValidationError::BadTickRate(rate));
-        }
+        check_settings(self, &mut errors);
         if self.actions.keys().any(|name| name.trim().is_empty()) {
             errors.push(ValidationError::EmptyActionName);
         }
@@ -137,6 +134,20 @@ impl Project {
         }
         check_recursion(self, &mut errors);
         if errors.is_empty() { Ok(()) } else { Err(errors) }
+    }
+
+    /// Like [`validate`](Self::validate), but only checks `settings`.
+    pub(crate) fn validate_settings(&self) -> Result<(), Vec<ValidationError>> {
+        let mut errors = Vec::new();
+        check_settings(self, &mut errors);
+        if errors.is_empty() { Ok(()) } else { Err(errors) }
+    }
+}
+
+fn check_settings(project: &Project, errors: &mut Vec<ValidationError>) {
+    let rate = project.settings.tick_rate;
+    if rate == 0 || crate::time::FLICKS_PER_SECOND % rate as i64 != 0 {
+        errors.push(ValidationError::BadTickRate(rate));
     }
 }
 

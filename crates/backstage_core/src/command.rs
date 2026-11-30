@@ -143,9 +143,7 @@ impl Command {
     pub fn apply(&self, project: &mut Project) -> Result<Command, CommandError> {
         let Command::Batch(commands) = self else {
             let inverse = self.apply_unchecked(project)?;
-            if let Some(comp) = self.composition()
-                && let Err(errors) = project.validate_composition(comp)
-            {
+            if let Err(errors) = self.validate_change(project) {
                 undo(project, &inverse);
                 return Err(CommandError::Invalid(errors));
             }
@@ -165,9 +163,9 @@ impl Command {
         Ok(Command::Batch(inverses))
     }
 
-    /// The composition a single command edits, which is all that needs
-    /// revalidating after it.
-    fn composition(&self) -> Option<CompId> {
+    /// Validates what a single command touched, which is all that needs
+    /// rechecking after it.
+    fn validate_change(&self, project: &Project) -> Result<(), Vec<ValidationError>> {
         use Command::*;
         match self {
             SetRest { comp, .. }
@@ -181,8 +179,9 @@ impl Command {
             | RenameNode { comp, .. }
             | SetNodeFlags { comp, .. }
             | RenameAnimation { comp, .. }
-            | SetAnimationTiming { comp, .. } => Some(*comp),
-            SetSettings(_) | SetEditorPrefs(_) | SetPublishSettings(_) | Batch(_) => None,
+            | SetAnimationTiming { comp, .. } => project.validate_composition(*comp),
+            SetSettings(_) => project.validate_settings(),
+            SetEditorPrefs(_) | SetPublishSettings(_) | Batch(_) => Ok(()),
         }
     }
 
@@ -892,6 +891,13 @@ mod tests {
             }),
             |e| matches!(e, ValidationError::DrawingOutOfRange { .. }),
         );
+        // Tick rates that don't divide a second into whole flicks.
+        invalid(fails(SetSettings(ProjectSettings { tick_rate: 0, ..ProjectSettings::default() })), |e| {
+            matches!(e, ValidationError::BadTickRate(0))
+        });
+        invalid(fails(SetSettings(ProjectSettings { tick_rate: 11, ..ProjectSettings::default() })), |e| {
+            matches!(e, ValidationError::BadTickRate(11))
+        });
     }
 
     #[test]
