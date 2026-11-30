@@ -17,7 +17,8 @@ use crate::ui_driver::UiDriver;
 use crate::working_copy::{self, CommitError, SaveToError, WorkingCopy};
 use backstage_core::edit::{self, At};
 use backstage_core::{
-    Animation, Command, CompId, EditorPrefs, Entry, NodeId, NodeKind, Project, Time, TimeGrid, Vec2,
+    Animation, AssetFiles, Command, CompId, EditorPrefs, Entry, NodeId, NodeKind, Project, Time, TimeGrid,
+    Vec2,
 };
 use backstage_protocol::{CursorKind, Modifiers, PointerAt, PointerEvent, ToStage};
 use gtk::{gdk, gio, glib, prelude::*};
@@ -396,7 +397,7 @@ impl SimpleComponent for App {
         let Startup { stage_binary, player_binary, project } = startup;
         let opened = match &project {
             Some(dir) => open_copy(dir),
-            None => new_copy(backstage_core::sample::bounce(), None),
+            None => new_copy(backstage_core::sample::bounce(), AssetFiles::new(), None),
         };
         let (copy, load_error) = match opened {
             Ok(copy) => (Some(copy), None),
@@ -656,7 +657,7 @@ impl App {
     /// Unsaved changes are dealt with: saved, or to be dropped if `discard`.
     fn proceed(&mut self, then: Then, discard: bool, sender: &ComponentSender<Self>) {
         match then {
-            Then::New => match new_copy(Project::blank(), None) {
+            Then::New => match new_copy(Project::blank(), AssetFiles::new(), None) {
                 Ok(copy) => self.replace_copy(copy, discard, sender),
                 Err(e) => self.alert("Could not create a project", &format!("{e:#}")),
             },
@@ -1161,12 +1162,12 @@ impl App {
             Ok(dir) => crate::play::movie_path(&dir, std::process::id()),
             Err(e) => return self.alert("Could not play", &e.to_string()),
         };
-        if let Err(e) = backstage_core::publish_to(project, &movie) {
+        if let Err(e) = backstage_core::publish_to(project, copy.assets(), &movie) {
             return self.alert("Could not play", &e.to_string());
         }
         let movie_ok = self.smoke.is_some().then(|| {
             let read = std::fs::read(&movie).ok().and_then(|bytes| backstage_core::read_movie(&bytes).ok());
-            read.as_ref() == Some(&backstage_core::movie::strip_for_publishing(project))
+            read.is_some_and(|read| read.project == backstage_core::movie::strip_for_publishing(project))
         });
         let s = sender.clone();
         match self.player.start(&movie, move |run, event| s.input(AppMsg::Player { run, event })) {
@@ -1183,7 +1184,7 @@ impl App {
     /// Publishes the editor's copy, unsaved edits included, to `path`.
     fn publish_to(&mut self, path: &Path) {
         let Some(copy) = &self.copy else { return };
-        match backstage_core::publish_to(copy.document().project(), path) {
+        match backstage_core::publish_to(copy.document().project(), copy.assets(), path) {
             Ok(()) => {
                 eprintln!("published {}", path.display());
                 let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
@@ -1680,12 +1681,15 @@ fn register_file_actions(window: &gtk::ApplicationWindow, sender: &ComponentSend
 fn open_copy(dir: &Path) -> anyhow::Result<WorkingCopy> {
     use anyhow::Context;
     let project = backstage_core::load(dir).with_context(|| format!("{}", dir.display()))?;
-    new_copy(project, Some(dir))
+    let assets =
+        backstage_core::load_asset_files(&project, dir).with_context(|| format!("{}", dir.display()))?;
+    new_copy(project, assets, Some(dir))
 }
 
-/// A working copy of `project`, saved at `dir` if it has a path, with
-/// autosave to a fresh recovery directory if one can be made.
-fn new_copy(project: Project, dir: Option<&Path>) -> anyhow::Result<WorkingCopy> {
+/// A working copy of `project` and its asset files, saved at `dir` if it
+/// has a path, with autosave to a fresh recovery directory if one can be
+/// made.
+fn new_copy(project: Project, assets: AssetFiles, dir: Option<&Path>) -> anyhow::Result<WorkingCopy> {
     let recovery = Recovery::default_dir().and_then(|rdir| Recovery::create(rdir, &project, dir));
     let recovery = match recovery {
         Ok(recovery) => Some(recovery),
@@ -1694,7 +1698,7 @@ fn new_copy(project: Project, dir: Option<&Path>) -> anyhow::Result<WorkingCopy>
             None
         }
     };
-    let copy = WorkingCopy::new(project, dir.map(Path::to_owned), recovery)?;
+    let copy = WorkingCopy::new(project, assets, dir.map(Path::to_owned), recovery)?;
     if let Some(dir) = copy.recovery_dir() {
         eprintln!("autosaving edits to {}", dir.display());
     }

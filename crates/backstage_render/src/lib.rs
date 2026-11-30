@@ -12,7 +12,7 @@ pub mod tessellate;
 
 pub use offscreen::{Error, FALLBACK_ENV, HeadlessGpu, OFFSCREEN_FORMAT, OffscreenTarget, adapter_options};
 
-use backstage_core::{Color, DrawContent, Project, Scene, Shape};
+use backstage_core::{AssetFiles, Color, DrawContent, Project, Scene, Shape};
 use bytemuck::{Pod, Zeroable};
 use glam::{Affine2, Vec2};
 use std::collections::HashMap;
@@ -42,6 +42,8 @@ const STAGE_MARGIN: f32 = 24.0;
 /// Everything needed to draw one frame.
 pub struct Frame<'a> {
     pub project: &'a Project,
+    /// The project's asset files (fonts, bitmaps).
+    pub assets: &'a AssetFiles,
     pub scene: &'a Scene<'a>,
     /// Physical pixels per logical pixel.
     pub scale: f32,

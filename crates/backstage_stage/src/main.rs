@@ -15,7 +15,9 @@ mod view;
 
 use anyhow::{Context, Result, bail};
 use backstage_core::edit::{self, At};
-use backstage_core::{Color, Command, CompId, Entry, NodeId, Project, Scene, Vec2, evaluate_from};
+use backstage_core::{
+    AssetFiles, Color, Command, CompId, Entry, NodeId, Project, Scene, Vec2, evaluate_from,
+};
 use backstage_protocol::{
     CursorKind, FRAME_SLOTS, FrameRing, Modifiers, PROTOCOL_VERSION, PickMode, PointerAt, PointerEvent,
     ToStage, ToTools, read_message, write_message,
@@ -140,6 +142,8 @@ struct Stage {
     gpu: HeadlessGpu,
     socket: UnixStream,
     host: host::DocumentHost,
+    /// The asset files of the latest `Load`.
+    assets: AssetFiles,
     renderer: Renderer,
     target: Option<Target>,
     generation: u64,
@@ -169,6 +173,7 @@ impl Stage {
             gpu,
             socket,
             host: host::DocumentHost::default(),
+            assets: AssetFiles::new(),
             renderer,
             target: None,
             generation: 0,
@@ -237,8 +242,9 @@ impl Stage {
                     transport::Transport::set(composition, animation, time, playing, Instant::now());
                 self.dirty = true;
             }
-            ToStage::Load { base, log } => match self.host.load(&base, &log) {
+            ToStage::Load { base, assets, log } => match self.host.load(&base, &log) {
                 Ok(reply) => {
+                    self.assets = assets.files();
                     self.gesture = None;
                     self.renderer.clear_cache();
                     self.dirty = true;
@@ -576,6 +582,7 @@ impl Stage {
         }
         let frame = Frame {
             project,
+            assets: &self.assets,
             scene: &shown.scene,
             scale: self.scale as f32,
             presentation: Presentation::Editor,

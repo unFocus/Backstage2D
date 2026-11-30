@@ -10,6 +10,7 @@
 //! Output is canonical (sorted maps, fixed formatting), so saving the same
 //! project always produces the same bytes and diffs stay minimal.
 
+use crate::assets::AssetFiles;
 use crate::graph::Graph;
 use crate::id::{AssetId, ClockId, CompId};
 use crate::input::Binding;
@@ -39,6 +40,8 @@ pub enum LoadError {
     IdMismatch { path: PathBuf, expected: CompId, found: CompId },
     #[error("invalid project:\n{}", .0.iter().map(|e| format!("  - {e}")).collect::<Vec<_>>().join("\n"))]
     Invalid(Vec<ValidationError>),
+    #[error("asset {asset}: {path} must be a relative path inside the project folder")]
+    AssetPath { asset: AssetId, path: PathBuf },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -47,6 +50,10 @@ pub enum SaveError {
     Io { path: PathBuf, source: io::Error },
     #[error("serializing {what}: {message}")]
     Serialize { what: String, message: String },
+    #[error("asset {asset}: {path} must be a relative path inside the project folder")]
+    AssetPath { asset: AssetId, path: PathBuf },
+    #[error("asset {asset} ({path}) has no file to save")]
+    MissingAsset { asset: AssetId, path: PathBuf },
 }
 
 /// `project.ron` contents.
@@ -254,6 +261,57 @@ fn load_with(dir: &Path, read: impl Fn(&Path) -> Result<String, LoadError>) -> R
     Ok(project)
 }
 
+/// `asset`'s file under `dir`, or `None` if its path could leave `dir`
+/// (absolute, a prefix, or `..`). `.` parts are allowed.
+fn asset_file(dir: &Path, asset: &Asset) -> Option<PathBuf> {
+    use std::path::Component;
+    let mut parts = asset.path.components().peekable();
+    parts.peek()?;
+    parts.all(|c| matches!(c, Component::Normal(_) | Component::CurDir)).then(|| dir.join(&asset.path))
+}
+
+/// Reads the file of each of `project`'s assets from the project folder
+/// `dir`. Every declared asset must have its file there.
+pub fn load_asset_files(project: &Project, dir: &Path) -> Result<AssetFiles, LoadError> {
+    let mut files = AssetFiles::new();
+    for (&id, asset) in &project.assets {
+        let path = asset_file(dir, asset)
+            .ok_or_else(|| LoadError::AssetPath { asset: id, path: asset.path.clone() })?;
+        let bytes = fs::read(&path).map_err(|source| LoadError::Io { path, source })?;
+        files.insert(id, bytes);
+    }
+    Ok(files)
+}
+
+/// Writes the file of each of `project`'s assets into the project folder
+/// `dir`, skipping those already there with the same bytes, so Save As
+/// copies them and Save rewrites nothing. Files of assets the project no
+/// longer declares are left alone.
+pub fn save_asset_files(project: &Project, files: &AssetFiles, dir: &Path) -> Result<(), SaveError> {
+    for (&id, asset) in &project.assets {
+        let path = asset_file(dir, asset)
+            .ok_or_else(|| SaveError::AssetPath { asset: id, path: asset.path.clone() })?;
+        let bytes =
+            files.get(id).ok_or_else(|| SaveError::MissingAsset { asset: id, path: asset.path.clone() })?;
+        if fs::read(&path).is_ok_and(|old| old == bytes) {
+            continue;
+        }
+        let io_err = |path: &Path| {
+            let path = path.to_owned();
+            move |source| SaveError::Io { path, source }
+        };
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(io_err(parent))?;
+        }
+        let mut tmp = path.as_os_str().to_owned();
+        tmp.push(".tmp");
+        let tmp = PathBuf::from(tmp);
+        fs::write(&tmp, bytes).map_err(io_err(&tmp))?;
+        fs::rename(&tmp, &path).map_err(io_err(&path))?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -366,7 +424,8 @@ mod tests {
         project.settings.tick_rate = 120;
         assert!(text(&project).contains("tick_rate: 120,"), "{}", text(&project));
         assert_eq!(from_files(&to_files(&project).unwrap()).unwrap(), project);
-        let movie = crate::read_movie(&crate::publish(&project).unwrap()).unwrap();
+        let movie =
+            crate::read_movie(&crate::publish(&project, &AssetFiles::new()).unwrap()).unwrap().project;
         assert_eq!(movie.settings.tick_rate, 120, "it plays, so it travels");
     }
 
@@ -385,7 +444,13 @@ mod tests {
         );
         assert!(written.contains("Pointer(Primary)"), "{written}");
         assert_eq!(from_files(&to_files(&project).unwrap()).unwrap(), project);
-        assert_eq!(crate::read_movie(&crate::publish(&project).unwrap()).unwrap().actions, project.actions);
+        assert_eq!(
+            crate::read_movie(&crate::publish(&project, &AssetFiles::new()).unwrap())
+                .unwrap()
+                .project
+                .actions,
+            project.actions
+        );
     }
 
     #[test]
@@ -503,6 +568,64 @@ mod tests {
         let err = load(&dir).unwrap_err();
         assert!(matches!(err, LoadError::Invalid(_)), "{err}");
         assert!(err.to_string().contains("default_animation"), "{err}");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn with_font(path: &str) -> (Project, AssetId) {
+        let mut project = sample::bounce();
+        let id = AssetId::from_raw(77);
+        let asset = Asset { name: "Font".into(), path: path.into(), kind: crate::AssetKind::Font };
+        project.assets.insert(id, asset);
+        (project, id)
+    }
+
+    #[test]
+    fn asset_files_save_and_load_round_trip() {
+        let (project, font) = with_font("assets/fonts/a.ttf");
+        let mut files = AssetFiles::new();
+        files.insert(font, &b"glyphs"[..]);
+        let dir = tempdir("asset_files");
+        save(&project, &dir).unwrap();
+        save_asset_files(&project, &files, &dir).unwrap();
+        assert_eq!(fs::read(dir.join("assets/fonts/a.ttf")).unwrap(), b"glyphs");
+        assert_eq!(load_asset_files(&load(&dir).unwrap(), &dir).unwrap(), files);
+
+        // An unchanged file isn't rewritten; a changed one is.
+        let written = fs::metadata(dir.join("assets/fonts/a.ttf")).unwrap().modified().unwrap();
+        save_asset_files(&project, &files, &dir).unwrap();
+        assert_eq!(fs::metadata(dir.join("assets/fonts/a.ttf")).unwrap().modified().unwrap(), written);
+        files.insert(font, &b"new glyphs"[..]);
+        save_asset_files(&project, &files, &dir).unwrap();
+        assert_eq!(fs::read(dir.join("assets/fonts/a.ttf")).unwrap(), b"new glyphs");
+        assert_eq!(fs::read_dir(dir.join("assets/fonts")).unwrap().count(), 1, "no temporary file left");
+
+        // A missing file is an error that names it.
+        fs::remove_file(dir.join("assets/fonts/a.ttf")).unwrap();
+        let err = load_asset_files(&project, &dir).unwrap_err();
+        assert!(matches!(err, LoadError::Io { .. }) && err.to_string().contains("a.ttf"), "{err}");
+        // Saving needs the bytes of every declared asset.
+        let err = save_asset_files(&project, &AssetFiles::new(), &dir).unwrap_err();
+        assert!(matches!(err, SaveError::MissingAsset { asset, .. } if asset == font), "{err}");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn asset_paths_stay_inside_the_project() {
+        let dir = tempdir("asset_paths");
+        let mut files = AssetFiles::new();
+        files.insert(AssetId::from_raw(77), &b"x"[..]);
+        for path in ["../escape.ttf", "assets/../../escape.ttf", "/etc/passwd", ""] {
+            let (project, _) = with_font(path);
+            assert!(matches!(load_asset_files(&project, &dir), Err(LoadError::AssetPath { .. })), "{path}");
+            assert!(
+                matches!(save_asset_files(&project, &files, &dir), Err(SaveError::AssetPath { .. })),
+                "{path}"
+            );
+        }
+        assert!(!dir.parent().unwrap().join("escape.ttf").exists());
+        let (project, _) = with_font("./assets/ok.ttf");
+        save_asset_files(&project, &files, &dir).unwrap();
+        assert_eq!(fs::read(dir.join("assets/ok.ttf")).unwrap(), b"x");
         fs::remove_dir_all(dir).unwrap();
     }
 }

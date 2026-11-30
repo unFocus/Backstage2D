@@ -8,8 +8,8 @@
 //! `docs/adr/0004-commands-and-document-authority.md`.
 
 use crate::recovery::{self, Recovery, RecoveryMeta};
-use backstage_core::{Document, Entry, Project, SaveError};
-use backstage_protocol::{Snapshot, ToStage};
+use backstage_core::{AssetFiles, Document, Entry, Project, SaveError};
+use backstage_protocol::{AssetBytes, Snapshot, ToStage};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -42,6 +42,9 @@ pub enum SaveToError {
 pub struct WorkingCopy {
     /// The project as opened, sent with every `Load`.
     base: Snapshot,
+    /// The project's asset files, sent with every `Load`, written on save,
+    /// and published with the movie. (No edit changes them yet.)
+    assets: AssetFiles,
     /// Always `Document::replay(base, log)`.
     doc: Document,
     log: Vec<Entry>,
@@ -57,14 +60,17 @@ pub struct WorkingCopy {
 }
 
 impl WorkingCopy {
-    /// `path` is where `project` was loaded from, if anywhere.
+    /// `path` is where `project` (with its asset files) was loaded from, if
+    /// anywhere.
     pub fn new(
         project: Project,
+        assets: AssetFiles,
         path: Option<PathBuf>,
         recovery: Option<Recovery>,
     ) -> Result<Self, SaveError> {
         Ok(Self {
             base: Snapshot::of(&project)?,
+            assets,
             saved: project.clone(),
             doc: Document::new(project),
             log: Vec::new(),
@@ -78,12 +84,19 @@ impl WorkingCopy {
     /// Takes over an orphaned recovery directory (see
     /// [`recovery::scan`]): the document comes back with its undo history,
     /// its path, and its saved state, and new edits go on being appended
-    /// to the same directory.
+    /// to the same directory. The asset files are read again from the
+    /// project's directory; any that can't be read are left out (saving and
+    /// publishing will then say which is missing).
     pub fn restore(dir: &Path) -> Result<Self, String> {
         let (recovery, recovered) = Recovery::resume(dir)?;
         let (doc, saved) = recovered.replay()?;
+        let assets = match &recovered.meta.source {
+            Some(source) => read_available_assets(&recovered.base, source),
+            None => AssetFiles::new(),
+        };
         Ok(Self {
             base: Snapshot::of(&recovered.base).map_err(|e| e.to_string())?,
+            assets,
             doc,
             log: recovered.log,
             path: recovered.meta.source,
@@ -96,6 +109,10 @@ impl WorkingCopy {
 
     pub fn document(&self) -> &Document {
         &self.doc
+    }
+
+    pub fn assets(&self) -> &AssetFiles {
+        &self.assets
     }
 
     pub fn path(&self) -> Option<&Path> {
@@ -123,7 +140,7 @@ impl WorkingCopy {
     /// ignored until [`check_loaded`](Self::check_loaded) accepts the reply.
     pub fn load_message(&mut self) -> ToStage {
         self.awaiting_load = true;
-        ToStage::Load { base: self.base.clone(), log: self.log.clone() }
+        ToStage::Load { base: self.base.clone(), assets: AssetBytes::of(&self.assets), log: self.log.clone() }
     }
 
     /// A request to apply `entry`. The copy changes only when the stage
@@ -179,9 +196,12 @@ impl WorkingCopy {
         }
     }
 
-    /// Saves the project into `dir`, which becomes its path, and marks the
-    /// recovery log as saved up to here.
+    /// Saves the project and its asset files into `dir`, which becomes its
+    /// path, and marks the recovery log as saved up to here.
     pub fn save_to(&mut self, dir: &Path) -> Result<(), SaveToError> {
+        // The asset files first: `project.ron`, written last, never names a
+        // file that isn't there yet.
+        backstage_core::save_asset_files(self.doc.project(), &self.assets, dir)?;
         backstage_core::save(self.doc.project(), dir)?;
         self.path = Some(dir.to_owned());
         self.saved = self.doc.project().clone();
@@ -210,6 +230,21 @@ impl WorkingCopy {
             recovery.remove();
         }
     }
+}
+
+/// The asset files of `project` that can still be read from `dir`, one by
+/// one, so one missing file doesn't lose the others.
+fn read_available_assets(project: &Project, dir: &Path) -> AssetFiles {
+    let mut files = AssetFiles::new();
+    for (&id, asset) in &project.assets {
+        let mut one = project.clone();
+        one.assets.retain(|&other, _| other == id);
+        match backstage_core::load_asset_files(&one, dir) {
+            Ok(read) => files.insert(id, read.get(id).unwrap_or_default()),
+            Err(e) => eprintln!("restoring {}: {e}", asset.name),
+        }
+    }
+    files
 }
 
 /// Where Save As should write, given the path the user picked: `.bs2d` is
@@ -292,7 +327,7 @@ mod tests {
     fn with_recovery() -> (WorkingCopy, PathBuf) {
         let dir = tempdir();
         let recovery = Recovery::create(dir.clone(), &sample::bounce(), None).unwrap();
-        (WorkingCopy::new(sample::bounce(), None, Some(recovery)).unwrap(), dir)
+        (WorkingCopy::new(sample::bounce(), AssetFiles::new(), None, Some(recovery)).unwrap(), dir)
     }
 
     fn log_text(dir: &Path) -> String {
@@ -328,17 +363,18 @@ mod tests {
 
     #[test]
     fn load_carries_the_base_and_every_commit() {
-        let mut copy = WorkingCopy::new(sample::bounce(), None, None).unwrap();
+        let mut copy = WorkingCopy::new(sample::bounce(), AssetFiles::new(), None, None).unwrap();
         copy.committed(1, &nudge(1.0)).unwrap();
         copy.committed(2, &Entry::Undo).unwrap();
-        let ToStage::Load { base, log } = copy.load_message() else { panic!() };
+        let ToStage::Load { base, assets, log } = copy.load_message() else { panic!() };
         assert_eq!(base.project().unwrap(), sample::bounce());
+        assert!(assets.files.is_empty());
         assert_eq!(log, vec![nudge(1.0), Entry::Undo]);
     }
 
     #[test]
     fn check_loaded_compares_seq_and_hash() {
-        let mut copy = WorkingCopy::new(sample::bounce(), None, None).unwrap();
+        let mut copy = WorkingCopy::new(sample::bounce(), AssetFiles::new(), None, None).unwrap();
         copy.committed(1, &nudge(1.0)).unwrap();
         let hash = copy.document().hash();
         assert_eq!(copy.check_loaded(1, hash), Ok(()));
@@ -348,7 +384,7 @@ mod tests {
 
     #[test]
     fn requests_get_increasing_ids() {
-        let mut copy = WorkingCopy::new(sample::bounce(), None, None).unwrap();
+        let mut copy = WorkingCopy::new(sample::bounce(), AssetFiles::new(), None, None).unwrap();
         let ids: Vec<_> = (0..3)
             .map(|_| match copy.submit(Entry::Undo) {
                 ToStage::Submit { request, .. } => request,
@@ -445,7 +481,7 @@ mod tests {
 
     #[test]
     fn commits_wait_for_the_loaded_check_after_a_load() {
-        let mut copy = WorkingCopy::new(sample::bounce(), None, None).unwrap();
+        let mut copy = WorkingCopy::new(sample::bounce(), AssetFiles::new(), None, None).unwrap();
         copy.load_message();
         // A commit for the stage's previous document, still in flight.
         assert!(!copy.committed(7, &nudge(1.0)).unwrap());
@@ -531,6 +567,59 @@ mod tests {
         copy.finish();
         assert!(!dir.exists());
         fs::remove_dir_all(target.parent().unwrap()).unwrap();
+    }
+
+    /// The sample with a font, saved with its file in a fresh directory.
+    fn with_font() -> (Project, AssetFiles, PathBuf) {
+        let mut project = sample::bounce();
+        let id = backstage_core::AssetId::from_raw(8);
+        let kind = backstage_core::AssetKind::Font;
+        let path = PathBuf::from("assets/fonts/f.ttf");
+        project.assets.insert(id, backstage_core::Asset { name: "F".into(), path, kind });
+        let mut files = AssetFiles::new();
+        files.insert(id, &b"outlines"[..]);
+        let dir = tempdir().join("font.bs2d");
+        backstage_core::save(&project, &dir).unwrap();
+        backstage_core::save_asset_files(&project, &files, &dir).unwrap();
+        (project, files, dir)
+    }
+
+    #[test]
+    fn asset_files_go_to_the_stage_and_save_as_copies_them() {
+        let (project, files, opened) = with_font();
+        let mut copy = WorkingCopy::new(project, files.clone(), Some(opened.clone()), None).unwrap();
+        let ToStage::Load { assets, .. } = copy.load_message() else { panic!() };
+        assert_eq!(assets.files(), files);
+
+        let target = tempdir().join("copy.bs2d");
+        copy.save_to(&target).unwrap();
+        assert_eq!(fs::read(target.join("assets/fonts/f.ttf")).unwrap(), b"outlines");
+        let saved = backstage_core::load(&target).unwrap();
+        assert_eq!(backstage_core::load_asset_files(&saved, &target).unwrap(), files);
+        fs::remove_dir_all(opened.parent().unwrap()).unwrap();
+        fs::remove_dir_all(target.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn restore_reads_the_asset_files_again() {
+        let (project, files, opened) = with_font();
+        let rdir = tempdir();
+        let recovery = Recovery::create(rdir.clone(), &project, Some(&opened)).unwrap();
+        let mut copy =
+            WorkingCopy::new(project, files.clone(), Some(opened.clone()), Some(recovery)).unwrap();
+        copy.committed(1, &nudge(1.0)).unwrap();
+        drop(copy);
+        let restored = WorkingCopy::restore(&rdir).unwrap();
+        assert_eq!(restored.assets(), &files);
+        drop(restored);
+
+        // A file gone since is left out; the rest of the document comes back.
+        fs::remove_file(opened.join("assets/fonts/f.ttf")).unwrap();
+        let restored = WorkingCopy::restore(&rdir).unwrap();
+        assert!(restored.assets().is_empty());
+        assert!(restored.is_dirty());
+        restored.discard();
+        fs::remove_dir_all(opened.parent().unwrap()).unwrap();
     }
 
     #[test]

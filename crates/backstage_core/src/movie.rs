@@ -6,15 +6,24 @@
 //! 4..6    movie version, u16 little-endian
 //! 6..8    reserved, zero
 //! 8..12   payload length uncompressed, u32 little-endian
-//! 12..    payload: zlib (deflate with an Adler-32 check)
+//! 12..16  payload length compressed, u32 little-endian (version 2 on)
+//! 16..    payload: zlib (deflate with an Adler-32 check)
+//! then    the asset files (version 2 on): u32 count, then for each, in id
+//!         order, its raw id (u64), length (u32), and bytes, stored as is
 //! ```
 //!
+//! Integers are little-endian. Version 1 had no compressed length and no
+//! asset files: the payload ran to the end of the file. Such movies still
+//! play, with no files.
+//!
 //! The payload is one RON document in the project files' dialect: the
-//! project's format version, settings, root, compositions, and assets.
+//! project's format version, settings, director, compositions, and assets
+//! (their declarations; the files follow the payload).
 //! Editor-only data is left out: `EditorPrefs`, the publish output path, and
 //! every node's editor flags (hidden nodes still play). The publish title
 //! stays: the player shows it.
 
+use crate::assets::AssetFiles;
 use crate::graph::Graph;
 use crate::id::{AssetId, ClockId, CompId};
 use crate::input::Binding;
@@ -34,10 +43,12 @@ use std::path::{Path, PathBuf};
 /// The file extension of published movies.
 pub const MOVIE_EXTENSION: &str = "bs2m";
 /// The movie version this build writes. It reads this one and older ones.
-pub const MOVIE_VERSION: u16 = 1;
+pub const MOVIE_VERSION: u16 = 2;
 
 const MAGIC: &[u8; 4] = b"BS2M";
-const HEADER_LEN: usize = 12;
+/// Version 1's header: no compressed length.
+const HEADER_LEN_V1: usize = 12;
+const HEADER_LEN: usize = 16;
 /// Larger payloads are refused before inflating anything.
 const MAX_PAYLOAD: u32 = 256 * 1024 * 1024;
 
@@ -49,6 +60,15 @@ pub enum PublishError {
     Serialize(String),
     #[error("{path}: {source}")]
     Io { path: PathBuf, source: std::io::Error },
+    #[error("asset {asset} ({path}) has no file to publish")]
+    MissingAsset { asset: AssetId, path: PathBuf },
+}
+
+/// What a movie holds: the project as it plays, and its asset files.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Movie {
+    pub project: Project,
+    pub files: AssetFiles,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -124,10 +144,21 @@ pub fn strip_for_publishing(project: &Project) -> Project {
     stripped
 }
 
-/// Publishes `project` as movie bytes. The project must be valid. The same
-/// project always gives the same bytes.
-pub fn publish(project: &Project) -> Result<Vec<u8>, PublishError> {
+/// Publishes `project` as movie bytes, with the file of each asset it
+/// declares (other files are left out). The project must be valid. The same
+/// project and files always give the same bytes.
+pub fn publish(project: &Project, files: &AssetFiles) -> Result<Vec<u8>, PublishError> {
     project.validate().map_err(PublishError::Invalid)?;
+    let assets = project
+        .assets
+        .iter()
+        .map(|(&id, asset)| {
+            files
+                .get(id)
+                .map(|bytes| (id, bytes))
+                .ok_or_else(|| PublishError::MissingAsset { asset: id, path: asset.path.clone() })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let project = strip_for_publishing(project);
     let payload = MovieOut {
         format_version: FORMAT_VERSION,
@@ -140,14 +171,14 @@ pub fn publish(project: &Project) -> Result<Vec<u8>, PublishError> {
         actions: &project.actions,
     };
     let text = ron_options().to_string(&payload).map_err(|e| PublishError::Serialize(e.to_string()))?;
-    wrap(MOVIE_VERSION, text.as_bytes()).map_err(PublishError::Serialize)
+    wrap(text.as_bytes(), &assets).map_err(PublishError::Serialize)
 }
 
 /// Publishes `project` to `path`, replacing any file there. Writes a
 /// temporary sibling first and renames it, so a reader never sees half a
 /// movie.
-pub fn publish_to(project: &Project, path: &Path) -> Result<(), PublishError> {
-    let bytes = publish(project)?;
+pub fn publish_to(project: &Project, files: &AssetFiles, path: &Path) -> Result<(), PublishError> {
+    let bytes = publish(project, files)?;
     let io_err = |source| PublishError::Io { path: path.to_owned(), source };
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
@@ -181,25 +212,48 @@ pub fn default_movie_name(project_dir: &Path) -> Option<String> {
     Some(format!("{stem}.{MOVIE_EXTENSION}"))
 }
 
-/// The container around `payload`.
-fn wrap(version: u16, payload: &[u8]) -> Result<Vec<u8>, String> {
+/// The container around `payload`, followed by the asset files (in id
+/// order).
+fn wrap(payload: &[u8], assets: &[(AssetId, &[u8])]) -> Result<Vec<u8>, String> {
     let len = u32::try_from(payload.len()).ok().filter(|&len| len <= MAX_PAYLOAD).ok_or_else(|| {
         format!("the project is too large ({} bytes, at most {MAX_PAYLOAD})", payload.len())
     })?;
-    let mut out = Vec::with_capacity(HEADER_LEN + payload.len() / 4);
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), Compression::best());
+    encoder.write_all(payload).map_err(|e| e.to_string())?;
+    let compressed = encoder.finish().map_err(|e| e.to_string())?;
+    let compressed_len =
+        u32::try_from(compressed.len()).map_err(|_| "the compressed project is too large")?;
+    let count = u32::try_from(assets.len()).map_err(|_| "too many assets")?;
+
+    let asset_bytes: usize = assets.iter().map(|(_, bytes)| 12 + bytes.len()).sum();
+    let mut out = Vec::with_capacity(HEADER_LEN + compressed.len() + 4 + asset_bytes);
     out.extend_from_slice(MAGIC);
-    out.extend_from_slice(&version.to_le_bytes());
+    out.extend_from_slice(&MOVIE_VERSION.to_le_bytes());
     out.extend_from_slice(&[0, 0]);
     out.extend_from_slice(&len.to_le_bytes());
-    let mut encoder = flate2::write::ZlibEncoder::new(out, Compression::best());
-    encoder.write_all(payload).map_err(|e| e.to_string())?;
-    encoder.finish().map_err(|e| e.to_string())
+    out.extend_from_slice(&compressed_len.to_le_bytes());
+    out.extend_from_slice(&compressed);
+    out.extend_from_slice(&count.to_le_bytes());
+    for &(id, bytes) in assets {
+        let len = u32::try_from(bytes.len()).map_err(|_| format!("asset {id} is over 4 GiB"))?;
+        out.extend_from_slice(&id.raw().to_le_bytes());
+        out.extend_from_slice(&len.to_le_bytes());
+        out.extend_from_slice(bytes);
+    }
+    Ok(out)
 }
 
 /// The payload text of a movie, after checking the container.
+#[cfg(test)]
 pub(crate) fn payload_text(bytes: &[u8]) -> Result<String, MovieError> {
-    let header: &[u8; HEADER_LEN] =
-        bytes.get(..HEADER_LEN).and_then(|h| h.try_into().ok()).ok_or(MovieError::NotAMovie)?;
+    open(bytes).map(|(text, _)| text)
+}
+
+/// Checks the container and inflates the payload. Returns its text and the
+/// asset files (`None` for version 1, which has none).
+fn open(bytes: &[u8]) -> Result<(String, Option<AssetFiles>), MovieError> {
+    let header: &[u8; HEADER_LEN_V1] =
+        bytes.get(..HEADER_LEN_V1).and_then(|h| h.try_into().ok()).ok_or(MovieError::NotAMovie)?;
     if &header[0..4] != MAGIC {
         return Err(MovieError::NotAMovie);
     }
@@ -214,9 +268,17 @@ pub(crate) fn payload_text(bytes: &[u8]) -> Result<String, MovieError> {
     if len > MAX_PAYLOAD {
         return Err(MovieError::Corrupt(format!("payload of {len} bytes is over the {MAX_PAYLOAD} limit")));
     }
+    let (compressed, assets) = if version == 1 {
+        (&bytes[HEADER_LEN_V1..], None)
+    } else {
+        let mut rest = &bytes[HEADER_LEN_V1..];
+        let compressed_len = take_u32(&mut rest, "the header")?;
+        let compressed = take(&mut rest, compressed_len as usize, "the payload")?;
+        (compressed, Some(rest))
+    };
     // Read one byte past the declared length, to notice a longer payload
     // without inflating all of it.
-    let mut decoder = flate2::bufread::ZlibDecoder::new(&bytes[HEADER_LEN..]);
+    let mut decoder = flate2::bufread::ZlibDecoder::new(compressed);
     let mut payload = Vec::with_capacity(len as usize);
     (&mut decoder)
         .take(u64::from(len) + 1)
@@ -232,12 +294,51 @@ pub(crate) fn payload_text(bytes: &[u8]) -> Result<String, MovieError> {
     if !decoder.into_inner().is_empty() {
         return Err(MovieError::Corrupt("bytes after the payload".into()));
     }
-    String::from_utf8(payload).map_err(|e| MovieError::Corrupt(format!("payload: {e}")))
+    let text = String::from_utf8(payload).map_err(|e| MovieError::Corrupt(format!("payload: {e}")))?;
+    Ok((text, assets.map(read_assets).transpose()?))
+}
+
+/// The asset section. Every length is checked against the bytes that
+/// remain before anything is copied, so a bad count or length can't make
+/// the reader allocate more than the movie holds.
+fn read_assets(mut rest: &[u8]) -> Result<AssetFiles, MovieError> {
+    let count = take_u32(&mut rest, "the asset count")?;
+    let mut files = AssetFiles::new();
+    let mut last = None;
+    for _ in 0..count {
+        let id = u64::from_le_bytes(take(&mut rest, 8, "an asset id")?.try_into().unwrap());
+        let len = take_u32(&mut rest, "an asset length")?;
+        let bytes = take(&mut rest, len as usize, "an asset file")?;
+        if last.is_some_and(|last| last >= id) {
+            return Err(MovieError::Corrupt("asset files out of order or repeated".into()));
+        }
+        last = Some(id);
+        files.insert(AssetId::from_raw(id), bytes);
+    }
+    if !rest.is_empty() {
+        return Err(MovieError::Corrupt("bytes after the asset files".into()));
+    }
+    Ok(files)
+}
+
+fn take<'a>(rest: &mut &'a [u8], len: usize, what: &str) -> Result<&'a [u8], MovieError> {
+    if rest.len() < len {
+        return Err(MovieError::Corrupt(format!("{what} is cut short")));
+    }
+    let (head, tail) = rest.split_at(len);
+    *rest = tail;
+    Ok(head)
+}
+
+fn take_u32(rest: &mut &[u8], what: &str) -> Result<u32, MovieError> {
+    Ok(u32::from_le_bytes(take(rest, 4, what)?.try_into().unwrap()))
 }
 
 /// Reads and validates a movie made by [`publish`] (or by an older build).
-pub fn read_movie(bytes: &[u8]) -> Result<Project, MovieError> {
-    let text = payload_text(bytes)?;
+/// Each asset the project declares has its file (version 1 movies carry
+/// none).
+pub fn read_movie(bytes: &[u8]) -> Result<Movie, MovieError> {
+    let (text, files) = open(bytes)?;
     // Check the project format before the full parse, so a newer one gets a
     // clear error instead of a confusing parse failure.
     #[derive(Deserialize)]
@@ -274,7 +375,16 @@ pub fn read_movie(bytes: &[u8]) -> Result<Project, MovieError> {
         actions: data.actions,
     };
     project.validate().map_err(MovieError::Invalid)?;
-    Ok(project)
+    let Some(files) = files else {
+        return Ok(Movie { project, files: AssetFiles::new() });
+    };
+    if let Some(id) = project.assets.keys().find(|&&id| !files.contains(id)) {
+        return Err(MovieError::Corrupt(format!("asset {id} has no file")));
+    }
+    if let Some((id, _)) = files.iter().find(|(id, _)| !project.assets.contains_key(id)) {
+        return Err(MovieError::Corrupt(format!("a file for asset {id}, which the project doesn't declare")));
+    }
+    Ok(Movie { project, files })
 }
 
 #[cfg(test)]
@@ -300,13 +410,17 @@ mod tests {
         project
     }
 
+    fn none() -> AssetFiles {
+        AssetFiles::new()
+    }
+
     fn movie_error(bytes: &[u8]) -> MovieError {
         read_movie(bytes).expect_err("should be refused")
     }
 
     /// A container with a hand-made payload.
     fn wrapped(payload: &str) -> Vec<u8> {
-        wrap(MOVIE_VERSION, payload.as_bytes()).unwrap()
+        wrap(payload.as_bytes(), &[]).unwrap()
     }
 
     fn payload_of(data: &MovieOut) -> String {
@@ -316,18 +430,21 @@ mod tests {
     #[test]
     fn a_movie_reads_back_as_the_stripped_project() {
         let project = sample::bounce();
-        assert_eq!(read_movie(&publish(&project).unwrap()).unwrap(), strip_for_publishing(&project));
+        assert_eq!(
+            read_movie(&publish(&project, &none()).unwrap()).unwrap().project,
+            strip_for_publishing(&project)
+        );
         // The sample has no editor-only data, so stripping changes nothing.
         assert_eq!(strip_for_publishing(&project), project);
         // Clocks play, so they travel.
         let clocked = crate::test_util::clocked_sample();
-        assert_eq!(read_movie(&publish(&clocked).unwrap()).unwrap(), clocked);
+        assert_eq!(read_movie(&publish(&clocked, &none()).unwrap()).unwrap().project, clocked);
     }
 
     #[test]
     fn publishing_drops_editor_prefs_and_node_flags() {
         let project = flagged();
-        let read = read_movie(&publish(&project).unwrap()).unwrap();
+        let read = read_movie(&publish(&project, &none()).unwrap()).unwrap().project;
         assert_eq!(read, strip_for_publishing(&project));
         assert_eq!(read.editor, EditorPrefs::default());
         assert!(
@@ -344,7 +461,7 @@ mod tests {
     fn publishing_keeps_the_title_and_drops_the_output_path() {
         let mut project = sample::bounce();
         project.publish = PublishSettings { title: "Bounce!".into(), output: Some("/tmp/x.bs2m".into()) };
-        let read = read_movie(&publish(&project).unwrap()).unwrap();
+        let read = read_movie(&publish(&project, &none()).unwrap()).unwrap().project;
         assert_eq!(read.publish, PublishSettings { title: "Bounce!".into(), output: None });
         assert_eq!(read, strip_for_publishing(&project));
     }
@@ -370,18 +487,18 @@ mod tests {
         let dir = crate::test_util::tempdir("publish_to");
         let path = dir.join("bounce.bs2m");
         std::fs::write(&path, b"old").unwrap();
-        publish_to(&sample::bounce(), &path).unwrap();
-        assert_eq!(read_movie(&std::fs::read(&path).unwrap()).unwrap(), sample::bounce());
+        publish_to(&sample::bounce(), &none(), &path).unwrap();
+        assert_eq!(read_movie(&std::fs::read(&path).unwrap()).unwrap().project, sample::bounce());
         let names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert_eq!(names, ["bounce.bs2m"], "no temporary file left behind");
         let missing = dir.join("no/such/dir/x.bs2m");
-        assert!(matches!(publish_to(&sample::bounce(), &missing), Err(PublishError::Io { .. })));
+        assert!(matches!(publish_to(&sample::bounce(), &none(), &missing), Err(PublishError::Io { .. })));
     }
 
     #[test]
     fn a_movie_plays_like_the_project() {
         let project = flagged();
-        let movie = read_movie(&publish(&project).unwrap()).unwrap();
+        let movie = read_movie(&publish(&project, &none()).unwrap()).unwrap().project;
         let state = World::default();
         for ms in [0u32, 250, 1000, 3900, 60_000] {
             let at = Time::from_secs_f64(f64::from(ms) / 1000.0);
@@ -393,14 +510,17 @@ mod tests {
 
     #[test]
     fn publishing_is_deterministic() {
-        assert_eq!(publish(&sample::bounce()).unwrap(), publish(&sample::bounce()).unwrap());
+        assert_eq!(
+            publish(&sample::bounce(), &none()).unwrap(),
+            publish(&sample::bounce(), &none()).unwrap()
+        );
     }
 
     #[test]
     fn invalid_projects_are_not_published() {
         let mut project = sample::bounce();
         project.director = Project::director_for(CompId::from_raw(1), &project.compositions);
-        assert!(matches!(publish(&project), Err(PublishError::Invalid(_))));
+        assert!(matches!(publish(&project, &none()), Err(PublishError::Invalid(_))));
     }
 
     #[test]
@@ -412,7 +532,7 @@ mod tests {
 
     #[test]
     fn newer_or_zero_versions_are_refused() {
-        let mut bytes = publish(&sample::bounce()).unwrap();
+        let mut bytes = publish(&sample::bounce(), &none()).unwrap();
         bytes[4..6].copy_from_slice(&(MOVIE_VERSION + 1).to_le_bytes());
         let e = movie_error(&bytes);
         assert!(matches!(e, MovieError::UnsupportedVersion { found } if found == MOVIE_VERSION + 1));
@@ -423,21 +543,21 @@ mod tests {
 
     #[test]
     fn reserved_bytes_must_be_zero() {
-        let mut bytes = publish(&sample::bounce()).unwrap();
+        let mut bytes = publish(&sample::bounce(), &none()).unwrap();
         bytes[7] = 1;
         assert!(matches!(movie_error(&bytes), MovieError::Corrupt(m) if m.contains("reserved")));
     }
 
     #[test]
     fn oversized_payloads_are_refused_before_inflating() {
-        let mut bytes = publish(&sample::bounce()).unwrap();
+        let mut bytes = publish(&sample::bounce(), &none()).unwrap();
         bytes[8..12].copy_from_slice(&(MAX_PAYLOAD + 1).to_le_bytes());
         assert!(matches!(movie_error(&bytes), MovieError::Corrupt(m) if m.contains("limit")));
     }
 
     #[test]
     fn the_payload_must_have_the_declared_length() {
-        let bytes = publish(&sample::bounce()).unwrap();
+        let bytes = publish(&sample::bounce(), &none()).unwrap();
         let len = u32::from_le_bytes(bytes[8..12].try_into().unwrap());
         for declared in [len - 1, len + 1] {
             let mut bytes = bytes.clone();
@@ -448,16 +568,122 @@ mod tests {
 
     #[test]
     fn truncated_flipped_or_padded_movies_are_corrupt() {
-        let bytes = publish(&sample::bounce()).unwrap();
+        let bytes = publish(&sample::bounce(), &none()).unwrap();
         let truncated = &bytes[..bytes.len() - 10];
-        assert!(matches!(movie_error(truncated), MovieError::Corrupt(_)));
-        // The Adler-32 checksum at the end of the zlib stream.
+        assert!(matches!(movie_error(truncated), MovieError::Corrupt(m) if m.contains("cut short")));
+        // The Adler-32 checksum at the end of the zlib stream, just before
+        // the (empty) asset section.
         let mut flipped = bytes.clone();
-        *flipped.last_mut().unwrap() ^= 0xff;
-        assert!(matches!(movie_error(&flipped), MovieError::Corrupt(_)));
+        let checksum = bytes.len() - 4 - 1;
+        flipped[checksum] ^= 0xff;
+        assert!(matches!(movie_error(&flipped), MovieError::Corrupt(m) if m.contains("payload")));
         let mut padded = bytes.clone();
         padded.push(0);
-        assert!(matches!(movie_error(&padded), MovieError::Corrupt(m) if m.contains("after the payload")));
+        assert!(
+            matches!(movie_error(&padded), MovieError::Corrupt(m) if m.contains("after the asset files"))
+        );
+    }
+
+    /// The sample with a font declared, and its bytes.
+    fn with_assets() -> (Project, AssetFiles) {
+        let mut project = sample::bounce();
+        let mut files = AssetFiles::new();
+        for (raw, path, bytes) in [(9u64, "assets/b.ttf", &b"second"[..]), (3, "assets/a.ttf", b"first file")]
+        {
+            let id = AssetId::from_raw(raw);
+            let asset = Asset { name: path.into(), path: path.into(), kind: crate::AssetKind::Font };
+            project.assets.insert(id, asset);
+            files.insert(id, bytes);
+        }
+        (project, files)
+    }
+
+    #[test]
+    fn asset_files_travel_in_the_movie() {
+        let (project, mut files) = with_assets();
+        let movie = read_movie(&publish(&project, &files).unwrap()).unwrap();
+        assert_eq!(movie, Movie { project: project.clone(), files: files.clone() });
+        // Files of undeclared assets are left out.
+        files.insert(AssetId::from_raw(5), &b"stray"[..]);
+        let movie = read_movie(&publish(&project, &files).unwrap()).unwrap();
+        assert!(!movie.files.contains(AssetId::from_raw(5)));
+        assert_eq!(movie.files.len(), 2);
+    }
+
+    #[test]
+    fn publishing_needs_every_declared_file() {
+        let (project, mut files) = with_assets();
+        files.remove(AssetId::from_raw(9));
+        let e = publish(&project, &files).unwrap_err();
+        assert!(
+            matches!(e, PublishError::MissingAsset { asset, .. } if asset == AssetId::from_raw(9)),
+            "{e}"
+        );
+        assert!(e.to_string().contains("assets/b.ttf"), "{e}");
+    }
+
+    /// The asset section of a published movie starts after the payload.
+    fn asset_section(bytes: &[u8]) -> usize {
+        HEADER_LEN + u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize
+    }
+
+    #[test]
+    fn a_bad_asset_section_is_corrupt() {
+        let (project, files) = with_assets();
+        let bytes = publish(&project, &files).unwrap();
+        let at = asset_section(&bytes);
+        assert_eq!(&bytes[at..at + 4], &2u32.to_le_bytes());
+        let corrupt = |bytes: &[u8], what: &str| match movie_error(bytes) {
+            MovieError::Corrupt(m) => assert!(m.contains(what), "{m} (wanted {what})"),
+            e => panic!("{e} (wanted {what})"),
+        };
+        // Every cut inside the section is noticed.
+        for end in at..bytes.len() {
+            assert!(matches!(movie_error(&bytes[..end]), MovieError::Corrupt(_)), "cut at {end}");
+        }
+        // A huge count or length runs out of bytes; nothing is allocated.
+        let mut huge = bytes.clone();
+        huge[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+        corrupt(&huge, "cut short");
+        let mut huge = bytes.clone();
+        huge[at + 12..at + 16].copy_from_slice(&u32::MAX.to_le_bytes());
+        corrupt(&huge, "an asset file is cut short");
+        // Fewer files than declared assets, or one too many.
+        let mut short = bytes.clone();
+        short[at..at + 4].copy_from_slice(&1u32.to_le_bytes());
+        corrupt(&short, "after the asset files");
+        let one_file = {
+            let mut one = sample::bounce();
+            let id = AssetId::from_raw(3);
+            one.assets.insert(id, project.assets[&id].clone());
+            publish(&one, &files).unwrap()
+        };
+        let mut missing = one_file[..asset_section(&one_file)].to_vec();
+        missing.extend_from_slice(&0u32.to_le_bytes());
+        corrupt(&missing, "has no file");
+        // Files for assets the payload doesn't declare.
+        let plain = publish(&sample::bounce(), &none()).unwrap();
+        let mut extra = plain[..asset_section(&plain)].to_vec();
+        extra.extend_from_slice(&bytes[at..]);
+        corrupt(&extra, "doesn't declare");
+        // Ids in order, once each.
+        let mut swapped = bytes.clone();
+        let (first, second) = (at + 4, at + 4 + 12 + b"first file".len());
+        swapped[first..first + 8].copy_from_slice(&9u64.to_le_bytes());
+        swapped[second..second + 8].copy_from_slice(&3u64.to_le_bytes());
+        corrupt(&swapped, "out of order");
+    }
+
+    #[test]
+    fn version_1_movies_still_play() {
+        // samples/compat/bounce-movie-v1.bs2m: the sample in the container
+        // before asset files (no compressed length; the payload runs to the
+        // end).
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples/compat/bounce-movie-v1.bs2m");
+        let bytes = std::fs::read(path).unwrap();
+        assert_eq!(&bytes[4..6], &1u16.to_le_bytes());
+        let old = read_movie(&bytes).unwrap();
+        assert_eq!(old, Movie { project: sample::bounce(), files: AssetFiles::new() });
     }
 
     #[test]
@@ -515,12 +741,20 @@ mod tests {
         assert!(matches!(movie_error(&wrapped(&payload_of(&data))), MovieError::Invalid(_)));
     }
 
-    /// The format snapshot: the header and the payload text of the sample.
+    /// The format snapshot: the header (but the compressed length, which a
+    /// compression library upgrade may change), the payload text, and the
+    /// asset section of the sample with two small files.
     #[test]
     fn movie_format_snapshot() {
-        let bytes = publish(&sample::bounce()).unwrap();
-        let header: Vec<String> = bytes[..HEADER_LEN].iter().map(|b| format!("{b:02x}")).collect();
-        let snapshot = format!("header: {}\npayload:\n{}", header.join(" "), payload_text(&bytes).unwrap());
+        let (project, files) = with_assets();
+        let bytes = publish(&project, &files).unwrap();
+        let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ");
+        let snapshot = format!(
+            "header: {}\npayload:\n{}\nassets: {}",
+            hex(&bytes[..HEADER_LEN_V1]),
+            payload_text(&bytes).unwrap(),
+            hex(&bytes[asset_section(&bytes)..])
+        );
         insta::assert_snapshot!(snapshot);
     }
 
@@ -537,19 +771,19 @@ mod tests {
         // samples/compat/bounce-v1.bs2m: the sample published before the
         // director. Its root becomes the director's only scene.
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples/compat/bounce-v1.bs2m");
-        let old = read_movie(&std::fs::read(path).unwrap()).unwrap();
+        let old = read_movie(&std::fs::read(path).unwrap()).unwrap().project;
         assert_eq!(old, sample::bounce());
     }
 
     #[test]
     fn sample_matches_checked_in_movie() {
-        let fresh = publish(&sample::bounce()).unwrap();
+        let fresh = publish(&sample::bounce(), &none()).unwrap();
         if std::env::var("BACKSTAGE_BLESS").is_ok_and(|v| v == "1") {
             std::fs::write(checked_in_movie(), &fresh).unwrap();
             return;
         }
         let checked_in = std::fs::read(checked_in_movie()).expect("samples/bounce.bs2m (bless to create)");
-        assert_eq!(read_movie(&checked_in).unwrap(), sample::bounce());
+        assert_eq!(read_movie(&checked_in).unwrap().project, sample::bounce());
         let (want, got) = (payload_text(&checked_in).unwrap(), payload_text(&fresh).unwrap());
         assert!(
             want == got,
@@ -567,8 +801,8 @@ mod tests {
             for seed in seeds {
                 let _ = pick(&project, &seed).apply(&mut project);
             }
-            let movie = publish(&project).unwrap();
-            prop_assert_eq!(read_movie(&movie).unwrap(), strip_for_publishing(&project));
+            let movie = publish(&project, &none()).unwrap();
+            prop_assert_eq!(read_movie(&movie).unwrap().project, strip_for_publishing(&project));
         }
     }
 }

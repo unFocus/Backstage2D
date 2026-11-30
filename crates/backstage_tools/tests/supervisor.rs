@@ -4,7 +4,7 @@
 mod common;
 
 use backstage_core::sample::ids;
-use backstage_core::{Command, Entry, Props};
+use backstage_core::{AssetFiles, Command, Entry, Props};
 use backstage_protocol::{Snapshot, ToStage};
 use backstage_tools::recovery::Recovery;
 use backstage_tools::supervisor::{self, StageEvent, Supervisor};
@@ -54,7 +54,7 @@ fn wait_for<T>(events: &Events, mut f: impl FnMut(u64, StageEvent) -> Option<T>)
 /// Sends the sample project; the stage shows nothing without a document.
 fn load_sample(sup: &Supervisor) {
     let base = Snapshot::of(&backstage_core::sample::bounce()).unwrap();
-    sup.send(&ToStage::Load { base, log: Vec::new() });
+    sup.send(&ToStage::Load { base, assets: Default::default(), log: Vec::new() });
 }
 
 fn connected_pid(events: &Events, session: u64) -> u32 {
@@ -189,7 +189,7 @@ fn a_restarted_stage_replays_the_editors_log() {
     setup();
     let nudge =
         |x| Entry::Do(Command::SetRest { comp: ids::STAGE, node: ids::GROUND, rest: Props::at(x, 0.0) });
-    let mut copy = WorkingCopy::new(backstage_core::sample::bounce(), None, None).unwrap();
+    let mut copy = WorkingCopy::new(backstage_core::sample::bounce(), AssetFiles::new(), None, None).unwrap();
     let mut sup = Supervisor::new(common::stage_binary());
 
     let (first, events) = start(&mut sup);
@@ -227,7 +227,7 @@ fn a_second_load_replaces_the_document() {
     setup();
     let nudge =
         |x| Entry::Do(Command::SetRest { comp: ids::STAGE, node: ids::GROUND, rest: Props::at(x, 0.0) });
-    let mut old = WorkingCopy::new(backstage_core::sample::bounce(), None, None).unwrap();
+    let mut old = WorkingCopy::new(backstage_core::sample::bounce(), AssetFiles::new(), None, None).unwrap();
     let mut sup = Supervisor::new(common::stage_binary());
     let (session, events) = start(&mut sup);
     connected_pid(&events, session);
@@ -240,7 +240,7 @@ fn a_second_load_replaces_the_document() {
     let mut project = backstage_core::sample::bounce();
     let Entry::Do(moved) = nudge(99.0) else { unreachable!() };
     moved.apply(&mut project).unwrap();
-    let mut new = WorkingCopy::new(project, None, None).unwrap();
+    let mut new = WorkingCopy::new(project, AssetFiles::new(), None, None).unwrap();
 
     // An edit to the old document is in flight when the new one is sent.
     sup.send(&old.submit(nudge(20.0)));
@@ -281,7 +281,7 @@ fn a_restored_copy_loads_with_its_history() {
     let _ = std::fs::remove_dir_all(&dir);
     let project = backstage_core::sample::bounce();
     let recovery = Recovery::create(dir.clone(), &project, None).unwrap();
-    let mut copy = WorkingCopy::new(project, None, Some(recovery)).unwrap();
+    let mut copy = WorkingCopy::new(project, AssetFiles::new(), None, Some(recovery)).unwrap();
     let mut sup = Supervisor::new(common::stage_binary());
 
     let (first, events) = start(&mut sup);

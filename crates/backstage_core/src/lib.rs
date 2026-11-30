@@ -5,6 +5,7 @@
 //! `docs/architecture.md`.
 
 pub mod animation;
+pub mod assets;
 pub mod collide;
 pub mod command;
 pub mod document;
@@ -29,6 +30,7 @@ pub mod validate;
 pub mod world;
 
 pub use animation::{Animation, Ease, EasePreset, Key, LoopMode, Marker, Property, Track, Value, ValueKind};
+pub use assets::AssetFiles;
 pub use collide::{Aabb, Circle, Collider, Contact, Hit};
 pub use command::{Command, CommandError};
 pub use document::{Document, Entry, EntryError, ReplayError};
@@ -38,9 +40,9 @@ pub use geom::{Color, ColorTransform, Transform, Vec2};
 pub use graph::{Fired, Graph, Transition, Trigger};
 pub use id::{AnimId, AssetId, ClockId, CompId, DrawingId, NodeId, ParseIdError, StateId};
 pub use input::{Binding, InputEvent, InputFrame, InputState, PointerButton};
-pub use io::{LoadError, SaveError, from_files, load, save, to_files};
+pub use io::{LoadError, SaveError, from_files, load, load_asset_files, save, save_asset_files, to_files};
 pub use movie::{
-    MOVIE_EXTENSION, MOVIE_VERSION, MovieError, PublishError, default_movie_name, movie_path, publish,
+    MOVIE_EXTENSION, MOVIE_VERSION, Movie, MovieError, PublishError, default_movie_name, movie_path, publish,
     publish_to, read_movie,
 };
 pub use node::{BlendMode, Drawing, Instance, Node, NodeFlags, NodeKind, Props, Repeat, TimeMode};

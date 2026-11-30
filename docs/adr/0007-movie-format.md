@@ -24,17 +24,25 @@ fields come back as their defaults.
 | Bytes | Field |
 |---|---|
 | 0–3 | magic `BS2M` |
-| 4–5 | movie version, u16 little-endian (1) |
+| 4–5 | movie version, u16 little-endian (2) |
 | 6–7 | reserved, zero; readers refuse anything else |
 | 8–11 | payload length uncompressed, u32 little-endian |
-| 12– | the payload, zlib (deflate with an Adler-32 check) |
+| 12–15 | payload length compressed, u32 little-endian (version 2 on) |
+| 16– | the payload, zlib (deflate with an Adler-32 check) |
+| then | the asset files (version 2 on): u32 count, then for each, in id order, its raw id (u64), length (u32), and bytes |
+
+Version 1 (until M6's text) had no compressed length and no asset files:
+the payload ran to the end of the file. Those movies still play, with no
+files.
 
 - **The movie version** covers the container and the payload encoding. A
   build reads its own version and older ones, and refuses newer ones with a
   clear error (`MOVIE_VERSION`).
 - **Limits:** payloads over 256 MiB are refused from the header, before
   inflating anything. The inflated length must match the header exactly, and
-  nothing may follow the zlib stream.
+  the zlib stream must end exactly at its compressed length. Every asset
+  count and length is checked against the bytes that remain before anything
+  is copied, and nothing may follow the last file.
 
 ### The payload
 One RON document in the project files' dialect (implicit `Some`, unwrapped
@@ -101,8 +109,10 @@ Added with the editor's File → Publish (M5).
 ### Compatibility
 `samples/bounce.bs2m` is checked in and every build must read it. It's
 compared by decoded payload, not bytes, so a compression library upgrade
-doesn't break the test. An insta snapshot of the header and payload text
-shows any format change in review. A change that old readers can't handle
+doesn't break the test. `samples/compat/bounce-movie-v1.bs2m` is the
+sample in the version 1 container and must keep loading. An insta snapshot
+of the header, payload text, and asset section (of the sample with two
+small files) shows any format change in review. A change that old readers can't handle
 bumps `MOVIE_VERSION`, and older versions keep loading.
 
 ### Revisit before shipping output
@@ -117,8 +127,16 @@ it's not good enough, a new movie version can switch the payload to CBOR or
 a postcard-safe form. The version header keeps old movies readable.
 
 ### Assets
-Not in version 1: bitmaps aren't drawn yet. A later version adds them,
-probably as sections after the payload, keyed by asset ID and content hash.
+Version 2 (M6, for fonts; audio uses it next) stores each declared asset's
+file after the payload, keyed by asset ID, stored rather than deflated
+(Opus is already compressed; fonts could be deflated later if it matters).
+Publishing needs a file for every declared asset (`MissingAsset`), and
+leaves out files of assets the project doesn't declare. Reading requires the
+same: a declared asset without a file, a file for an undeclared one, or ids
+out of order make the movie corrupt. The files travel beside the project
+as `AssetFiles` (`read_movie` returns a `Movie { project, files }`), never
+inside it, so `Project` stays plain text data. No content hash yet:
+nothing shares files between movies.
 
 ## Alternatives considered
 - **Postcard of the core types:** fails on skipped defaults (above).

@@ -223,7 +223,7 @@ fn rejected_entries_use_no_sequence_number() {
 fn bad_document_is_reported_and_fails() {
     let mut stage = StageHarness::spawn();
     stage.handshake();
-    stage.send(&ToStage::Load { base: Snapshot { files: vec![] }, log: vec![] });
+    stage.send(&ToStage::Load { base: Snapshot { files: vec![] }, assets: Default::default(), log: vec![] });
     let log = stage.recv_until(|m| match m {
         ToTools::Log(line) => Some(line.clone()),
         _ => None,

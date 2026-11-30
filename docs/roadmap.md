@@ -196,8 +196,13 @@ frames). The steps inside each milestone get planned when it starts.
   the paddle (aimed by where it lands) and breaks bricks.
 - [ ] **Text, first path:** one font for a score
   ([ADR 0010](adr/0010-render-policies.md)).
+  - [x] Asset files travel: `AssetFiles` beside the project, read from and
+    saved to the project folder, carried in movies (version 2), sent to the
+    stage with `Load` (protocol 10), and built into game binaries.
+  - [ ] Text: fonts as project assets, a text node, game code setting its
+    string, glyph outlines drawn, and the brick breaker's score.
 - [ ] **Audio** ([ADR 0012](adr/0012-audio.md), proposed):
-  - [ ] Sound files play: WAV and Opus, assets carried in movies, the mixer,
+  - [ ] Sound files play: WAV and Opus (assets already travel in movies), the mixer,
     `play_sound` and music as world state, clocks followed by resampling.
   - [ ] Synths, baked at load; the brick breaker's sound effects.
   - [ ] Sequences (notes on instruments, tempo on a clock), if small enough

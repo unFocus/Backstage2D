@@ -188,11 +188,12 @@ on the timeline.
   everything else that runs the engine.
 
 ### Movies carry their assets
-Published movies today carry asset metadata only. Sound files (and M6's
-fonts) have to travel in the movie: a section of asset bytes after the RON
-payload, stored rather than deflated because Opus is already compressed.
-That is a new `MOVIE_VERSION`, and old movies keep loading. The layout is
-settled in stage 1's plan.
+Sound files (and M6's fonts) travel in the movie: a section of asset bytes
+after the RON payload, stored rather than deflated because Opus is already
+compressed. **Done** for M6's text: movie version 2
+([ADR 0007](0007-movie-format.md)), and asset files reach the player, the
+editor's stage (`ToStage::Load` carries them), and game binaries
+(`run_project(game, project, files)`) as `AssetFiles`.
 
 ## Stages
 1. **Sound files play.** Assets in movies; WAV and Opus decoding; the mixer

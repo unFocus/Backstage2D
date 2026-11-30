@@ -101,7 +101,7 @@ impl StageHarness {
 
     /// Sends `Load` and returns the `(seq, hash)` of the stage's `Loaded`.
     pub fn load(&mut self, base: Snapshot, log: Vec<Entry>) -> (u64, u64) {
-        self.send(&ToStage::Load { base, log });
+        self.send(&ToStage::Load { base, assets: Default::default(), log });
         self.recv_until(|m| match m {
             ToTools::Loaded { seq, hash } => Some((*seq, *hash)),
             _ => None,

@@ -178,7 +178,8 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   the hit, and sweeping the rest, a bounded number of times a tick, never
   by substeps. Keep it to `+ - * /` and `sqrt`.
 - **Games live in `games/`**, one crate each: a library (code and a project
-  built in code) plus a binary calling `backstage_player::run_project`.
+  built in code) plus a binary calling `backstage_player::run_project`
+  (with the project's `AssetFiles`).
   Nothing depends on a game. Their tests run `backstage_script::subset`
   over `src/`, so game code must keep to the subset (tests in `tests/`).
 - Templates are original games in each genre (our own names, art, and
@@ -204,10 +205,18 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   `step` changes scene on a transition's trigger (an action pressed, an event
   `World::raise`d, `After` a time in the scene), at most once a tick.
 - **Movies** (`backstage_core::movie`, ADR 0007): changes show up in the
-  movie snapshot. Bump `MOVIE_VERSION` if old readers would break; old
-  movies must keep loading (`samples/bounce.bs2m`).
+  movie snapshot. Bump `MOVIE_VERSION` (now 2) if old readers would break;
+  old movies must keep loading (`samples/bounce.bs2m`, and the version 1
+  container in `samples/compat/bounce-movie-v1.bs2m`).
+- **Asset files** (fonts, bitmaps, sounds) travel beside the project as
+  `AssetFiles` (bytes by `AssetId`), never inside `Project`:
+  `load_asset_files`/`save_asset_files` for project folders (paths relative,
+  inside the folder), after the payload in movies (`read_movie` returns a
+  `Movie { project, files }`; `publish(project, files)`), in
+  `ToStage::Load`'s `assets`, and in the renderer's `Frame.assets`. The
+  editor's `WorkingCopy` holds them.
 - Protocol changes show up in the insta wire snapshot. Bump
-  `PROTOCOL_VERSION` with them.
+  `PROTOCOL_VERSION` (now 10) with them.
 - Core types never go through postcard directly: they skip default fields,
   which postcard can't read back. In protocol messages, document data uses
   `#[serde(with = "ron_text")]` or a `Snapshot` (the project's files).

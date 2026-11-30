@@ -19,7 +19,8 @@
 use anyhow::{Context, Result, bail};
 use backstage_core::input::Key as GameKey;
 use backstage_core::{
-    Game, InputEvent, InputState, PointerButton, Project, Ticker, Time, Vec2, World, evaluate, step,
+    AssetFiles, Game, InputEvent, InputState, Movie, PointerButton, Project, Ticker, Time, Vec2, World,
+    evaluate, step,
 };
 use backstage_render::{Frame, Presentation, Renderer, adapter_options, frame_stage};
 use std::path::{Path, PathBuf};
@@ -67,11 +68,15 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args> {
     Ok(parsed)
 }
 
-/// Opens a published movie (a file) or a project folder (a directory).
-/// Any other file gets the movie reader's "not a Backstage2D movie".
-fn open(path: &Path) -> Result<Project> {
+/// Opens a published movie (a file) or a project folder (a directory),
+/// with its asset files. Any other file gets the movie reader's "not a
+/// Backstage2D movie".
+fn open(path: &Path) -> Result<Movie> {
     let opened = if path.is_dir() {
-        backstage_core::load(path).map_err(anyhow::Error::from)
+        backstage_core::load(path).map_err(anyhow::Error::from).and_then(|project| {
+            let files = backstage_core::load_asset_files(&project, path)?;
+            Ok(Movie { project, files })
+        })
     } else {
         std::fs::read(path)
             .map_err(anyhow::Error::from)
@@ -102,22 +107,22 @@ pub fn run<G: Game>(game: G) -> Result<()> {
 }
 
 /// Plays `project` with `game` as its code: a game binary with its project
-/// built in. A movie or project named on the command line still wins, so an
-/// edited copy can be tried with the same code.
-pub fn run_project<G: Game>(game: G, project: Project) -> Result<()> {
-    play(game, Some(project))
+/// (and its asset `files`) built in. A movie or project named on the command
+/// line still wins, so an edited copy can be tried with the same code.
+pub fn run_project<G: Game>(game: G, project: Project, files: AssetFiles) -> Result<()> {
+    play(game, Some(Movie { project, files }))
 }
 
-fn play<G: Game>(game: G, built_in: Option<Project>) -> Result<()> {
+fn play<G: Game>(game: G, built_in: Option<Movie>) -> Result<()> {
     let args = parse_args(std::env::args().skip(1))?;
-    let project = match (&args.path, built_in) {
+    let Movie { project, files } = match (&args.path, built_in) {
         (Some(path), _) => open(path)?,
-        (None, Some(project)) => project,
-        (None, None) => backstage_core::sample::bounce(),
+        (None, Some(movie)) => movie,
+        (None, None) => Movie { project: backstage_core::sample::bounce(), files: AssetFiles::new() },
     };
     let title = title(args.path.as_deref(), &project);
     let event_loop = EventLoop::new().context("opening a Wayland connection")?;
-    let mut app = App::new(project, game, title, &args, &event_loop);
+    let mut app = App::new(project, files, game, title, &args, &event_loop);
     event_loop.run_app(&mut app)?;
     match app.error {
         Some(e) => Err(e),
@@ -164,6 +169,7 @@ impl Clock {
 
 struct App<G> {
     project: Project,
+    assets: AssetFiles,
     title: String,
     world: World,
     /// The game's code and state, run in every `step`.
@@ -186,7 +192,14 @@ struct App<G> {
 }
 
 impl<G: Game> App<G> {
-    fn new(project: Project, mut game: G, title: String, args: &Args, event_loop: &EventLoop<()>) -> Self {
+    fn new(
+        project: Project,
+        assets: AssetFiles,
+        mut game: G,
+        title: String,
+        args: &Args,
+        event_loop: &EventLoop<()>,
+    ) -> Self {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle(Box::new(
             event_loop.owned_display_handle(),
         )));
@@ -196,6 +209,7 @@ impl<G: Game> App<G> {
         let ticker = Ticker::new(project.tick());
         Self {
             project,
+            assets,
             title,
             ticker,
             world,
@@ -296,6 +310,7 @@ impl<G: Game> App<G> {
         let scene = evaluate(&self.project, &shown, now);
         let frame = Frame {
             project: &self.project,
+            assets: &self.assets,
             scene: &scene,
             scale: gpu.window.scale_factor() as f32,
             presentation: Presentation::Player,
@@ -605,13 +620,40 @@ mod tests {
     fn opens_the_published_sample_movie() {
         let movie = open(&sample("bounce.bs2m")).unwrap();
         let project = backstage_core::load(&sample("bounce.bs2d")).unwrap();
-        assert_eq!(movie, backstage_core::movie::strip_for_publishing(&project));
+        assert_eq!(movie.project, backstage_core::movie::strip_for_publishing(&project));
     }
 
     #[test]
     fn opens_a_project_folder() {
         let folder = sample("bounce.bs2d");
-        assert_eq!(open(&folder).unwrap(), backstage_core::load(&folder).unwrap());
+        assert_eq!(open(&folder).unwrap().project, backstage_core::load(&folder).unwrap());
+    }
+
+    #[test]
+    fn a_project_folder_brings_its_asset_files() {
+        let dir = std::env::temp_dir().join(format!("backstage-player-assets-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut project = backstage_core::sample::bounce();
+        let id = backstage_core::AssetId::from_raw(4);
+        let path = PathBuf::from("assets/f.ttf");
+        let kind = backstage_core::AssetKind::Font;
+        project.assets.insert(id, backstage_core::Asset { name: "f".into(), path, kind });
+        let mut files = AssetFiles::new();
+        files.insert(id, &b"font"[..]);
+        backstage_core::save(&project, &dir).unwrap();
+        backstage_core::save_asset_files(&project, &files, &dir).unwrap();
+        assert_eq!(open(&dir).unwrap(), Movie { project: project.clone(), files: files.clone() });
+
+        // And a movie of it carries them too.
+        let movie = dir.with_extension("bs2m");
+        backstage_core::publish_to(&project, &files, &movie).unwrap();
+        assert_eq!(open(&movie).unwrap(), Movie { project, files });
+
+        std::fs::remove_file(dir.join("assets/f.ttf")).unwrap();
+        let message = format!("{:#}", open(&dir).unwrap_err());
+        assert!(message.contains("f.ttf"), "{message}");
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_file(&movie).unwrap();
     }
 
     #[test]

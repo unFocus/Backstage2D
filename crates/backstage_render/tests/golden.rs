@@ -5,7 +5,7 @@
 //! the reference images in `tests/golden/`. On a mismatch, the actual image
 //! and a diff are written to `target/golden-failures/`.
 
-use backstage_core::{Time, World, evaluate, sample};
+use backstage_core::{AssetFiles, Time, World, evaluate, sample};
 use backstage_render::{
     FALLBACK_ENV, Frame, HOVER, HeadlessGpu, MARQUEE, OFFSCREEN_FORMAT, OffscreenTarget, Overlay,
     Presentation, Renderer, SELECTION,
@@ -60,8 +60,10 @@ fn render_project(
     let scene = evaluate(project, &World::default(), at);
     let outlines: Vec<_> = scene.items.iter().map(outline).collect();
     let overlay = overlay(&scene);
+    let assets = AssetFiles::new();
     let frame = Frame {
         project,
+        assets: &assets,
         scene: &scene,
         scale,
         presentation,

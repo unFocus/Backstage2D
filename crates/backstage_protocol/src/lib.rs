@@ -14,13 +14,15 @@ mod frame_ring;
 
 pub use frame_ring::{FRAME_SLOTS, FrameRing};
 
-use backstage_core::{AnimId, CompId, Entry, LoadError, NodeId, Project, SaveError, Time};
+use backstage_core::{
+    AnimId, AssetFiles, AssetId, CompId, Entry, LoadError, NodeId, Project, SaveError, Time,
+};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
 /// Bumped on any incompatible change to the messages below.
-pub const PROTOCOL_VERSION: u32 = 9;
+pub const PROTOCOL_VERSION: u32 = 10;
 
 /// Upper bound on a single control message, to reject garbage early. Big
 /// enough for a project snapshot.
@@ -52,6 +54,23 @@ impl Snapshot {
     }
 }
 
+/// A project's asset files (`backstage_core::AssetFiles`) on the wire, by
+/// raw asset id in id order.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AssetBytes {
+    pub files: Vec<(u64, Vec<u8>)>,
+}
+
+impl AssetBytes {
+    pub fn of(files: &AssetFiles) -> Self {
+        Self { files: files.iter().map(|(id, bytes)| (id.raw(), bytes.to_vec())).collect() }
+    }
+
+    pub fn files(&self) -> AssetFiles {
+        self.files.iter().map(|(id, bytes)| (AssetId::from_raw(*id), bytes.clone())).collect()
+    }
+}
+
 /// Tools → stage.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ToStage {
@@ -71,10 +90,12 @@ pub enum ToStage {
     /// nothing.
     CancelGesture,
     Shutdown,
-    /// The document to edit: a base project and the log to replay onto it.
-    /// Sent on every (re)connect. The stage answers with `Loaded`.
+    /// The document to edit: a base project, its asset files, and the log
+    /// to replay onto it. Sent on every (re)connect. The stage answers with
+    /// `Loaded`.
     Load {
         base: Snapshot,
+        assets: AssetBytes,
         #[serde(with = "ron_text")]
         log: Vec<Entry>,
     },
@@ -336,8 +357,19 @@ mod tests {
             any_pointer().prop_map(ToStage::Pointer),
             Just(ToStage::CancelGesture),
             Just(ToStage::Shutdown),
-            (proptest::collection::vec((".*", ".*"), 0..4), proptest::collection::vec(any_entry(), 0..4))
-                .prop_map(|(files, log)| ToStage::Load { base: Snapshot { files }, log }),
+            (
+                proptest::collection::vec((".*", ".*"), 0..4),
+                proptest::collection::vec(
+                    (any::<u64>(), proptest::collection::vec(any::<u8>(), 0..64)),
+                    0..3
+                ),
+                proptest::collection::vec(any_entry(), 0..4)
+            )
+                .prop_map(|(files, assets, log)| ToStage::Load {
+                    base: Snapshot { files },
+                    assets: AssetBytes { files: assets },
+                    log
+                }),
             (any::<u64>(), any_entry()).prop_map(|(request, entry)| ToStage::Submit { request, entry }),
             (
                 proptest::option::of(any::<u64>()),
@@ -510,9 +542,17 @@ mod tests {
     #[test]
     fn snapshots_carry_the_whole_project() {
         let project = sample::bounce();
-        let msg = ToStage::Load { base: Snapshot::of(&project).unwrap(), log: vec![Entry::Undo] };
-        let ToStage::Load { base, log } = round_trip(&msg) else { panic!() };
+        let mut files = AssetFiles::new();
+        files.insert(AssetId::from_raw(3), &b"font bytes"[..]);
+        files.insert(AssetId::from_raw(1), Vec::new());
+        let msg = ToStage::Load {
+            base: Snapshot::of(&project).unwrap(),
+            assets: AssetBytes::of(&files),
+            log: vec![Entry::Undo],
+        };
+        let ToStage::Load { base, assets, log } = round_trip(&msg) else { panic!() };
         assert_eq!(base.project().unwrap(), project);
+        assert_eq!(assets.files(), files);
         assert_eq!(log, vec![Entry::Undo]);
 
         let broken = Snapshot { files: vec![] };
@@ -573,6 +613,7 @@ mod tests {
             ToStage::Shutdown,
             ToStage::Load {
                 base: Snapshot { files: vec![("project.ron".into(), "()".into())] },
+                assets: AssetBytes { files: vec![(5, vec![0xab, 0xcd])] },
                 log: vec![Entry::Undo, Entry::Redo],
             },
             ToStage::Submit { request: 7, entry: Entry::Undo },

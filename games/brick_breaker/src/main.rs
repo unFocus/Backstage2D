@@ -2,5 +2,9 @@
 //! in. `cargo run -p brick_breaker [-- project.bs2d] [player options]`.
 
 fn main() -> anyhow::Result<()> {
-    backstage_player::run_project(brick_breaker::BrickBreaker::default(), brick_breaker::project())
+    backstage_player::run_project(
+        brick_breaker::BrickBreaker::default(),
+        brick_breaker::project(),
+        Default::default(),
+    )
 }
