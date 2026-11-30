@@ -37,13 +37,21 @@ how edits flow between them.
   restoring unsaved work after an editor crash.
 - On-stage editing (M4), project files (M4.5), and publishing a movie the
   player opens, with Play running it from the editor (M5).
-- The runtime world of instances named by generational handles (M6, the
-  first part of [ADR 0008](adr/0008-game-runtime.md)).
+- The M6 game runtime ([ADR 0008](adr/0008-game-runtime.md),
+  [ADR 0009](adr/0009-game-code.md)): the world of instances named by
+  generational handles, named clocks with exact rational rates, `step` on
+  a fixed tick with `InputFrame`s and look-ahead interpolation, the
+  director (`Graph<Scene>`, format 2), the `Game`/`Cx` engine API with
+  script overrides, deterministic collision queries (`collide`), the early
+  `backstage_script::subset` lint, and the in-progress brick breaker
+  template.
 
-**Still to come:** the rest of ADR 0008's game runtime: clocks, `step` on a fixed tick,
-scenes and the director, game code ([ADR 0009](adr/0009-game-code.md)),
-and render policies ([ADR 0010](adr/0010-render-policies.md)). See the
-roadmap's templates.
+**Still to come:** text and audio (finishing M6), dynamic spawning,
+timers, and seeded RNG (M7), bitmaps, render policies, lighting, art with
+relief, state machines, and editor facets (M8+ — [ADR 0010](adr/0010-render-policies.md),
+[ADR 0011](adr/0011-art-with-relief.md)), and the full subset checker and
+interpreter on the language track ([ADR 0009](adr/0009-game-code.md)). See
+the [roadmap](roadmap.md).
 
 **Where state lives** ([ADR 0005](adr/0005-edit-state.md)):
 - **The document:** commits ordered by the stage, saved by the editor.
@@ -74,20 +82,21 @@ Rules:
 
 ## Core data model
 Defined in [ADR 0003](adr/0003-document-model.md), with the runtime
-reshaped by [ADR 0008](adr/0008-game-runtime.md): compositions become
+reshaped by [ADR 0008](adr/0008-game-runtime.md): compositions are
 templates, a **world** of instances named by generational handles holds
-runtime state (built), and a **director** of scenes will replace the root
-composition as the entry point (planned). Today:
-- A **Project** holds a library of **Compositions** and assets.
+runtime state, and a **director** of scenes (`Project.director`) replaces
+the root composition as the entry point. Today:
+- A **Project** holds a library of **Compositions** and assets, named
+  **clocks**, named input **actions**, and the **director** graph.
 - Each composition has a fixed **node tree** and named **animations** that
   key node properties over time. Times are in flicks, not frames.
 - At runtime, `evaluate(&Project, &World, now) -> Scene` produces a flat
   list of draw items. The renderer, hit testing, and the editor's on-stage
   tools all consume it.
 - The **world** (`backstage_core::world`) is an arena of live instances
-  named by generational handles; `World::load` spawns a scene's authored
-  tree. Each instance holds its mixer (later its clocks and overrides). It
-  is small, data-oriented, and serializable.
+  named by generational handles; `World::start` (and `World::load`) spawns
+  a scene's authored tree. Each instance holds its mixer, clock/rate state,
+  and script overrides. It is small, data-oriented, and serializable.
 - Nodes carry **editor-only flags** (hide, lock, outline) that playback
   never sees. The editor's stage applies them to the evaluated scene
   (`backstage_stage::view`); the player doesn't.
@@ -97,16 +106,20 @@ composition as the entry point (planned). Today:
   `Undo`, `Redo`). See [ADR 0004](adr/0004-commands-and-document-authority.md).
 
 ## Frame loop (player / stage)
-Rendering runs at the display's refresh rate (optionally capped). Nothing in
-the document depends on it. Today the loop advances clocks by real elapsed
-time and evaluates; clips are sampled from time, so playback is exact.
+Rendering runs at the display's refresh rate (optionally capped) in the
+player, or on demand (and at 60 Hz while playing a clip) in the editor's
+stage. Nothing in the document depends on it. In the editor, the stage
+evaluates a root-only world (`World::with_root`) at the timeline's playhead.
 
-With the game runtime (ADR 0008), game logic runs on a **fixed tick** (60 Hz
-by default):
-1. Gather input.
-2. For each tick that's due, `step(&mut World, &Inputs, dt)`: the director,
-   state machines, game code, collision, then the clocks, which accumulate
-   `tick × rate`. Game code writes the world, never the document.
-3. `evaluate(&Project, &World, now) -> Scene`, interpolated between ticks:
+In the player (`backstage_player`), game logic runs on a **fixed tick**
+(60 Hz by default, `settings.tick_rate`):
+1. Gather input into one `InputFrame` per tick.
+2. For each tick that's due (via `Ticker`), `step(&Project, &mut World,
+   &mut Game, &InputFrame)`: the director, state machines (M8), game code
+   (`Game::scene_started` and `tick` with `Cx`), collision, then `World::advance`,
+   which accumulates `tick × rate` in integer flicks. Game code writes the
+   world, never the document.
+3. `evaluate(&Project, &shown, now) -> Scene`, using `World::looking_ahead`
+   to advance clocks and interpolate script overrides between ticks:
    flattened transforms, culling.
 4. Submit to wgpu.

@@ -151,8 +151,9 @@ and run in `step`.
 - **ADR 0003 changes** in two places: "the stage is simply the root
   composition" gives way to the director and scenes, and runtime objects are
   named by handles rather than instance paths. The rest of ADR 0003 stands.
-- `Project::blank` will make a director with one empty scene and no `main`
-  clip.
+- `Project::blank` makes a director with one empty `"Main"` scene (still
+  keeping a 1 s looping `main` clip while the editor only has a clip
+  timeline; dropping the default clip waits for M8's director facet).
 - The player becomes the game runtime. **Test Movie becomes Play.** UI and
   docs say "game"; the `.bs2m` container, `core::movie`, and `MOVIE_VERSION`
   keep their names until ADR 0007's planned revisit.
