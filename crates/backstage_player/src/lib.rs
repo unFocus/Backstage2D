@@ -6,15 +6,15 @@
 //! [`run`] with its [`Game`], and the player runs that code in each `step`.
 //! The `backstage_player` binary is `run(NoGame)`: a movie without code.
 //!
-//! `backstage_player [movie.bs2m | project.bs2d] [--max-fps N] [--frames N] [--input-log]`
+//! `backstage_player [movie.bs2m | project.bs2d] [--max-fps N] [--frames N] [--input-log] [--dev-keys]`
 //!
 //! `--input-log` prints each tick's presses and releases (with the pointer
 //! and the project's actions then held), and each scene change, to stderr,
 //! for checking input and the director by hand.
 //!
-//! Keys: Space pauses, F / F11 toggles fullscreen, Escape or Ctrl+Q quits.
-//! Every other key, and the pointer, is game input (`backstage_core::input`).
-//! The player's own keys move behind a development flag when games need them.
+//! Keys: F11 toggles fullscreen, Ctrl+Q quits. `--dev-keys` also enables
+//! Space (pause), F (fullscreen), and Escape (quit), which otherwise pass
+//! through to the game (`backstage_core::input`).
 
 use anyhow::{Context, Result, bail};
 use backstage_core::input::Key as GameKey;
@@ -41,11 +41,13 @@ struct Args {
     frames: Option<u64>,
     /// Print game input as it arrives.
     input_log: bool,
+    /// Reserve Space (pause), F (fullscreen), and Escape (quit) for the
+    /// player instead of passing them to the game.
+    dev_keys: bool,
 }
 
 fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args> {
-    let usage =
-        "usage: backstage_player [movie.bs2m | project.bs2d] [--max-fps N] [--frames N] [--input-log]";
+    let usage = "usage: backstage_player [movie.bs2m | project.bs2d] [--max-fps N] [--frames N] [--input-log] [--dev-keys]";
     let mut parsed = Args::default();
     while let Some(arg) = args.next() {
         let mut number = |flag: &str| -> Result<u64> {
@@ -59,6 +61,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args> {
             "--max-fps" => parsed.max_fps = Some(number("--max-fps")?.min(u32::MAX as u64) as u32),
             "--frames" => parsed.frames = Some(number("--frames")?),
             "--input-log" => parsed.input_log = true,
+            "--dev-keys" => parsed.dev_keys = true,
             flag if flag.starts_with("--") => bail!("unknown option {flag}; {usage}"),
             _ if parsed.path.is_some() => bail!("more than one movie or project given; {usage}"),
             path => parsed.path = Some(PathBuf::from(path)),
@@ -182,6 +185,7 @@ struct App<G> {
     next_frame: Instant,
     frames_left: Option<u64>,
     input_log: bool,
+    dev_keys: bool,
     error: Option<anyhow::Error>,
 }
 
@@ -210,6 +214,7 @@ impl<G: Game> App<G> {
             next_frame: Instant::now(),
             frames_left: args.frames,
             input_log: args.input_log,
+            dev_keys: args.dev_keys,
             error: None,
         }
     }
@@ -328,7 +333,8 @@ impl<G: Game> App<G> {
     }
 
     fn key(&mut self, event_loop: &ActiveEventLoop, event: KeyEvent) {
-        if !self.player_key(&event)
+        let hit = shortcut(self.dev_keys, &event.logical_key.as_ref(), self.modifiers.control_key());
+        if hit.is_none()
             && let PhysicalKey::Code(code) = event.physical_key
             && let Some(key) = game_key(code)
         {
@@ -338,32 +344,41 @@ impl<G: Game> App<G> {
         if event.state != ElementState::Pressed || event.repeat {
             return;
         }
-        match event.logical_key.as_ref() {
-            Key::Named(NamedKey::Escape) => event_loop.exit(),
-            Key::Character("q") if self.modifiers.control_key() => event_loop.exit(),
-            Key::Named(NamedKey::Space) => self.clock.toggle_pause(),
-            Key::Named(NamedKey::F11) | Key::Character("f") => {
+        match hit {
+            Some(Shortcut::Quit) => event_loop.exit(),
+            Some(Shortcut::Pause) => self.clock.toggle_pause(),
+            Some(Shortcut::Fullscreen) => {
                 if let Some(gpu) = &self.gpu {
                     let full = gpu.window.fullscreen().is_some();
                     gpu.window.set_fullscreen(if full { None } else { Some(Fullscreen::Borderless(None)) });
                 }
             }
-            _ => {}
+            None => {}
         }
     }
 }
 
-impl<G: Game> App<G> {
-    /// The keys the player keeps for itself rather than passing to the game.
-    fn player_key(&self, event: &KeyEvent) -> bool {
-        match event.logical_key.as_ref() {
-            Key::Named(NamedKey::Escape | NamedKey::Space | NamedKey::F11) => true,
-            Key::Character("f") => true,
-            Key::Character("q") => self.modifiers.control_key(),
-            _ => false,
-        }
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shortcut {
+    Pause,
+    Fullscreen,
+    Quit,
+}
 
+/// Player shortcuts that suppress game input for the key. `F11` and `Ctrl+Q`
+/// are always reserved; `Space`, `F`, and `Escape` require `--dev-keys`.
+fn shortcut(dev_keys: bool, logical: &Key<&str>, ctrl: bool) -> Option<Shortcut> {
+    match logical {
+        Key::Named(NamedKey::F11) => Some(Shortcut::Fullscreen),
+        Key::Character("q") if ctrl => Some(Shortcut::Quit),
+        Key::Named(NamedKey::Space) if dev_keys => Some(Shortcut::Pause),
+        Key::Named(NamedKey::Escape) if dev_keys => Some(Shortcut::Quit),
+        Key::Character("f") if dev_keys && !ctrl => Some(Shortcut::Fullscreen),
+        _ => None,
+    }
+}
+
+impl<G: Game> App<G> {
     /// A window position (physical pixels) in stage coordinates.
     fn stage_point(&self, x: f64, y: f64) -> Option<Vec2> {
         let gpu = self.gpu.as_ref()?;
@@ -582,10 +597,33 @@ mod tests {
                 path: Some(PathBuf::from("p.bs2d")),
                 max_fps: Some(30),
                 frames: Some(5),
-                input_log: false
+                input_log: false,
+                dev_keys: false,
             }
         );
         assert!(args(&["--input-log"]).unwrap().input_log);
+        assert!(args(&["--dev-keys"]).unwrap().dev_keys);
+    }
+
+    #[test]
+    fn dev_keys_gate_space_f_and_escape() {
+        let f = Key::Character("f");
+        let q = Key::Character("q");
+        let space = Key::Named(NamedKey::Space);
+        let escape = Key::Named(NamedKey::Escape);
+        let f11 = Key::Named(NamedKey::F11);
+
+        assert_eq!(shortcut(false, &space, false), None);
+        assert_eq!(shortcut(false, &f, false), None);
+        assert_eq!(shortcut(false, &escape, false), None);
+        assert_eq!(shortcut(false, &f11, false), Some(Shortcut::Fullscreen));
+        assert_eq!(shortcut(false, &q, true), Some(Shortcut::Quit));
+        assert_eq!(shortcut(false, &q, false), None);
+
+        assert_eq!(shortcut(true, &space, false), Some(Shortcut::Pause));
+        assert_eq!(shortcut(true, &f, false), Some(Shortcut::Fullscreen));
+        assert_eq!(shortcut(true, &f, true), None);
+        assert_eq!(shortcut(true, &escape, false), Some(Shortcut::Quit));
     }
 
     #[test]

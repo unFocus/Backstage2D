@@ -66,9 +66,10 @@ snapping; **F2** renames the selected layer. Double-click a composition in the
 Library (or an instance in Layers) to edit it. See
 [dev-setup.md](docs/dev-setup.md#editor-keys) for clicking on the stage.
 
-Player keys: **Space** pauses, **F** / **F11** toggles fullscreen, **Esc** or
-**Ctrl+Q** quits. `--max-fps N` caps the frame rate (it otherwise follows the
-display).
+Player keys: **F11** toggles fullscreen, **Ctrl+Q** quits (`--dev-keys` also
+reserves **Space** to pause, **F** for fullscreen, and **Esc** to quit, which
+otherwise pass through to the game). `--max-fps N` caps the frame rate (it
+otherwise follows the display).
 
 ## License
 

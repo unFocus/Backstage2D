@@ -155,8 +155,9 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
 - **Input is one `InputFrame` per tick** (`backstage_core::input`): physical
   keys by W3C code (`input::Key`, not re-exported: `animation::Key` is a
   keyframe), the pointer in stage coordinates, and the project's named
-  `actions` (`input.held(project, "left")`). The player keeps Space, F/F11,
-  Escape, and Ctrl+Q for itself for now.
+  `actions` (`input.held(project, "left")`). The player reserves F11 and
+  Ctrl+Q; `--dev-keys` (used by Play in the editor) also reserves Space, F,
+  and Escape, which otherwise pass through to the game.
 - **Game code is a `Game`** (`backstage_core::game`): a serializable value
   with `start`, `scene_started`, and `tick(&mut self, cx: &mut Cx)`.
   `step(project, world, game, input)` runs it after the director;
