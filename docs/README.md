@@ -21,3 +21,4 @@
   - [0009: Game code is a value-semantics subset of Rust](adr/0009-game-code.md)
   - [0010: Render policies, channels, materials, and text](adr/0010-render-policies.md) (proposed)
   - [0011: Art with relief: drawings, depth, materials, and animation](adr/0011-art-with-relief.md) (proposed)
+  - [0012: Audio: sound files, synthesis, and sequences](adr/0012-audio.md) (proposed)

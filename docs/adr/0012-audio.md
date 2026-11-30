@@ -1,0 +1,238 @@
+# ADR 0012: Audio: sound files, synthesis, and sequences
+
+**Status:** Proposed (2026-11-30). Settles the audio question left open by
+[ADR 0008](0008-game-runtime.md) ("audio can follow a clock or ignore it,
+per sound"), and extends [ADR 0007](0007-movie-format.md)'s movies to carry
+asset bytes. Each stage below gets its own plan, and the open questions are
+settled then.
+
+## Context
+**M6's brick breaker needs sound effects and music**, and every later
+template does too. Nothing plays sound yet: `AssetKind::Audio` exists, but
+nothing reads it, and movies carry asset metadata, not the asset files.
+
+**Vector art is mostly math, and sound can be too.** ADR 0010 splits art
+into live vectors, bitmaps, and bakes between them. Audio splits the same
+way:
+- **Recorded sound** is the bitmap: voices, foley, anything real.
+- **Synthesis** is the vector: a sound described by oscillators, noise,
+  envelopes, filters, and pitch sweeps, and music described as notes.
+- **Baking** renders a synthesized sound into samples, at load or at publish.
+
+Flash had only recorded sound. A math-based form gives small, diffable
+files that an LLM can write as easily as game code, original sound for the
+templates without an asset pipeline, and sound that game code can drive
+(pitch rising with a combo, music thickening as the bricks run out).
+
+**Clocks make the difference.** A recorded loop on a slowed clock can only
+be resampled, getting lower as it gets slower, like tape. A sequence of
+notes can slow its tempo and keep its pitch, and a hit-stop just pauses it.
+
+**What others do:**
+- **FMOD and Wwise** give sound designers their own tool: events with
+  variations, randomized pitch and volume, and parameters that drive
+  adaptive music. They are closed, per-platform binaries, licensed per title,
+  and their main strength (certified console backends) isn't on our roadmap.
+  Their *event* model is worth borrowing; the middleware isn't, for now.
+- **No open-source project replaces FMOD Studio's authoring tool.** Open
+  runtimes cover playback and mixing: **SoLoud** (zlib, C++), **miniaudio**
+  (public domain or MIT-0, C; under raylib and many others), **OpenAL Soft**
+  (LGPL, 3D), and **Steam Audio** (Apache, spatial). Authoring is the part
+  we would build anyway, in our own editor.
+- **In Rust:** **cpal** is the common device layer (under rodio, kira,
+  Firewheel, and Bevy). **kira** is a game audio library with tweens and its
+  own clocks. **Firewheel** (MIT or Apache) is an audio graph engine
+  planned to become Bevy's default. **fundsp** is a DSP and synthesis
+  library. Our clocks have to stay the authority, and following them is the
+  unusual part (see "Output").
+- **sfxr and bfxr** make sound effects from about 20 parameters.
+  **PICO-8** pairs a small synth with a pattern tracker for effects and
+  music. **Tracker modules** (MOD, XM) play note patterns on short sampled
+  instruments, a cheap path to real-sounding music. **Demoscene 4k synths**
+  fit whole soundtracks into kilobytes.
+- **MIDI** is only notes, and sounds like whichever General MIDI synth plays
+  it. Worth importing, not worth adopting as the format.
+
+## Decision (proposed)
+
+### Targets decide the dependencies
+Libraries are chosen for being battle-tested on our targets and for
+performance, not for being pure Rust. Consoles can wait, but nothing we pick
+may be a dead end: no library with a known incompatibility with a target
+below.
+- **Now:** Linux (Wayland, PipeWire), macOS, and Windows 11, native.
+- **Later:** the web player, built for `wasm32-unknown-unknown` like wgpu
+  and winit on the web; possibly Android and iOS.
+- **Consoles** would each need a backend written against a private SDK, as
+  every engine does. Not planned, but the device layer stays a thin seam so
+  one could be added.
+
+So every audio dependency either builds for `wasm32-unknown-unknown` or
+sits behind a seam that the web build replaces. The engine decodes sound
+itself on every platform, the web included: Safari's Web Audio has not
+reliably decoded Ogg Opus, and one decoder everywhere means one behaviour to
+test.
+
+### Sound files: WAV and Opus
+- **Opus in Ogg** (`.opus`, RFC 6716 and RFC 7845) is the compressed format:
+  open, royalty-free, current, and better than Vorbis at every bitrate. It
+  decodes at 48 kHz, the mixer's rate, and its Ogg mapping trims encoder
+  delay and padding exactly, so loops can be gapless.
+- **WAV** (16- or 24-bit integer, or 32-bit float PCM) is the uncompressed
+  format, for short effects and for authoring.
+- The engine plays only these two. Vorbis, FLAC, and MP3 are converted on
+  import when the editor imports sounds; until then, files are converted by
+  hand (`opusenc`).
+- **The decoder is libopus** (BSD), the reference implementation that
+  browsers, Discord, and most of the industry ship, with SIMD paths, through
+  Rust bindings. Pure Rust ports appeared in 2026 but are at 0.1 or 0.2; one
+  may replace libopus for the web build if compiling libopus to
+  `wasm32-unknown-unknown` is awkward. Ogg demuxing and WAV reading use small
+  permissive crates.
+- **Performance:** effects are decoded once, at load, into PCM, so playing
+  one costs a copy. Music streams: a worker thread decodes ahead into a ring
+  buffer, never the audio callback. (A minute of 48 kHz stereo float PCM is
+  about 23 MB, too much to hold for every song.)
+
+### Sounds are events
+Game code never touches samples. It plays a **sound** by name, as it finds
+nodes and scenes by name:
+```rust
+cx.play_sound("brick hit");                        // fire and forget
+let theme = cx.play_music("theme");                // a handle, kept in the game
+cx.stop_music(theme, Time::from_ratio(1, 2));       // with a fade
+```
+A sound is project data (`project.sounds`, by name), like FMOD's events in
+miniature:
+- one or more **sources** (a sound file asset or a synth), picked at random
+  per play
+- volume, and random pitch and volume ranges
+- a **bus** (`effects` or `music`) with its own volume
+- a **clock** (see "Clocks"), and whether it loops
+
+The random choices belong to the mixer, not the world: they change what is
+heard, never what happens, so they don't need to replay.
+
+### Step emits sound; the player plays it
+- **One-shot sounds are events.** `step` collects them in an outbox on the
+  world, stamped with their tick, and the player drains it after each tick
+  and passes them to the mixer. `step` stays deterministic, and replay tests
+  compare the stream of sound events tick by tick, with no audio device.
+- **Long-running sounds are state.** Music and loops that game code starts
+  are world state (which sound, since when, on which clock, fading or not),
+  so they survive scene changes and serialize with saves. The mixer
+  reconciles what it plays with that state, the way the renderer draws the
+  evaluated scene.
+- **Timing:** the player runs up to 8 ticks a frame, so events from one
+  frame arrive together. The mixer schedules each at its tick's offset plus
+  a fixed latency, keeping their spacing even.
+- Look-ahead copies of the world (`looking_ahead`) never emit sound.
+
+### Clocks
+A sound either follows a clock or plays in real time:
+- **Sound files and baked synths follow by resampling.** Slower is lower;
+  a paused clock or a hit-stop pauses them.
+- **Sequences follow by tempo** (stage 3). Slower is slower, at the same
+  pitch.
+- **Defaults:** the `effects` bus follows the game's clock and the `music`
+  bus plays in real time. Each sound can override that.
+
+The player sends the mixer each clock's rate and paused state with every
+tick's events. Rates are exact rationals in the world; the mixer turns them
+into a playback rate.
+
+### Synthesis (stage 2)
+A **synth** is a sound source made of parameters, about sfxr's size: an
+oscillator (sine, triangle, saw, square with a duty cycle, or noise), an
+envelope (attack, sustain, decay, release), a pitch sweep and vibrato,
+low- and high-pass filters, and a duration. Times are `Time` and pitches
+are Hz or notes, so a synth doesn't depend on the sample rate. Noise uses a
+seeded generator.
+
+Synths are **baked when a movie loads**, into the same buffers as decoded
+files, so playing one costs the same as playing a file. Live synthesis
+(parameters driven by game code while a sound plays) comes later, with
+parameters.
+
+### Sequences (stage 3)
+**Music is notes on instruments.** An instrument is a synth or a sampled
+sound with a root pitch (tracker style). A pattern is notes (start, length,
+pitch, velocity) in beats; a song plays patterns on tracks at a tempo. Beats
+are measured on the sound's clock, so tempo follows it. This is the first
+audio track of ADR 0008's sequences, and the editor later edits notes as keys
+on the timeline.
+
+### Output
+- **cpal** (Apache) talks to the device: WASAPI on Windows, Core Audio on
+  macOS, PipeWire natively on Linux (its `pipewire` feature, or ALSA through
+  PipeWire's bridge), Web Audio and AudioWorklet on the web, and AAudio and
+  Core Audio on mobile. It sits under most Rust audio, so it is the
+  best-exercised choice. It stays behind a small `Output` seam (a callback
+  that fills a buffer), so a console or other backend could replace it.
+  miniaudio was the alternative, but its web backend needs Emscripten, not
+  our web target, and its Rust bindings are thin.
+- **The mixer** runs at 48 kHz, 32-bit float, stereo, with voices, two
+  buses, fades, and resampling for clock rates and for the device's rate.
+  Stage 1's plan starts with a spike on **Firewheel**: if its sampler can
+  follow our clocks tick by tick (a playback rate, pausing, and
+  sample-accurate start times), we build on it and write synths as its
+  nodes, perhaps with fundsp's oscillators and filters. If not, the mixer is
+  our own: for a few dozen voices it is a small amount of code.
+- The audio thread never allocates or locks: the player feeds it through a
+  lock-free queue.
+- **Without a device** (CI, headless runs), the mixer renders into a buffer.
+  Tests render offline and compare against golden audio, within a tolerance,
+  because floating-point synthesis isn't bit-exact across platforms.
+- The **tools never link audio**, and the stage stays silent for now.
+  Previewing sound in the editor is the stage's job when it comes, like
+  everything else that runs the engine.
+
+### Movies carry their assets
+Published movies today carry asset metadata only. Sound files (and M6's
+fonts) have to travel in the movie: a section of asset bytes after the RON
+payload, stored rather than deflated because Opus is already compressed.
+That is a new `MOVIE_VERSION`, and old movies keep loading. The layout is
+settled in stage 1's plan.
+
+## Stages
+1. **Sound files play.** Assets in movies; WAV and Opus decoding; the mixer
+   and cpal output; `project.sounds`; `play_sound` and music as world state;
+   clocks followed by resampling; offline rendering for tests. A sample
+   project plays a short original sound.
+2. **Synths.** Synth sources baked at load. The brick breaker's sound
+   effects are synths.
+3. **Sequences**, if they stay small enough for M6: a short song for the
+   brick breaker, its tempo following a clock. Otherwise the template ships
+   without music, and sequences move to "Later".
+4. **Later:** sampled instruments, note editing on the timeline, MIDI
+   import, effects (reverb, delay, filters on buses), parameters from game
+   code driving live synths, sound in the editor, and spatial sound.
+
+## Consequences
+- The player gains an audio thread and dependencies on cpal and libopus
+  (and on the ALSA or PipeWire headers and a C compiler to build on Linux;
+  `docs/dev-setup.md` says how to get them).
+- Sound in the brick breaker is checked by replay tests (the event stream)
+  and by offline golden renders, not by listening in CI.
+- Sounds and songs are text in the project, so they diff, and game code
+  plays them by name: code parity holds, as the editor gains sound panels.
+- An FMOD or Wwise backend stays possible: the engine's side is events with
+  names and parameters, and a backend could map them onto middleware events
+  if console ports or a sound designer ever need it.
+- New dependencies get a licence check. LGPL and MPL are acceptable
+  (statically linked LGPL code has to be relinkable by users); GPL isn't.
+
+## Open questions
+- **Hit-stop and effects:** effects follow the game clock by default, so a
+  brick's hit-stop freezes the hit sound it started. That may feel punchy or
+  wrong. Decide by listening in stage 1.
+- **Publishing:** should publish transcode WAV to Opus (that needs the
+  encoder too), or ship files as they are?
+- **Latency:** how many milliseconds of buffer, and does it vary by platform?
+- **The web build:** libopus compiled to `wasm32-unknown-unknown`, or a pure
+  Rust decoder by then? And cpal's AudioWorklet backend needs nightly Rust
+  (`-Zbuild-std`) for now; the plain Web Audio backend may do.
+- **Sounds in compositions:** Flash put sounds on frames. Do clips raise
+  sound events from keys, or does that wait for sequences?
+- **Synth design:** how far the sfxr-sized voice goes before it needs a
+  modular graph, and whether that graph is worth building.

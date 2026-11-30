@@ -30,6 +30,10 @@ changing anything architectural.
 - ADR 0011 (proposed): art with relief. A drawing (vector, planar, or bitmap)
   is the unit of art; draw flat, then sculpt depth as a height field and paint
   materials; keyframe care, deformers, and what blends vs. cuts. No 3D models.
+- ADR 0012 (proposed): audio. WAV and Opus files; synths (sound as math)
+  baked at load; sequences whose tempo follows a clock. Sounds are named
+  project data; `step` emits one-shots as events, and music is world state.
+  Our own mixer on cpal, in the player only.
 
 ## Environment
 - **Dev host:** Bazzite (immutable Fedora 44), KDE on Wayland, AMD RX 6800.
@@ -124,7 +128,8 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
 - The renderer draws `evaluate`'s `Scene`. It never samples animations
   itself.
 - Platforms are Wayland, macOS, and Windows 11. No X11 (winit is built
-  Wayland-only). No GPL dependencies.
+  Wayland-only). No GPL dependencies. LGPL and MPL are fine (statically
+  linked LGPL code must stay relinkable by users).
 - **Licensing is undecided:** `LICENSE` says all rights reserved, and every
   crate has `publish = false`. Don't add license headers or change that
   without the user deciding.

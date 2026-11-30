@@ -196,7 +196,12 @@ frames). The steps inside each milestone get planned when it starts.
   the paddle (aimed by where it lands) and breaks bricks.
 - [ ] **Text, first path:** one font for a score
   ([ADR 0010](adr/0010-render-policies.md)).
-- [ ] **Audio:** sound effects and music.
+- [ ] **Audio** ([ADR 0012](adr/0012-audio.md), proposed):
+  - [ ] Sound files play: WAV and Opus, assets carried in movies, the mixer,
+    `play_sound` and music as world state, clocks followed by resampling.
+  - [ ] Synths, baked at load; the brick breaker's sound effects.
+  - [ ] Sequences (notes on instruments, tempo on a clock), if small enough
+    for M6; otherwise the template ships without music.
 - [ ] **The template**, with replay tests, and a hit-stop when the ball
   breaks a brick.
 
