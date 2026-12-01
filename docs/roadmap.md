@@ -251,8 +251,12 @@ frames). The steps inside each milestone get planned when it starts.
 
 ### Before M8: getting art in
 Templates need art, and channel layers need drawing.
-- [ ] Vector drawing tools in the editor, or SVG import, whichever the
-  experiment and M6 show is needed first.
+- [ ] **SVG import first.** The lit vectors experiment's second round
+  found that hand-written coordinates give stiff art, and that a real test
+  of the style needs an artist's SVG
+  ([ADR 0010](adr/0010-render-policies.md#findings-round-2-a-character-with-a-matching-normal-map-2026-11-07)).
+- [ ] Then vector drawing tools in the editor, with sculpting relief and
+  painting materials.
 
 The direction is [ADR 0011](adr/0011-art-with-relief.md) (proposed): drawings
 with sculpted relief and painted materials. Drawing tools start by choosing a
@@ -280,8 +284,12 @@ planar map or paths with boolean operations.
 - [ ] Perception modes (ADR 0008's addendum), as a candidate mechanic.
 - [ ] The template.
 
-### Language track (in parallel, after M6)
-The game-code language of [ADR 0009](adr/0009-game-code.md):
+### Language track (in parallel, after M7)
+The game-code language of [ADR 0009](adr/0009-game-code.md). It waits for
+M7 so `Cx` settles (spawning, timers, and random numbers are still to come)
+before its interpreter bindings are generated. When it starts, weigh
+rustc as the referee against a checker of our own
+([scripting.md](scripting.md#open-questions)).
 - [ ] Parser (`syn`) and the subset and ownership checker
 - [ ] A tree-walking interpreter in the player, with hot reload
 - [ ] The engine API's interpreter bindings, generated from the same

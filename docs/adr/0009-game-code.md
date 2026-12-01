@@ -88,7 +88,8 @@ source ──► parser (syn) ──► subset and ownership checker ──┬�
    a `let`. The brick breaker's tests run it over the crate's `src/`.
    Loop and closure bindings of references are allowed as parameters (see
    scripting.md's open questions).
-2. **The language track** (after M6): parser, checker, and tree-walking
+2. **The language track** (after M7, once `Cx` has settled; moved from
+   "after M6" on 2026-12-01): parser, checker, and tree-walking
    interpreter, with hot reload in the player. The brick breaker's game code
    is the first test program, and its native build is the first differential
    test.
