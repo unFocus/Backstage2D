@@ -304,7 +304,10 @@ In `backstage_core::step` and `backstage_core::input`.
   framing the renderer draws with, so a click lands where it's drawn,
   letterboxing included. It keeps Space (pause), F/F11, Escape, and Ctrl+Q
   for itself for now; they move behind a development flag once a game
-  needs them (Space is the obvious launch key).
+  needs them (Space is the obvious launch key). Since 2026-12-01 they have:
+  the player always keeps F11 and Ctrl+Q, and `--dev-keys` (which Play in
+  the editor passes) also keeps Space, F, and Escape; otherwise those go to
+  the game.
 - `AddNode` now boxes its node: the node's new field pushed `Command` (and
   so the protocol's `Committed`) over clippy's size limit, and boxing is
   invisible in RON and on the wire.
