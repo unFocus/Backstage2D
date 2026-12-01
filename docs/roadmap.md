@@ -314,4 +314,10 @@ The game-code language of [ADR 0009](adr/0009-game-code.md):
 - Dockable panels (libpanel)
 - Raster painting, shape tweens, masks, filters, blend modes
 - GPU compute rasterization for live vectors
-- macOS and Windows 11 editor; web player
+- macOS and Windows 11 editor
+- **Web player & promo playground (`wasm32-unknown-unknown`):**
+  - WebGPU player build (per [platforms.md](platforms.md)), compiling
+    `backstage_player` and `backstage_render` for the web.
+  - An interactive web promo playground example (e.g., a small lit-relief +
+    clocks / bee-vision scene or playable template slice) packaged to mount
+    into `#bs2d-stage-mount` on the promotional site (`backstage2d-site`).
