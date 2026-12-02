@@ -1,0 +1,219 @@
+//! Recorded input replays (ADR 0008's replay tier): each log in
+//! `tests/replays/` played through `step` from the game's start must give
+//! what its `.expect.ron` says: the tick count, each scene change, the
+//! score, lives, and outcome, and a hash of the whole world and game state
+//! at the end. Golden frames of the `clear` replay (and `lose`'s end)
+//! check what it looks like.
+//!
+//! `BACKSTAGE_BLESS=1 cargo test -p brick_breaker --test replay` rewrites
+//! the expectations and the golden frames (look at the frames first); it
+//! never touches the inputs. New replays come from
+//! `cargo run -p brick_breaker -- --record <file>` (real play) or
+//! `cargo run -p brick_breaker --example autopilot`.
+
+use backstage_core::replay::{InputLog, state_hash};
+use backstage_core::{Project, Time, World, evaluate, game, step};
+use backstage_render::golden::{self, image::RgbaImage};
+use backstage_render::{Frame, Presentation};
+use brick_breaker::project::layout::*;
+use brick_breaker::*;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+fn dir(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join(name)
+}
+
+fn blessing() -> bool {
+    std::env::var("BACKSTAGE_BLESS").is_ok_and(|v| v == "1")
+}
+
+/// What a replay must come to.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct Expected {
+    ticks: u64,
+    /// Each scene entered, with the ticks run when it was.
+    scenes: Vec<(u64, String)>,
+    /// The last game's score and lives, and whether it cleared the board.
+    score: u32,
+    lives: u32,
+    cleared: bool,
+    /// `state_hash` of the world and game at the end, in hex.
+    hash: String,
+}
+
+/// A replay in progress.
+struct Replay {
+    project: Project,
+    world: World,
+    game: BrickBreaker,
+    scenes: Vec<(u64, String)>,
+}
+
+impl Replay {
+    fn new() -> Self {
+        let project = project();
+        let mut game = BrickBreaker::default();
+        let world = game::start(&project, &mut game);
+        let mut replay = Replay { project, world, game, scenes: Vec::new() };
+        replay.note_scene();
+        replay
+    }
+
+    fn scene(&self) -> String {
+        self.world.scene().map_or(String::new(), |id| self.project.director.states[&id].name.clone())
+    }
+
+    fn note_scene(&mut self) {
+        let scene = self.scene();
+        if self.scenes.last().is_none_or(|(_, last)| *last != scene) {
+            self.scenes.push((self.world.ticks(), scene));
+        }
+    }
+
+    fn step(&mut self, frame: &backstage_core::InputFrame) {
+        step(&self.project, &mut self.world, &mut self.game, frame);
+        self.note_scene();
+    }
+
+    fn expected(&self) -> Expected {
+        Expected {
+            ticks: self.world.ticks(),
+            scenes: self.scenes.clone(),
+            score: self.game.score,
+            lives: self.game.lives,
+            cleared: self.game.cleared,
+            hash: format!("{:016x}", state_hash(&self.world, &self.game)),
+        }
+    }
+
+    /// The world as the player shows it at a tick, at the stage's size.
+    fn frame(&self) -> RgbaImage {
+        let shown = self.world.looking_ahead(&self.project, Time::ZERO);
+        let at = Time::from_flicks(self.project.tick().flicks() * self.world.ticks() as i64);
+        let scene = evaluate(&self.project, &shown, at);
+        let assets = asset_files();
+        let frame = Frame {
+            project: &self.project,
+            assets: &assets,
+            scene: &scene,
+            scale: 1.0,
+            presentation: Presentation::Player,
+            outlines: &[],
+            origin_marker: None,
+            overlay: &[],
+            grid: None,
+        };
+        golden::render(&frame, (STAGE_W as u32, STAGE_H as u32))
+    }
+}
+
+fn load(name: &str) -> InputLog {
+    InputLog::load(&dir("replays").join(format!("{name}.ron"))).unwrap()
+}
+
+/// Plays `name`'s log, checking it against its expectation (or blessing
+/// one). `shoot` gets each tick's replay, to take golden frames.
+fn check_replay(name: &str, mut shoot: impl FnMut(&Replay)) {
+    let mut replay = Replay::new();
+    for frame in load(name).frames() {
+        replay.step(frame);
+        shoot(&replay);
+    }
+    let actual = replay.expected();
+    let path = dir("replays").join(format!("{name}.expect.ron"));
+    if blessing() {
+        std::fs::write(&path, backstage_core::io::to_ron_line(&actual).unwrap() + "\n").unwrap();
+        eprintln!("blessed {}", path.display());
+        return;
+    }
+    let text = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("{}: {e} (run with BACKSTAGE_BLESS=1 to create)", path.display()));
+    let expected: Expected = backstage_core::io::from_ron_line(&text).unwrap();
+    assert_eq!(actual, expected, "{name}: the replay went differently (bless if that's intended)");
+}
+
+#[test]
+fn every_checked_in_replay_has_a_test() {
+    let mut names: Vec<_> = std::fs::read_dir(dir("replays"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|n| !n.ends_with(".expect.ron"))
+        .collect();
+    names.sort();
+    assert_eq!(names, ["clear.ron", "lose.ron"], "add a test for each new replay");
+}
+
+/// The autopilot clears the board: its frames show the title, a hit-stop
+/// mid-play, and the Over scene.
+#[test]
+fn the_clear_replay_clears_the_board() {
+    let mut shot_hit_stop = false;
+    let mut shots = Vec::new();
+    check_replay("clear", |r| {
+        let ticks = r.world.ticks();
+        if ticks == 30 {
+            shots.push(("clear_title", r.frame()));
+        }
+        // The tick ten bricks are down: a hit-stop begins, mid-play.
+        if !shot_hit_stop && r.scene() == "Play" && r.game.standing.len() <= ROWS * COLUMNS - 10 {
+            shot_hit_stop = true;
+            shots.push(("clear_hit_stop", r.frame()));
+        }
+        if r.scenes.last().is_some_and(|(at, scene)| scene == "Over" && ticks == at + 30) {
+            shots.push(("clear_over", r.frame()));
+        }
+    });
+    let names: Vec<_> = shots.iter().map(|(name, _)| *name).collect();
+    assert_eq!(names, ["clear_title", "clear_hit_stop", "clear_over"]);
+    for (name, image) in &shots {
+        golden::check(&dir("golden"), name, image);
+    }
+}
+
+#[test]
+fn the_lose_replay_loses_every_ball() {
+    let mut over = None;
+    check_replay("lose", |r| {
+        if over.is_none()
+            && r.scenes.last().is_some_and(|(at, scene)| scene == "Over" && r.world.ticks() == at + 30)
+        {
+            over = Some(r.frame());
+        }
+    });
+    golden::check(&dir("golden"), "lose_over", &over.expect("it reached Over"));
+}
+
+/// What the expectations say, read by eye: the replays do what their names
+/// say, whatever the hash.
+#[test]
+fn the_expectations_say_what_the_replays_do() {
+    let read = |name: &str| -> Expected {
+        let text = std::fs::read_to_string(dir("replays").join(format!("{name}.expect.ron"))).unwrap();
+        backstage_core::io::from_ron_line(&text).unwrap()
+    };
+    let scenes = |e: &Expected| e.scenes.iter().map(|(_, s)| s.as_str()).collect::<Vec<_>>().join(" → ");
+    let clear = read("clear");
+    assert!(clear.cleared);
+    assert_eq!(scenes(&clear), "Title → Play → Over → Title");
+    let lose = read("lose");
+    assert!(!lose.cleared);
+    assert_eq!(lose.lives, 0);
+    assert_eq!(scenes(&lose), "Title → Play → Over → Title");
+    // Over goes back by itself after 6 s when nobody presses anything.
+    let (over, title) = (lose.scenes[2].0, lose.scenes[3].0);
+    assert_eq!(title - over, 360);
+}
+
+/// A replay is only a test if the game is deterministic: the same log twice
+/// gives the same hash at every tick.
+#[test]
+fn replaying_twice_gives_the_same_state_every_tick() {
+    let log = load("lose");
+    let (mut a, mut b) = (Replay::new(), Replay::new());
+    for frame in log.frames() {
+        a.step(frame);
+        b.step(frame);
+        assert_eq!(state_hash(&a.world, &a.game), state_hash(&b.world, &b.game), "tick {}", a.world.ticks());
+    }
+}

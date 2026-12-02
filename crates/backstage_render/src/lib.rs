@@ -6,6 +6,8 @@
 //! Flash and CSS). Output is 4× MSAA, resolved into a caller-provided
 //! `wgpu::TextureView`. See `docs/rendering.md`.
 
+#[cfg(feature = "golden")]
+pub mod golden;
 mod offscreen;
 pub mod pick;
 pub mod tessellate;

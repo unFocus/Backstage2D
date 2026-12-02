@@ -13,8 +13,15 @@ harfrust.workspace = true
 lyon.workspace = true
 skrifa.workspace = true
 wgpu.workspace = true
+# The `golden` feature: test support for golden images (`golden.rs`).
+image = { workspace = true, optional = true }
+pollster = { workspace = true, optional = true }
+
+[features]
+golden = ["dep:image", "dep:pollster"]
 
 [dev-dependencies]
+backstage_render = { path = ".", features = ["golden"] }
 image.workspace = true
 pollster.workspace = true
 winit.workspace = true

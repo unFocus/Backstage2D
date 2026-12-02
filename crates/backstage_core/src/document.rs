@@ -8,6 +8,7 @@
 //! `docs/adr/0002-stage-process-isolation.md`.
 
 use crate::command::{Command, CommandError};
+use crate::fnv::Fnv1a;
 use crate::io;
 use crate::project::Project;
 use serde::{Deserialize, Serialize};
@@ -141,24 +142,7 @@ impl Document {
                 h.write(&[0]);
             }
         }
-        h.0
-    }
-}
-
-/// 64-bit FNV-1a: tiny, and defined by a spec, unlike std's `DefaultHasher`.
-struct Fnv1a(u64);
-
-impl Default for Fnv1a {
-    fn default() -> Self {
-        Self(0xcbf2_9ce4_8422_2325)
-    }
-}
-
-impl Fnv1a {
-    fn write(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.0 = (self.0 ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
-        }
+        h.finish()
     }
 }
 

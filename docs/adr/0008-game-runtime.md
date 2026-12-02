@@ -493,6 +493,41 @@ Game code runs in `step` and can move things.
   "Cleared!" or "Game over" and the final score, which game code fills in
   from `scene_started`. `start`, or 6 s, goes back to Title.
 
+### The template, part 2: recorded replays (2026-12-02, M6)
+- **An input log is every tick's `InputFrame`** (`backstage_core::replay::
+  InputLog`), stored as runs of identical frames: a RON list with one
+  `(ticks, frame)` run per line. Reading joins neighbouring equal runs, so a
+  log reads back to what pushing its frames gives. `Playback` plays one
+  back. Since `step` is deterministic, the log is the whole replay; nothing
+  else is recorded.
+- **`state_hash(world, game)`** is 64-bit FNV-1a (now `core::fnv`, shared
+  with the document hash) over both values' canonical RON. Anything either
+  would save changes it.
+- **The player records and replays:** `--record FILE` saves the frames it
+  used when it quits. `--replay FILE` feeds a log's frames from the game's
+  start, dropping live input meanwhile (so presses don't pile up), and live
+  input takes over when the log ends. Recording during a replay logs the
+  replayed frames.
+- **A replay test** (`games/<game>/tests/replay.rs`) plays each checked-in
+  log through `step` and compares an expectation: the tick count, each
+  scene change with its tick, the outcome (for the brick breaker: score,
+  lives, cleared), and the final hash. It also takes golden frames at
+  chosen ticks, rendered as the player shows the world, on lavapipe.
+  Blessing rewrites the expectations and frames, never the inputs. A
+  further test asserts what the expectations must say (the clear replay
+  clears, the lose replay loses), so blessing can't quietly lock in a
+  broken game. Another plays a log twice and compares the hash every tick.
+- **Making replays:** real play with `--record`, or a scripted autopilot
+  (`games/brick_breaker/examples/autopilot.rs`) that reads the game's state
+  to steer, which a replay never does. The first two replays (clearing the
+  board in 5,070 ticks; losing every ball) came from the autopilot. If the
+  rules change, a log can stop doing what its name says, and the
+  outcome assertions catch that. Then record or generate it again.
+- **Golden images are shared test support:** `backstage_render::golden`
+  (behind its `golden` feature) renders a frame on lavapipe and compares it
+  with a PNG within the usual tolerance. The renderer's goldens and the
+  games' replay goldens use it.
+
 
 
 ### Clocks: independent playback speed

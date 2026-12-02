@@ -57,6 +57,9 @@ cargo run -p backstage_player -- samples/bounce.bs2m      # a movie, or a projec
 cargo run -p backstage_player -- samples/scenes.bs2d --input-log   # the director: Enter or click starts; back after 10 s
 cargo run -p brick_breaker                                # the M6 template game (arrows or pointer; Enter/Up launches)
 BACKSTAGE_BLESS=1 cargo test -p brick_breaker checked_in  # rewrite samples/brick_breaker.bs2d from its code
+cargo run -p brick_breaker -- --record out.ron             # record play as an input log (also --replay in.ron)
+cargo run -p brick_breaker --example autopilot -- clear games/brick_breaker/tests/replays/clear.ron   # or lose
+BACKSTAGE_BLESS=1 cargo test -p brick_breaker --test replay   # re-bless replay expectations and frames (look first)
 cargo run -p backstage_core --example scene_dump -- samples/bounce.bs2d 0.5s [--crossfade squash@1s/0.2s]
 BACKSTAGE_BLESS=1 cargo test -p backstage_render --test golden        # re-bless golden images
 BACKSTAGE_BLESS=1 cargo test -p backstage_core sample_matches        # re-bless the sample projects and movie

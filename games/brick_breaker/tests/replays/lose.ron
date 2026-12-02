@@ -1,0 +1,16 @@
+[
+    (45,()),
+    (1,(held:[Key("Enter")],pressed:[Key("Enter")])),
+    (1,(released:[Key("Enter")])),
+    (33,()),
+    (1,(held:[Key("ArrowUp")],pressed:[Key("ArrowUp")])),
+    (1,(released:[Key("ArrowUp")],pointer:(540.0,300.0))),
+    (118,(pointer:(10.0,300.0))),
+    (1,(held:[Key("ArrowUp")],pressed:[Key("ArrowUp")],pointer:(10.0,300.0))),
+    (1,(released:[Key("ArrowUp")],pointer:(540.0,300.0))),
+    (82,(pointer:(540.0,300.0))),
+    (36,(pointer:(10.0,300.0))),
+    (1,(held:[Key("ArrowUp")],pressed:[Key("ArrowUp")],pointer:(10.0,300.0))),
+    (1,(released:[Key("ArrowUp")],pointer:(540.0,300.0))),
+    (493,(pointer:(540.0,300.0))),
+]

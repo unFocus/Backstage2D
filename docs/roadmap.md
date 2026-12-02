@@ -227,14 +227,16 @@ frames). The steps inside each milestone get planned when it starts.
     parts, baked note by note at load and scheduled by the mixer's
     sequencers, so a slower clock slows the tempo and keeps the pitch. The
     brick breaker's theme, an original eight-bar loop.
-- **The template**, with replay tests, and a hit-stop when the ball
+- [x] **The template**, with replay tests, and a hit-stop when the ball
   breaks a brick:
   - [x] Part 1: game code moving by its clock (`Cx::clock_dt`), a hit-stop
     on the field's `play` clock when a brick breaks, and an end: clearing
     the board wins, and an Over scene shows "Cleared!" or "Game over" and
     the score.
-  - [ ] Part 2: recorded input replays (`--record` and `--replay` in the
-    player, an autopilot), checked by a world-state hash and golden frames.
+  - [x] Part 2: recorded input replays (`backstage_core::replay`, the
+    player's `--record` and `--replay`, an autopilot that wrote the first
+    two), checked by a world-state hash and golden frames
+    (`games/brick_breaker/tests/replay.rs`).
 - [ ] **A look that shows off the engine.** Even this first template should
   look like nothing else, using what makes Backstage2D different rather than
   flat shapes:
@@ -253,7 +255,9 @@ frames). The steps inside each milestone get planned when it starts.
     and how it stays out of `evaluate`). What proves out feeds ADR 0010's
     materials, lighting, and final pass in M8, pulled forward here as far as
     this needs.
-  - Goldens for the look, reviewed by eye before blessing.
+  - Goldens for the look, reviewed by eye before blessing: the replay
+    goldens (`games/brick_breaker/tests/golden/`) show it at the title, a
+    hit-stop, and the end screens.
 
 ### M7: dynamic content → the falling-block template
 - [ ] Spawning and destroying instances from game code; timers.

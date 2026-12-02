@@ -6,11 +6,17 @@
 //! [`run`] with its [`Game`], and the player runs that code in each `step`.
 //! The `backstage_player` binary is `run(NoGame)`: a movie without code.
 //!
-//! `backstage_player [movie.bs2m | project.bs2d] [--max-fps N] [--frames N] [--input-log] [--dev-keys]`
+//! `backstage_player [movie.bs2m | project.bs2d] [--max-fps N] [--frames N] [--input-log] [--dev-keys]
+//! [--record FILE] [--replay FILE]`
 //!
 //! `--input-log` prints each tick's presses and releases (with the pointer
 //! and the project's actions then held), and each scene change, to stderr,
 //! for checking input and the director by hand.
+//!
+//! `--record FILE` saves every tick's game input as an input log
+//! (`backstage_core::replay`) when the player quits: a replay for a test.
+//! `--replay FILE` plays one back from the game's start in place of live
+//! input, which takes over when it ends.
 //!
 //! Sound plays on the default output device when the project has sounds
 //! (`backstage_audio`); `BACKSTAGE_AUDIO=off` keeps it silent.
@@ -22,9 +28,10 @@
 use anyhow::{Context, Result, bail};
 use backstage_audio::{Bank, Feed, Message, Output, OutputError};
 use backstage_core::input::Key as GameKey;
+use backstage_core::replay::{InputLog, Playback};
 use backstage_core::{
-    AssetFiles, Game, InputEvent, InputState, Movie, PointerButton, Project, Ticker, Time, Vec2, World,
-    evaluate, step,
+    AssetFiles, Game, InputEvent, InputFrame, InputState, Movie, PointerButton, Project, Ticker, Time, Vec2,
+    World, evaluate, step,
 };
 use backstage_render::{Frame, Presentation, Renderer, adapter_options, frame_stage};
 use std::path::{Path, PathBuf};
@@ -49,10 +56,15 @@ struct Args {
     /// Reserve Space (pause), F (fullscreen), and Escape (quit) for the
     /// player instead of passing them to the game.
     dev_keys: bool,
+    /// Save each tick's game input here on quitting.
+    record: Option<PathBuf>,
+    /// Play this input log back from the start.
+    replay: Option<PathBuf>,
 }
 
 fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args> {
-    let usage = "usage: backstage_player [movie.bs2m | project.bs2d] [--max-fps N] [--frames N] [--input-log] [--dev-keys]";
+    let usage = "usage: backstage_player [movie.bs2m | project.bs2d] [--max-fps N] [--frames N] [--input-log] \
+                 [--dev-keys] [--record FILE] [--replay FILE]";
     let mut parsed = Args::default();
     while let Some(arg) = args.next() {
         let mut number = |flag: &str| -> Result<u64> {
@@ -67,6 +79,11 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args> {
             "--frames" => parsed.frames = Some(number("--frames")?),
             "--input-log" => parsed.input_log = true,
             "--dev-keys" => parsed.dev_keys = true,
+            "--record" | "--replay" => {
+                let file = args.next().with_context(|| format!("{arg} needs a file; {usage}"))?;
+                let slot = if arg == "--record" { &mut parsed.record } else { &mut parsed.replay };
+                *slot = Some(PathBuf::from(file));
+            }
             flag if flag.starts_with("--") => bail!("unknown option {flag}; {usage}"),
             _ if parsed.path.is_some() => bail!("more than one movie or project given; {usage}"),
             path => parsed.path = Some(PathBuf::from(path)),
@@ -128,12 +145,56 @@ fn play<G: Game>(game: G, built_in: Option<Movie>) -> Result<()> {
         (None, None) => Movie { project: backstage_core::sample::bounce(), files: AssetFiles::new() },
     };
     let title = title(args.path.as_deref(), &project);
+    let mut inputs = Inputs::default();
+    if let Some(path) = &args.replay {
+        let log = InputLog::load(path).with_context(|| format!("replaying {}", path.display()))?;
+        eprintln!("backstage_player: replaying {} ticks from {}", log.ticks(), path.display());
+        inputs.replay = Some(Playback::new(log));
+    }
+    if args.record.is_some() {
+        inputs.record = Some(InputLog::default());
+    }
     let event_loop = EventLoop::new().context("opening a Wayland connection")?;
-    let mut app = App::new(project, files, game, title, &args, &event_loop);
+    let mut app = App::new(project, files, game, title, &args, inputs, &event_loop);
     event_loop.run_app(&mut app)?;
+    if let (Some(path), Some(log)) = (&args.record, &app.input.record) {
+        log.save(path).with_context(|| format!("saving the input log to {}", path.display()))?;
+        eprintln!("backstage_player: recorded {} ticks to {}", log.ticks(), path.display());
+    }
     match app.error {
         Some(e) => Err(e),
         None => Ok(()),
+    }
+}
+
+/// Where each tick's game input comes from: the window, or a replay until
+/// it ends. When recording, every frame used is logged too.
+#[derive(Debug, Default)]
+struct Inputs {
+    live: InputState,
+    replay: Option<Playback>,
+    record: Option<InputLog>,
+}
+
+impl Inputs {
+    fn apply(&mut self, event: InputEvent) {
+        self.live.apply(event);
+    }
+
+    /// The next tick's frame. While a replay lasts, live input is taken and
+    /// dropped, so what happened meanwhile doesn't arrive all at once later.
+    fn take_frame(&mut self) -> InputFrame {
+        let live = self.live.take_frame();
+        let replayed = self.replay.as_mut().and_then(Iterator::next);
+        if self.replay.as_ref().is_some_and(Playback::is_done) {
+            eprintln!("backstage_player: the replay ended; live input from here");
+            self.replay = None;
+        }
+        let frame = replayed.unwrap_or(live);
+        if let Some(log) = self.record.as_mut() {
+            log.push(frame.clone());
+        }
+        frame
     }
 }
 
@@ -187,8 +248,8 @@ struct App<G> {
     ticker: Ticker,
     /// Play time (on `clock`) already handed to the ticker.
     played: Time,
-    /// Game input since the last tick.
-    input: InputState,
+    /// Game input since the last tick (or a replay's), and any recording.
+    input: Inputs,
     instance: wgpu::Instance,
     gpu: Option<Gpu>,
     clock: Clock,
@@ -243,6 +304,7 @@ impl<G: Game> App<G> {
         mut game: G,
         title: String,
         args: &Args,
+        input: Inputs,
         event_loop: &EventLoop<()>,
     ) -> Self {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle(Box::new(
@@ -261,7 +323,7 @@ impl<G: Game> App<G> {
             world,
             game,
             played: Time::ZERO,
-            input: InputState::default(),
+            input,
             instance,
             gpu: None,
             clock: Clock::new(),
@@ -675,9 +737,14 @@ mod tests {
                 frames: Some(5),
                 input_log: false,
                 dev_keys: false,
+                record: None,
+                replay: None,
             }
         );
         assert!(args(&["--input-log"]).unwrap().input_log);
+        let logs = args(&["--record", "out.ron", "--replay", "in.ron"]).unwrap();
+        assert_eq!(logs.record, Some(PathBuf::from("out.ron")));
+        assert_eq!(logs.replay, Some(PathBuf::from("in.ron")));
         assert!(args(&["--dev-keys"]).unwrap().dev_keys);
     }
 
@@ -704,11 +771,43 @@ mod tests {
 
     #[test]
     fn rejects_bad_arguments() {
-        for bad in
-            [&["--max-fps"][..], &["--max-fps", "0"], &["--frames", "x"], &["--bogus"], &["a.bs2d", "b.bs2d"]]
-        {
+        for bad in [
+            &["--max-fps"][..],
+            &["--max-fps", "0"],
+            &["--frames", "x"],
+            &["--bogus"],
+            &["a.bs2d", "b.bs2d"],
+            &["--record"],
+        ] {
             assert!(args(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_replay_feeds_its_frames_then_live_input_takes_over_and_both_are_recorded() {
+        let enter = InputEvent::KeyDown(GameKey::Enter);
+        let replayed: InputLog = {
+            let mut keys = InputState::default();
+            keys.apply(InputEvent::KeyDown(GameKey::ArrowLeft));
+            (0..3).map(|_| keys.take_frame()).collect()
+        };
+        let mut inputs = Inputs {
+            replay: Some(Playback::new(replayed.clone())),
+            record: Some(InputLog::default()),
+            ..Inputs::default()
+        };
+        inputs.apply(enter);
+        let mut taken: Vec<InputFrame> = (0..3).map(|_| inputs.take_frame()).collect();
+        assert_eq!(taken, replayed.frames().cloned().collect::<Vec<_>>(), "the replay's, not the live Enter");
+        assert!(inputs.replay.is_none(), "it ended");
+        let live = inputs.take_frame();
+        assert!(live.key_held(GameKey::Enter), "live input from here, still holding Enter");
+        assert!(live.pressed.is_empty(), "but its press, made during the replay, was dropped");
+        inputs.apply(InputEvent::KeyDown(GameKey::Space));
+        let pressed = inputs.take_frame();
+        assert!(!pressed.pressed.is_empty(), "new presses arrive");
+        taken.extend([live, pressed]);
+        assert_eq!(inputs.record.unwrap().frames().cloned().collect::<Vec<_>>(), taken, "every frame used");
     }
 
     fn sample(name: &str) -> PathBuf {

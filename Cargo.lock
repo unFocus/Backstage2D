@@ -206,6 +206,7 @@ name = "backstage_render"
 version = "0.1.0"
 dependencies = [
  "backstage_core",
+ "backstage_render",
  "bytemuck",
  "glam",
  "harfrust",
@@ -335,6 +336,7 @@ dependencies = [
  "backstage_audio",
  "backstage_core",
  "backstage_player",
+ "backstage_render",
  "backstage_script",
  "ron",
  "serde",
