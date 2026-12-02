@@ -9,6 +9,7 @@
 //! never what happens, so they don't replay.
 
 use crate::id::{AssetId, ClockId, SoundId};
+use crate::song::Song;
 use crate::synth::Synth;
 use crate::time::Time;
 use serde::{Deserialize, Serialize};
@@ -32,7 +33,8 @@ pub struct Sound {
     #[serde(default, skip_serializing_if = "Bus::is_effects")]
     pub bus: Bus,
     /// The clock it follows by resampling: slower is lower, and a paused
-    /// clock or a hit-stop pauses it. `None` plays in real time.
+    /// clock or a hit-stop pauses it. A song follows it by tempo instead.
+    /// `None` plays in real time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clock: Option<ClockId>,
     /// Whether music started from it loops until stopped. One-shots
@@ -45,6 +47,11 @@ impl Sound {
     /// One file at full volume on the effects bus, in real time.
     pub fn file(name: impl Into<String>, asset: AssetId) -> Self {
         Sound::of(name, SoundSource::File(asset))
+    }
+
+    /// One song as looping music, in real time.
+    pub fn song(name: impl Into<String>, song: Song) -> Self {
+        Sound { bus: Bus::Music, looping: true, ..Sound::of(name, SoundSource::Song(Box::new(song))) }
     }
 
     /// One synth at full volume on the effects bus, in real time.
@@ -73,6 +80,9 @@ pub enum SoundSource {
     File(AssetId),
     /// Sound as math, baked into samples when the movie loads.
     Synth(Box<Synth>),
+    /// Notes on instruments, scheduled by beat. The sound's clock sets the
+    /// tempo instead of resampling, and it must be the sound's only source.
+    Song(Box<Song>),
 }
 
 /// The mix bus a sound plays on, each with its own volume in the mixer.

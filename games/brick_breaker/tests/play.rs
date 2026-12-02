@@ -375,11 +375,37 @@ fn every_sound_the_game_plays_is_in_the_project_and_bakes() {
     }
     let (bank, problems) = backstage_audio::Bank::load(&project, &asset_files());
     assert!(problems.is_empty(), "{problems:?}");
-    for (&id, sound) in &project.sounds {
+    for (name, id) in project::SOUNDS {
         let clips = &bank.sound(id).unwrap().clips;
+        let sound = &project.sounds[&id];
+        assert_eq!(sound.name, name);
         assert_eq!(clips.len(), 1, "{}", sound.name);
         let peak = clips[0].samples.iter().fold(0f32, |m, s| m.max(s.abs()));
         assert!(clips[0].frames() > 1000, "{}", sound.name);
         assert!((0.2..0.9).contains(&peak), "{}: peak {peak}", sound.name);
     }
+}
+
+#[test]
+fn the_theme_plays_from_the_start_across_scenes() {
+    let mut s = Session::new();
+    let theme = project::THEME.1;
+    let playing = |s: &Session| s.world.music().values().filter(|m| m.sound == theme).count();
+    assert_eq!(playing(&s), 1, "started with the game, on the title");
+    assert!(s.game.music.is_some());
+    s.tap(Key::Enter);
+    assert_eq!(s.scene(), "Play");
+    s.ticks(30);
+    assert_eq!(playing(&s), 1, "the same theme, not a second one");
+    assert_eq!(s.world.music().keys().next(), s.game.music.as_ref());
+}
+
+#[test]
+fn the_theme_is_a_song_that_bakes() {
+    let project = project();
+    let (bank, problems) = backstage_audio::Bank::load(&project, &asset_files());
+    assert!(problems.is_empty(), "{problems:?}");
+    let song = bank.sound(project::THEME.1).unwrap().song.as_ref().expect("a song");
+    assert_eq!(song.length, 32.0, "eight bars of four");
+    assert_eq!((song.clips.len(), song.onsets.len()), (32, 184), "distinct notes baked, and notes");
 }

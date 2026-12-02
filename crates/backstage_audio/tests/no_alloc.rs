@@ -2,7 +2,7 @@
 //! counting allocator watches `Mixer::send`, `Mixer::render`, and the
 //! device `Adapter` through
 //! everything they do, voices starting, stealing, looping, fading, and
-//! ending. Its own binary, so no other test allocates meanwhile.
+//! ending, and songs starting notes, looping, and stopping. Its own binary, so no other test allocates meanwhile.
 
 mod common;
 
@@ -41,9 +41,17 @@ fn the_mixer_never_allocates_or_frees() {
     let mut out = vec![0.0f32; 2 * 512];
     let mut adapter = backstage_audio::Adapter::new(44_100, 2);
     // Everything sent and rendered while watched.
-    let script: Vec<Vec<Message>> = (0..40u64)
+    // About 1,100 frames a tick: on the game clock at twice speed from tick
+    // 9, the looping song starts over near ticks 52 and 95, the one played
+    // once ends near 52, and the loop stops at 110.
+    let script: Vec<Vec<Message>> = (0..120u64)
         .map(|t| match t {
-            0 => vec![Message::StartMusic { tick: 0, id: MusicId(0), sound: LOOP }, rate(0, 0.5)],
+            0 => vec![
+                Message::StartMusic { tick: 0, id: MusicId(0), sound: LOOP },
+                Message::StartMusic { tick: 0, id: MusicId(1), sound: SONG },
+                play(0, SONG),
+                rate(0, 0.5),
+            ],
             1 => (0..80).map(|_| play(1, VARIED)).chain([play(1, TONE), play(1, RAMP)]).collect(),
             5 => vec![rate(5, 0.0), Message::BusVolume(backstage_core::Bus::Music, 0.5)],
             9 => vec![
@@ -52,6 +60,7 @@ fn the_mixer_never_allocates_or_frees() {
             ],
             20 => vec![Message::Pause],
             22 => vec![Message::Resume],
+            110 => vec![Message::StopMusic { tick: 110, id: MusicId(1), fade: Time::from_ratio(1, 20) }],
             _ => vec![],
         })
         .collect();
@@ -67,5 +76,5 @@ fn the_mixer_never_allocates_or_frees() {
     }
     WATCHING.store(false, Ordering::Relaxed);
     assert_eq!(CALLS.load(Ordering::Relaxed), 0);
-    assert_eq!(m.voices(), 0, "everything played out");
+    assert_eq!((m.voices(), m.songs()), (0, 0), "everything played out");
 }

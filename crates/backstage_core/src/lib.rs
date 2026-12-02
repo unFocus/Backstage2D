@@ -24,6 +24,7 @@ pub mod project;
 pub mod rate;
 pub mod sample;
 pub mod shape;
+pub mod song;
 pub mod sound;
 pub mod step;
 pub mod synth;
@@ -56,6 +57,7 @@ pub use project::{
 };
 pub use rate::{Accumulator, ParseRateError, Rate};
 pub use shape::{GradientStop, LineCap, LineJoin, Paint, PathCmd, Shape, Stroke, StyledPath};
+pub use song::{Beats, Instrument, Part, Pattern, Song, SongNote};
 pub use sound::{Bus, Music, MusicId, Sound, SoundSource};
 pub use step::{Elapsed, MAX_TICKS_PER_FRAME, Ticker, step};
 pub use synth::{Envelope, Note, Pitch, Synth, Vibrato, Voice, Wave};

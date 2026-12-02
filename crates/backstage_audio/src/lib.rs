@@ -1,5 +1,6 @@
-//! Backstage2D's audio (ADR 0012): sound files decoded at load, a mixer that
-//! follows the world's clocks, and the feed from `step` to the mixer.
+//! Backstage2D's audio (ADR 0012): sound files decoded and synths and songs
+//! baked at load, a mixer that follows the world's clocks, and the feed
+//! from `step` to the mixer.
 //!
 //! Only the player links it; the editor's tools never do. The mixer renders
 //! into any buffer, so tests run it offline with no device; [`Output`]
@@ -9,12 +10,14 @@ pub mod decode;
 pub mod feed;
 pub mod mixer;
 pub mod output;
+pub mod song;
 pub mod synth;
 
 pub use decode::{Clip, DecodeError, decode};
 pub use feed::Feed;
 pub use mixer::{Bank, BankSound, LoadProblem, Message, Mixer, RATE};
 pub use output::{Adapter, Output, OutputError};
+pub use song::{BankSong, Onset, bake_song};
 pub use synth::bake;
 
 #[cfg(test)]

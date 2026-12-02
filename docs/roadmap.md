@@ -205,7 +205,7 @@ frames). The steps inside each milestone get planned when it starts.
     brick breaker's score (7/5/3/1 a brick by row) and title.
   - Later: a text tool and editing a text's string in the editor (it needs
     a command), several lines, and a glyph atlas for small text.
-- [ ] **Audio** ([ADR 0012](adr/0012-audio.md), proposed):
+- [x] **Audio** ([ADR 0012](adr/0012-audio.md), proposed):
   - [x] Sound files play: WAV and Opus (assets already travel in movies), the mixer,
     `play_sound` and music as world state, clocks followed by resampling.
     - [x] Part 1: sounds in the project (`project.sounds`), one-shots as each
@@ -222,8 +222,11 @@ frames). The steps inside each milestone get planned when it starts.
     (a wave, an envelope, a sweep and vibrato, filters) summed, in RON
     beside file sources; baked by `backstage_audio::synth`; the
     brick breaker ships no sound files.
-  - [ ] Sequences (notes on instruments, tempo on a clock), if small enough
-    for M6; otherwise the template ships without music.
+  - [x] Sequences (notes on instruments, tempo on a clock): songs of
+    instruments (synths with a root note), patterns in exact beats, and
+    parts, baked note by note at load and scheduled by the mixer's
+    sequencers, so a slower clock slows the tempo and keeps the pitch. The
+    brick breaker's theme, an original eight-bar loop.
 - [ ] **The template**, with replay tests, and a hit-stop when the ball
   breaks a brick.
 - [ ] **A look that shows off the engine.** Even this first template should

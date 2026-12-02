@@ -5,8 +5,8 @@
 
 use backstage_audio::{Bank, Message, Mixer};
 use backstage_core::{
-    Asset, AssetFiles, AssetId, AssetKind, Bus, ClockDef, ClockId, Envelope, Note, Pitch, Project, Sound,
-    SoundId, Synth, Time, Voice, Wave,
+    Asset, AssetFiles, AssetId, AssetKind, Beats, Bus, ClockDef, ClockId, Envelope, Instrument, Note, Part,
+    Pattern, Pitch, Project, Song, SongNote, Sound, SoundId, Synth, Time, Voice, Wave,
 };
 use std::sync::Arc;
 
@@ -21,6 +21,7 @@ pub const LOOP: SoundId = SoundId::from_raw(3);
 pub const TONE: SoundId = SoundId::from_raw(4);
 pub const VARIED: SoundId = SoundId::from_raw(5);
 pub const CHIRP: SoundId = SoundId::from_raw(6);
+pub const SONG: SoundId = SoundId::from_raw(7);
 pub const GAME: ClockId = ClockId::from_raw(1);
 
 /// A mono 48 kHz float WAV.
@@ -46,6 +47,7 @@ pub fn wav(samples: impl IntoIterator<Item = f32>) -> Vec<u8> {
 /// - `tone`: the Opus tone, on the `game` clock
 /// - `varied`: `dc` with random pitch and volume
 /// - `chirp`: [`chirp`], a synth
+/// - `song`: [`song`], looping music on the `game` clock
 pub fn project() -> (Project, AssetFiles) {
     let mut p = backstage_core::sample::bounce();
     let mut files = AssetFiles::new();
@@ -66,6 +68,7 @@ pub fn project() -> (Project, AssetFiles) {
     p.sounds
         .insert(VARIED, Sound { pitch_variation: 3.0, volume_variation: 0.5, ..Sound::file("varied", dc) });
     p.sounds.insert(CHIRP, Sound::synth("chirp", chirp()));
+    p.sounds.insert(SONG, Sound { clock: Some(GAME), ..Sound::song("song", song()) });
     p.validate().unwrap();
     (p, files)
 }
@@ -85,6 +88,44 @@ pub fn chirp() -> Synth {
         ..Voice::new(Wave::Noise, Pitch::Hz(8000.0), Envelope { decay: secs(1, 50), ..Default::default() })
     };
     Synth { voices: vec![tone, click] }
+}
+
+/// Frames in a beat of [`song`] at full speed (120 beats a minute).
+pub const BEAT: usize = 24_000;
+/// Frames each of [`song`]'s notes lasts.
+pub const NOTE: usize = 4_800;
+
+/// Four beats at 120 a minute, a percussive square on each: A4, A4, A5,
+/// A4, each 0.1 s at 0.5 with no attack, so it starts at full level.
+pub fn song() -> Song {
+    let envelope = Envelope { decay: secs(1, 10), ..Default::default() };
+    let synth = Synth::voice(Voice {
+        volume: 0.5,
+        ..Voice::new(Wave::Square { duty: 0.5 }, Pitch::Note(Note(69)), envelope)
+    });
+    let note =
+        |at, n| SongNote { at: Beats::whole(at), length: Beats::whole(1), note: Note(n), velocity: 1.0 };
+    Song {
+        tempo: 120.0,
+        instruments: vec![Instrument { name: "square".into(), synth, root: Note(69), percussive: true }],
+        patterns: vec![Pattern {
+            name: "bar".into(),
+            length: Beats::whole(4),
+            notes: vec![note(0, 69), note(1, 69), note(2, 81), note(3, 69)],
+        }],
+        parts: vec![Part { instrument: "square".into(), volume: 1.0, patterns: vec!["bar".into()] }],
+    }
+}
+
+/// Where sound starts after silence.
+pub fn onsets(samples: &[f32]) -> Vec<usize> {
+    (0..samples.len()).filter(|&i| samples[i] != 0.0 && (i == 0 || samples[i - 1] == 0.0)).collect()
+}
+
+/// Zero crossings a second over `samples`.
+pub fn hz(samples: &[f32]) -> f64 {
+    let crossings = samples.windows(2).filter(|w| (w[0] < 0.0) != (w[1] < 0.0)).count();
+    crossings as f64 / 2.0 / (samples.len() as f64 / 48_000.0)
 }
 
 pub fn mixer() -> Mixer {

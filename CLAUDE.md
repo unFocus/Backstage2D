@@ -189,7 +189,11 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   through `backstage_audio::Output` (cpal). A sound's sources are files or
   synths (`backstage_core::synth`: voices with a wave, an envelope, a sweep,
   vibrato, and filters), baked at load by `backstage_audio::synth`; the
-  brick breaker's effects are synths (`project::synth`). Listen with
+  brick breaker's effects are synths (`project::synth`). A source can also
+  be a song (`backstage_core::song`: instruments, patterns in exact beats,
+  parts), baked note by note and walked by the mixer's sequencers; its
+  clock sets the tempo, not the pitch. The brick breaker's music is one
+  (`project::theme`). Listen with
   `cargo run -p backstage_audio --example bake -- <project> <folder>`.
 - **Script overrides** (`World::set` for an instance's placement,
   `set_node` inside it) beat animation, which beats rest values. Frames

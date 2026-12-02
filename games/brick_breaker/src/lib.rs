@@ -15,12 +15,13 @@
 //! A broken brick scores more the higher its row ([`points`]), shown by the
 //! play scene's `score` text. Clearing every brick does nothing special yet.
 //! Launching, every bounce (paddle, wall, brick), and a lost ball play
-//! their sounds ([`project::SOUNDS`], synths).
+//! their sounds ([`project::SOUNDS`], synths), and the theme
+//! ([`project::THEME`], a song) plays from the start, across scenes.
 
 pub mod project;
 
 use backstage_core::collide::{self, Circle, Collider, Hit};
-use backstage_core::{Cx, Game, Handle, Property, Value, Vec2};
+use backstage_core::{Cx, Game, Handle, MusicId, Property, Value, Vec2};
 use project::layout::*;
 use serde::{Deserialize, Serialize};
 
@@ -53,6 +54,8 @@ pub struct BrickBreaker {
     /// The bricks not yet broken, top row first.
     pub standing: Vec<Brick>,
     pub handles: Handles,
+    /// The theme, started once and kept playing.
+    pub music: Option<MusicId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -81,6 +84,10 @@ pub struct Handles {
 }
 
 impl Game for BrickBreaker {
+    fn start(&mut self, cx: &mut Cx) {
+        self.music = cx.play_music(project::THEME.0);
+    }
+
     fn scene_started(&mut self, cx: &mut Cx) {
         if cx.scene() != Some("Play") {
             self.handles = Handles::default();

@@ -367,7 +367,59 @@ editor's stage (`ToStage::Load` carries them), and game binaries
   They have the old files' pitches, lengths, and levels. Its sound files
   are gone.
 
+### Stage 3: sequences (2026-12-02)
+- **Data in core, as for synths.** `backstage_core::song` holds the types
+  and `Song::problem`; `backstage_audio::song::bake_song` turns a song into
+  clips and onsets. A song is a sound source, `SoundSource::Song`, so
+  `play_music("theme")` plays one unchanged. It must be its sound's only
+  source. The change is additive: the format stays version 2.
+- **Tracker-shaped, by name:**
+  - a `Song` has a `tempo` (beats a minute at clock rate 1), `instruments`,
+    `patterns`, and `parts`
+  - an `Instrument` is a synth with a `root` note (default C4); a note
+    transposes every voice's pitch and sweep by its distance from the root
+    (notes stay notes, Hz scale)
+  - a `Pattern` is `notes` (`at`, `length`, `note`, `velocity`) and a
+    `length`, in `Beats`: exact rationals in `Rate`'s grammar (`"1.5"`,
+    `"1/3"`)
+  - a `Part` plays patterns back to back on one instrument, at a `volume`;
+    the song is as long as its longest part, and loops there
+
+  Names, not indices, so the RON reads well. Sampled instruments wait.
+- **A note's length is its gate:** each voice holds for the length (at the
+  song's tempo) less its attack, then decays. `percussive` instruments
+  play as written whatever the length. The gate is baked at the base
+  tempo, so on a slow clock notes start further apart but don't sustain
+  longer. Holding longer would need live synthesis.
+- **Baked at load:** each distinct (instrument, note, gate) is baked once,
+  at most 256 of them a song. The brick breaker's theme bakes 32 for its
+  184 notes.
+- **The mixer runs sequencers** (8, sized up front, next to the 64
+  voices). Each frame a sequencer starts every onset it has reached as a
+  voice, then moves on by `tempo / 60 / 48,000` beats times its clock's
+  speed. Notes are voices in real time: a slow clock slows the tempo and
+  keeps the pitch, and a stopped one (a hit-stop) holds the song while its
+  ringing notes ring out. `StopMusic` frees the sequencer and fades its
+  notes. A song played as a one-shot plays once. A note with no free voice
+  replaces its own song's oldest note; music is still never cut for a
+  one-shot. Still no allocation (`tests/no_alloc.rs`).
+- **Listening:** the `bake` example plays each song once through an offline
+  mixer into a WAV. Tests check onsets and pitch by zero crossings, and
+  `tests/golden/song.wav` takes a song through half speed and a hit-stop.
+- **The brick breaker's theme** is an original eight-bar loop in A minor at
+  132 beats a minute (about 15 s): a triangle bass, a square lead, a sine
+  kick falling from 160 to 40 Hz, a snare of filtered noise over a
+  triangle, and a hi-hat of hiss. It's written in code with a small helper
+  that reads a bar of eighths from a line (`"A2 . A2 A3 . A2 E3 A2"`; `-`
+  holds, `x` is the root). It plays at 0.5 (about 0.14 RMS, under the
+  effects) on the music bus, in real time: the template's hit-stop step
+  decides whether it follows a clock. The game starts it in `start`, so it
+  plays across scenes.
+
 ## Open questions
+- **Songs on a hit-stop:** a song on a clock that hit-stops holds its place
+  while its notes ring out. Whether music should follow the game's clock at
+  all is decided with the template's hit-stop, by ear.
 - **Hit-stop and effects:** a sound on a clock that hit-stops now drops in
   pitch and fades to silence, then resumes (stage 1's notes). Whether
   effects should follow the game's clock at all, or play in real time

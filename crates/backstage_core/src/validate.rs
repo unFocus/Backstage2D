@@ -110,6 +110,10 @@ pub enum ValidationError {
     BadSoundLevels(SoundId),
     #[error("sound {sound}'s synth: {problem}")]
     BadSynth { sound: SoundId, problem: &'static str },
+    #[error("sound {sound}'s song: {problem}")]
+    BadSong { sound: SoundId, problem: &'static str },
+    #[error("sound {0} plays a song beside other sources (a song plays alone)")]
+    SongNotAlone(SoundId),
 }
 
 fn fmt_cycle(cycle: &[CompId]) -> String {
@@ -301,6 +305,15 @@ fn check_sounds(project: &Project, errors: &mut Vec<ValidationError>) {
                 SoundSource::Synth(synth) => {
                     if let Some(problem) = synth.problem() {
                         errors.push(ValidationError::BadSynth { sound: id, problem });
+                    }
+                    continue;
+                }
+                SoundSource::Song(song) => {
+                    if let Some(problem) = song.problem() {
+                        errors.push(ValidationError::BadSong { sound: id, problem });
+                    }
+                    if sound.sources.len() > 1 {
+                        errors.push(ValidationError::SongNotAlone(id));
                     }
                     continue;
                 }
@@ -992,6 +1005,23 @@ mod tests {
             with_sound(p, sound.clone());
         });
         assert_eq!(e, [E::DuplicateSoundName("hit".into())]);
+
+        let song = crate::song::tests::sample();
+        with_sound(
+            &mut valid,
+            crate::Sound { clock: Some(clock(1)), ..crate::Sound::song("theme", song.clone()) },
+        );
+        valid.validate().unwrap();
+        let mut slow = song.clone();
+        slow.tempo = 1.0;
+        assert_eq!(
+            with(&|s| s.sources = vec![crate::SoundSource::Song(Box::new(slow.clone()))]),
+            [E::BadSong { sound: sound_id, problem: "a song's tempo is 20 to 300 beats a minute" }]
+        );
+        assert_eq!(
+            with(&|s| s.sources.push(crate::SoundSource::Song(Box::new(song.clone())))),
+            [E::SongNotAlone(sound_id)]
+        );
     }
 
     #[test]

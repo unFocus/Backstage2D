@@ -2,7 +2,7 @@
 
 mod common;
 
-use backstage_audio::{Message, mixer::VOICES};
+use backstage_audio::{Message, Mixer, mixer::VOICES};
 use backstage_core::{Bus, ClockId, MusicId, SoundId, Time};
 use common::*;
 
@@ -212,4 +212,98 @@ fn unknown_sounds_and_clocks_are_ignored() {
     m.send(Message::Rate { tick: 0, clock: ClockId::from_raw(99), rate: 2.0 });
     m.send(Message::StopMusic { tick: 0, id: MusicId(5), fade: secs(1, 1) });
     assert!(render(&mut m, 5000).iter().all(|&s| s == 0.0));
+}
+
+fn start_song(m: &mut Mixer, tick: u64) {
+    m.send(Message::StartMusic { tick, id: MusicId(1), sound: SONG });
+}
+
+#[test]
+fn a_song_starts_its_notes_on_the_beat_and_loops() {
+    let mut m = mixer();
+    m.send(Message::Frame(0));
+    start_song(&mut m, 0);
+    assert_eq!(m.songs(), 0, "not before its tick");
+    let out = render(&mut m, L + 5 * BEAT + NOTE);
+    let beats: Vec<usize> = (0..6).map(|b| L + b * BEAT).collect();
+    assert_eq!(onsets(&out), beats, "four beats, then again from the top");
+    assert_eq!(span(&out[L..L + BEAT]), (0, NOTE), "a 0.1 s note");
+    assert_eq!(out[L], 0.5);
+    let a4 = hz(&out[L..L + NOTE]);
+    let a5 = hz(&out[L + 2 * BEAT..L + 2 * BEAT + NOTE]);
+    assert!((a4 - 440.0).abs() < 15.0 && (a5 - 880.0).abs() < 15.0, "{a4} {a5}");
+    assert_eq!(m.songs(), 1);
+}
+
+#[test]
+fn a_slow_clock_slows_the_tempo_and_keeps_the_pitch() {
+    let mut m = mixer();
+    m.send(Message::Frame(0));
+    start_song(&mut m, 0);
+    m.send(rate(0, 0.5));
+    let out = render(&mut m, L + 7 * BEAT);
+    let found = onsets(&out);
+    assert_eq!(found.len(), 4, "{found:?}");
+    // Easing from 1 to 1/2 over the first tick gains a quarter tick at full
+    // speed: half a tick at half speed.
+    let ease = TICK / 2;
+    for (b, &at) in found.iter().enumerate() {
+        let expected = if b == 0 { L } else { L + 2 * b * BEAT - ease };
+        assert!(at.abs_diff(expected) <= 2, "beat {b} at {at}, not {expected}");
+    }
+    let a5 = hz(&out[found[2]..found[2] + NOTE]);
+    assert!((a5 - 880.0).abs() < 15.0, "the same pitch: {a5}");
+    assert_eq!(span(&out[found[2]..found[3]]), (0, NOTE), "and the same length");
+}
+
+#[test]
+fn a_paused_clock_holds_the_song_and_its_notes_ring_out() {
+    let mut m = mixer();
+    m.send(Message::Frame(0));
+    start_song(&mut m, 0);
+    m.send(rate(0, 0.0));
+    let out = render(&mut m, L + 3 * BEAT);
+    assert_eq!(onsets(&out), [L], "only the downbeat");
+    assert_eq!(span(&out), (L, L + NOTE), "which rings out in real time");
+    assert_eq!(m.songs(), 1, "held, not ended");
+}
+
+#[test]
+fn stopping_a_song_stops_its_notes_and_fades_what_rings() {
+    let mut m = mixer();
+    m.send(Message::Frame(0));
+    start_song(&mut m, 0);
+    // Tick 3 lands 2,400 frames into the first note.
+    m.send(Message::StopMusic { tick: 3, id: MusicId(1), fade: secs(1, 100) });
+    let out = render(&mut m, L + 2 * BEAT);
+    assert_eq!(span(&out), (L, tick(3) + 480), "faded over 480 frames");
+    assert_eq!((m.songs(), m.voices()), (0, 0));
+}
+
+#[test]
+fn a_song_played_once_ends() {
+    let mut m = mixer();
+    m.send(Message::Frame(0));
+    m.send(play(0, SONG));
+    let out = render(&mut m, L + 6 * BEAT);
+    assert_eq!(onsets(&out).len(), 4);
+    assert_eq!((m.songs(), m.voices()), (0, 0));
+}
+
+#[test]
+fn an_unplayable_song_is_reported_and_silent() {
+    let (mut p, files) = project();
+    let backstage_core::SoundSource::Song(song) = &mut p.sounds.get_mut(&SONG).unwrap().sources[0] else {
+        unreachable!()
+    };
+    song.tempo = 0.0;
+    let (bank, problems) = backstage_audio::Bank::load(&p, &files);
+    assert_eq!(
+        problems,
+        [backstage_audio::LoadProblem::Song {
+            sound: SONG,
+            problem: "a song's tempo is 20 to 300 beats a minute"
+        }]
+    );
+    assert!(bank.sound(SONG).unwrap().song.is_none());
 }

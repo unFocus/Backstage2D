@@ -17,6 +17,7 @@
 //! twice the latency ahead, it is placed afresh.
 
 use crate::decode::{Clip, DecodeError, decode};
+use crate::song::{BankSong, bake_song};
 use crate::synth::bake;
 use backstage_core::{
     AssetFiles, AssetId, AssetKind, Bus, ClockId, FLICKS_PER_SECOND, MusicId, Project, SoundId, SoundSource,
@@ -32,6 +33,8 @@ pub const RATE: u32 = 48_000;
 pub const VOICES: usize = 64;
 /// Events waiting for their time. Past it, new events are dropped.
 pub const PENDING: usize = 1024;
+/// Songs that can play at once. Past it, a new one doesn't start.
+pub const SONGS: usize = 8;
 /// A sound on a clock slower than this fades in proportion, down to
 /// silence when the clock stops.
 const STOPPING: f32 = 0.1;
@@ -46,8 +49,10 @@ pub struct Bank {
 /// A sound as the mixer plays it: its decoded sources and its settings.
 #[derive(Debug, Clone)]
 pub struct BankSound {
-    /// Those that decoded; a sound with none is silent.
+    /// Those that decoded; a sound with none is silent (unless it's a song).
     pub clips: Vec<Clip>,
+    /// A song plays notes by beat instead of a clip.
+    pub song: Option<Arc<BankSong>>,
     pub volume: f32,
     pub pitch_variation: f32,
     pub volume_variation: f32,
@@ -64,6 +69,9 @@ pub enum LoadProblem {
     /// Only in a project that wasn't validated.
     #[error("sound {sound}'s synth: {problem}")]
     Synth { sound: SoundId, problem: &'static str },
+    /// Only in a project that wasn't validated.
+    #[error("sound {sound}'s song: {problem}")]
+    Song { sound: SoundId, problem: &'static str },
 }
 
 impl Bank {
@@ -75,6 +83,7 @@ impl Bank {
         let mut sounds = BTreeMap::new();
         for (&id, sound) in &project.sounds {
             let mut clips = Vec::new();
+            let mut song = None;
             for source in &sound.sources {
                 let asset = match source {
                     SoundSource::File(asset) => *asset,
@@ -82,6 +91,13 @@ impl Bank {
                         match synth.problem() {
                             None => clips.push(bake(synth)),
                             Some(problem) => problems.push(LoadProblem::Synth { sound: id, problem }),
+                        }
+                        continue;
+                    }
+                    SoundSource::Song(s) => {
+                        match s.problem() {
+                            None => song = Some(Arc::new(bake_song(s))),
+                            Some(problem) => problems.push(LoadProblem::Song { sound: id, problem }),
                         }
                         continue;
                     }
@@ -100,6 +116,7 @@ impl Bank {
             }
             let entry = BankSound {
                 clips,
+                song,
                 volume: sound.volume,
                 pitch_variation: sound.pitch_variation,
                 volume_variation: sound.volume_variation,
@@ -182,6 +199,20 @@ struct Voice {
     order: u64,
 }
 
+/// A song playing: where it is, in beats, and its next onset.
+#[derive(Debug, Clone)]
+struct Sequencer {
+    song: Arc<BankSong>,
+    beat: f64,
+    next: usize,
+    gain: f32,
+    bus: usize,
+    /// An index into `Mixer::clocks`: its speed scales the tempo.
+    clock: Option<usize>,
+    looping: bool,
+    music: Option<MusicId>,
+}
+
 /// A clock's playback speed, eased towards each tick's rate.
 #[derive(Debug, Clone, Copy)]
 struct Speed {
@@ -201,6 +232,7 @@ pub struct Mixer {
     anchor: Option<(u64, u64)>,
     pending: Vec<(u64, Event)>,
     voices: Vec<Option<Voice>>,
+    songs: Vec<Option<Sequencer>>,
     clocks: Vec<Speed>,
     buses: [f32; 2],
     paused: bool,
@@ -221,6 +253,7 @@ impl Mixer {
             anchor: None,
             pending: Vec::with_capacity(PENDING),
             voices: vec![None; VOICES],
+            songs: vec![None; SONGS],
             clocks,
             buses: [1.0, 1.0],
             paused: false,
@@ -244,6 +277,11 @@ impl Mixer {
     /// Voices sounding now.
     pub fn voices(&self) -> usize {
         self.voices.iter().filter(|v| v.is_some()).count()
+    }
+
+    /// Songs playing now (their notes may ring on after).
+    pub fn songs(&self) -> usize {
+        self.songs.iter().filter(|s| s.is_some()).count()
     }
 
     /// The frame `tick` starts on, once a tick has been placed.
@@ -325,6 +363,11 @@ impl Mixer {
             Event::Play(sound) => self.start(sound, None),
             Event::StartMusic(id, sound) => self.start(sound, Some(id)),
             Event::StopMusic(id, frames) => {
+                for song in self.songs.iter_mut() {
+                    if song.as_ref().is_some_and(|s| s.music == Some(id)) {
+                        *song = None;
+                    }
+                }
                 for voice in self.voices.iter_mut() {
                     if let Some(v) = voice
                         && v.music == Some(id)
@@ -342,6 +385,22 @@ impl Mixer {
     fn start(&mut self, sound: SoundId, music: Option<MusicId>) {
         let bank = Arc::clone(&self.bank);
         let Some(sound) = bank.sound(sound) else { return };
+        let clock = sound.clock.and_then(|c| self.clocks.iter().position(|s| s.clock == c));
+        if let Some(song) = &sound.song {
+            if let Some(free) = self.songs.iter_mut().find(|s| s.is_none()) {
+                *free = Some(Sequencer {
+                    song: Arc::clone(song),
+                    beat: 0.0,
+                    next: 0,
+                    gain: sound.volume,
+                    bus: sound.bus as usize,
+                    clock,
+                    looping: music.is_some() && sound.looping,
+                    music,
+                });
+            }
+            return;
+        }
         if sound.clips.is_empty() {
             return;
         }
@@ -354,27 +413,52 @@ impl Mixer {
             step: clip.rate as f64 / RATE as f64 * 2f64.powf(semitones as f64 / 12.0),
             gain,
             bus: sound.bus as usize,
-            clock: sound.clock.and_then(|c| self.clocks.iter().position(|s| s.clock == c)),
+            clock,
             looping: music.is_some() && sound.looping,
             music,
             fade: None,
             order: self.started,
         };
         self.started += 1;
-        let slot = match self.voices.iter().position(Option::is_none) {
-            Some(free) => free,
-            None => {
-                let oldest = self.voices.iter().enumerate().filter_map(|(i, v)| {
-                    let v = v.as_ref()?;
-                    v.music.is_none().then_some((v.order, i))
-                });
-                match oldest.min() {
-                    Some((_, i)) => i,
-                    None => return, // Every voice is music.
+        place(&mut self.voices, voice);
+    }
+
+    /// Starts the notes each song has reached, then moves it on a frame.
+    fn sequence(&mut self) {
+        for slot in self.songs.iter_mut() {
+            let Some(seq) = slot.as_mut() else { continue };
+            let song = &seq.song;
+            while let Some(onset) = song.onsets.get(seq.next).filter(|o| o.beat <= seq.beat) {
+                let clip = &song.clips[onset.clip];
+                let voice = Voice {
+                    clip: clip.clone(),
+                    pos: 0.0,
+                    step: clip.rate as f64 / RATE as f64,
+                    gain: seq.gain * onset.gain,
+                    bus: seq.bus,
+                    // Notes play in real time: a slower clock slows the
+                    // tempo, never the pitch.
+                    clock: None,
+                    looping: false,
+                    music: seq.music,
+                    fade: None,
+                    order: self.started,
+                };
+                self.started += 1;
+                place(&mut self.voices, voice);
+                seq.next += 1;
+            }
+            let speed = seq.clock.map_or(1.0, |c| self.clocks[c].now) as f64;
+            seq.beat += song.beats_per_frame * speed;
+            if seq.beat >= song.length {
+                if seq.looping {
+                    seq.beat -= song.length;
+                    seq.next = 0;
+                } else {
+                    *slot = None;
                 }
             }
-        };
-        self.voices[slot] = Some(voice);
+        }
     }
 
     /// A uniform number in [0, 1) from a xorshift generator. Heard, never
@@ -399,6 +483,7 @@ impl Mixer {
                     }
                 }
             }
+            self.sequence();
             let (mut left, mut right) = (0.0, 0.0);
             for slot in self.voices.iter_mut() {
                 let Some(v) = slot.as_mut() else { continue };
@@ -432,6 +517,26 @@ impl Mixer {
             frame[1] = right.clamp(-1.0, 1.0);
         }
     }
+}
+
+/// Puts `voice` in a free slot. With none free, a one-shot replaces the
+/// oldest one-shot, and a piece of music's note its own oldest note; other
+/// music is never cut.
+fn place(voices: &mut [Option<Voice>], voice: Voice) {
+    let slot = match voices.iter().position(Option::is_none) {
+        Some(free) => free,
+        None => {
+            let oldest = voices.iter().enumerate().filter_map(|(i, v)| {
+                let v = v.as_ref()?;
+                (v.music == voice.music).then_some((v.order, i))
+            });
+            match oldest.min() {
+                Some((_, i)) => i,
+                None => return,
+            }
+        }
+    };
+    voices[slot] = Some(voice);
 }
 
 /// The clip at a fractional frame, by cubic (Catmull-Rom) interpolation.

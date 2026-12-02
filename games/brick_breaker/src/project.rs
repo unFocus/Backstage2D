@@ -11,15 +11,17 @@
 //! Text is set in Atkinson Hyperlegible Next (SIL Open Font License; see
 //! `assets/fonts/atkinson-hyperlegible-next/OFL.txt` at the repository's
 //! root), a project asset built into the game with [`asset_files`]. The
-//! sound effects ([`SOUNDS`]) are synths: sound as math, with no files.
+//! sound effects ([`SOUNDS`]) are synths, and the music ([`THEME`]) is a
+//! song of synths: sound as math, with no files.
 
 use backstage_core::Figures;
 use backstage_core::input::Key;
 use backstage_core::{
-    Align, AnimId, Animation, Asset, AssetFiles, AssetId, AssetKind, Binding, Color, CompId, Composition,
-    Ease, EasePreset, Envelope, Graph, Instance, Key as Keyframe, LoopMode, Node, NodeId, NodeKind, Note,
-    Paint, Pitch, PointerButton, Project, Property, Props, Shape, Sound, SoundId, StateId, Stroke, Synth,
-    Text, TimeMode, Track, Transition, Trigger, Value, Vec2, Vibrato, Voice, Wave,
+    Align, AnimId, Animation, Asset, AssetFiles, AssetId, AssetKind, Beats, Binding, Color, CompId,
+    Composition, Ease, EasePreset, Envelope, Graph, Instance, Instrument, Key as Keyframe, LoopMode, Node,
+    NodeId, NodeKind, Note, Paint, Part, Pattern, Pitch, PointerButton, Project, Property, Props, Shape,
+    Song, SongNote, Sound, SoundId, StateId, Stroke, Synth, Text, TimeMode, Track, Transition, Trigger,
+    Value, Vec2, Vibrato, Voice, Wave,
 };
 use backstage_core::{EditorPrefs, ProjectSettings, PublishSettings, Time};
 use std::collections::BTreeMap;
@@ -71,6 +73,116 @@ pub const SOUNDS: [(&str, SoundId); 5] = [
     ("brick", SoundId::from_raw(0xbb00_5004)),
     ("lost", SoundId::from_raw(0xbb00_5005)),
 ];
+
+/// The music: [`theme`], looping on the music bus.
+pub const THEME: (&str, SoundId) = ("theme", SoundId::from_raw(0xbb00_5101));
+
+/// An original loop in A minor at 132 beats a minute, eight bars (about
+/// 15 s): a triangle bass, a square lead, and drums (a falling sine kick,
+/// a snare of filtered noise over a triangle, and a hi-hat of hiss).
+pub fn theme() -> Song {
+    let ms = |n: i64| Time::from_ratio(n, 1000);
+    let at = |n: &str| Pitch::Note(n.parse::<Note>().unwrap());
+    let envelope = |attack, decay| Envelope { attack: ms(attack), hold: Time::ZERO, decay: ms(decay) };
+    let instrument = |name: &str, synth, percussive| Instrument {
+        name: name.into(),
+        synth,
+        root: "C4".parse().unwrap(),
+        percussive,
+    };
+    let lead = Voice {
+        vibrato: Some(Vibrato { depth: 0.12, rate: 5.5 }),
+        low_pass: Some(3500.0),
+        ..Voice::new(Wave::Square { duty: 0.25 }, at("C4"), envelope(5, 140))
+    };
+    let kick =
+        Voice { sweep: Some(Pitch::Hz(40.0)), ..Voice::new(Wave::Sine, Pitch::Hz(160.0), envelope(1, 160)) };
+    let snare = Synth {
+        voices: vec![
+            Voice {
+                low_pass: Some(5000.0),
+                high_pass: Some(1200.0),
+                ..Voice::new(Wave::Noise, Pitch::Hz(9000.0), envelope(1, 120))
+            },
+            Voice { volume: 0.5, ..Voice::new(Wave::Triangle, Pitch::Hz(190.0), envelope(1, 60)) },
+        ],
+    };
+    let hat =
+        Voice { high_pass: Some(7000.0), ..Voice::new(Wave::Noise, Pitch::Hz(16_000.0), envelope(1, 35)) };
+    let instruments = vec![
+        instrument("bass", Synth::voice(Voice::new(Wave::Triangle, at("C4"), envelope(3, 90))), false),
+        instrument("lead", Synth::voice(lead), false),
+        instrument("kick", Synth::voice(kick), true),
+        instrument("snare", snare, true),
+        instrument("hat", Synth::voice(hat), true),
+    ];
+    let patterns = vec![
+        // The bass, a bar a chord: Am, F, C, G, and E to turn around.
+        steps("bass am", "A2 .  A2 A3 .  A2 E3 A2"),
+        steps("bass f", "F2 .  F2 F3 .  F2 C3 F2"),
+        steps("bass c", "C3 .  C3 C4 .  C3 G3 C3"),
+        steps("bass g", "G2 .  G2 G3 .  G2 D3 G2"),
+        steps("bass e", "E2 .  E2 E3 .  E2 B2 E2"),
+        // The tune, two four-bar phrases.
+        steps(
+            "lead 1",
+            "E5 - C5 - A4 C5 E5 -   F5 - E5 - C5 - A4 -   G4 - C5 - E5 - G5 -   D5 - - B4 - - G4 -",
+        ),
+        steps(
+            "lead 2",
+            "A5 - G5 E5 - - C5 -   A5 - G5 F5 - - C5 -   G5 - E5 - C5 - E5 -   D5 - B4 - G#4 - B4 -",
+        ),
+        steps("kick", "x . . . x x . ."),
+        steps("snare", ". . x . . . x ."),
+        steps("hat", "x x x x x x x x"),
+    ];
+    let part = |instrument: &str, volume, patterns: &[&str]| Part {
+        instrument: instrument.into(),
+        volume,
+        patterns: patterns.iter().map(|&p| p.into()).collect(),
+    };
+    Song {
+        tempo: 132.0,
+        instruments,
+        patterns,
+        parts: vec![
+            part(
+                "bass",
+                0.45,
+                &["bass am", "bass f", "bass c", "bass g", "bass am", "bass f", "bass c", "bass e"],
+            ),
+            part("lead", 0.16, &["lead 1", "lead 2"]),
+            part("kick", 0.6, &["kick"; 8]),
+            part("snare", 0.22, &["snare"; 8]),
+            part("hat", 0.07, &["hat"; 8]),
+        ],
+    }
+}
+
+/// A pattern of eighth notes, one word each: a note (`A4`, `G#4`), `x` for
+/// an instrument's root (drums), `-` to hold the note before another
+/// eighth, or `.` for a rest.
+fn steps(name: &str, line: &str) -> Pattern {
+    let eighth = |n: u32| Beats::new(i64::from(n), 2).unwrap();
+    let mut notes: Vec<SongNote> = Vec::new();
+    let mut count = 0;
+    for word in line.split_whitespace() {
+        match word {
+            "." => {}
+            "-" => {
+                let last = notes.last_mut().expect("a hold follows a note");
+                last.length = last.length.checked_add(eighth(1)).unwrap();
+            }
+            _ => {
+                let note = if word == "x" { "C4" } else { word };
+                let note = note.parse().unwrap();
+                notes.push(SongNote { at: eighth(count), length: eighth(1), note, velocity: 1.0 });
+            }
+        }
+        count += 1;
+    }
+    Pattern { name: name.into(), length: eighth(count), notes }
+}
 
 /// The sound effect named `name` (one of [`SOUNDS`]), as a synth.
 pub fn synth(name: &str) -> Synth {
@@ -202,6 +314,8 @@ pub fn project() -> Project {
         };
         sounds.insert(id, sound);
     }
+    // Under the effects: about 0.14 RMS, peaking near 0.65.
+    sounds.insert(THEME.1, Sound { volume: 0.5, ..Sound::song(THEME.0, theme()) });
     Project {
         settings: ProjectSettings {
             stage_width: STAGE_W as u32,
