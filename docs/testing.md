@@ -157,6 +157,12 @@ on pull requests, and on demand.
   it built them. To reproduce CI's toolchain without changing the default:
   `rustup toolchain install <version>`, then
   `RUSTUP_TOOLCHAIN=<version> scripts/check.sh`.
+- **Disk:** the runner's disk ran out once `scripts/check.sh`'s
+  per-package smoke steps rebuilt the wgpu tree with other feature sets
+  (the brick breaker's `golden` dev-dependency). So CI builds with
+  `CARGO_PROFILE_DEV_DEBUG=line-tables-only`, which still gives backtraces
+  with line numbers but leaves out most of the debug info, the bulk of
+  `target/`.
 - **On failure:** golden-image diffs are uploaded as the `golden-failures`
   artifact.
 - **If lavapipe output differs between CI and local:** re-bless from CI's

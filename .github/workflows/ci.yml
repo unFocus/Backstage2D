@@ -21,6 +21,9 @@ jobs:
     env:
       CARGO_TERM_COLOR: always
       XDG_RUNTIME_DIR: /tmp/xdg-runtime
+      # Full debug info filled the runner's disk (docs/testing.md); line
+      # tables still give backtraces with line numbers.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - name: Install system packages
         run: |
