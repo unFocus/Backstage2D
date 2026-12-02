@@ -32,6 +32,34 @@ fn a_one_shot_starts_on_its_ticks_frame() {
 }
 
 #[test]
+fn a_synth_plays_its_bake() {
+    let mut m = mixer();
+    m.send(Message::Frame(0));
+    m.send(play(0, CHIRP));
+    let out = render(&mut m, tick(0) + 6000);
+    let baked = backstage_audio::bake(&chirp());
+    assert_eq!(baked.frames(), 4800);
+    for (i, &s) in baked.samples.iter().enumerate() {
+        assert!((out[tick(0) + i] - s).abs() < 1e-6, "frame {i}");
+    }
+    assert!(out[tick(0) + 4800..].iter().all(|&s| s == 0.0));
+}
+
+#[test]
+fn an_unbakeable_synth_is_reported_and_silent() {
+    let (mut p, files) = project();
+    let mut bad = chirp();
+    bad.voices.clear();
+    p.sounds.get_mut(&CHIRP).unwrap().sources.push(backstage_core::SoundSource::Synth(Box::new(bad)));
+    let (bank, problems) = backstage_audio::Bank::load(&p, &files);
+    assert_eq!(
+        problems,
+        [backstage_audio::LoadProblem::Synth { sound: CHIRP, problem: "a synth needs at least one voice" }]
+    );
+    assert_eq!(bank.sound(CHIRP).unwrap().clips.len(), 1, "the good one still plays");
+}
+
+#[test]
 fn ticks_run_in_one_frame_keep_their_spacing() {
     // A frame that ran ticks 0..4 at once: the last lands at the latency.
     let mut m = mixer();

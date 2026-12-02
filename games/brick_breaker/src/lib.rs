@@ -15,7 +15,7 @@
 //! A broken brick scores more the higher its row ([`points`]), shown by the
 //! play scene's `score` text. Clearing every brick does nothing special yet.
 //! Launching, every bounce (paddle, wall, brick), and a lost ball play
-//! their sounds ([`project::SOUNDS`]).
+//! their sounds ([`project::SOUNDS`], synths).
 
 pub mod project;
 

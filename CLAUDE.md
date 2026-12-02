@@ -186,8 +186,11 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   and Ogg Opus at load and mixes offline-testably; `Feed` turns each tick
   into mixer `Message`s, after a `Message::Frame(last_tick)` per frame. The
   mixer must never allocate (`tests/no_alloc.rs`). The player plays them
-  through `backstage_audio::Output` (cpal); the brick breaker's sound files
-  live in `games/brick_breaker/assets/sounds/`.
+  through `backstage_audio::Output` (cpal). A sound's sources are files or
+  synths (`backstage_core::synth`: voices with a wave, an envelope, a sweep,
+  vibrato, and filters), baked at load by `backstage_audio::synth`; the
+  brick breaker's effects are synths (`project::synth`). Listen with
+  `cargo run -p backstage_audio --example bake -- <project> <folder>`.
 - **Script overrides** (`World::set` for an instance's placement,
   `set_node` inside it) beat animation, which beats rest values. Frames
   between ticks interpolate them from the tick's start

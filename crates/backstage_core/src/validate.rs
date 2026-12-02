@@ -108,6 +108,8 @@ pub enum ValidationError {
     SoundMissingClock { sound: SoundId, clock: ClockId },
     #[error("sound {0}: volume must be 0 or more, and variations 0 or more (volume's at most 1)")]
     BadSoundLevels(SoundId),
+    #[error("sound {sound}'s synth: {problem}")]
+    BadSynth { sound: SoundId, problem: &'static str },
 }
 
 fn fmt_cycle(cycle: &[CompId]) -> String {
@@ -294,7 +296,15 @@ fn check_sounds(project: &Project, errors: &mut Vec<ValidationError>) {
             errors.push(ValidationError::SoundWithoutSources(id));
         }
         for source in &sound.sources {
-            let SoundSource::File(asset) = *source;
+            let asset = match source {
+                SoundSource::File(asset) => *asset,
+                SoundSource::Synth(synth) => {
+                    if let Some(problem) = synth.problem() {
+                        errors.push(ValidationError::BadSynth { sound: id, problem });
+                    }
+                    continue;
+                }
+            };
             match project.assets.get(&asset) {
                 None => errors.push(ValidationError::SoundMissingAsset { sound: id, asset }),
                 Some(a) if a.kind != AssetKind::Audio => {
@@ -948,6 +958,22 @@ mod tests {
         assert_eq!(
             with(&|s| s.sources = vec![crate::SoundSource::File(font)]),
             [E::NotAudio { sound: sound_id, asset: font }]
+        );
+        let beep = crate::Synth::voice(crate::Voice::new(
+            crate::Wave::Sine,
+            crate::Pitch::Hz(440.0),
+            crate::Envelope { decay: Time::from_ratio(1, 10), ..Default::default() },
+        ));
+        let mut both = sound.clone();
+        both.name = "beep".into();
+        both.sources.push(crate::SoundSource::Synth(Box::new(beep.clone())));
+        with_sound(&mut valid, both);
+        valid.validate().unwrap();
+        let mut silent = beep.clone();
+        silent.voices[0].envelope.decay = Time::ZERO;
+        assert_eq!(
+            with(&|s| s.sources = vec![crate::SoundSource::Synth(Box::new(silent.clone()))]),
+            [E::BadSynth { sound: sound_id, problem: "a voice's envelope must last some time" }]
         );
         assert_eq!(
             with(&|s| s.clock = Some(clock(9))),

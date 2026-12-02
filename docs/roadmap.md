@@ -218,7 +218,10 @@ frames). The steps inside each milestone get planned when it starts.
       sound (`BACKSTAGE_AUDIO=off` silences it), and the brick breaker's
       sound effects as files (launch, paddle, wall, brick, lost; to be
       replaced by synths in the next step).
-  - [ ] Synths, baked at load; the brick breaker's sound effects.
+  - [x] Synths, baked at load; the brick breaker's sound effects. Voices
+    (a wave, an envelope, a sweep and vibrato, filters) summed, in RON
+    beside file sources; baked by `backstage_audio::synth`; the
+    brick breaker ships no sound files.
   - [ ] Sequences (notes on instruments, tempo on a clock), if small enough
     for M6; otherwise the template ships without music.
 - [ ] **The template**, with replay tests, and a hit-stop when the ball

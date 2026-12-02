@@ -54,31 +54,6 @@
             path: "assets/fonts/AtkinsonHyperlegibleNext-wght.ttf",
             kind: Font,
         ),
-        "asset_0000002xg0g02": (
-            name: "launch",
-            path: "assets/sounds/launch.opus",
-            kind: Audio,
-        ),
-        "asset_0000002xg0g03": (
-            name: "paddle",
-            path: "assets/sounds/paddle.opus",
-            kind: Audio,
-        ),
-        "asset_0000002xg0g04": (
-            name: "wall",
-            path: "assets/sounds/wall.wav",
-            kind: Audio,
-        ),
-        "asset_0000002xg0g05": (
-            name: "brick",
-            path: "assets/sounds/brick.opus",
-            kind: Audio,
-        ),
-        "asset_0000002xg0g06": (
-            name: "lost",
-            path: "assets/sounds/lost.opus",
-            kind: Audio,
-        ),
     },
     actions: {
         "launch": [
@@ -104,33 +79,134 @@
         "sound_0000002xg0m01": (
             name: "launch",
             sources: [
-                File("asset_0000002xg0g02"),
+                Synth(
+                    voices: [
+                        (
+                            wave: Square(
+                                duty: 0.25,
+                            ),
+                            pitch: "F4",
+                            sweep: "E5",
+                            envelope: (
+                                attack: "0.002s",
+                                decay: "0.15s",
+                            ),
+                            low_pass: 3000.0,
+                            volume: 0.22,
+                        ),
+                    ],
+                ),
             ],
         ),
         "sound_0000002xg0m02": (
             name: "paddle",
             sources: [
-                File("asset_0000002xg0g03"),
+                Synth(
+                    voices: [
+                        (
+                            wave: Triangle,
+                            pitch: "G4",
+                            envelope: (
+                                attack: "0.002s",
+                                decay: "0.09s",
+                            ),
+                            volume: 0.45,
+                        ),
+                    ],
+                ),
             ],
         ),
         "sound_0000002xg0m03": (
             name: "wall",
             sources: [
-                File("asset_0000002xg0g04"),
+                Synth(
+                    voices: [
+                        (
+                            wave: Square(
+                                duty: 0.5,
+                            ),
+                            pitch: "G3",
+                            envelope: (
+                                attack: "0.002s",
+                                decay: "0.05s",
+                            ),
+                            low_pass: 1200.0,
+                            volume: 0.3,
+                        ),
+                        (
+                            wave: Noise,
+                            pitch: 6000.0,
+                            envelope: (
+                                decay: "0.01s",
+                            ),
+                            high_pass: 2000.0,
+                            volume: 0.12,
+                        ),
+                    ],
+                ),
             ],
             pitch_variation: 1.0,
         ),
         "sound_0000002xg0m04": (
             name: "brick",
             sources: [
-                File("asset_0000002xg0g05"),
+                Synth(
+                    voices: [
+                        (
+                            wave: Sine,
+                            pitch: "G5",
+                            envelope: (
+                                attack: "0.002s",
+                                decay: "0.14s",
+                            ),
+                            volume: 0.4,
+                        ),
+                        (
+                            wave: Sine,
+                            pitch: "D7",
+                            envelope: (
+                                attack: "0.002s",
+                                decay: "0.05s",
+                            ),
+                            volume: 0.12,
+                        ),
+                        (
+                            wave: Noise,
+                            pitch: 12000.0,
+                            envelope: (
+                                decay: "0.008s",
+                            ),
+                            high_pass: 2000.0,
+                            volume: 0.1,
+                        ),
+                    ],
+                ),
             ],
             pitch_variation: 0.5,
         ),
         "sound_0000002xg0m05": (
             name: "lost",
             sources: [
-                File("asset_0000002xg0g06"),
+                Synth(
+                    voices: [
+                        (
+                            wave: Saw,
+                            pitch: "A4",
+                            sweep: "A2",
+                            vibrato: (
+                                depth: 0.3,
+                                rate: 7.0,
+                            ),
+                            envelope: (
+                                attack: "0.005s",
+                                hold: "0.1s",
+                                decay: "0.5s",
+                            ),
+                            low_pass: 1800.0,
+                            volume: 0.3,
+                        ),
+                    ],
+                ),
             ],
         ),
     },

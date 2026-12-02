@@ -15,7 +15,7 @@ use std::path::Path;
 /// The tone (on the `game` clock) at tick 0; the clock at half speed from
 /// tick 20 and the tone again (lower, longer); the tone at full speed at
 /// tick 45 with a 10-tick hit-stop three ticks in; a short `ramp` sweep
-/// at tick 70.
+/// at tick 70; the `chirp` synth at tick 78.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Scene;
 
@@ -33,6 +33,7 @@ impl Game for Scene {
             }
             48 => _ = cx.hit_stop("game", Time::from_ratio(10, 60)),
             70 => _ = cx.play_sound("ramp"),
+            78 => _ = cx.play_sound("chirp"),
             _ => {}
         }
     }

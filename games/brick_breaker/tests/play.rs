@@ -368,17 +368,18 @@ fn the_paddle_sounds_when_the_ball_lands_on_it() {
 }
 
 #[test]
-fn every_sound_the_game_plays_is_in_the_project_and_its_files_decode() {
+fn every_sound_the_game_plays_is_in_the_project_and_bakes() {
     let project = project();
-    let files = asset_files();
-    for (name, ..) in project::SOUNDS {
+    for (name, _) in project::SOUNDS {
         assert!(project.sound_named(name).is_some(), "{name}");
     }
-    for sound in project.sounds.values() {
-        for &backstage_core::SoundSource::File(asset) in &sound.sources {
-            let bytes = files.get(asset).unwrap();
-            let clip = backstage_audio::decode(bytes).unwrap_or_else(|e| panic!("{}: {e}", sound.name));
-            assert!(clip.frames() > 1000, "{}", sound.name);
-        }
+    let (bank, problems) = backstage_audio::Bank::load(&project, &asset_files());
+    assert!(problems.is_empty(), "{problems:?}");
+    for (&id, sound) in &project.sounds {
+        let clips = &bank.sound(id).unwrap().clips;
+        assert_eq!(clips.len(), 1, "{}", sound.name);
+        let peak = clips[0].samples.iter().fold(0f32, |m, s| m.max(s.abs()));
+        assert!(clips[0].frames() > 1000, "{}", sound.name);
+        assert!((0.2..0.9).contains(&peak), "{}: peak {peak}", sound.name);
     }
 }

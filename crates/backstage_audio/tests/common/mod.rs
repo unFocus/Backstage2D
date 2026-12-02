@@ -5,7 +5,8 @@
 
 use backstage_audio::{Bank, Message, Mixer};
 use backstage_core::{
-    Asset, AssetFiles, AssetId, AssetKind, Bus, ClockDef, ClockId, Project, Sound, SoundId, Time,
+    Asset, AssetFiles, AssetId, AssetKind, Bus, ClockDef, ClockId, Envelope, Note, Pitch, Project, Sound,
+    SoundId, Synth, Time, Voice, Wave,
 };
 use std::sync::Arc;
 
@@ -19,6 +20,7 @@ pub const RAMP: SoundId = SoundId::from_raw(2);
 pub const LOOP: SoundId = SoundId::from_raw(3);
 pub const TONE: SoundId = SoundId::from_raw(4);
 pub const VARIED: SoundId = SoundId::from_raw(5);
+pub const CHIRP: SoundId = SoundId::from_raw(6);
 pub const GAME: ClockId = ClockId::from_raw(1);
 
 /// A mono 48 kHz float WAV.
@@ -43,6 +45,7 @@ pub fn wav(samples: impl IntoIterator<Item = f32>) -> Vec<u8> {
 /// - `loop`: `dc` as looping music
 /// - `tone`: the Opus tone, on the `game` clock
 /// - `varied`: `dc` with random pitch and volume
+/// - `chirp`: [`chirp`], a synth
 pub fn project() -> (Project, AssetFiles) {
     let mut p = backstage_core::sample::bounce();
     let mut files = AssetFiles::new();
@@ -62,8 +65,26 @@ pub fn project() -> (Project, AssetFiles) {
     p.sounds.insert(TONE, Sound { clock: Some(GAME), ..Sound::file("tone", tone) });
     p.sounds
         .insert(VARIED, Sound { pitch_variation: 3.0, volume_variation: 0.5, ..Sound::file("varied", dc) });
+    p.sounds.insert(CHIRP, Sound::synth("chirp", chirp()));
     p.validate().unwrap();
     (p, files)
+}
+
+/// A square rising an octave from A4 over 0.1 s with a noise click: 4,800
+/// frames.
+pub fn chirp() -> Synth {
+    let envelope = Envelope { attack: secs(1, 200), hold: secs(1, 50), decay: secs(3, 40) };
+    let tone = Voice {
+        sweep: Some(Pitch::Note(Note(81))),
+        volume: 0.3,
+        low_pass: Some(6000.0),
+        ..Voice::new(Wave::Square { duty: 0.5 }, Pitch::Note(Note(69)), envelope)
+    };
+    let click = Voice {
+        volume: 0.2,
+        ..Voice::new(Wave::Noise, Pitch::Hz(8000.0), Envelope { decay: secs(1, 50), ..Default::default() })
+    };
+    Synth { voices: vec![tone, click] }
 }
 
 pub fn mixer() -> Mixer {

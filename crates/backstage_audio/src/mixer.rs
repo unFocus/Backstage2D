@@ -17,6 +17,7 @@
 //! twice the latency ahead, it is placed afresh.
 
 use crate::decode::{Clip, DecodeError, decode};
+use crate::synth::bake;
 use backstage_core::{
     AssetFiles, AssetId, AssetKind, Bus, ClockId, FLICKS_PER_SECOND, MusicId, Project, SoundId, SoundSource,
     Time,
@@ -55,25 +56,36 @@ pub struct BankSound {
     pub looping: bool,
 }
 
-/// A sound file that didn't load: its sources play nothing.
+/// A source that didn't load: it plays nothing.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
-#[error("asset {asset} ({path}): {error}")]
-pub struct LoadProblem {
-    pub asset: AssetId,
-    pub path: String,
-    pub error: DecodeError,
+pub enum LoadProblem {
+    #[error("asset {asset} ({path}): {error}")]
+    File { asset: AssetId, path: String, error: DecodeError },
+    /// Only in a project that wasn't validated.
+    #[error("sound {sound}'s synth: {problem}")]
+    Synth { sound: SoundId, problem: &'static str },
 }
 
 impl Bank {
-    /// Decodes every file the project's sounds play (each once). Files that
-    /// fail are reported, and play nothing.
+    /// Decodes every file the project's sounds play (each once) and bakes
+    /// their synths. Sources that fail are reported, and play nothing.
     pub fn load(project: &Project, files: &AssetFiles) -> (Bank, Vec<LoadProblem>) {
         let mut decoded: BTreeMap<AssetId, Option<Clip>> = BTreeMap::new();
         let mut problems = Vec::new();
         let mut sounds = BTreeMap::new();
         for (&id, sound) in &project.sounds {
             let mut clips = Vec::new();
-            for &SoundSource::File(asset) in &sound.sources {
+            for source in &sound.sources {
+                let asset = match source {
+                    SoundSource::File(asset) => *asset,
+                    SoundSource::Synth(synth) => {
+                        match synth.problem() {
+                            None => clips.push(bake(synth)),
+                            Some(problem) => problems.push(LoadProblem::Synth { sound: id, problem }),
+                        }
+                        continue;
+                    }
+                };
                 let clip = decoded.entry(asset).or_insert_with(|| {
                     let path =
                         project.assets.get(&asset).map(|a| a.path.display().to_string()).unwrap_or_default();
@@ -82,7 +94,7 @@ impl Bank {
                         (Some(_), _) => Err(DecodeError::UnknownFormat),
                         (None, _) => Err(DecodeError::Missing),
                     };
-                    result.map_err(|error| problems.push(LoadProblem { asset, path, error })).ok()
+                    result.map_err(|error| problems.push(LoadProblem::File { asset, path, error })).ok()
                 });
                 clips.extend(clip.clone());
             }

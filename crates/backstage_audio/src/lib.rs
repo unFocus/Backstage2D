@@ -9,11 +9,13 @@ pub mod decode;
 pub mod feed;
 pub mod mixer;
 pub mod output;
+pub mod synth;
 
 pub use decode::{Clip, DecodeError, decode};
 pub use feed::Feed;
 pub use mixer::{Bank, BankSound, LoadProblem, Message, Mixer, RATE};
 pub use output::{Adapter, Output, OutputError};
+pub use synth::bake;
 
 #[cfg(test)]
 pub(crate) mod tests {

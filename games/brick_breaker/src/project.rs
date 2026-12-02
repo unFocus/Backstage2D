@@ -10,16 +10,16 @@
 //!
 //! Text is set in Atkinson Hyperlegible Next (SIL Open Font License; see
 //! `assets/fonts/atkinson-hyperlegible-next/OFL.txt` at the repository's
-//! root), a project asset built into the game with [`asset_files`], like
-//! the sound effects ([`SOUNDS`], `games/brick_breaker/assets/sounds/`).
+//! root), a project asset built into the game with [`asset_files`]. The
+//! sound effects ([`SOUNDS`]) are synths: sound as math, with no files.
 
 use backstage_core::Figures;
 use backstage_core::input::Key;
 use backstage_core::{
     Align, AnimId, Animation, Asset, AssetFiles, AssetId, AssetKind, Binding, Color, CompId, Composition,
-    Ease, EasePreset, Graph, Instance, Key as Keyframe, LoopMode, Node, NodeId, NodeKind, Paint,
-    PointerButton, Project, Property, Props, Shape, Sound, SoundId, StateId, Stroke, Text, TimeMode, Track,
-    Transition, Trigger, Value, Vec2,
+    Ease, EasePreset, Envelope, Graph, Instance, Key as Keyframe, LoopMode, Node, NodeId, NodeKind, Note,
+    Paint, Pitch, PointerButton, Project, Property, Props, Shape, Sound, SoundId, StateId, Stroke, Synth,
+    Text, TimeMode, Track, Transition, Trigger, Value, Vec2, Vibrato, Voice, Wave,
 };
 use backstage_core::{EditorPrefs, ProjectSettings, PublishSettings, Time};
 use std::collections::BTreeMap;
@@ -62,39 +62,77 @@ pub mod ids {
     pub const FONT: AssetId = AssetId::from_raw(0xbb00_4001);
 }
 
-/// The sound effects: original, synthesized for the game, four in Ogg Opus
-/// and the wall's in WAV (so both formats ship). Each is an asset and a
-/// sound of the same name, which the game code plays.
-pub const SOUNDS: [(&str, &str, AssetId, SoundId); 5] = [
-    ("launch", "assets/sounds/launch.opus", AssetId::from_raw(0xbb00_4002), SoundId::from_raw(0xbb00_5001)),
-    ("paddle", "assets/sounds/paddle.opus", AssetId::from_raw(0xbb00_4003), SoundId::from_raw(0xbb00_5002)),
-    ("wall", "assets/sounds/wall.wav", AssetId::from_raw(0xbb00_4004), SoundId::from_raw(0xbb00_5003)),
-    ("brick", "assets/sounds/brick.opus", AssetId::from_raw(0xbb00_4005), SoundId::from_raw(0xbb00_5004)),
-    ("lost", "assets/sounds/lost.opus", AssetId::from_raw(0xbb00_4006), SoundId::from_raw(0xbb00_5005)),
+/// The sound effects, each a sound of that name made by [`synth`], which
+/// the game code plays.
+pub const SOUNDS: [(&str, SoundId); 5] = [
+    ("launch", SoundId::from_raw(0xbb00_5001)),
+    ("paddle", SoundId::from_raw(0xbb00_5002)),
+    ("wall", SoundId::from_raw(0xbb00_5003)),
+    ("brick", SoundId::from_raw(0xbb00_5004)),
+    ("lost", SoundId::from_raw(0xbb00_5005)),
 ];
 
-/// The sound files, in `SOUNDS`' order.
-const SOUND_FILES: [&[u8]; 5] = [
-    include_bytes!("../assets/sounds/launch.opus"),
-    include_bytes!("../assets/sounds/paddle.opus"),
-    include_bytes!("../assets/sounds/wall.wav"),
-    include_bytes!("../assets/sounds/brick.opus"),
-    include_bytes!("../assets/sounds/lost.opus"),
-];
+/// The sound effect named `name` (one of [`SOUNDS`]), as a synth.
+pub fn synth(name: &str) -> Synth {
+    let ms = |n: i64| Time::from_ratio(n, 1000);
+    let decay = |n: i64| Envelope { attack: ms(2), hold: Time::ZERO, decay: ms(n) };
+    let note = |n: &str| Pitch::Note(n.parse::<Note>().unwrap());
+    // A short burst of hiss: the attack of a hit.
+    let click = |volume: f32, hz: f32, length: i64| Voice {
+        volume,
+        high_pass: Some(2000.0),
+        ..Voice::new(Wave::Noise, Pitch::Hz(hz), Envelope { decay: ms(length), ..Default::default() })
+    };
+    match name {
+        // A rising chirp, F4 to E5.
+        "launch" => Synth::voice(Voice {
+            sweep: Some(note("E5")),
+            low_pass: Some(3000.0),
+            volume: 0.22,
+            ..Voice::new(Wave::Square { duty: 0.25 }, note("F4"), decay(150))
+        }),
+        // A soft, round blip.
+        "paddle" => Synth::voice(Voice { volume: 0.45, ..Voice::new(Wave::Triangle, note("G4"), decay(90)) }),
+        // A low knock.
+        "wall" => Synth {
+            voices: vec![
+                Voice {
+                    low_pass: Some(1200.0),
+                    volume: 0.3,
+                    ..Voice::new(Wave::Square { duty: 0.5 }, note("G3"), decay(50))
+                },
+                click(0.12, 6000.0, 10),
+            ],
+        },
+        // A bell: G5, a faint D7 above it, and a tick of glass.
+        "brick" => Synth {
+            voices: vec![
+                Voice { volume: 0.4, ..Voice::new(Wave::Sine, note("G5"), decay(140)) },
+                Voice { volume: 0.12, ..Voice::new(Wave::Sine, note("D7"), decay(50)) },
+                click(0.1, 12_000.0, 8),
+            ],
+        },
+        // A sinking wail, A4 down two octaves.
+        "lost" => Synth::voice(Voice {
+            sweep: Some(note("A2")),
+            vibrato: Some(Vibrato { depth: 0.3, rate: 7.0 }),
+            low_pass: Some(1800.0),
+            volume: 0.3,
+            ..Voice::new(Wave::Saw, note("A4"), Envelope { attack: ms(5), hold: ms(100), decay: ms(500) })
+        }),
+        _ => panic!("no sound effect named {name:?}"),
+    }
+}
 
 /// Where the font sits in the project folder.
 pub const FONT_PATH: &str = "assets/fonts/AtkinsonHyperlegibleNext-wght.ttf";
 
-/// The project's asset files, built into the game: the font and the sound
-/// effects.
+/// The project's asset files, built into the game: the font.
 pub fn asset_files() -> AssetFiles {
     let font =
         include_bytes!("../../../assets/fonts/atkinson-hyperlegible-next/AtkinsonHyperlegibleNext-wght.ttf");
     let mut files = AssetFiles::new();
     files.insert(FONT, font.to_vec());
-    for ((_, _, asset, _), bytes) in SOUNDS.iter().zip(SOUND_FILES) {
-        files.insert(*asset, bytes.to_vec());
-    }
     files
 }
 
@@ -149,19 +187,20 @@ pub fn project() -> Project {
         ("launch".into(), launch),
         ("start".into(), vec![Binding::Key(Key::Enter), Binding::Pointer(PointerButton::Primary)]),
     ]);
-    let mut assets = BTreeMap::from([(
+    let assets = BTreeMap::from([(
         FONT,
         Asset { name: "Atkinson Hyperlegible Next".into(), path: FONT_PATH.into(), kind: AssetKind::Font },
     )]);
     let mut sounds = BTreeMap::new();
-    for &(name, path, asset, sound) in &SOUNDS {
-        assets.insert(asset, Asset { name: name.into(), path: path.into(), kind: AssetKind::Audio });
-        sounds.insert(sound, Sound::file(name, asset));
-    }
-    // A little variety where a sound repeats a lot.
-    for (name, semitones) in [("brick", 0.5), ("wall", 1.0)] {
-        let id = SOUNDS.iter().find(|s| s.0 == name).unwrap().3;
-        sounds.get_mut(&id).unwrap().pitch_variation = semitones;
+    for &(name, id) in &SOUNDS {
+        let mut sound = Sound::synth(name, synth(name));
+        // A little variety where a sound repeats a lot.
+        sound.pitch_variation = match name {
+            "brick" => 0.5,
+            "wall" => 1.0,
+            _ => 0.0,
+        };
+        sounds.insert(id, sound);
     }
     Project {
         settings: ProjectSettings {

@@ -9,6 +9,7 @@
 //! never what happens, so they don't replay.
 
 use crate::id::{AssetId, ClockId, SoundId};
+use crate::synth::Synth;
 use crate::time::Time;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -43,9 +44,18 @@ pub struct Sound {
 impl Sound {
     /// One file at full volume on the effects bus, in real time.
     pub fn file(name: impl Into<String>, asset: AssetId) -> Self {
+        Sound::of(name, SoundSource::File(asset))
+    }
+
+    /// One synth at full volume on the effects bus, in real time.
+    pub fn synth(name: impl Into<String>, synth: Synth) -> Self {
+        Sound::of(name, SoundSource::Synth(Box::new(synth)))
+    }
+
+    fn of(name: impl Into<String>, source: SoundSource) -> Self {
         Sound {
             name: name.into(),
-            sources: vec![SoundSource::File(asset)],
+            sources: vec![source],
             volume: 1.0,
             pitch_variation: 0.0,
             volume_variation: 0.0,
@@ -56,11 +66,13 @@ impl Sound {
     }
 }
 
-/// Where a sound's samples come from. Synths come in ADR 0012's stage 2.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// Where a sound's samples come from.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum SoundSource {
     /// A WAV or Ogg Opus file: an `Audio` asset.
     File(AssetId),
+    /// Sound as math, baked into samples when the movie loads.
+    Synth(Box<Synth>),
 }
 
 /// The mix bus a sound plays on, each with its own volume in the mixer.

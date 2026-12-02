@@ -309,11 +309,63 @@ editor's stage (`ToStage::Load` carries them), and game binaries
   frame's messages after its `Frame(last tick)`. Space sends `Pause` and
   `Resume`.
 - **The brick breaker** plays `launch`, `paddle`, `wall`, `brick` (±0.5
-  semitone), and `lost` (±1 for the wall): original sounds synthesized with
-  ffmpeg's `aevalsrc` (decaying sines and chirps), four in Opus and the
-  wall's in WAV, about 18 KB in all, built into the game and copied into
-  `samples/brick_breaker.bs2d/assets/sounds/`. Stage 2 replaces them with
-  synths.
+  semitone), and `lost` (±1 for the wall). Stage 1 shipped them as
+  original sounds made with ffmpeg's `aevalsrc` (four Opus, one WAV, about
+  18 KB); stage 2 replaced them with synths.
+
+### Stage 2: synths, baked at load (2026-12-02)
+- **Data in core, math in `backstage_audio`.** `backstage_core::synth` is
+  the types and their checks; `backstage_audio::synth::bake` turns a
+  `Synth` into a mono 48 kHz `Clip`. Core stays free of DSP, and the tools
+  never link it.
+- **A synth sums voices.** `Synth { voices }`: one sfxr-sized voice can't
+  make a hit with a tone and a click, and a sum is not yet a graph, so the
+  open question about a modular graph stays open. Each `Voice` has:
+  - a `wave` (`Sine`, `Triangle`, `Saw`, `Square { duty }`, or `Noise`)
+  - a `pitch`, as Hz (`440`) or a note (`"A4"`; sharps are written back,
+    flats read)
+  - a `sweep` to another pitch, even in semitones over the envelope
+  - `vibrato` (`depth` in semitones, `rate` in Hz)
+  - an `envelope`: a linear `attack`, a `hold`, and an exponential `decay`
+    to −60 dB, where the voice ends. This replaces the context's attack,
+    sustain, decay, and release, and its separate duration.
+  - two-pole Butterworth `low_pass` and `high_pass` filters
+  - `volume`, a `delay` before it starts, and a noise `seed`
+- **The seed is explicit** (`Voice.seed`, default 0, mixed with the
+  voice's index). A synth bakes the same wherever it's copied, independent
+  of its sound's ID.
+- **A source is `SoundSource::Synth(Box<Synth>)`**, beside `File`. The
+  change is additive, so the format stays version 2.
+- **Limits** (validation, and `Synth::problem`): at least one voice. Each
+  voice:
+  - lasts some time and at most 10 s, delay included
+  - has pitches and cutoffs from 1 Hz to 20 kHz
+  - has a duty strictly between 0 and 1
+  - has vibrato from 0 to 24 semitones deep
+  - has a volume of 0 or more
+
+  The bank reports an invalid synth in an unvalidated project
+  (`LoadProblem::Synth`) and plays nothing for it.
+- **Baking:**
+  - The phase accumulates the instantaneous frequency (sweep and vibrato),
+    so the wave stays continuous.
+  - Noise holds a new value each half period, so a pitch on noise means
+    something (higher is hissier).
+  - The filters run before the envelope.
+  - The math is `f64`, stored as `f32`.
+  - Square and saw aren't band-limited. PolyBLEP is a small addition if
+    aliasing is heard.
+- **Listening:** `cargo run -p backstage_audio --example bake -- <project or
+  movie> <folder>` writes each sound's sources as WAVs.
+- **The brick breaker's effects are synths:**
+  - `launch`: a square chirp from F4 to E5
+  - `paddle`: a triangle blip on G4
+  - `wall`: a low-passed square on G3 with a click of high-passed noise
+  - `brick`: G5 and a faint D7 in sines, with a click
+  - `lost`: a saw falling from A4 to A2, with vibrato
+
+  They have the old files' pitches, lengths, and levels. Its sound files
+  are gone.
 
 ## Open questions
 - **Hit-stop and effects:** a sound on a clock that hit-stops now drops in
