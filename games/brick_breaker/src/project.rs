@@ -6,7 +6,11 @@
 //!   of bricks. `start` (Enter, or a click) goes to Play.
 //! - **Play**: walls on three sides, 5 × 10 bricks tinted per row, the
 //!   paddle, the ball, three life markers, and the score. The game raises
-//!   `lost` when the last ball falls, which goes back to Title.
+//!   `lost` when the last ball falls, or `cleared` when the last brick
+//!   breaks; either goes to Over. Everything in play moves on the `play`
+//!   clock ([`PLAY_CLOCK`]), so a hit-stop on it freezes the field.
+//! - **Over**: "Cleared!" or "Game over" and the final score, filled in by
+//!   the game. `start`, or 6 s, goes back to Title.
 //!
 //! Text is set in Atkinson Hyperlegible Next (SIL Open Font License; see
 //! `assets/fonts/atkinson-hyperlegible-next/OFL.txt` at the repository's
@@ -17,11 +21,11 @@
 use backstage_core::Figures;
 use backstage_core::input::Key;
 use backstage_core::{
-    Align, AnimId, Animation, Asset, AssetFiles, AssetId, AssetKind, Beats, Binding, Color, CompId,
-    Composition, Ease, EasePreset, Envelope, Graph, Instance, Instrument, Key as Keyframe, LoopMode, Node,
-    NodeId, NodeKind, Note, Paint, Part, Pattern, Pitch, PointerButton, Project, Property, Props, Shape,
-    Song, SongNote, Sound, SoundId, StateId, Stroke, Synth, Text, TimeMode, Track, Transition, Trigger,
-    Value, Vec2, Vibrato, Voice, Wave,
+    Align, AnimId, Animation, Asset, AssetFiles, AssetId, AssetKind, Beats, Binding, ClockDef, ClockId,
+    Color, CompId, Composition, Ease, EasePreset, Envelope, Graph, Instance, Instrument, Key as Keyframe,
+    LoopMode, Node, NodeId, NodeKind, Note, Paint, Part, Pattern, Pitch, PointerButton, Project, Property,
+    Props, Shape, Song, SongNote, Sound, SoundId, StateId, Stroke, Synth, Text, TimeMode, Track, Transition,
+    Trigger, Value, Vec2, Vibrato, Voice, Wave,
 };
 use backstage_core::{EditorPrefs, ProjectSettings, PublishSettings, Time};
 use std::collections::BTreeMap;
@@ -55,23 +59,36 @@ pub mod ids {
     pub const PADDLE: CompId = CompId::from_raw(0xbb03_0001);
     pub const BALL: CompId = CompId::from_raw(0xbb04_0001);
     pub const BRICK: CompId = CompId::from_raw(0xbb05_0001);
+    pub const OVER: CompId = CompId::from_raw(0xbb06_0001);
 
     pub const BALL_HOP: AnimId = AnimId::from_raw(0xbb04_2000);
 
     pub const TITLE_SCENE: StateId = StateId::from_raw(0xbb01_3000);
     pub const PLAY_SCENE: StateId = StateId::from_raw(0xbb02_3000);
+    pub const OVER_SCENE: StateId = StateId::from_raw(0xbb06_3000);
 
     pub const FONT: AssetId = AssetId::from_raw(0xbb00_4001);
 }
 
+/// The clock everything in play runs on: the game code moves the paddle
+/// and ball by its advance, and a brick hit stops it for a moment.
+pub const PLAY_CLOCK: (&str, ClockId) = ("play", ClockId::from_raw(0xbb00_6001));
+
+/// How long the field freezes when a brick breaks (3 ticks at 60 Hz).
+pub const HIT_STOP: Time = Time::from_flicks(backstage_core::time::FLICKS_PER_SECOND / 20);
+
+/// How long the Over scene stays before going back to the title.
+pub const OVER_FOR: Time = Time::from_secs(6);
+
 /// The sound effects, each a sound of that name made by [`synth`], which
 /// the game code plays.
-pub const SOUNDS: [(&str, SoundId); 5] = [
+pub const SOUNDS: [(&str, SoundId); 6] = [
     ("launch", SoundId::from_raw(0xbb00_5001)),
     ("paddle", SoundId::from_raw(0xbb00_5002)),
     ("wall", SoundId::from_raw(0xbb00_5003)),
     ("brick", SoundId::from_raw(0xbb00_5004)),
     ("lost", SoundId::from_raw(0xbb00_5005)),
+    ("cleared", SoundId::from_raw(0xbb00_5006)),
 ];
 
 /// The music: [`theme`], looping on the music bus.
@@ -232,6 +249,19 @@ pub fn synth(name: &str) -> Synth {
             volume: 0.3,
             ..Voice::new(Wave::Saw, note("A4"), Envelope { attack: ms(5), hold: ms(100), decay: ms(500) })
         }),
+        // A bright rising arpeggio, A4 C#5 E5 A5, the last one held.
+        "cleared" => Synth {
+            voices: ["A4", "C#5", "E5", "A5"]
+                .iter()
+                .enumerate()
+                .map(|(i, &n)| Voice {
+                    volume: 0.25,
+                    delay: ms(90 * i as i64),
+                    low_pass: Some(4000.0),
+                    ..Voice::new(Wave::Square { duty: 0.25 }, note(n), decay(if i == 3 { 600 } else { 160 }))
+                })
+                .collect(),
+        },
         _ => panic!("no sound effect named {name:?}"),
     }
 }
@@ -251,6 +281,11 @@ pub fn asset_files() -> AssetFiles {
 /// The score as the play scene shows it.
 pub fn score_text(score: u32) -> String {
     format!("Score {score}")
+}
+
+/// The Over scene's headline: whether the board was cleared.
+pub fn headline_text(cleared: bool) -> String {
+    if cleared { "Cleared!".into() } else { "Game over".into() }
 }
 
 use ids::*;
@@ -280,14 +315,21 @@ const ROW_TINTS: [[f32; 4]; ROWS] = [
 
 pub fn project() -> Project {
     let compositions: BTreeMap<CompId, Composition> =
-        [title(), play(), paddle(), ball(), brick()].into_iter().map(|c| (c.id, c)).collect();
+        [title(), play(), over(), paddle(), ball(), brick()].into_iter().map(|c| (c.id, c)).collect();
     let scene = |name: &str, comp| backstage_core::project::Scene { name: name.into(), comp };
     let director = Graph {
         start: TITLE_SCENE,
-        states: BTreeMap::from([(TITLE_SCENE, scene("Title", TITLE)), (PLAY_SCENE, scene("Play", PLAY))]),
+        states: BTreeMap::from([
+            (TITLE_SCENE, scene("Title", TITLE)),
+            (PLAY_SCENE, scene("Play", PLAY)),
+            (OVER_SCENE, scene("Over", OVER)),
+        ]),
         transitions: vec![
             Transition { from: Some(TITLE_SCENE), to: PLAY_SCENE, on: Trigger::Action("start".into()) },
-            Transition { from: Some(PLAY_SCENE), to: TITLE_SCENE, on: Trigger::Event("lost".into()) },
+            Transition { from: Some(PLAY_SCENE), to: OVER_SCENE, on: Trigger::Event("lost".into()) },
+            Transition { from: Some(PLAY_SCENE), to: OVER_SCENE, on: Trigger::Event("cleared".into()) },
+            Transition { from: Some(OVER_SCENE), to: TITLE_SCENE, on: Trigger::Action("start".into()) },
+            Transition { from: Some(OVER_SCENE), to: TITLE_SCENE, on: Trigger::After(OVER_FOR) },
         ],
     };
     let keys = |list: &[Key]| list.iter().map(|&k| Binding::Key(k)).collect::<Vec<_>>();
@@ -328,7 +370,7 @@ pub fn project() -> Project {
         director,
         compositions,
         assets,
-        clocks: BTreeMap::new(),
+        clocks: BTreeMap::from([(PLAY_CLOCK.1, ClockDef::new(PLAY_CLOCK.0))]),
         actions,
         sounds,
     }
@@ -452,6 +494,20 @@ fn play() -> Composition {
     // Painter's order: walls, lives, bricks, then the paddle, ball, and score.
     let children = nodes.iter().map(|(id, _)| *id).collect();
     composition(PLAY, "Play", nodes, children)
+}
+
+fn over() -> Composition {
+    let middle = STAGE_W / 2.0;
+    let nodes = vec![
+        (
+            node(OVER, 1),
+            text("headline", &headline_text(false), 48.0, 800.0, Align::Center, Vec2::new(middle, 170.0)),
+        ),
+        (node(OVER, 2), text("score", &score_text(0), 26.0, 600.0, Align::Center, Vec2::new(middle, 230.0))),
+        (node(OVER, 3), text("prompt", "Press Enter", 22.0, 400.0, Align::Center, Vec2::new(middle, 362.0))),
+    ];
+    let children = nodes.iter().map(|(id, _)| *id).collect();
+    composition(OVER, "Over", nodes, children)
 }
 
 fn title() -> Composition {

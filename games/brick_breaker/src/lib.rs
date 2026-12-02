@@ -11,17 +11,20 @@
 //! middle, the steeper), and the bricks, which break. Collision is
 //! `backstage_core::collide`'s swept queries, so a fast ball can't pass
 //! through anything. A ball past the bottom costs a life, and after the last
-//! one the game raises `lost`, which takes the director back to the title.
-//! A broken brick scores more the higher its row ([`points`]), shown by the
-//! play scene's `score` text. Clearing every brick does nothing special yet.
-//! Launching, every bounce (paddle, wall, brick), and a lost ball play
-//! their sounds ([`project::SOUNDS`], synths), and the theme
+//! one the game raises `lost`. A broken brick scores more the higher its
+//! row ([`points`]), shown by the play scene's `score` text, and freezes the
+//! field for a moment: a hit-stop on the `play` clock
+//! ([`project::PLAY_CLOCK`]), which the paddle and ball move by. Breaking
+//! the last brick raises `cleared`. Either event takes the director to the
+//! Over scene, which shows how it went and the final score.
+//! Launching, every bounce (paddle, wall, brick), a lost ball, and a
+//! cleared board play their sounds ([`project::SOUNDS`], synths), and the theme
 //! ([`project::THEME`], a song) plays from the start, across scenes.
 
 pub mod project;
 
 use backstage_core::collide::{self, Circle, Collider, Hit};
-use backstage_core::{Cx, Game, Handle, MusicId, Property, Value, Vec2};
+use backstage_core::{Cx, Game, Handle, MusicId, Property, Time, Value, Vec2};
 use project::layout::*;
 use serde::{Deserialize, Serialize};
 
@@ -51,6 +54,8 @@ pub struct BrickBreaker {
     pub pointer_x: Option<f32>,
     /// The press that started the scene doesn't also launch.
     pub just_started: bool,
+    /// Every brick is broken: the ball stops, and the game is won.
+    pub cleared: bool,
     /// The bricks not yet broken, top row first.
     pub standing: Vec<Brick>,
     pub handles: Handles,
@@ -92,6 +97,12 @@ impl Game for BrickBreaker {
         if cx.scene() != Some("Play") {
             self.handles = Handles::default();
             self.standing.clear();
+            if cx.scene() == Some("Over")
+                && let Some(root) = cx.root()
+            {
+                cx.set_text(root, "headline", &project::headline_text(self.cleared));
+                cx.set_text(root, "score", &project::score_text(self.score));
+            }
             return;
         }
         let mut bricks = Vec::new();
@@ -108,6 +119,7 @@ impl Game for BrickBreaker {
         self.handles = Handles { paddle: cx.find("paddle"), ball: cx.find("ball"), lives, bricks };
         self.lives = LIVES;
         self.score = 0;
+        self.cleared = false;
         self.show_score(cx);
         self.paddle_x = STAGE_W / 2.0;
         self.pointer_x = cx.input().pointer().map(|p| p.x);
@@ -116,10 +128,16 @@ impl Game for BrickBreaker {
     }
 
     fn tick(&mut self, cx: &mut Cx) {
-        if cx.scene() != Some("Play") {
+        if cx.scene() != Some("Play") || self.cleared {
             return;
         }
-        let dt = cx.dt().as_secs_f64() as f32;
+        // The play clock's last tick: zero while a hit-stop holds it, so
+        // the field (pointer and keys included) waits it out.
+        let dt = cx.clock_dt(project::PLAY_CLOCK.0).unwrap_or(cx.dt());
+        if dt == Time::ZERO {
+            return;
+        }
+        let dt = dt.as_secs_f64() as f32;
         self.move_paddle(cx, dt);
         if self.serving {
             self.ball = serve_point(self.paddle_x);
@@ -170,6 +188,9 @@ impl BrickBreaker {
             self.ball += motion * hit.t;
             left *= 1.0 - hit.t;
             self.bounce(cx, what, hit);
+            if self.cleared {
+                return;
+            }
         }
         if self.ball.y - BALL_R > STAGE_H {
             self.lose_ball(cx);
@@ -213,6 +234,13 @@ impl BrickBreaker {
                 self.score += points(brick.row);
                 self.show_score(cx);
                 self.velocity = collide::reflect(self.velocity, hit.normal);
+                cx.hit_stop(project::PLAY_CLOCK.0, project::HIT_STOP);
+                if self.standing.is_empty() {
+                    self.cleared = true;
+                    self.velocity = Vec2::ZERO;
+                    cx.play_sound("cleared");
+                    cx.raise("cleared");
+                }
             }
         }
     }

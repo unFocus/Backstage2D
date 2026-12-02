@@ -473,6 +473,26 @@ Game code runs in `step` and can move things.
   bound plays its defaults, so a despawned brick would come back. Clearing
   every brick does nothing special until the template.
 
+### The template, part 1: code on a clock, a hit-stop, and an end (2026-12-02, M6)
+- **Code moving things reads its clock's last advance.** `Cx::clock_dt(name)`
+  (`World::clock_advance`, from `ClockState::last_advance`) is how far that
+  clock moved on the last tick. It's zero before the first tick, and while
+  the clock is paused or held by a hit-stop. Code that moves things on it
+  slows, pauses, and stops with it, as clips on that clock do. Game code
+  runs before the tick's clocks advance in `step`, so a change made in a
+  tick (a rate, a pause, a hit-stop) shows from the next tick on. Code
+  reacts one tick late, the same lag as an event it raises. We kept
+  `step`'s order rather than advance clocks first, because a hit-stop
+  called during a tick would then apply to nothing until the next one
+  anyway. The last advance is saved as clock state, so replays stay exact.
+- **The brick breaker** runs its field on a `play` clock. A broken brick
+  hit-stops it for 1/20 s (3 ticks), freezing the paddle and the ball. Input
+  waits until the hold ends, and the music, on real time, plays on. Breaking
+  the last brick stops the ball, plays `cleared`, and raises `cleared`. That
+  event, or `lost`, takes the director to the Over scene. Over shows
+  "Cleared!" or "Game over" and the final score, which game code fills in
+  from `scene_started`. `start`, or 6 s, goes back to Title.
+
 
 
 ### Clocks: independent playback speed

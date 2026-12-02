@@ -29,6 +29,9 @@ pub struct ClockState {
     ramp: Option<Ramp>,
     #[serde(default)]
     acc: Accumulator,
+    /// How far it moved on the last advance (zero before the first).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    last: Time,
 }
 
 /// A linear change of rate from `from` to `to` over `over` of the parent's
@@ -59,6 +62,7 @@ impl ClockState {
             hold: Time::ZERO,
             ramp: None,
             acc: Accumulator::default(),
+            last: Time::ZERO,
         }
     }
 
@@ -91,6 +95,12 @@ impl ClockState {
         self.hold
     }
 
+    /// How far it moved on the last advance: the last tick's share of this
+    /// clock, zero before its first tick and while paused or held.
+    pub fn last_advance(&self) -> Time {
+        self.last
+    }
+
     pub(crate) fn set_rate(&mut self, rate: Rate) {
         self.ramp = None;
         self.rate = rate;
@@ -116,8 +126,14 @@ impl ClockState {
         self.hold = self.hold.max(duration);
     }
 
-    /// Moves by `source` of the parent's time; returns how far it moved.
-    fn advance(&mut self, mut source: Time) -> Time {
+    /// Moves by `source` of the parent's time; returns how far it moved
+    /// (and remembers it as `last`).
+    fn advance(&mut self, source: Time) -> Time {
+        self.last = self.step(source);
+        self.last
+    }
+
+    fn step(&mut self, mut source: Time) -> Time {
         let held = self.hold.min(source);
         self.hold -= held;
         source -= held;
@@ -303,6 +319,26 @@ mod tests {
         assert_eq!(ticks(&mut clock, 3), [Time::ZERO; 3]);
         clock.set_paused(false);
         assert_eq!(ticks(&mut clock, 1)[0], Time::from_flicks(TICK.flicks() / 2));
+    }
+
+    #[test]
+    fn the_last_advance_is_what_the_last_tick_moved() {
+        let mut clock = ClockState::new(r(1, 2), None);
+        assert_eq!(clock.last_advance(), Time::ZERO, "before the first tick");
+        ticks(&mut clock, 1);
+        assert_eq!(clock.last_advance(), Time::from_flicks(TICK.flicks() / 2));
+        clock.hit_stop(Time::from_flicks(TICK.flicks() * 3 / 2));
+        ticks(&mut clock, 1);
+        assert_eq!(clock.last_advance(), Time::ZERO, "held");
+        ticks(&mut clock, 1);
+        assert_eq!(
+            clock.last_advance(),
+            Time::from_flicks(TICK.flicks() / 4),
+            "the rest of the tick it ends in"
+        );
+        clock.set_paused(true);
+        ticks(&mut clock, 1);
+        assert_eq!(clock.last_advance(), Time::ZERO, "paused");
     }
 
     #[test]

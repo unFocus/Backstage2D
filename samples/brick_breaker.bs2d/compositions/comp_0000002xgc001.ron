@@ -1,0 +1,65 @@
+#![enable(implicit_some)]
+#![enable(unwrap_variant_newtypes)]
+(
+    id: "comp_0000002xgc001",
+    name: "Over",
+    root: "node_0000002xgc400",
+    nodes: {
+        "node_0000002xgc400": (
+            name: "over",
+            kind: Group,
+            children: [
+                "node_0000002xgc401",
+                "node_0000002xgc402",
+                "node_0000002xgc403",
+            ],
+        ),
+        "node_0000002xgc401": (
+            name: "headline",
+            kind: Text(
+                text: "Game over",
+                font: "asset_0000002xg0g01",
+                size: 48.0,
+                weight: 800.0,
+                color: "#1d2433",
+                align: Center,
+            ),
+            rest: (
+                transform: (
+                    position: (275.0, 170.0),
+                ),
+            ),
+        ),
+        "node_0000002xgc402": (
+            name: "score",
+            kind: Text(
+                text: "Score 0",
+                font: "asset_0000002xg0g01",
+                size: 26.0,
+                weight: 600.0,
+                color: "#1d2433",
+                align: Center,
+            ),
+            rest: (
+                transform: (
+                    position: (275.0, 230.0),
+                ),
+            ),
+        ),
+        "node_0000002xgc403": (
+            name: "prompt",
+            kind: Text(
+                text: "Press Enter",
+                font: "asset_0000002xg0g01",
+                size: 22.0,
+                color: "#1d2433",
+                align: Center,
+            ),
+            rest: (
+                transform: (
+                    position: (275.0, 362.0),
+                ),
+            ),
+        ),
+    },
+)

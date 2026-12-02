@@ -27,6 +27,10 @@
                 name: "Play",
                 comp: "comp_0000002xg4001",
             ),
+            "state_0000002xgcc00": (
+                name: "Over",
+                comp: "comp_0000002xgc001",
+            ),
         },
         transitions: [
             (
@@ -36,8 +40,23 @@
             ),
             (
                 from: "state_0000002xg4c00",
-                to: "state_0000002xg2c00",
+                to: "state_0000002xgcc00",
                 on: Event("lost"),
+            ),
+            (
+                from: "state_0000002xg4c00",
+                to: "state_0000002xgcc00",
+                on: Event("cleared"),
+            ),
+            (
+                from: "state_0000002xgcc00",
+                to: "state_0000002xg2c00",
+                on: Action("start"),
+            ),
+            (
+                from: "state_0000002xgcc00",
+                to: "state_0000002xg2c00",
+                on: After("6s"),
             ),
         ],
     ),
@@ -47,12 +66,18 @@
         "comp_0000002xg6001",
         "comp_0000002xg8001",
         "comp_0000002xga001",
+        "comp_0000002xgc001",
     ],
     assets: {
         "asset_0000002xg0g01": (
             name: "Atkinson Hyperlegible Next",
             path: "assets/fonts/AtkinsonHyperlegibleNext-wght.ttf",
             kind: Font,
+        ),
+    },
+    clocks: {
+        "clock_0000002xg0r01": (
+            name: "play",
         ),
     },
     actions: {
@@ -204,6 +229,66 @@
                             ),
                             low_pass: 1800.0,
                             volume: 0.3,
+                        ),
+                    ],
+                ),
+            ],
+        ),
+        "sound_0000002xg0m06": (
+            name: "cleared",
+            sources: [
+                Synth(
+                    voices: [
+                        (
+                            wave: Square(
+                                duty: 0.25,
+                            ),
+                            pitch: "A4",
+                            envelope: (
+                                attack: "0.002s",
+                                decay: "0.16s",
+                            ),
+                            low_pass: 4000.0,
+                            volume: 0.25,
+                        ),
+                        (
+                            wave: Square(
+                                duty: 0.25,
+                            ),
+                            pitch: "C#5",
+                            envelope: (
+                                attack: "0.002s",
+                                decay: "0.16s",
+                            ),
+                            low_pass: 4000.0,
+                            volume: 0.25,
+                            delay: "0.09s",
+                        ),
+                        (
+                            wave: Square(
+                                duty: 0.25,
+                            ),
+                            pitch: "E5",
+                            envelope: (
+                                attack: "0.002s",
+                                decay: "0.16s",
+                            ),
+                            low_pass: 4000.0,
+                            volume: 0.25,
+                            delay: "0.18s",
+                        ),
+                        (
+                            wave: Square(
+                                duty: 0.25,
+                            ),
+                            pitch: "A5",
+                            envelope: (
+                                attack: "0.002s",
+                                decay: "0.6s",
+                            ),
+                            low_pass: 4000.0,
+                            volume: 0.25,
+                            delay: "0.27s",
                         ),
                     ],
                 ),

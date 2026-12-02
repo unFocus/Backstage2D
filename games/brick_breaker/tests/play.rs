@@ -174,8 +174,9 @@ fn a_launched_ball_bounces_off_the_walls_and_is_lost_at_the_bottom() {
 }
 
 #[test]
-fn losing_the_last_ball_goes_back_to_the_title() {
+fn losing_the_last_ball_ends_the_game_and_enter_goes_back_to_the_title() {
     let mut s = started();
+    s.game.score = 12;
     for lives in [2, 1, 0] {
         s.tap(Key::ArrowUp);
         s.until_served(1200);
@@ -183,10 +184,74 @@ fn losing_the_last_ball_goes_back_to_the_title() {
     }
     assert_eq!(s.scene(), "Play", "the director takes `lost` next tick");
     s.ticks(1);
-    assert_eq!(s.scene(), "Title");
+    assert_eq!(s.scene(), "Over");
     assert_eq!(s.game.handles, Handles::default());
+    assert_eq!(text_shown(&s, project::ids::OVER, "headline"), "Game over");
+    assert!(s.game.score >= 12, "kept, with what broke on the way");
+    assert_eq!(text_shown(&s, project::ids::OVER, "score"), project::score_text(s.game.score));
+    s.tap(Key::Enter);
+    assert_eq!(s.scene(), "Title");
     s.tap(Key::Enter);
     assert_eq!((s.scene(), s.game.lives), ("Play", 3), "and a new game starts");
+}
+
+/// A game in play with every brick broken but `(row, column)`, and the
+/// ball on its way up into it from below.
+fn one_brick_left(row: usize, column: usize) -> Session {
+    let mut s = started();
+    s.game.standing.retain(|b| (b.row, b.column) == (row, column));
+    let under = brick_box(row, column);
+    s.game.serving = false;
+    s.game.ball = Vec2::new(under.center().x, under.max.y + 40.0);
+    s.game.velocity = Vec2::new(0.0, -300.0);
+    s
+}
+
+#[test]
+fn breaking_the_last_brick_clears_the_board() {
+    let mut s = one_brick_left(2, 5);
+    s.game.score = 20;
+    until(&mut s, 60, |g| g.cleared);
+    assert!(s.game.standing.is_empty());
+    assert_eq!(s.game.score, 20 + points(2));
+    assert_eq!(s.game.velocity, Vec2::ZERO, "the ball stops");
+    assert_eq!(names(&s.heard).last(), Some(&"cleared"));
+    let ball = s.game.ball;
+    s.ticks(1);
+    assert_eq!(s.scene(), "Over", "the director takes `cleared` next tick");
+    assert_eq!(s.game.ball, ball, "the ball stayed put");
+    assert_eq!(text_shown(&s, project::ids::OVER, "headline"), "Cleared!");
+    assert_eq!(text_shown(&s, project::ids::OVER, "score"), project::score_text(23));
+}
+
+#[test]
+fn the_over_scene_goes_back_to_the_title_after_six_seconds() {
+    let mut s = one_brick_left(0, 0);
+    until(&mut s, 120, |g| g.cleared);
+    s.ticks(1);
+    assert_eq!(s.scene(), "Over");
+    s.ticks(359);
+    assert_eq!(s.scene(), "Over", "still, a tick short of 6 s");
+    s.ticks(1);
+    assert_eq!(s.scene(), "Title");
+}
+
+#[test]
+fn a_brick_hit_freezes_the_field_for_three_ticks() {
+    let (row, column) = (ROWS - 1, 3);
+    let under = brick_box(row, column);
+    let mut s = in_flight(Vec2::new(under.center().x, under.max.y + 40.0), Vec2::new(0.0, -300.0));
+    until(&mut s, 60, |g| g.standing.len() < ROWS * COLUMNS);
+    let (ball, paddle) = (s.game.ball, s.game.paddle_x);
+    // Keys and the pointer wait too.
+    s.tick_with(&[InputEvent::KeyDown(Key::ArrowRight)]);
+    s.tick_with(&[InputEvent::PointerMoved(Vec2::new(100.0, 300.0))]);
+    s.ticks(1);
+    assert_eq!((s.game.ball, s.game.paddle_x), (ball, paddle), "three still ticks");
+    assert!(s.world.music().contains_key(&s.game.music.unwrap()), "the music plays on");
+    s.ticks(1);
+    assert!(s.game.ball.y > ball.y, "then the ball moves on: {}", s.game.ball);
+    assert_eq!(s.game.paddle_x, 100.0 + PADDLE_SPEED / 60.0, "and the paddle catches up");
 }
 
 #[test]
@@ -272,15 +337,20 @@ fn a_ball_too_fast_to_see_still_hits_what_it_meets() {
     assert!(s.game.ball.y < PADDLE_Y, "{}", s.game.ball);
 }
 
-/// The string the play scene's `score` shows.
-fn score_shown(s: &Session) -> String {
+/// The string text node `name` of the scene's composition `comp` shows.
+fn text_shown(s: &Session, comp: backstage_core::CompId, name: &str) -> String {
     let scene = backstage_core::evaluate(&s.project, &s.world, backstage_core::Time::ZERO);
-    let score = s.project.compositions[&project::ids::PLAY].node_named("score").unwrap();
-    let item = scene.items.iter().find(|i| i.node == score).expect("the score is drawn");
+    let node = s.project.compositions[&comp].node_named(name).unwrap();
+    let item = scene.items.iter().find(|i| i.node == node).unwrap_or_else(|| panic!("{name} isn't drawn"));
     match &item.content {
         backstage_core::DrawContent::Text { string, .. } => string.to_string(),
         other => panic!("{other:?}"),
     }
+}
+
+/// The string the play scene's `score` shows.
+fn score_shown(s: &Session) -> String {
+    text_shown(s, project::ids::PLAY, "score")
 }
 
 #[test]
@@ -319,6 +389,8 @@ fn the_score_starts_over_with_each_game() {
     s.game.ball = Vec2::new(STAGE_W / 2.0, STAGE_H + 50.0);
     s.game.velocity = Vec2::new(0.0, 100.0);
     s.ticks(2);
+    assert_eq!(s.scene(), "Over");
+    s.tap(Key::Enter);
     assert_eq!(s.scene(), "Title");
     s.tap(Key::Enter);
     assert_eq!(s.scene(), "Play");

@@ -82,6 +82,16 @@ impl<'a> Cx<'a> {
         self.project.tick()
     }
 
+    /// How much time the clock named `clock` moved on the last tick: what
+    /// code moving things on that clock should move them by, so they slow,
+    /// pause, and stop for a hit-stop with it. Game code runs before the
+    /// tick's clocks advance, so a change made now (a rate, a pause, a
+    /// hit-stop) shows from the next tick on. Zero before the first tick;
+    /// `None` if there's no such clock.
+    pub fn clock_dt(&self, clock: &str) -> Option<Time> {
+        self.project.clock_named(clock).and_then(|id| self.world.clock_advance(id))
+    }
+
     /// Ticks run before this one.
     pub fn ticks(&self) -> u64 {
         self.world.ticks()

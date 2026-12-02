@@ -579,6 +579,40 @@ mod tests {
             assert_eq!(world.looking_ahead(&p, half), world.looking_ahead(&p, half), "deterministic");
         }
 
+        /// Records `clock_dt("slow")` each tick, and hit-stops that clock
+        /// for 1.5 ticks on tick 3.
+        #[derive(Clone, Default, Serialize, Deserialize)]
+        struct Stopper(Vec<Option<Time>>);
+        impl Game for Stopper {
+            fn tick(&mut self, cx: &mut Cx) {
+                self.0.push(cx.clock_dt("slow"));
+                assert_eq!(cx.clock_dt("nowhere"), None);
+                if cx.ticks() == 3 {
+                    assert!(cx.hit_stop("slow", Time::from_flicks(cx.dt().flicks() * 3 / 2)));
+                }
+            }
+        }
+
+        #[test]
+        fn code_reads_a_clocks_last_advance_and_stops_with_it() {
+            let mut p = project();
+            let slow = crate::id::ClockId::from_raw(1);
+            p.clocks.insert(slow, crate::ClockDef::new("slow").with_rate(crate::Rate::new(1, 2).unwrap()));
+            let mut stopper = Stopper::default();
+            let mut world = game::start(&p, &mut stopper);
+            for _ in 0..7 {
+                step(&p, &mut world, &mut stopper, &InputFrame::default());
+            }
+            let half = Some(Time::from_flicks(p.tick().flicks() / 2));
+            let quarter = Some(Time::from_flicks(p.tick().flicks() / 4));
+            // Zero before the first advance; the hit-stop set on tick 3
+            // holds from tick 4: one still tick, then the rest of the next.
+            let zero = Some(Time::ZERO);
+            assert_eq!(stopper.0, [zero, half, half, half, zero, quarter, half]);
+            let text = ron::to_string(&world).unwrap();
+            assert_eq!(ron::from_str::<World>(&text).unwrap().clock_advance(slow), half, "it serializes");
+        }
+
         #[test]
         fn the_same_inputs_give_the_same_world_and_game() {
             let p = project();

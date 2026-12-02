@@ -155,7 +155,9 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   rationals (`Rate`, `"1/3"` in files) accumulated in integer flicks.
   Clock API on `World`: `set_clock_rate`, `ramp_clock_rate` (linear),
   `pause_clock`/`resume_clock`, `hit_stop`; ramp and hit-stop durations are
-  measured on the parent clock.
+  measured on the parent clock. Code that moves things on a clock moves them
+  by `cx.clock_dt(name)`, that clock's advance on the last tick (zero when
+  paused or held), not `cx.dt()`.
 - **The world moves in whole ticks.** `step(project, world, input)` runs one
   tick of `settings.tick_rate` (60 by default); the player's `Ticker` turns
   real time into ticks (at most 8 a frame) and draws

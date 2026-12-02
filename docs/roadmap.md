@@ -227,8 +227,14 @@ frames). The steps inside each milestone get planned when it starts.
     parts, baked note by note at load and scheduled by the mixer's
     sequencers, so a slower clock slows the tempo and keeps the pitch. The
     brick breaker's theme, an original eight-bar loop.
-- [ ] **The template**, with replay tests, and a hit-stop when the ball
-  breaks a brick.
+- **The template**, with replay tests, and a hit-stop when the ball
+  breaks a brick:
+  - [x] Part 1: game code moving by its clock (`Cx::clock_dt`), a hit-stop
+    on the field's `play` clock when a brick breaks, and an end: clearing
+    the board wins, and an Over scene shows "Cleared!" or "Game over" and
+    the score.
+  - [ ] Part 2: recorded input replays (`--record` and `--replay` in the
+    player, an autopilot), checked by a world-state hash and golden frames.
 - [ ] **A look that shows off the engine.** Even this first template should
   look like nothing else, using what makes Backstage2D different rather than
   flat shapes:

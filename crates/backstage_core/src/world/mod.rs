@@ -612,6 +612,12 @@ impl World {
         self.clock(id).map(ClockState::now)
     }
 
+    /// How far a clock moved on the last tick's advance: zero before the
+    /// first, and while it's paused or held by a hit-stop.
+    pub fn clock_advance(&self, id: ClockId) -> Option<Time> {
+        self.clock(id).map(ClockState::last_advance)
+    }
+
     /// An instance's own time.
     pub fn instance_time(&self, handle: Handle) -> Option<Time> {
         self.get(handle).map(|i| i.time)
