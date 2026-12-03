@@ -237,20 +237,34 @@ fn the_over_scene_goes_back_to_the_title_after_six_seconds() {
 }
 
 #[test]
-fn a_brick_hit_freezes_the_field_for_three_ticks() {
+fn a_brick_hit_doesnt_pause_the_ball() {
     let (row, column) = (ROWS - 1, 3);
     let under = brick_box(row, column);
     let mut s = in_flight(Vec2::new(under.center().x, under.max.y + 40.0), Vec2::new(0.0, -300.0));
     until(&mut s, 60, |g| g.standing.len() < ROWS * COLUMNS);
+    let ball = s.game.ball;
+    s.ticks(1);
+    assert!(s.game.ball.y > ball.y, "it moves on at once: {}", s.game.ball);
+}
+
+/// What a heavy hit will use: a hit-stop on the `play` clock freezes the
+/// ball, the paddle, and input, while the music plays on.
+#[test]
+fn a_hit_stop_on_the_play_clock_freezes_the_field() {
+    let mut s = in_flight(Vec2::new(STAGE_W / 2.0, 200.0), Vec2::new(0.0, -300.0));
+    s.ticks(2);
+    let three_ticks = backstage_core::Time::from_flicks(s.project.tick().flicks() * 3);
+    assert!(s.world.hit_stop(project::PLAY_CLOCK.1, three_ticks));
+    // Game code sees it a tick later (it reads the clock's last advance).
+    s.ticks(1);
     let (ball, paddle) = (s.game.ball, s.game.paddle_x);
-    // Keys and the pointer wait too.
     s.tick_with(&[InputEvent::KeyDown(Key::ArrowRight)]);
     s.tick_with(&[InputEvent::PointerMoved(Vec2::new(100.0, 300.0))]);
     s.ticks(1);
     assert_eq!((s.game.ball, s.game.paddle_x), (ball, paddle), "three still ticks");
     assert!(s.world.music().contains_key(&s.game.music.unwrap()), "the music plays on");
     s.ticks(1);
-    assert!(s.game.ball.y > ball.y, "then the ball moves on: {}", s.game.ball);
+    assert!(s.game.ball.y < ball.y, "then the ball moves on: {}", s.game.ball);
     assert_eq!(s.game.paddle_x, 100.0 + PADDLE_SPEED / 60.0, "and the paddle catches up");
 }
 

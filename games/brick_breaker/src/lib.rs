@@ -12,10 +12,12 @@
 //! `backstage_core::collide`'s swept queries, so a fast ball can't pass
 //! through anything. A ball past the bottom costs a life, and after the last
 //! one the game raises `lost`. A broken brick scores more the higher its
-//! row ([`points`]), shown by the play scene's `score` text, and freezes the
-//! field for a moment: a hit-stop on the `play` clock
-//! ([`project::PLAY_CLOCK`]), which the paddle and ball move by. Breaking
-//! the last brick raises `cleared`. Either event takes the director to the
+//! row ([`points`]), shown by the play scene's `score` text. The paddle and
+//! ball move by the `play` clock ([`project::PLAY_CLOCK`]), so a hit-stop on
+//! it freezes the field; none is used yet. A bare freeze on every brick
+//! read as lag, so hit-stops wait for heavy hits (drops, exploding
+//! bricks) with ceremony to go with them. Breaking the last brick raises
+//! `cleared`. Either event takes the director to the
 //! Over scene, which shows how it went and the final score.
 //! Launching, every bounce (paddle, wall, brick), a lost ball, and a
 //! cleared board play their sounds ([`project::SOUNDS`], synths), and the theme
@@ -234,7 +236,6 @@ impl BrickBreaker {
                 self.score += points(brick.row);
                 self.show_score(cx);
                 self.velocity = collide::reflect(self.velocity, hit.normal);
-                cx.hit_stop(project::PLAY_CLOCK.0, project::HIT_STOP);
                 if self.standing.is_empty() {
                     self.cleared = true;
                     self.velocity = Vec2::ZERO;

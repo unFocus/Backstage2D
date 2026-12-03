@@ -229,10 +229,11 @@ frames). The steps inside each milestone get planned when it starts.
     brick breaker's theme, an original eight-bar loop.
 - [x] **The template**, with replay tests, and a hit-stop when the ball
   breaks a brick:
-  - [x] Part 1: game code moving by its clock (`Cx::clock_dt`), a hit-stop
-    on the field's `play` clock when a brick breaks, and an end: clearing
-    the board wins, and an Over scene shows "Cleared!" or "Game over" and
-    the score.
+  - [x] Part 1: game code moving by its clock (`Cx::clock_dt`), the field
+    on a `play` clock that a hit-stop freezes, and an end: clearing the
+    board wins, and an Over scene shows "Cleared!" or "Game over" and the
+    score. A hit-stop on every brick read as lag, so it was taken off
+    ordinary hits; it waits for heavy hits (see the look, below).
   - [x] Part 2: recorded input replays (`backstage_core::replay`, the
     player's `--record` and `--replay`, an autopilot that wrote the first
     two), checked by a world-state hash and golden frames
@@ -250,14 +251,17 @@ frames). The steps inside each milestone get planned when it starts.
     flash or shatter.
   - **Items:** power-ups that fall from broken bricks (new to the template:
     the game decides which and what they do), as glowing, lit pieces.
+  - **Heavy hits get ceremony:** a brick that spawns a drop, or one that
+    explodes, gets a hit-stop together with a screen shake and a thunkier
+    sound. A hit-stop alone reads as lag, so ordinary hits get none.
   - **Custom shaders are fine where the engine has no general feature yet.**
     Planning decides how a game supplies one (a render hook or a material,
     and how it stays out of `evaluate`). What proves out feeds ADR 0010's
     materials, lighting, and final pass in M8, pulled forward here as far as
     this needs.
   - Goldens for the look, reviewed by eye before blessing: the replay
-    goldens (`games/brick_breaker/tests/golden/`) show it at the title, a
-    hit-stop, and the end screens.
+    goldens (`games/brick_breaker/tests/golden/`) show it at the title,
+    mid-play, and the end screens.
 
 ### M7: dynamic content → the falling-block template
 - [ ] Spawning and destroying instances from game code; timers.

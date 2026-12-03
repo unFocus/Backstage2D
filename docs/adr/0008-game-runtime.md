@@ -485,9 +485,12 @@ Game code runs in `step` and can move things.
   `step`'s order rather than advance clocks first, because a hit-stop
   called during a tick would then apply to nothing until the next one
   anyway. The last advance is saved as clock state, so replays stay exact.
-- **The brick breaker** runs its field on a `play` clock. A broken brick
-  hit-stops it for 1/20 s (3 ticks), freezing the paddle and the ball. Input
-  waits until the hold ends, and the music, on real time, plays on. Breaking
+- **The brick breaker** runs its field on a `play` clock, so a hit-stop on
+  it freezes the paddle and the ball. Input waits until the hold ends, and
+  the music, on real time, plays on. A 3-tick hit-stop on every broken
+  brick was tried and taken out: a freeze on its own, on every hit, read as
+  lag. Hit-stops wait for heavy hits (a brick that drops an item or
+  explodes), together with a screen shake and a heavier sound. Breaking
   the last brick stops the ball, plays `cleared`, and raises `cleared`. That
   event, or `lost`, takes the director to the Over scene. Over shows
   "Cleared!" or "Game over" and the final score, which game code fills in
@@ -520,9 +523,12 @@ Game code runs in `step` and can move things.
 - **Making replays:** real play with `--record`, or a scripted autopilot
   (`games/brick_breaker/examples/autopilot.rs`) that reads the game's state
   to steer, which a replay never does. The first two replays (clearing the
-  board in 5,070 ticks; losing every ball) came from the autopilot. If the
+  board in 4,923 ticks; losing every ball) came from the autopilot. If the
   rules change, a log can stop doing what its name says, and the
-  outcome assertions catch that. Then record or generate it again.
+  outcome assertions catch that. Then record or generate it again. That
+  happened at once: taking the hit-stop off ordinary hits put the clear
+  replay's steering out of step, its ball was lost, and it was
+  regenerated.
 - **Golden images are shared test support:** `backstage_render::golden`
   (behind its `golden` feature) renders a frame on lavapipe and compares it
   with a PNG within the usual tolerance. The renderer's goldens and the

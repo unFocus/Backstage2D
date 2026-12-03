@@ -144,28 +144,28 @@ fn every_checked_in_replay_has_a_test() {
     assert_eq!(names, ["clear.ron", "lose.ron"], "add a test for each new replay");
 }
 
-/// The autopilot clears the board: its frames show the title, a hit-stop
-/// mid-play, and the Over scene.
+/// The autopilot clears the board: its frames show the title, the field
+/// ten bricks in, and the Over scene.
 #[test]
 fn the_clear_replay_clears_the_board() {
-    let mut shot_hit_stop = false;
+    let mut shot_mid_play = false;
     let mut shots = Vec::new();
     check_replay("clear", |r| {
         let ticks = r.world.ticks();
         if ticks == 30 {
             shots.push(("clear_title", r.frame()));
         }
-        // The tick ten bricks are down: a hit-stop begins, mid-play.
-        if !shot_hit_stop && r.scene() == "Play" && r.game.standing.len() <= ROWS * COLUMNS - 10 {
-            shot_hit_stop = true;
-            shots.push(("clear_hit_stop", r.frame()));
+        // The tick ten bricks are down, mid-play.
+        if !shot_mid_play && r.scene() == "Play" && r.game.standing.len() <= ROWS * COLUMNS - 10 {
+            shot_mid_play = true;
+            shots.push(("clear_mid_play", r.frame()));
         }
         if r.scenes.last().is_some_and(|(at, scene)| scene == "Over" && ticks == at + 30) {
             shots.push(("clear_over", r.frame()));
         }
     });
     let names: Vec<_> = shots.iter().map(|(name, _)| *name).collect();
-    assert_eq!(names, ["clear_title", "clear_hit_stop", "clear_over"]);
+    assert_eq!(names, ["clear_title", "clear_mid_play", "clear_over"]);
     for (name, image) in &shots {
         golden::check(&dir("golden"), name, image);
     }

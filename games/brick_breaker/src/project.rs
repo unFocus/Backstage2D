@@ -8,7 +8,7 @@
 //!   paddle, the ball, three life markers, and the score. The game raises
 //!   `lost` when the last ball falls, or `cleared` when the last brick
 //!   breaks; either goes to Over. Everything in play moves on the `play`
-//!   clock ([`PLAY_CLOCK`]), so a hit-stop on it freezes the field.
+//!   clock ([`PLAY_CLOCK`]), so a hit-stop on it would freeze the field.
 //! - **Over**: "Cleared!" or "Game over" and the final score, filled in by
 //!   the game. `start`, or 6 s, goes back to Title.
 //!
@@ -71,11 +71,8 @@ pub mod ids {
 }
 
 /// The clock everything in play runs on: the game code moves the paddle
-/// and ball by its advance, and a brick hit stops it for a moment.
+/// and ball by its advance, so a hit-stop on it freezes the field.
 pub const PLAY_CLOCK: (&str, ClockId) = ("play", ClockId::from_raw(0xbb00_6001));
-
-/// How long the field freezes when a brick breaks (3 ticks at 60 Hz).
-pub const HIT_STOP: Time = Time::from_flicks(backstage_core::time::FLICKS_PER_SECOND / 20);
 
 /// How long the Over scene stays before going back to the title.
 pub const OVER_FOR: Time = Time::from_secs(6);
