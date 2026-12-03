@@ -132,6 +132,24 @@ Each gets its own plan:
   hover, and the experiment's side-by-side and normal views.
 - **A material brush** over the same regions.
 
+### Implementation notes: the first slice (M6)
+- **Relief is shape data:** `Shape.relief`, a list of `ReliefLayer`s in the
+  shape's space, applied in painter's order: `Solid` (covers what's beneath),
+  `Over` (adds, domed), `Soft` (a swell with no rim), and `Line` (a ridge or a
+  groove). These are round 2's layers, which answers the open question on
+  relief storage for now: vector height layers, baked to a raster.
+- **Baked at load, on the CPU** (`backstage_render::relief`), when a shape is
+  first drawn lit: two texels a local unit, at most 512 on a side, with a
+  margin for the blur. Edges blend over 1.5 texels and two light box blurs
+  soften steps. The map is cached with the shape's mesh. Shipping baked maps
+  in movies waits until baking is slow enough to matter.
+- **Materials are a palette** (`project.materials`), named per path, as
+  "Painting with materials" proposes, but whole paths rather than painted
+  regions. A path's material covers its fill and stroke.
+- **Seen so far:** `Soft` over a rectangle creases along its diagonals (the
+  distance to the edge has a ridge there); rounded corners soften it. A
+  steep `Over` dome shows faint streaks at its rim under a low light.
+
 ## Consequences
 - ADR 0003's `Shape`, `Flipbook`, and `Bitmap` node kinds become one
   drawing-based kind. That changes the file format and bumps

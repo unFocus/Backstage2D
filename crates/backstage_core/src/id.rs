@@ -118,6 +118,8 @@ define_ids! {
     StateId => "state";
     /// A named sound (ADR 0012).
     SoundId => "sound";
+    /// A material in the project's palette (ADR 0011).
+    MaterialId => "mat";
 }
 
 #[cfg(test)]

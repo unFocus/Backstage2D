@@ -7,7 +7,7 @@ pub mod ease;
 pub mod scene;
 pub mod track;
 
-pub use scene::{DrawContent, DrawItem, NodeState, Scene};
+pub use scene::{DrawContent, DrawItem, LightItem, NodeState, Scene};
 
 use crate::animation::{Animation, Property, Track, Value};
 use crate::geom::{ColorTransform, Transform};
@@ -34,14 +34,15 @@ pub fn evaluate<'p>(project: &'p Project, world: &World, now: Time) -> Scene<'p>
 /// times only what the world doesn't: with no live root, the root reads
 /// `now`, and so does everything under it that has no live instance.
 pub fn evaluate_from<'p>(project: &'p Project, world: &World, root: CompId, now: Time) -> Scene<'p> {
-    let mut eval = Evaluator { project, world, items: Vec::new(), nodes: BTreeMap::new() };
+    let mut eval =
+        Evaluator { project, world, items: Vec::new(), nodes: BTreeMap::new(), lights: Vec::new() };
     if let Some(comp) = project.compositions.get(&root) {
         let handle = world.root().filter(|&h| world.get(h).is_some_and(|i| i.comp == root));
         let default = comp.default_animation;
         let (layers, reading) = eval.free_layers(comp, handle, default, now);
         eval.composition(comp, layers, Place { handle, top: None, reading }, &Inherited::ROOT, 0);
     }
-    Scene { items: eval.items, nodes: eval.nodes }
+    Scene { items: eval.items, nodes: eval.nodes, lights: eval.lights }
 }
 
 /// What a node inherits from its ancestors.
@@ -104,6 +105,7 @@ struct Evaluator<'p, 'w> {
     world: &'w World,
     items: Vec<DrawItem<'p>>,
     nodes: BTreeMap<NodeId, scene::NodeState>,
+    lights: Vec<scene::LightItem>,
 }
 
 impl<'p> Evaluator<'p, '_> {
@@ -253,6 +255,24 @@ impl<'p> Evaluator<'p, '_> {
                 emit(self, DrawContent::Text { text, string });
             }
             NodeKind::Mask => return, // Not yet supported: mask and its children are skipped.
+            NodeKind::Light(light) => {
+                // Its units are the node's: a scaled light reaches further.
+                let m = here.transform.matrix2;
+                let scale = (m.determinant().abs()).sqrt();
+                let tint =
+                    |c: f32, i: usize| (c * here.color.multiply[i] + here.color.add[i]).clamp(0.0, 1.0);
+                let c = light.color;
+                self.lights.push(scene::LightItem {
+                    instance: frame.place.handle,
+                    top: frame.place.top.unwrap_or(id),
+                    node: id,
+                    position: here.transform.translation,
+                    height: light.height * scale,
+                    radius: light.radius * scale,
+                    color: crate::geom::Color { r: tint(c.r, 0), g: tint(c.g, 1), b: tint(c.b, 2), a: 1.0 },
+                    intensity: light.intensity * here.opacity,
+                });
+            }
             NodeKind::Instance(instance) => {
                 if let Some(child) = self.project.compositions.get(&instance.comp) {
                     // The live instance bound to this node, if it plays this composition.
@@ -468,7 +488,11 @@ mod tests {
     }
 
     fn drawn<'p>(scene: &Scene<'p>) -> Scene<'p> {
-        Scene { items: scene.items.iter().map(drawn_item).collect(), nodes: scene.nodes.clone() }
+        Scene {
+            items: scene.items.iter().map(drawn_item).collect(),
+            nodes: scene.nodes.clone(),
+            lights: scene.lights.iter().map(|l| scene::LightItem { instance: None, ..*l }).collect(),
+        }
     }
 
     #[test]
@@ -612,6 +636,38 @@ mod tests {
         assert_eq!(scene.items.len(), 1);
         assert!(close(origin(&scene.items[0]), Vec2::new(0.0, -180.0)));
         assert!(evaluate_from(&p, &World::default(), CompId::from_raw(1), Time::ZERO).items.is_empty());
+    }
+
+    #[test]
+    fn lights_ride_their_nodes_and_take_their_opacity_and_tint() {
+        const LAMP: NodeId = NodeId::from_raw(0xba11_1100);
+        let mut p = sample::bounce();
+        let ball = p.compositions.get_mut(&BALL).unwrap();
+        let light = crate::Light::new(crate::Color::WHITE, 4.0, 30.0, 12.0);
+        ball.nodes.insert(LAMP, Node::new("lamp", NodeKind::Light(light)));
+        ball.nodes.get_mut(&BALL_BODY).unwrap().children.push(LAMP);
+        let root = ball.nodes.get_mut(&BALL_ROOT).unwrap();
+        root.rest.opacity = 0.5;
+        root.rest.color.multiply = [1.0, 0.5, 0.25, 1.0];
+
+        let scene = evaluate(&p, &World::default(), s(1, 2));
+        assert_eq!(scene.lights.len(), 2, "one in each ball");
+        for top in [FREE_BALL, SYNCED_BALL] {
+            let lamp = scene.lights.iter().find(|l| l.top == top).unwrap();
+            let body = item(&scene, top, BALL_BODY);
+            assert_eq!(lamp.node, LAMP);
+            assert!(close(lamp.position, origin(body)), "at its node's origin");
+            let scale = body.transform.matrix2.determinant().abs().sqrt();
+            assert!((lamp.radius - 30.0 * scale).abs() < EPS, "scaled with its node");
+            assert!((lamp.height - 12.0 * scale).abs() < EPS);
+            assert_eq!(lamp.intensity, 2.0, "dimmed by opacity");
+            assert_eq!((lamp.color.r, lamp.color.g, lamp.color.b), (1.0, 0.5, 0.25), "tinted");
+        }
+        // No draw items: a light isn't drawn or picked.
+        assert!(scene.items.iter().all(|i| i.node != LAMP));
+
+        p.compositions.get_mut(&BALL).unwrap().nodes.get_mut(&BALL_ROOT).unwrap().rest.visible = false;
+        assert!(evaluate(&p, &World::default(), s(1, 2)).lights.is_empty(), "hidden with its subtree");
     }
 
     #[test]

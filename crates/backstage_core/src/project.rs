@@ -3,8 +3,9 @@
 use crate::animation::{Animation, LoopMode};
 use crate::geom::Color;
 use crate::graph::Graph;
-use crate::id::{AnimId, AssetId, ClockId, CompId, NodeId, SoundId, StateId};
+use crate::id::{AnimId, AssetId, ClockId, CompId, MaterialId, NodeId, SoundId, StateId};
 use crate::input::Binding;
+use crate::lighting::{Lighting, Material};
 use crate::node::{Node, NodeKind};
 use crate::rate::Rate;
 use crate::sound::Sound;
@@ -36,6 +37,8 @@ pub struct Project {
     pub actions: BTreeMap<String, Vec<Binding>>,
     /// Named sounds game code plays (ADR 0012).
     pub sounds: BTreeMap<SoundId, Sound>,
+    /// The palette of materials paths can use (ADR 0011).
+    pub materials: BTreeMap<MaterialId, Material>,
 }
 
 impl Project {
@@ -62,6 +65,7 @@ impl Project {
             clocks: BTreeMap::new(),
             actions: BTreeMap::new(),
             sounds: BTreeMap::new(),
+            materials: BTreeMap::new(),
         }
     }
 
@@ -117,6 +121,10 @@ pub struct ProjectSettings {
     /// divide a second into a whole number of flicks.
     #[serde(default = "default_tick_rate", skip_serializing_if = "is_default_tick_rate")]
     pub tick_rate: u32,
+    /// Lights, relief, materials, and glow (ADR 0010). `None`: unlit, every
+    /// colour as authored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lighting: Option<Lighting>,
 }
 
 /// The logic tick rate a project gets unless it sets one.
@@ -138,6 +146,7 @@ impl Default for ProjectSettings {
             background: Color::WHITE,
             pixel_art: false,
             tick_rate: DEFAULT_TICK_RATE,
+            lighting: None,
         }
     }
 }

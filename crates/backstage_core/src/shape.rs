@@ -1,6 +1,7 @@
 //! Vector artwork: paths with fills and strokes.
 
 use crate::geom::{Color, Vec2};
+use crate::id::MaterialId;
 use serde::{Deserialize, Serialize};
 
 /// Bezier circle approximation constant: control-point distance per radius.
@@ -10,6 +11,30 @@ const KAPPA: f32 = 0.552_284_8;
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Shape {
     pub paths: Vec<StyledPath>,
+    /// Sculpted depth (ADR 0011): height layers in the shape's own space,
+    /// applied in painter's order, from which a lit project's renderer
+    /// bakes normals. With none, the shape is flat. Unlit projects ignore it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub relief: Vec<ReliefLayer>,
+}
+
+/// One step of a shape's height field, in its own units. Layers apply in
+/// order, each over what the ones before it made.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum ReliefLayer {
+    /// Covers what's beneath with a new surface at `level`, domed by `lift`
+    /// over `dome` units in from its edge (0: a flat top). An arm in front
+    /// of a torso.
+    Solid { path: Vec<PathCmd>, level: f32, lift: f32, dome: f32 },
+    /// Adds to what's beneath, keeping its form: a strap lying on a torso,
+    /// or with a negative `lift`, a dent. Domed as `Solid` is.
+    Over { path: Vec<PathCmd>, lift: f32, dome: f32 },
+    /// A soft swell, with no rim at its edge, reaching `lift` `width` units
+    /// in: a cheek, a pillowed pane.
+    Soft { path: Vec<PathCmd>, lift: f32, width: f32 },
+    /// A soft line `width` either side of `points`, raised by `amount`, or
+    /// grooved if that's negative: a fold, a crease, a thread.
+    Line { points: Vec<Vec2>, width: f32, amount: f32 },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -19,6 +44,20 @@ pub struct StyledPath {
     pub fill: Option<Paint>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stroke: Option<Stroke>,
+    /// How it answers light, from the project's materials; matte without.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<MaterialId>,
+}
+
+impl StyledPath {
+    pub fn new(path: Vec<PathCmd>, fill: Option<Paint>, stroke: Option<Stroke>) -> Self {
+        Self { path, fill, stroke, material: None }
+    }
+
+    pub fn with_material(mut self, material: MaterialId) -> Self {
+        self.material = Some(material);
+        self
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -96,7 +135,7 @@ impl Stroke {
 
 impl Shape {
     pub fn single(path: Vec<PathCmd>, fill: Option<Paint>, stroke: Option<Stroke>) -> Self {
-        Self { paths: vec![StyledPath { path, fill, stroke }] }
+        Self { paths: vec![StyledPath::new(path, fill, stroke)], relief: Vec::new() }
     }
 
     /// An axis-aligned rectangle with its top-left corner at `origin`.

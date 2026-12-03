@@ -37,7 +37,14 @@ pub fn editor_view<'p>(
     for state in nodes.values_mut() {
         state.world.translation += origin;
     }
-    (Scene { items, nodes }, outlines)
+    // Lights too, except those under hidden nodes.
+    let lights = scene
+        .lights
+        .into_iter()
+        .filter(|light| !flags.get(&light.top).is_some_and(|f| f.hidden))
+        .map(|light| backstage_core::LightItem { position: light.position + origin, ..light })
+        .collect();
+    (Scene { items, nodes, lights }, outlines)
 }
 
 #[cfg(test)]

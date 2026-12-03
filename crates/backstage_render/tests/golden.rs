@@ -344,3 +344,90 @@ fn text() {
     );
     check("text_550x400_1x", image);
 }
+
+/// A lit project (ADR 0010): a dim room, a warm light hanging over a glossy
+/// pillowed plate and its turned copy, a matte domed disc, a groove and a
+/// ridge, and a hot pink stripe that glows (bloom).
+fn lit_project() -> backstage_core::Project {
+    use backstage_core::shape::rect_path;
+    use backstage_core::{
+        Bloom, Color, Light, Lighting, Material, MaterialId, Node, NodeId, NodeKind, Paint, Props,
+        ReliefLayer, Shape, Vec2,
+    };
+    let mut project = backstage_core::Project::blank();
+    project.settings.stage_width = 400;
+    project.settings.stage_height = 300;
+    project.settings.background = Color::rgb8(0x48, 0x50, 0x60);
+    project.settings.lighting = Some(Lighting {
+        bloom: Some(Bloom { threshold: 1.0, strength: 0.8, radius: 16.0 }),
+        ..Lighting::new(Color::rgb8(0x30, 0x30, 0x38))
+    });
+    let (gloss, glow) = (MaterialId::from_raw(1), MaterialId::from_raw(2));
+    project.materials.insert(gloss, Material::glossy("gloss", 1.0, 24.0));
+    project.materials.insert(glow, Material::emissive("glow", 4.0));
+
+    let solid = |c: u32| Some(Paint::Solid(Color::rgb8((c >> 16) as u8, (c >> 8) as u8, c as u8)));
+    let mut plate = Shape::rect(Vec2::new(-50.0, -30.0), Vec2::new(100.0, 60.0), solid(0x3d7fd0), None);
+    plate.paths[0].material = Some(gloss);
+    plate.relief = vec![
+        ReliefLayer::Soft {
+            path: rect_path(Vec2::new(-50.0, -30.0), Vec2::new(100.0, 60.0)),
+            lift: 10.0,
+            width: 18.0,
+        },
+        ReliefLayer::Line {
+            points: vec![Vec2::new(-35.0, 0.0), Vec2::new(35.0, 0.0)],
+            width: 4.0,
+            amount: -4.0,
+        },
+    ];
+    let mut disc = Shape::ellipse(Vec2::ZERO, Vec2::splat(35.0), solid(0xd8c8a0), None);
+    disc.relief = vec![ReliefLayer::Over { path: disc.paths[0].path.clone(), lift: 12.0, dome: 12.0 }];
+    let mut stripe = Shape::rect(Vec2::new(-120.0, -4.0), Vec2::new(240.0, 8.0), solid(0xff3080), None);
+    stripe.paths[0].material = Some(glow);
+    let mut turned = Props::at(110.0, 210.0);
+    turned.transform.rotation = 90.0;
+    let nodes = [
+        Node::new("plate", NodeKind::Shape(plate.clone())).with_rest(Props::at(100.0, 100.0)),
+        Node::new("turned", NodeKind::Shape(plate)).with_rest(turned),
+        Node::new("disc", NodeKind::Shape(disc)).with_rest(Props::at(290.0, 120.0)),
+        Node::new("stripe", NodeKind::Shape(stripe)).with_rest(Props::at(260.0, 250.0)),
+        Node::new("lamp", NodeKind::Light(Light::new(Color::rgb8(0xff, 0xd8, 0xa0), 3.0, 140.0, 50.0)))
+            .with_rest(Props::at(200.0, 70.0)),
+    ];
+    let comp = project.compositions.values_mut().next().unwrap();
+    for (i, node) in nodes.into_iter().enumerate() {
+        let id = NodeId::from_raw(2000 + i as u64);
+        comp.nodes.insert(id, node);
+        comp.nodes.get_mut(&comp.root).unwrap().children.push(id);
+    }
+    project.validate().unwrap();
+    project
+}
+
+#[test]
+fn lit_relief_gloss_and_glow() {
+    let project = lit_project();
+    let image =
+        render_project(&project, Presentation::Player, (400, 300), Time::ZERO, 1.0, |_| None, |_| Vec::new());
+    check("lit_400x300_1x", image);
+}
+
+#[test]
+fn lit_in_the_editor_keeps_its_marks_unlit() {
+    let project = lit_project();
+    let image = render_project(
+        &project,
+        Presentation::Editor,
+        (500, 400),
+        Time::ZERO,
+        1.0,
+        |_| None,
+        |scene| {
+            let plate = scene.items[0].node;
+            let rect = bounds(scene, &|i| i.node == plate);
+            vec![Overlay::Box { rect, color: SELECTION, outset: 1.0 }]
+        },
+    );
+    check("lit_editor_500x400_1x", image);
+}

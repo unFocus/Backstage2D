@@ -2,7 +2,8 @@
 
 use crate::animation::{Property, Value};
 use crate::geom::{Color, ColorTransform, Transform};
-use crate::id::{AnimId, AssetId, ClockId, CompId, DrawingId, NodeId};
+use crate::id::{AnimId, AssetId, ClockId, CompId, DrawingId, MaterialId, NodeId};
+use crate::lighting::Light;
 use crate::shape::Shape;
 use crate::time::Time;
 use serde::{Deserialize, Serialize};
@@ -79,6 +80,8 @@ pub enum NodeKind {
     Instance(Instance),
     /// Clips the siblings drawn after it to its children's coverage.
     Mask,
+    /// A point light at the node's origin, for a lit project (ADR 0010).
+    Light(Light),
 }
 
 /// One line of text, set in a font asset. The node's origin sits on the
@@ -101,6 +104,10 @@ pub struct Text {
     pub align: Align,
     #[serde(default, skip_serializing_if = "is_default")]
     pub figures: Figures,
+    /// How it answers light in a lit project (an emissive one shows its
+    /// own colour whatever the light); matte without.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<MaterialId>,
 }
 
 impl Text {
@@ -116,6 +123,7 @@ impl Text {
             color,
             align: Align::default(),
             figures: Figures::default(),
+            material: None,
         }
     }
 

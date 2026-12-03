@@ -75,6 +75,7 @@ pub fn bounce() -> Project {
         clocks: BTreeMap::new(),
         actions: BTreeMap::new(),
         sounds: BTreeMap::new(),
+        materials: BTreeMap::new(),
     }
 }
 

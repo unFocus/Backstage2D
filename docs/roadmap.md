@@ -240,28 +240,31 @@ frames). The steps inside each milestone get planned when it starts.
     (`games/brick_breaker/tests/replay.rs`).
 - [ ] **A look that shows off the engine.** Even this first template should
   look like nothing else, using what makes Backstage2D different rather than
-  flat shapes:
-  - **Light:** the lit vectors technique
-    ([ADR 0010's findings](adr/0010-render-policies.md#findings-the-lit-vectors-experiment-2026-11-07)):
-    relief on the walls, paddle, and bricks, and the ball as a moving light
-    that lights what it passes, with glow (bloom) so emission doesn't read as
-    a sticker.
-  - **Stained-glass bricks:** coloured panes in lead came, lit from behind and
-    by the ball, with relief from the panes' edges. A broken brick could
-    flash or shatter.
-  - **Items:** power-ups that fall from broken bricks (new to the template:
-    the game decides which and what they do), as glowing, lit pieces.
-  - **Heavy hits get ceremony:** a brick that spawns a drop, or one that
-    explodes, gets a hit-stop together with a screen shake and a thunkier
-    sound. A hit-stop alone reads as lag, so ordinary hits get none.
-  - **Custom shaders are fine where the engine has no general feature yet.**
-    Planning decides how a game supplies one (a render hook or a material,
-    and how it stays out of `evaluate`). What proves out feeds ADR 0010's
-    materials, lighting, and final pass in M8, pulled forward here as far as
-    this needs.
-  - Goldens for the look, reviewed by eye before blessing: the replay
-    goldens (`games/brick_breaker/tests/golden/`) show it at the title,
-    mid-play, and the end screens.
+  flat shapes. The direction (2026-12-03): **glass-block bricks** lit from
+  behind by a **neon tapestry**, a coarse woven cloth of matte threads with a
+  few self-lit RGB strands whose pulses travel along them and show through
+  the glass; the **ball, the paddle, and some bricks as lights**; colours
+  past white (HDR) that **glow**. Built as general engine features driven by
+  project data (ADR 0010's first slice), not a game hook, in four parts:
+  - [x] Part 1: an HDR lit pipeline in the renderer. Lights as nodes
+    (`NodeKind::Light`, in `Scene.lights`), a materials palette (emission,
+    gloss) named per path and text, authored relief layers on shapes
+    (`Shape.relief`, baked at load), project lighting settings (ambient,
+    exposure, bloom), and the passes: channels, lighting, bloom, a hue-keeping
+    tone map. Unlit projects draw exactly as before. See ADR 0010's and
+    0011's implementation notes.
+  - [ ] Part 2: glass. A material that shows the lit backdrop behind it
+    (everything drawn before the first glass item), refracted by its relief
+    and tinted by its fill, with its own highlights.
+  - [ ] Part 3: the brick breaker's look. The tapestry (woven threads with
+    relief, emissive strands pulsing on their own clock), glass-block bricks
+    tinted by row, a lit ball and paddle, glossy walls, and a brick that
+    flashes and shatters when it breaks. Goldens re-blessed after review.
+  - [ ] Part 4: power-ups and heavy hits. Drops caught by the paddle (a wide
+    paddle, multi-ball with a light per ball), and bomb bricks that break
+    their neighbours with ceremony: a hit-stop together with a screen shake
+    and a thunkier sound. A hit-stop alone reads as lag, so ordinary hits get
+    none. Replays re-recorded.
 
 ### M7: dynamic content → the falling-block template
 - [ ] Spawning and destroying instances from game code; timers.

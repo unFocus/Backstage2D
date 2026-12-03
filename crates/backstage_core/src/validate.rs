@@ -2,7 +2,7 @@
 //! ([`Command`](crate::Command)) check them after every change.
 
 use crate::animation::{Property, Value, ValueKind};
-use crate::id::{AnimId, AssetId, ClockId, CompId, NodeId, SoundId, StateId};
+use crate::id::{AnimId, AssetId, ClockId, CompId, MaterialId, NodeId, SoundId, StateId};
 use crate::node::{NodeKind, Repeat, TimeMode};
 use crate::project::{AssetKind, Composition, Project};
 use crate::sound::SoundSource;
@@ -114,6 +114,16 @@ pub enum ValidationError {
     BadSong { sound: SoundId, problem: &'static str },
     #[error("sound {0} plays a song beside other sources (a song plays alone)")]
     SongNotAlone(SoundId),
+    #[error("{comp}: node {node} paints with missing material {material}")]
+    MissingMaterial { comp: CompId, node: NodeId, material: MaterialId },
+    #[error("{comp}: light {node} needs a radius over 0, and an intensity and a height that are numbers")]
+    BadLight { comp: CompId, node: NodeId },
+    #[error("{comp}: node {node}'s relief has a layer with a measure that isn't a number")]
+    BadRelief { comp: CompId, node: NodeId },
+    #[error("material {0}: emission, gloss, and shininess must be 0 or more")]
+    BadMaterial(MaterialId),
+    #[error("lighting: exposure, and bloom's threshold, strength, and radius, must be 0 or more")]
+    BadLighting,
 }
 
 fn fmt_cycle(cycle: &[CompId]) -> String {
@@ -140,6 +150,7 @@ impl Project {
         check_recursion(self, &mut errors);
         check_clocks(self, &mut errors);
         check_sounds(self, &mut errors);
+        check_materials(self, &mut errors);
         check_settings(self, &mut errors);
         if self.actions.keys().any(|name| name.trim().is_empty()) {
             errors.push(ValidationError::EmptyActionName);
@@ -174,6 +185,54 @@ fn check_settings(project: &Project, errors: &mut Vec<ValidationError>) {
     let rate = project.settings.tick_rate;
     if rate == 0 || crate::time::FLICKS_PER_SECOND % rate as i64 != 0 {
         errors.push(ValidationError::BadTickRate(rate));
+    }
+    if let Some(lighting) = project.settings.lighting {
+        let bloom = lighting.bloom.map_or([0.0; 3], |b| [b.threshold, b.strength, b.radius]);
+        if !std::iter::once(lighting.exposure).chain(bloom).all(non_negative) {
+            errors.push(ValidationError::BadLighting);
+        }
+    }
+}
+
+/// A finite number, 0 or more.
+fn non_negative(v: f32) -> bool {
+    v.is_finite() && v >= 0.0
+}
+
+/// The materials' own numbers make sense.
+fn check_materials(project: &Project, errors: &mut Vec<ValidationError>) {
+    for (&id, m) in &project.materials {
+        if ![m.emission, m.gloss, m.shininess].into_iter().all(non_negative) {
+            errors.push(ValidationError::BadMaterial(id));
+        }
+    }
+}
+
+/// A shape's paths use materials the project has, and its relief layers
+/// measure in numbers.
+fn check_shape(
+    project: &Project,
+    comp: CompId,
+    node: NodeId,
+    shape: &crate::shape::Shape,
+    errors: &mut Vec<ValidationError>,
+) {
+    for material in shape.paths.iter().filter_map(|p| p.material) {
+        if !project.materials.contains_key(&material) {
+            errors.push(ValidationError::MissingMaterial { comp, node, material });
+        }
+    }
+    use crate::shape::ReliefLayer;
+    let finite = |layer: &ReliefLayer| match layer {
+        ReliefLayer::Solid { level, lift, dome, .. } => [*level, *lift, *dome].iter().all(|v| v.is_finite()),
+        ReliefLayer::Over { lift, dome, .. } => lift.is_finite() && dome.is_finite(),
+        ReliefLayer::Soft { lift, width, .. } => lift.is_finite() && width.is_finite(),
+        ReliefLayer::Line { width, amount, points } => {
+            width.is_finite() && amount.is_finite() && points.iter().all(|p| p.is_finite())
+        }
+    };
+    if !shape.relief.iter().all(finite) {
+        errors.push(ValidationError::BadRelief { comp, node });
     }
 }
 
@@ -395,6 +454,11 @@ fn check_nodes(project: &Project, comp: &Composition, errors: &mut Vec<Validatio
                     }
                     Some(_) => {}
                 }
+                if let Some(material) = text.material
+                    && !project.materials.contains_key(&material)
+                {
+                    errors.push(ValidationError::MissingMaterial { comp: c, node: id, material });
+                }
                 if !(text.size.is_finite() && text.size > 0.0 && text.weight.is_finite()) {
                     errors.push(ValidationError::BadTextSize {
                         comp: c,
@@ -407,13 +471,28 @@ fn check_nodes(project: &Project, comp: &Composition, errors: &mut Vec<Validatio
             NodeKind::Flipbook(drawings) if drawings.is_empty() => {
                 errors.push(ValidationError::EmptyFlipbook { comp: c, node: id });
             }
-            NodeKind::Flipbook(drawings) if node.rest.drawing as usize >= drawings.len() => {
-                errors.push(ValidationError::DrawingOutOfRange {
-                    comp: c,
-                    node: id,
-                    index: node.rest.drawing,
-                    len: drawings.len(),
-                });
+            NodeKind::Shape(shape) => check_shape(project, c, id, shape, errors),
+            NodeKind::Light(light) => {
+                if !(light.radius.is_finite()
+                    && light.radius > 0.0
+                    && light.intensity.is_finite()
+                    && light.height.is_finite())
+                {
+                    errors.push(ValidationError::BadLight { comp: c, node: id });
+                }
+            }
+            NodeKind::Flipbook(drawings) => {
+                if node.rest.drawing as usize >= drawings.len() {
+                    errors.push(ValidationError::DrawingOutOfRange {
+                        comp: c,
+                        node: id,
+                        index: node.rest.drawing,
+                        len: drawings.len(),
+                    });
+                }
+                for drawing in drawings {
+                    check_shape(project, c, id, &drawing.shape, errors);
+                }
             }
             _ => {}
         }
@@ -555,7 +634,8 @@ fn check_recursion(project: &Project, errors: &mut Vec<ValidationError>) {
 mod tests {
     use super::ValidationError as E;
     use crate::animation::{Ease, Key, Marker, Property, Track, Value};
-    use crate::id::{AnimId, AssetId, CompId, NodeId, StateId};
+    use crate::geom::{Color, Vec2};
+    use crate::id::{AnimId, AssetId, CompId, MaterialId, NodeId, StateId};
     use crate::node::{Node, NodeKind, Repeat, TimeMode};
     use crate::project::Project;
     use crate::sample::{self, ids::*};
@@ -858,6 +938,74 @@ mod tests {
         let e =
             errors(|p| bounce_anim(p).markers.push(Marker { name: "late".into(), at: Time::from_secs(5) }));
         assert!(has(&e, |e| matches!(e, E::MarkerOutOfRange { .. })));
+    }
+
+    fn body_shape(p: &mut Project) -> &mut crate::Shape {
+        let body = p.compositions.get_mut(&BALL).unwrap().nodes.get_mut(&BALL_BODY).unwrap();
+        let NodeKind::Shape(shape) = &mut body.kind else { panic!("the ball's body is a shape") };
+        shape
+    }
+
+    #[test]
+    fn lit_projects_with_lights_materials_and_relief_are_valid() {
+        let mut p = sample::bounce();
+        let glass = MaterialId::from_raw(1);
+        p.materials.insert(glass, crate::Material::glossy("glass", 0.8, 40.0));
+        p.settings.lighting = Some(crate::Lighting {
+            bloom: Some(crate::Bloom::default()),
+            ..crate::Lighting::new(Color::BLACK)
+        });
+        let shape = body_shape(&mut p);
+        shape.paths[0].material = Some(glass);
+        let outline = shape.paths[0].path.clone();
+        shape.relief.push(crate::ReliefLayer::Soft { path: outline, lift: 4.0, width: 10.0 });
+        let lamp = NodeId::from_raw(0x1a3b);
+        let ball = p.compositions.get_mut(&BALL).unwrap();
+        ball.nodes.insert(
+            lamp,
+            Node::new("lamp", NodeKind::Light(crate::Light::new(Color::WHITE, 3.0, 50.0, 5.0))),
+        );
+        ball.nodes.get_mut(&BALL_ROOT).unwrap().children.push(lamp);
+        p.validate().unwrap();
+    }
+
+    #[test]
+    fn lights_materials_relief_and_lighting_must_make_sense() {
+        let e = errors(|p| body_shape(p).paths[0].material = Some(MaterialId::from_raw(9)));
+        assert!(has(&e, |e| matches!(e, E::MissingMaterial { .. })));
+
+        let e = errors(|p| {
+            body_shape(p).relief.push(crate::ReliefLayer::Line {
+                points: vec![Vec2::ZERO, Vec2::new(f32::NAN, 0.0)],
+                width: 2.0,
+                amount: 1.0,
+            })
+        });
+        assert!(has(&e, |e| matches!(e, E::BadRelief { .. })));
+
+        for light in [
+            crate::Light::new(Color::WHITE, 1.0, 0.0, 0.0),
+            crate::Light::new(Color::WHITE, f32::INFINITY, 10.0, 0.0),
+        ] {
+            let e = errors(|p| {
+                let ball = p.compositions.get_mut(&BALL).unwrap();
+                ball.nodes.insert(NodeId::from_raw(7), Node::new("lamp", NodeKind::Light(light)));
+                ball.nodes.get_mut(&BALL_ROOT).unwrap().children.push(NodeId::from_raw(7));
+            });
+            assert!(has(&e, |e| matches!(e, E::BadLight { .. })), "{light:?}");
+        }
+
+        let e = errors(|p| {
+            p.materials.insert(MaterialId::from_raw(1), crate::Material::glossy("bad", -1.0, 8.0));
+        });
+        assert!(has(&e, |e| matches!(e, E::BadMaterial(_))));
+
+        let e = errors(|p| {
+            let bloom = crate::Bloom { radius: -4.0, ..crate::Bloom::default() };
+            p.settings.lighting =
+                Some(crate::Lighting { bloom: Some(bloom), ..crate::Lighting::new(Color::BLACK) });
+        });
+        assert!(has(&e, |e| matches!(e, E::BadLighting)));
     }
 
     #[test]

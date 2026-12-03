@@ -8,14 +8,16 @@
 
 #[cfg(feature = "golden")]
 pub mod golden;
+pub mod lit;
 mod offscreen;
 pub mod pick;
+pub mod relief;
 pub mod tessellate;
 pub mod text;
 
 pub use offscreen::{Error, FALLBACK_ENV, HeadlessGpu, OFFSCREEN_FORMAT, OffscreenTarget, adapter_options};
 
-use backstage_core::{AssetFiles, AssetId, Color, DrawContent, Project, Scene, Shape};
+use backstage_core::{AssetFiles, AssetId, Color, DrawContent, MaterialId, Project, Scene, Shape};
 use bytemuck::{Pod, Zeroable};
 use glam::{Affine2, Vec2};
 use std::collections::HashMap;
@@ -199,11 +201,16 @@ const ITEM_ATTRIBUTES: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
     2 => Float32x2, 3 => Float32x2, 4 => Float32x2, 5 => Float32x4, 6 => Float32x4, 7 => Float32
 ];
 
-struct GpuMesh {
-    vertices: wgpu::Buffer,
-    indices: wgpu::Buffer,
-    index_count: u32,
+pub(crate) struct GpuMesh {
+    pub(crate) vertices: wgpu::Buffer,
+    pub(crate) indices: wgpu::Buffer,
+    pub(crate) index_count: u32,
     paints: wgpu::BindGroup,
+    paint_buffer: wgpu::Buffer,
+    /// Each paint's path, for materials.
+    paint_paths: Vec<u32>,
+    /// The lit art pass's bind group, made when first drawn lit.
+    pub(crate) lit: Option<lit::LitMesh>,
 }
 
 /// What a cached mesh was tessellated from, and its outline colour when
@@ -212,8 +219,17 @@ struct GpuMesh {
 enum MeshKey {
     /// A shape, by its address in `cache_owner`.
     Shape { addr: usize, outline: Option<[u8; 4]> },
-    /// A glyph of a font at a size and weight (as bits), in a colour.
-    Glyph { font: AssetId, glyph: u32, size: u32, weight: u32, color: [u8; 4], outline: Option<[u8; 4]> },
+    /// A glyph of a font at a size and weight (as bits), in a colour and a
+    /// material (lit projects).
+    Glyph {
+        font: AssetId,
+        glyph: u32,
+        size: u32,
+        weight: u32,
+        color: [u8; 4],
+        material: Option<MaterialId>,
+        outline: Option<[u8; 4]>,
+    },
 }
 
 impl MeshKey {
@@ -230,6 +246,7 @@ pub struct Renderer {
     scene_pipeline: wgpu::RenderPipeline,
     globals: wgpu::Buffer,
     globals_bind_group: wgpu::BindGroup,
+    globals_layout: wgpu::BindGroupLayout,
     paints_layout: wgpu::BindGroupLayout,
     quads: GrowBuffer,
     items: GrowBuffer,
@@ -239,6 +256,8 @@ pub struct Renderer {
     cache_owner: usize,
     typesetter: text::Typesetter,
     msaa: Option<((u32, u32), wgpu::TextureView)>,
+    /// Lit frames' passes, made for the first one (ADR 0010).
+    lit: Option<lit::Lit>,
 }
 
 impl Renderer {
@@ -374,6 +393,7 @@ impl Renderer {
             scene_pipeline,
             globals,
             globals_bind_group,
+            globals_layout,
             paints_layout,
             quads: GrowBuffer::new("quad instances"),
             items: GrowBuffer::new("item instances"),
@@ -381,6 +401,7 @@ impl Renderer {
             cache_owner: 0,
             typesetter: text::Typesetter::new(),
             msaa: None,
+            lit: None,
         }
     }
 
@@ -438,7 +459,15 @@ impl Renderer {
             layout: &self.paints_layout,
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: paint_buffer.as_entire_binding() }],
         });
-        GpuMesh { vertices, indices, index_count: mesh.indices.len() as u32, paints }
+        GpuMesh {
+            vertices,
+            indices,
+            index_count: mesh.indices.len() as u32,
+            paints,
+            paint_buffer,
+            paint_paths: mesh.paint_paths.clone(),
+            lit: None,
+        }
     }
 
     fn msaa_view(&mut self, device: &wgpu::Device, size: (u32, u32)) -> wgpu::TextureView {
@@ -488,30 +517,55 @@ impl Renderer {
 
         // Background quads (shadow, stage), then items, then the crosshair.
         let (quads, under) = overlay_quads(&framing, frame, settings.background);
+        let lighting = settings.lighting;
         let mut instances = Vec::with_capacity(frame.scene.items.len());
+        let mut lit_instances = Vec::new();
         let mut draws = Vec::with_capacity(frame.scene.items.len());
         for (i, item) in frame.scene.items.iter().enumerate() {
             let outline = frame.outlines.get(i).copied().flatten().map(Color::to_rgba8);
+            let lit = lighting.is_some();
             let mut push = |key: MeshKey, local: Affine2| {
                 let mut m = framing.view * item.transform * local;
                 if settings.pixel_art {
                     m = snap_to_pixels(m);
                 }
-                draws.push((key, instances.len() as u32));
-                instances.push(ItemInstance {
-                    m0: m.matrix2.x_axis.to_array(),
-                    m1: m.matrix2.y_axis.to_array(),
-                    m2: m.translation.to_array(),
-                    multiply: item.color.multiply,
-                    add: item.color.add,
-                    opacity: item.opacity,
-                    _pad: 0.0,
-                });
+                if lit {
+                    let at = item.transform * local;
+                    draws.push((key, lit_instances.len() as u32));
+                    lit_instances.push(lit::LitInstance::new(
+                        m,
+                        at,
+                        item.color.multiply,
+                        item.color.add,
+                        item.opacity,
+                    ));
+                } else {
+                    draws.push((key, instances.len() as u32));
+                    instances.push(ItemInstance {
+                        m0: m.matrix2.x_axis.to_array(),
+                        m1: m.matrix2.y_axis.to_array(),
+                        m2: m.translation.to_array(),
+                        multiply: item.color.multiply,
+                        add: item.color.add,
+                        opacity: item.opacity,
+                        _pad: 0.0,
+                    });
+                }
             };
             match &item.content {
                 &DrawContent::Shape(shape) => {
                     let key = MeshKey::Shape { addr: shape as *const Shape as usize, outline };
                     if self.mesh_for(device, key, |_| Some(shape.clone())) {
+                        if lit {
+                            self.lit_mesh_for(
+                                device,
+                                queue,
+                                key,
+                                frame.project,
+                                |i| shape.paths.get(i).and_then(|p| p.material),
+                                Some(shape),
+                            );
+                        }
                         push(key, Affine2::IDENTITY);
                     }
                 }
@@ -525,9 +579,13 @@ impl Renderer {
                             size: text.size.to_bits(),
                             weight: text.weight.to_bits(),
                             color: text.color.to_rgba8(),
+                            material: text.material,
                             outline,
                         };
                         if self.mesh_for(device, key, |this| this.typesetter.glyph_shape(text, glyph.id)) {
+                            if lit {
+                                self.lit_mesh_for(device, queue, key, frame.project, |_| text.material, None);
+                            }
                             push(key, Affine2::from_translation(glyph.offset + shift));
                         }
                     }
@@ -543,6 +601,30 @@ impl Renderer {
         );
         self.quads.write(device, queue, bytemuck::cast_slice(&quads), wgpu::BufferUsages::VERTEX);
         self.items.write(device, queue, bytemuck::cast_slice(&instances), wgpu::BufferUsages::VERTEX);
+        if let Some(lighting) = lighting {
+            let lit = self.lit.get_or_insert_with(|| {
+                lit::Lit::new(device, queue, &self.globals_layout, self.format, SAMPLE_COUNT)
+            });
+            let lit_frame = lit::LitFrame {
+                lighting,
+                lights: &frame.scene.lights,
+                view: framing.view,
+                instances: &lit_instances,
+            };
+            let meshes = &self.meshes;
+            let draws = draws.iter().filter_map(|(key, instance)| Some((meshes[key].as_ref()?, *instance)));
+            lit.prepare(
+                device,
+                queue,
+                encoder,
+                &self.globals_bind_group,
+                size,
+                SAMPLE_COUNT,
+                &lit_frame,
+                draws,
+                settings.background,
+            );
+        }
         let msaa = self.msaa_view(device, size);
 
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -564,6 +646,20 @@ impl Renderer {
         pass.set_bind_group(0, &self.globals_bind_group, &[]);
 
         let quad_buffer = self.quads.buffer();
+        if let (Some(lit), Some(buffer)) = (self.lit.as_ref().filter(|_| lighting.is_some()), quad_buffer) {
+            // Lit: the shadow, then the lit stage (its background was lit
+            // with it), then the grid and the marks, all unlit.
+            let shadow = u32::from(frame.presentation == Presentation::Editor);
+            pass.set_pipeline(&self.quad_pipeline);
+            pass.set_vertex_buffer(0, buffer.slice(..));
+            pass.draw(0..6, 0..shadow);
+            lit.finish(&mut pass, (framing.view.translation, framing.stage_size), size);
+            pass.set_bind_group(0, &self.globals_bind_group, &[]);
+            pass.set_pipeline(&self.quad_pipeline);
+            pass.set_vertex_buffer(0, buffer.slice(..));
+            pass.draw(0..6, shadow + 1..quads.len() as u32);
+            return;
+        }
         pass.set_pipeline(&self.quad_pipeline);
         if let Some(buffer) = quad_buffer {
             pass.set_vertex_buffer(0, buffer.slice(..));
@@ -588,6 +684,33 @@ impl Renderer {
             pass.set_pipeline(&self.quad_pipeline);
             pass.set_vertex_buffer(0, buffer.slice(..));
             pass.draw(0..6, under..quads.len() as u32);
+        }
+    }
+
+    /// Makes `key`'s lit bind group the first time it's drawn lit: its
+    /// paints' materials and, for a shape, its baked relief.
+    fn lit_mesh_for(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        key: MeshKey,
+        project: &Project,
+        material_of_path: impl Fn(usize) -> Option<MaterialId>,
+        shape: Option<&Shape>,
+    ) {
+        let Some(Some(mesh)) = self.meshes.get(&key) else { return };
+        if mesh.lit.is_some() {
+            return;
+        }
+        let outline = key.outline().is_some();
+        let surfaces = lit::surfaces(project, material_of_path, &mesh.paint_paths, outline);
+        let relief = shape.filter(|_| !outline).and_then(relief::bake);
+        let lit = self.lit.get_or_insert_with(|| {
+            lit::Lit::new(device, queue, &self.globals_layout, self.format, SAMPLE_COUNT)
+        });
+        let made = lit.mesh(device, queue, &mesh.paint_buffer, &surfaces, relief.as_ref());
+        if let Some(Some(mesh)) = self.meshes.get_mut(&key) {
+            mesh.lit = Some(made);
         }
     }
 }

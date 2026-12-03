@@ -12,8 +12,9 @@
 
 use crate::assets::AssetFiles;
 use crate::graph::Graph;
-use crate::id::{AssetId, ClockId, CompId, SoundId};
+use crate::id::{AssetId, ClockId, CompId, MaterialId, SoundId};
 use crate::input::Binding;
+use crate::lighting::Material;
 use crate::project::{
     Asset, ClockDef, Composition, EditorPrefs, FORMAT_VERSION, Project, ProjectSettings, PublishSettings,
     Scene,
@@ -81,6 +82,8 @@ struct ProjectFile {
     actions: BTreeMap<String, Vec<Binding>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     sounds: BTreeMap<SoundId, Sound>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    materials: BTreeMap<MaterialId, Material>,
 }
 
 fn pretty() -> ron::ser::PrettyConfig {
@@ -136,6 +139,7 @@ pub fn to_files(project: &Project) -> Result<Vec<(PathBuf, String)>, SaveError> 
         clocks: project.clocks.clone(),
         actions: project.actions.clone(),
         sounds: project.sounds.clone(),
+        materials: project.materials.clone(),
     };
     files.push((PathBuf::from(PROJECT_FILE), to_ron(&file, PROJECT_FILE)?));
     Ok(files)
@@ -261,6 +265,7 @@ fn load_with(dir: &Path, read: impl Fn(&Path) -> Result<String, LoadError>) -> R
         clocks: file.clocks,
         actions: file.actions,
         sounds: file.sounds,
+        materials: file.materials,
     };
     project.validate().map_err(LoadError::Invalid)?;
     Ok(project)

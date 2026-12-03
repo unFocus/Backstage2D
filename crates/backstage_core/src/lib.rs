@@ -19,6 +19,7 @@ pub mod graph;
 pub mod id;
 pub mod input;
 pub mod io;
+pub mod lighting;
 pub mod movie;
 pub mod node;
 pub mod project;
@@ -39,13 +40,16 @@ pub use assets::AssetFiles;
 pub use collide::{Aabb, Circle, Collider, Contact, Hit};
 pub use command::{Command, CommandError};
 pub use document::{Document, Entry, EntryError, ReplayError};
-pub use eval::{DrawContent, DrawItem, NodeState, Scene, evaluate, evaluate_from};
+pub use eval::{DrawContent, DrawItem, LightItem, NodeState, Scene, evaluate, evaluate_from};
 pub use game::{Cx, Game, NoGame};
 pub use geom::{Color, ColorTransform, Transform, Vec2};
 pub use graph::{Fired, Graph, Transition, Trigger};
-pub use id::{AnimId, AssetId, ClockId, CompId, DrawingId, NodeId, ParseIdError, SoundId, StateId};
+pub use id::{
+    AnimId, AssetId, ClockId, CompId, DrawingId, MaterialId, NodeId, ParseIdError, SoundId, StateId,
+};
 pub use input::{Binding, InputEvent, InputFrame, InputState, PointerButton};
 pub use io::{LoadError, SaveError, from_files, load, load_asset_files, save, save_asset_files, to_files};
+pub use lighting::{Bloom, Light, Lighting, Material};
 pub use movie::{
     MOVIE_EXTENSION, MOVIE_VERSION, Movie, MovieError, PublishError, default_movie_name, movie_path, publish,
     publish_to, read_movie,
@@ -58,7 +62,7 @@ pub use project::{
     ProjectSettings, PublishSettings,
 };
 pub use rate::{Accumulator, ParseRateError, Rate};
-pub use shape::{GradientStop, LineCap, LineJoin, Paint, PathCmd, Shape, Stroke, StyledPath};
+pub use shape::{GradientStop, LineCap, LineJoin, Paint, PathCmd, ReliefLayer, Shape, Stroke, StyledPath};
 pub use song::{Beats, Instrument, Part, Pattern, Song, SongNote};
 pub use sound::{Bus, Music, MusicId, Sound, SoundSource};
 pub use step::{Elapsed, MAX_TICKS_PER_FRAME, Ticker, step};

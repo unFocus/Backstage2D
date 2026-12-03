@@ -673,6 +673,10 @@ mod tests {
             background: Color::BLACK,
             pixel_art: true,
             tick_rate: 30,
+            lighting: Some(crate::Lighting {
+                bloom: Some(crate::Bloom::default()),
+                ..crate::Lighting::new(Color::rgb8(20, 20, 40))
+            }),
         };
         let (p, _) = round_trip(SetSettings(settings));
         assert_eq!(p.settings, settings);

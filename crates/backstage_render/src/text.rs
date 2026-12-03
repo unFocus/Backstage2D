@@ -127,7 +127,11 @@ impl Typesetter {
             return None;
         }
         Some(Shape {
-            paths: vec![StyledPath { path: sink.path, fill: Some(Paint::Solid(text.color)), stroke: None }],
+            paths: vec![StyledPath {
+                material: text.material,
+                ..StyledPath::new(sink.path, Some(Paint::Solid(text.color)), None)
+            }],
+            relief: Vec::new(),
         })
     }
 

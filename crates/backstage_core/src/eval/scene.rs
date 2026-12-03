@@ -1,6 +1,6 @@
 //! Output of `evaluate`: a flat list of things to draw, in painter's order.
 
-use crate::geom::ColorTransform;
+use crate::geom::{Color, ColorTransform};
 use crate::id::{AssetId, NodeId};
 use crate::node::{BlendMode, Props, Text};
 use crate::shape::Shape;
@@ -17,6 +17,29 @@ pub struct Scene<'p> {
     /// position into a node's own values. Nodes under an invisible one are
     /// left out.
     pub nodes: BTreeMap<NodeId, NodeState>,
+    /// The lights shining on it, wherever they sit in the tree. A lit
+    /// project's renderer uses them; an unlit one ignores them.
+    pub lights: Vec<LightItem>,
+}
+
+/// A light as evaluated: where it is on the stage and how bright.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LightItem {
+    /// The live instance it was found in, as for [`DrawItem::instance`].
+    pub instance: Option<Handle>,
+    /// As for [`DrawItem::top`]: the evaluated composition's node it sits under.
+    pub top: NodeId,
+    pub node: NodeId,
+    /// Stage coordinates.
+    pub position: glam::Vec2,
+    /// Above the stage, in stage units.
+    pub height: f32,
+    /// In stage units: where it has dimmed to half.
+    pub radius: f32,
+    /// Its colour, tinted by its colour transform (sRGB, as authored).
+    pub color: Color,
+    /// Its intensity scaled by its opacity.
+    pub intensity: f32,
 }
 
 /// A node as evaluated: its properties at that moment (rest values with

@@ -134,7 +134,7 @@ impl Art {
     fn part(&mut self, path: Vec<PathCmd>, paint: Paint, ink: f32, height: H) {
         let stroke = (ink > 0.0).then(|| Stroke::solid(color(INK), ink));
         self.relief(&path, height);
-        self.paths.push(StyledPath { path, fill: Some(paint), stroke });
+        self.paths.push(StyledPath::new(path, Some(paint), stroke));
     }
 
     /// Relief with no colour of its own: form the art only implies.
@@ -160,7 +160,7 @@ impl Art {
         let line = curve(points);
         let mut path = vec![PathCmd::MoveTo(line[0])];
         path.extend(line[1..].iter().map(|&p| PathCmd::LineTo(p)));
-        self.paths.push(StyledPath { path, fill: None, stroke: Some(Stroke::solid(color(INK), width)) });
+        self.paths.push(StyledPath::new(path, None, Some(Stroke::solid(color(INK), width))));
     }
 
     /// An inked crease: the line and the groove it draws.
@@ -920,7 +920,7 @@ fn build() -> (Shape, Vec<Layer>) {
     arms(&mut art);
     blade(&mut art);
     head(&mut art);
-    (Shape { paths: art.paths }, art.layers)
+    (Shape { paths: art.paths, relief: Vec::new() }, art.layers)
 }
 
 /// A flame marking a light: it glows, and leaves the surface's normals alone.
@@ -944,7 +944,7 @@ fn flame(stops: [u32; 3]) -> ArtShape {
             GradientStop { offset: 1.0, color: color(stops[2]) },
         ],
     };
-    let shape = Shape { paths: vec![StyledPath { path: smooth(&body), fill: Some(paint), stroke: None }] };
+    let shape = Shape { paths: vec![StyledPath::new(smooth(&body), Some(paint), None)], relief: Vec::new() };
     ArtShape { relief: false, marker: true, emission: 1.0, ..ArtShape::plain(shape) }
 }
 

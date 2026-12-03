@@ -86,6 +86,50 @@ setting (whole-pixel positions and nearest sampling within that layer).
 
 Normals rotate with the item's transform, including flips.
 
+#### Implementation notes: lighting, the first slice (M6)
+Pulled forward for the brick breaker's look (the roadmap's "A look that shows
+off the engine"), as general features driven by project data, not a game hook:
+- **A project is lit or it isn't.** `ProjectSettings.lighting` (`Lighting`:
+  an ambient colour, an exposure, and optional `Bloom` with a threshold,
+  strength, and radius in stage units). With none, nothing changes: lights,
+  materials, and relief are ignored, and every earlier golden stays the same.
+- **Lights are nodes** (`NodeKind::Light`: a colour, an intensity that can pass
+  1, a radius where it has dimmed to half, and a height above the stage). They
+  sit anywhere in the tree, so a light rides the ball or the paddle, is
+  animated like anything else (opacity scales its intensity, the colour
+  transform tints it), and game code moves it by moving its instance (code
+  parity). `evaluate` lists them in `Scene.lights` in stage space; they draw
+  nothing and aren't picked.
+- **Materials are a project palette** (`project.materials`, ADR 0011), named
+  per path by `StyledPath.material` and per text by `Text.material`:
+  `emission` (the fill shines at that multiple of its colour, unlit, HDR past
+  1), and `gloss` and `shininess` (Blinn-Phong highlights). Without one a
+  path is matte. An emissive material of 1 shows text in its own colour
+  whatever the light. Materials don't light other things: a light does.
+- **HDR colour:** in a lit frame the colour transform isn't clamped, so a
+  multiply above 1 on something emissive makes it glow brighter. That's how
+  an animated pulse reaches the bloom.
+- **Not yet channels in general.** The four targets are fixed (albedo,
+  normal and height, emission, surface), not the declared channels above,
+  and there's no final remap or perception mode. Those, render layers, and
+  custom materials stay M8 work.
+- **Passes:** art (multisampled channels, resolved), lighting (ambient plus
+  every light, diffuse and highlights, in linear light, then exposure;
+  emission is the brighter of lit colour and emission, as the experiment
+  found), bloom (a dual filter: threshold, halvings to reach the radius, a
+  tent back up), and a final pass. **The tone map** is a knee at 0.8: below
+  it light shows as it is, above it the brightest channel rolls off towards
+  1 with the others keeping their share (hues hold), and light far past
+  white burns towards white. Inside the stage only: the pasteboard, the
+  player's bars, the grid, and the editor's marks stay unlit, drawn around
+  the final pass. The stage's background colour is lit like a wall.
+- **Lit and unlit frames share** tessellation, the mesh cache, the
+  instance transforms, pixel-art snapping, and the editor's overlays
+  (`backstage_render::lit`). The editor's stage shows a lit project lit.
+- **Memory:** 24 bytes a pixel of channels, five times over (multisampled and
+  resolved), plus the light and bloom targets: about 280 MB at 1080p.
+  Lower-resolution or non-multisampled channels remain the saving to try.
+
 ### Text
 - Shaping and layout with a cosmic-text/swash-class library (MIT or Apache).
 - Glyphs from an atlas at small sizes, tessellated outlines at large ones.

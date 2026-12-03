@@ -370,6 +370,7 @@ pub fn project() -> Project {
         clocks: BTreeMap::from([(PLAY_CLOCK.1, ClockDef::new(PLAY_CLOCK.0))]),
         actions,
         sounds,
+        materials: BTreeMap::new(),
     }
 }
 

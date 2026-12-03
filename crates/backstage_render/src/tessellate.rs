@@ -48,6 +48,9 @@ pub struct Mesh {
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,
     pub paints: Vec<GpuPaint>,
+    /// For each paint, the index of the shape's path it came from: what a
+    /// lit renderer looks up materials by.
+    pub paint_paths: Vec<u32>,
 }
 
 pub fn gpu_paint(paint: &Paint) -> GpuPaint {
@@ -122,13 +125,15 @@ pub(crate) fn lyon_path(cmds: &[PathCmd]) -> Path {
 pub fn tessellate(shape: &Shape) -> Mesh {
     let mut buffers: VertexBuffers<Vertex, u32> = VertexBuffers::new();
     let mut paints = Vec::new();
+    let mut paint_paths = Vec::new();
     let mut fill = FillTessellator::new();
     let mut stroke = StrokeTessellator::new();
-    for styled in &shape.paths {
+    for (path_index, styled) in shape.paths.iter().enumerate() {
         let path = lyon_path(&styled.path);
         if let Some(paint) = &styled.fill {
             let index = paints.len() as u32;
             paints.push(gpu_paint(paint));
+            paint_paths.push(path_index as u32);
             let options =
                 FillOptions::tolerance(TOLERANCE).with_fill_rule(lyon::tessellation::FillRule::NonZero);
             let result = fill.tessellate_path(
@@ -146,6 +151,7 @@ pub fn tessellate(shape: &Shape) -> Mesh {
         if let Some(s) = &styled.stroke {
             let index = paints.len() as u32;
             paints.push(gpu_paint(&s.paint));
+            paint_paths.push(path_index as u32);
             let cap = match s.cap {
                 LineCap::Round => lyon::tessellation::LineCap::Round,
                 LineCap::Butt => lyon::tessellation::LineCap::Butt,
@@ -174,7 +180,7 @@ pub fn tessellate(shape: &Shape) -> Mesh {
             }
         }
     }
-    Mesh { vertices: buffers.vertices, indices: buffers.indices, paints }
+    Mesh { vertices: buffers.vertices, indices: buffers.indices, paints, paint_paths }
 }
 
 /// Width of editor outlines, in the shape's own units.
@@ -203,6 +209,7 @@ pub fn tessellate_outline(shape: &Shape, color: Color) -> Mesh {
         vertices: buffers.vertices,
         indices: buffers.indices,
         paints: vec![gpu_paint(&Paint::Solid(color))],
+        paint_paths: vec![0],
     }
 }
 
@@ -273,6 +280,7 @@ mod tests {
         );
         let mesh = tessellate(&shape);
         assert_eq!(mesh.paints.len(), 2);
+        assert_eq!(mesh.paint_paths, [0, 0], "both from the one path");
         let stroke: Vec<_> = mesh.vertices.iter().filter(|v| v.paint == 1).collect();
         assert!(!stroke.is_empty());
         let min = stroke.iter().map(|v| v.pos[0]).fold(f32::MAX, f32::min);

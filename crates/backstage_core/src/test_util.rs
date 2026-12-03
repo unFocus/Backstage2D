@@ -133,6 +133,9 @@ pub fn pick(p: &Project, seed: &Seed) -> Command {
                     time: TimeMode::Free { animation: None },
                     clock: None,
                 })
+            } else if n[3] % 4 == 1 {
+                // A negative radius is invalid, and must fail cleanly.
+                NodeKind::Light(crate::Light::new(crate::Color::WHITE, 2.0, x, 10.0))
             } else {
                 NodeKind::Group
             };
@@ -158,6 +161,11 @@ pub fn pick(p: &Project, seed: &Seed) -> Command {
         }),
         10 => SetSettings(crate::project::ProjectSettings {
             tick_rate: [0, 11, 30, 60, 120][n[3] % 5],
+            lighting: (n[2] % 2 == 1).then(|| crate::Lighting {
+                exposure: x,
+                bloom: (n[2] % 4 == 1).then(crate::Bloom::default),
+                ..crate::Lighting::new(crate::Color::BLACK)
+            }),
             ..p.settings
         }),
         _ => SetAnimationTiming {

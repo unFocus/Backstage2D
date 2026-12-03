@@ -204,6 +204,14 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   `set_node` inside it) beat animation, which beats rest values. Frames
   between ticks interpolate them from the tick's start
   (`looking_ahead(project, dt)`); call `snap` after a teleport.
+- **Lighting** (ADR 0010's first slice): a project with
+  `settings.lighting` is lit; without, lights, materials, and relief are
+  ignored and it draws as before. Lights are `NodeKind::Light` nodes (in
+  `Scene.lights`); `project.materials` is a palette named per path
+  (`StyledPath.material`) and text (`Text.material`): emission (HDR past 1),
+  gloss. `Shape.relief` holds height layers, baked at load by
+  `backstage_render::relief`. The passes are `backstage_render::lit`. An
+  emissive material of 1 shows text in its own colour.
 - **Collision is `backstage_core::collide`:** plain values (`Aabb`,
   `Circle`), overlaps, contacts, and swept tests; game code builds its own
   shapes (nothing is authored yet). Resolve motion by sweeping, moving to

@@ -123,6 +123,7 @@ impl PropertiesModel {
                 None => "Instance".to_owned(),
             },
             NodeKind::Mask => "Mask".to_owned(),
+            NodeKind::Light(_) => "Light".to_owned(),
         };
         let anim = anim.and_then(|a| comp.animations.get(&a));
         PropertiesModel::Node(NodeView {
