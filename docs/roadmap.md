@@ -253,6 +253,9 @@ frames). The steps inside each milestone get planned when it starts.
     exposure, bloom), and the passes: channels, lighting, bloom, a hue-keeping
     tone map. Unlit projects draw exactly as before. See ADR 0010's and
     0011's implementation notes.
+  - [x] `samples/lit.bs2d` (`sample::lit()`): the bounce, lit, with
+    glowing balls carrying lights, a glossy grooved ground, pulsing stripes,
+    and glass panes, so parts 1 and 2 can be seen in the player and editor.
   - [x] Part 2: glass. A material (`Material.glass`) that shows the lit
     backdrop behind it (everything drawn before the first glass item),
     refracted by its relief and filtered by its fill, with its own

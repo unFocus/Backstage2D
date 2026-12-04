@@ -1,0 +1,57 @@
+#![enable(implicit_some)]
+#![enable(unwrap_variant_newtypes)]
+(
+    format_version: 2,
+    settings: (
+        stage_width: 550,
+        stage_height: 400,
+        background: "#3a4458",
+        lighting: (
+            ambient: "#282830",
+            bloom: (
+                threshold: 1.0,
+                strength: 0.9,
+                radius: 24.0,
+            ),
+        ),
+    ),
+    editor: (
+        time_grid: 60,
+        time_snap: true,
+        spatial_grid: 10.0,
+        spatial_snap: false,
+    ),
+    director: (
+        start: "state_0000001bme001",
+        states: {
+            "state_0000001bme001": (
+                name: "Stage",
+                comp: "comp_0000001bme001",
+            ),
+        },
+    ),
+    compositions: [
+        "comp_0000001bme001",
+        "comp_0000002rhe001",
+        "comp_0000002x12001",
+    ],
+    materials: {
+        "mat_00000028g0001": (
+            name: "glow",
+            emission: 2.5,
+        ),
+        "mat_00000028g0002": (
+            name: "gloss",
+            gloss: 1.2,
+            shininess: 30.0,
+        ),
+        "mat_00000028g0003": (
+            name: "glass",
+            gloss: 1.5,
+            shininess: 48.0,
+            glass: (
+                refraction: 14.0,
+            ),
+        ),
+    },
+)

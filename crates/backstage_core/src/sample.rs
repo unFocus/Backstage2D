@@ -1,15 +1,17 @@
 //! Sample projects, built in code with fixed IDs so their files are stable.
 //! `samples/bounce.bs2d/` in the repo is `bounce()` saved to disk, and
-//! `samples/scenes.bs2d/` is `scenes()`; a test keeps them in sync.
+//! `samples/scenes.bs2d/` is `scenes()`, and `samples/lit.bs2d/` is
+//! `lit()`; a test keeps them in sync.
 
 use crate::animation::{Animation, Ease, EasePreset, Key, LoopMode, Marker, Property, Track, Value};
 use crate::geom::{Color, Vec2};
 use crate::graph::{Graph, Transition, Trigger};
-use crate::id::{AnimId, CompId, DrawingId, NodeId, StateId};
+use crate::id::{AnimId, CompId, DrawingId, MaterialId, NodeId, StateId};
 use crate::input::{Binding, Key as InputKey, PointerButton};
+use crate::lighting::{Bloom, Light, Lighting, Material};
 use crate::node::{Drawing, Instance, Node, NodeKind, Props, Repeat, TimeMode};
 use crate::project::{Composition, EditorPrefs, Project, ProjectSettings, PublishSettings, Scene};
-use crate::shape::{Paint, Shape, Stroke};
+use crate::shape::{Paint, ReliefLayer, Shape, Stroke, StyledPath, rect_path};
 use crate::time::Time;
 use std::collections::BTreeMap;
 
@@ -43,6 +45,14 @@ pub mod ids {
 
     pub const TITLE_SCENE: StateId = StateId::from_raw(0x717e_3000);
     pub const PLAY_SCENE: StateId = StateId::from_raw(0x5747_3000);
+
+    pub const LIT_STRIPES: NodeId = NodeId::from_raw(0x5747_1005);
+    pub const LIT_PILLOW: NodeId = NodeId::from_raw(0x5747_1006);
+    pub const LIT_RIBBED: NodeId = NodeId::from_raw(0x5747_1007);
+    pub const LIT_LAMP: NodeId = NodeId::from_raw(0xba11_1002);
+    pub const GLOW: MaterialId = MaterialId::from_raw(0x9100_0001);
+    pub const GLOSS: MaterialId = MaterialId::from_raw(0x9100_0002);
+    pub const GLASS: MaterialId = MaterialId::from_raw(0x9100_0003);
 }
 
 use ids::*;
@@ -101,6 +111,105 @@ pub fn scenes() -> Project {
             Transition { from: Some(PLAY_SCENE), to: TITLE_SCENE, on: Trigger::After(Time::from_secs(10)) },
         ],
     };
+    project
+}
+
+/// `bounce()` lit (ADR 0010), a showcase of lighting:
+/// - Each ball glows and carries a warm light, so it lights the ground, and
+///   bloom spreads its glow.
+/// - The ground is glossy, with a pillowed edge and grooves as relief.
+/// - Behind everything, glowing stripes pulse past white on the stage's
+///   `main` animation (an HDR colour multiply).
+/// - Two glass panes in front: a pillowed, tinted one over the free ball and
+///   a ribbed, clear one over the synced ball's path. They bend and filter
+///   the balls and stripes behind them.
+pub fn lit() -> Project {
+    let mut project = bounce();
+    project.settings.background = Color::rgb8(0x3a, 0x44, 0x58);
+    project.settings.lighting = Some(Lighting {
+        bloom: Some(Bloom { threshold: 1.0, strength: 0.9, radius: 24.0 }),
+        ..Lighting::new(Color::rgb8(0x28, 0x28, 0x30))
+    });
+    project.materials = BTreeMap::from([
+        (GLOW, Material::emissive("glow", 2.5)),
+        (GLOSS, Material::glossy("gloss", 1.2, 30.0)),
+        (GLASS, Material::glass("glass", 14.0, 1.5, 48.0)),
+    ]);
+    let solid = |r, g, b| Some(Paint::Solid(Color::rgb8(r, g, b)));
+
+    let ball = project.compositions.get_mut(&BALL).unwrap();
+    let NodeKind::Shape(body) = &mut ball.nodes.get_mut(&BALL_BODY).unwrap().kind else { unreachable!() };
+    body.paths[0].material = Some(GLOW);
+    ball.nodes.insert(
+        LIT_LAMP,
+        Node::new("lamp", NodeKind::Light(Light::new(Color::rgb8(0xff, 0xb0, 0x60), 3.0, 150.0, 50.0))),
+    );
+    // The lamp rides the body, bouncing with it.
+    ball.nodes.get_mut(&BALL_BODY).unwrap().children.push(LIT_LAMP);
+
+    let stage = project.compositions.get_mut(&STAGE).unwrap();
+    let NodeKind::Shape(ground) = &mut stage.nodes.get_mut(&GROUND).unwrap().kind else { unreachable!() };
+    ground.paths[0].material = Some(GLOSS);
+    ground.relief.push(ReliefLayer::Soft { path: ground.paths[0].path.clone(), lift: 10.0, width: 14.0 });
+    ground.relief.extend((0..14).map(|i| {
+        let x = 10.0 + i as f32 * 40.0;
+        ReliefLayer::Line {
+            points: vec![Vec2::new(x, 345.0), Vec2::new(x + 20.0, 395.0)],
+            width: 4.0,
+            amount: -3.0,
+        }
+    }));
+
+    let mut stripes = Shape::default();
+    for (i, (r, g, b)) in [(0xff, 0x30, 0x60), (0x30, 0xff, 0x90), (0x40, 0x70, 0xff), (0xff, 0xc0, 0x30)]
+        .into_iter()
+        .enumerate()
+    {
+        let path = rect_path(Vec2::new(0.0, 40.0 + i as f32 * 70.0), Vec2::new(550.0, 6.0));
+        stripes.paths.push(StyledPath::new(path, solid(r, g, b), None).with_material(GLOW));
+    }
+    let pane = |size: Vec2, (r, g, b), relief: Vec<ReliefLayer>| {
+        let outline = rect_path(-size / 2.0, size);
+        let mut shape = Shape::single(outline, solid(r, g, b), None);
+        shape.paths[0].material = Some(GLASS);
+        shape.relief = relief;
+        shape
+    };
+    let size = Vec2::new(120.0, 170.0);
+    let pillow = pane(
+        size,
+        (0xa0, 0xe8, 0xff),
+        vec![ReliefLayer::Soft { path: rect_path(-size / 2.0, size), lift: 10.0, width: 30.0 }],
+    );
+    let ribs = (0..8)
+        .map(|i| {
+            let x = -52.5 + i as f32 * 15.0;
+            ReliefLayer::Line {
+                points: vec![Vec2::new(x, -85.0), Vec2::new(x, 85.0)],
+                width: 7.0,
+                amount: 4.0,
+            }
+        })
+        .collect();
+    let ribbed = pane(size, (0xff, 0xff, 0xff), ribs);
+    stage.nodes.insert(LIT_STRIPES, Node::new("stripes", NodeKind::Shape(stripes)));
+    stage.nodes.insert(
+        LIT_PILLOW,
+        Node::new("pillow pane", NodeKind::Shape(pillow)).with_rest(Props::at(400.0, 200.0)),
+    );
+    stage.nodes.insert(
+        LIT_RIBBED,
+        Node::new("ribbed pane", NodeKind::Shape(ribbed)).with_rest(Props::at(190.0, 200.0)),
+    );
+    let root = stage.nodes.get_mut(&STAGE_ROOT).unwrap();
+    root.children.insert(0, LIT_STRIPES);
+    root.children.extend([LIT_PILLOW, LIT_RIBBED]);
+    let rgba = |at, v: f32| Key::new(at, Value::Rgba([v, v, v, 1.0]), Ease::Preset(EasePreset::EaseInOut));
+    stage.animations.get_mut(&STAGE_MAIN).unwrap().tracks.push(Track {
+        node: LIT_STRIPES,
+        property: Property::ColorMultiply,
+        keys: vec![rgba(Time::ZERO, 0.6), rgba(Time::from_secs(4), 2.0)],
+    });
     project
 }
 
@@ -365,14 +474,28 @@ mod tests {
     }
 
     /// Every checked-in sample folder and the code it comes from.
-    fn samples() -> [(&'static str, Project); 2] {
-        [("bounce.bs2d", bounce()), ("scenes.bs2d", scenes())]
+    fn samples() -> [(&'static str, Project); 3] {
+        [("bounce.bs2d", bounce()), ("scenes.bs2d", scenes()), ("lit.bs2d", lit())]
     }
 
     #[test]
     fn samples_are_valid() {
         for (name, project) in samples() {
             assert_eq!(project.validate(), Ok(()), "{name}");
+        }
+    }
+
+    /// The lit sample's lamps ride the bouncing bodies, not the balls' roots.
+    #[test]
+    fn lit_balls_carry_their_lamps() {
+        let project = lit();
+        let world = crate::World::load(&project, project.home());
+        for at in [Time::ZERO, secs(1, 4), secs(1, 2)] {
+            let scene = crate::evaluate(&project, &world, at);
+            let bodies: Vec<_> =
+                scene.items.iter().filter(|i| i.node == BALL_BODY).map(|i| i.transform.translation).collect();
+            let lamps: Vec<_> = scene.lights.iter().map(|l| l.position).collect();
+            assert_eq!(lamps, bodies, "at {at:?}");
         }
     }
 

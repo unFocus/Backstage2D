@@ -529,3 +529,14 @@ fn glass_bends_and_filters_the_backdrop() {
         render_project(&project, Presentation::Player, (400, 300), Time::ZERO, 1.0, |_| None, |_| Vec::new());
     check("glass_400x300_1x", image);
 }
+
+/// The lit sample (`sample::lit()`, `samples/lit.bs2d`): glowing balls
+/// lighting a glossy, grooved ground, pulsing stripes, and glass panes over
+/// them, as the player shows it.
+#[test]
+fn lit_sample() {
+    let project = sample::lit();
+    let image =
+        render_project(&project, Presentation::Player, (550, 400), secs(5, 4), 1.0, |_| None, |_| Vec::new());
+    check("lit_sample_550x400_1x", image);
+}

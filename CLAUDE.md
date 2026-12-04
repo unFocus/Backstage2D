@@ -55,6 +55,7 @@ scripts/check.sh                                   # everything CI runs; must pa
 cargo run -p backstage_tools [-- project.bs2d]     # editor (starts backstage_stage itself)
 cargo run -p backstage_player -- samples/bounce.bs2m      # a movie, or a project folder
 cargo run -p backstage_player -- samples/scenes.bs2d --input-log   # the director: Enter or click starts; back after 10 s
+cargo run -p backstage_player -- samples/lit.bs2d          # lighting: glowing balls, relief, bloom, glass panes (also opens in the editor)
 cargo run -p brick_breaker                                # the M6 template game (arrows or pointer; Enter/Up launches)
 BACKSTAGE_BLESS=1 cargo test -p brick_breaker checked_in  # rewrite samples/brick_breaker.bs2d from its code
 cargo run -p brick_breaker -- --record out.ron             # record play as an input log (also --replay in.ron)
@@ -204,7 +205,7 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   `set_node` inside it) beat animation, which beats rest values. Frames
   between ticks interpolate them from the tick's start
   (`looking_ahead(project, dt)`); call `snap` after a teleport.
-- **Lighting** (ADR 0010's first slice): a project with
+- **Lighting** (ADR 0010's first slice; `samples/lit.bs2d` shows it): a project with
   `settings.lighting` is lit; without, lights, materials, and relief are
   ignored and it draws as before. Lights are `NodeKind::Light` nodes (in
   `Scene.lights`); `project.materials` is a palette named per path

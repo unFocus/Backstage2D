@@ -1,0 +1,431 @@
+#![enable(implicit_some)]
+#![enable(unwrap_variant_newtypes)]
+(
+    id: "comp_0000001bme001",
+    name: "Stage",
+    root: "node_0000001bme400",
+    nodes: {
+        "node_0000001bme400": (
+            name: "stage",
+            kind: Group,
+            children: [
+                "node_0000001bme405",
+                "node_0000001bme401",
+                "node_0000001bme404",
+                "node_0000001bme402",
+                "node_0000001bme403",
+                "node_0000001bme406",
+                "node_0000001bme407",
+            ],
+        ),
+        "node_0000001bme401": (
+            name: "ground",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(0.0, 340.0),
+                            LineTo(550.0, 340.0),
+                            LineTo(550.0, 400.0),
+                            LineTo(0.0, 400.0),
+                            Close,
+                        ],
+                        fill: Solid("#6abf4b"),
+                        material: "mat_00000028g0002",
+                    ),
+                ],
+                relief: [
+                    Soft(
+                        path: [
+                            MoveTo(0.0, 340.0),
+                            LineTo(550.0, 340.0),
+                            LineTo(550.0, 400.0),
+                            LineTo(0.0, 400.0),
+                            Close,
+                        ],
+                        lift: 10.0,
+                        width: 14.0,
+                    ),
+                    Line(
+                        points: [
+                            (10.0, 345.0),
+                            (30.0, 395.0),
+                        ],
+                        width: 4.0,
+                        amount: -3.0,
+                    ),
+                    Line(
+                        points: [
+                            (50.0, 345.0),
+                            (70.0, 395.0),
+                        ],
+                        width: 4.0,
+                        amount: -3.0,
+                    ),
+                    Line(
+                        points: [
+                            (90.0, 345.0),
+                            (110.0, 395.0),
+                        ],
+                        width: 4.0,
+                        amount: -3.0,
+                    ),
+                    Line(
+                        points: [
+                            (130.0, 345.0),
+                            (150.0, 395.0),
+                        ],
+                        width: 4.0,
+                        amount: -3.0,
+                    ),
+                    Line(
+                        points: [
+                            (170.0, 345.0),
+                            (190.0, 395.0),
+                        ],
+                        width: 4.0,
+                        amount: -3.0,
+                    ),
+                    Line(
+                        points: [
+                            (210.0, 345.0),
+                            (230.0, 395.0),
+                        ],
+                        width: 4.0,
+                        amount: -3.0,
+                    ),
+                    Line(
+                        points: [
+                            (250.0, 345.0),
+                            (270.0, 395.0),
+                        ],
+                        width: 4.0,
+                        amount: -3.0,
+                    ),
+                    Line(
+                        points: [
+                            (290.0, 345.0),
+                            (310.0, 395.0),
+                        ],
+                        width: 4.0,
+                        amount: -3.0,
+                    ),
+                    Line(
+                        points: [
+                            (330.0, 345.0),
+                            (350.0, 395.0),
+                        ],
+                        width: 4.0,
+                        amount: -3.0,
+                    ),
+                    Line(
+                        points: [
+                            (370.0, 345.0),
+                            (390.0, 395.0),
+                        ],
+                        width: 4.0,
+                        amount: -3.0,
+                    ),
+                    Line(
+                        points: [
+                            (410.0, 345.0),
+                            (430.0, 395.0),
+                        ],
+                        width: 4.0,
+                        amount: -3.0,
+                    ),
+                    Line(
+                        points: [
+                            (450.0, 345.0),
+                            (470.0, 395.0),
+                        ],
+                        width: 4.0,
+                        amount: -3.0,
+                    ),
+                    Line(
+                        points: [
+                            (490.0, 345.0),
+                            (510.0, 395.0),
+                        ],
+                        width: 4.0,
+                        amount: -3.0,
+                    ),
+                    Line(
+                        points: [
+                            (530.0, 345.0),
+                            (550.0, 395.0),
+                        ],
+                        width: 4.0,
+                        amount: -3.0,
+                    ),
+                ],
+            ),
+        ),
+        "node_0000001bme402": (
+            name: "free ball",
+            kind: Instance(
+                comp: "comp_0000002x12001",
+                time: Free(
+                    animation: "anim_0000002x12800",
+                ),
+            ),
+            rest: (
+                transform: (
+                    position: (400.0, 300.0),
+                ),
+            ),
+        ),
+        "node_0000001bme403": (
+            name: "synced ball",
+            kind: Instance(
+                comp: "comp_0000002x12001",
+                time: Synced(
+                    animation: "anim_0000002x12800",
+                    offset: "0.25s",
+                ),
+            ),
+            rest: (
+                transform: (
+                    position: (120.0, 300.0),
+                ),
+            ),
+        ),
+        "node_0000001bme404": (
+            name: "eyes",
+            kind: Instance(
+                comp: "comp_0000002rhe001",
+                time: Synced(
+                    animation: "anim_0000002rhe800",
+                ),
+            ),
+            rest: (
+                transform: (
+                    position: (275.0, 90.0),
+                ),
+            ),
+        ),
+        "node_0000001bme405": (
+            name: "stripes",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(0.0, 40.0),
+                            LineTo(550.0, 40.0),
+                            LineTo(550.0, 46.0),
+                            LineTo(0.0, 46.0),
+                            Close,
+                        ],
+                        fill: Solid("#ff3060"),
+                        material: "mat_00000028g0001",
+                    ),
+                    (
+                        path: [
+                            MoveTo(0.0, 110.0),
+                            LineTo(550.0, 110.0),
+                            LineTo(550.0, 116.0),
+                            LineTo(0.0, 116.0),
+                            Close,
+                        ],
+                        fill: Solid("#30ff90"),
+                        material: "mat_00000028g0001",
+                    ),
+                    (
+                        path: [
+                            MoveTo(0.0, 180.0),
+                            LineTo(550.0, 180.0),
+                            LineTo(550.0, 186.0),
+                            LineTo(0.0, 186.0),
+                            Close,
+                        ],
+                        fill: Solid("#4070ff"),
+                        material: "mat_00000028g0001",
+                    ),
+                    (
+                        path: [
+                            MoveTo(0.0, 250.0),
+                            LineTo(550.0, 250.0),
+                            LineTo(550.0, 256.0),
+                            LineTo(0.0, 256.0),
+                            Close,
+                        ],
+                        fill: Solid("#ffc030"),
+                        material: "mat_00000028g0001",
+                    ),
+                ],
+            ),
+        ),
+        "node_0000001bme406": (
+            name: "pillow pane",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(-60.0, -85.0),
+                            LineTo(60.0, -85.0),
+                            LineTo(60.0, 85.0),
+                            LineTo(-60.0, 85.0),
+                            Close,
+                        ],
+                        fill: Solid("#a0e8ff"),
+                        material: "mat_00000028g0003",
+                    ),
+                ],
+                relief: [
+                    Soft(
+                        path: [
+                            MoveTo(-60.0, -85.0),
+                            LineTo(60.0, -85.0),
+                            LineTo(60.0, 85.0),
+                            LineTo(-60.0, 85.0),
+                            Close,
+                        ],
+                        lift: 10.0,
+                        width: 30.0,
+                    ),
+                ],
+            ),
+            rest: (
+                transform: (
+                    position: (400.0, 200.0),
+                ),
+            ),
+        ),
+        "node_0000001bme407": (
+            name: "ribbed pane",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(-60.0, -85.0),
+                            LineTo(60.0, -85.0),
+                            LineTo(60.0, 85.0),
+                            LineTo(-60.0, 85.0),
+                            Close,
+                        ],
+                        fill: Solid("#ffffff"),
+                        material: "mat_00000028g0003",
+                    ),
+                ],
+                relief: [
+                    Line(
+                        points: [
+                            (-52.5, -85.0),
+                            (-52.5, 85.0),
+                        ],
+                        width: 7.0,
+                        amount: 4.0,
+                    ),
+                    Line(
+                        points: [
+                            (-37.5, -85.0),
+                            (-37.5, 85.0),
+                        ],
+                        width: 7.0,
+                        amount: 4.0,
+                    ),
+                    Line(
+                        points: [
+                            (-22.5, -85.0),
+                            (-22.5, 85.0),
+                        ],
+                        width: 7.0,
+                        amount: 4.0,
+                    ),
+                    Line(
+                        points: [
+                            (-7.5, -85.0),
+                            (-7.5, 85.0),
+                        ],
+                        width: 7.0,
+                        amount: 4.0,
+                    ),
+                    Line(
+                        points: [
+                            (7.5, -85.0),
+                            (7.5, 85.0),
+                        ],
+                        width: 7.0,
+                        amount: 4.0,
+                    ),
+                    Line(
+                        points: [
+                            (22.5, -85.0),
+                            (22.5, 85.0),
+                        ],
+                        width: 7.0,
+                        amount: 4.0,
+                    ),
+                    Line(
+                        points: [
+                            (37.5, -85.0),
+                            (37.5, 85.0),
+                        ],
+                        width: 7.0,
+                        amount: 4.0,
+                    ),
+                    Line(
+                        points: [
+                            (52.5, -85.0),
+                            (52.5, 85.0),
+                        ],
+                        width: 7.0,
+                        amount: 4.0,
+                    ),
+                ],
+            ),
+            rest: (
+                transform: (
+                    position: (190.0, 200.0),
+                ),
+            ),
+        ),
+    },
+    animations: {
+        "anim_0000001bme800": (
+            name: "main",
+            duration: "4s",
+            looping: PingPong,
+            tracks: [
+                (
+                    node: "node_0000001bme403",
+                    property: X,
+                    keys: [
+                        (
+                            at: "0s",
+                            value: Number(120.0),
+                            ease: Preset(EaseInOut),
+                        ),
+                        (
+                            at: "4s",
+                            value: Number(260.0),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000001bme405",
+                    property: ColorMultiply,
+                    keys: [
+                        (
+                            at: "0s",
+                            value: Rgba(0.6, 0.6, 0.6, 1.0),
+                            ease: Preset(EaseInOut),
+                        ),
+                        (
+                            at: "4s",
+                            value: Rgba(2.0, 2.0, 2.0, 1.0),
+                            ease: Preset(EaseInOut),
+                        ),
+                    ],
+                ),
+            ],
+            markers: [
+                (
+                    name: "start",
+                    at: "0s",
+                ),
+            ],
+        ),
+    },
+    default_animation: "anim_0000001bme800",
+)
