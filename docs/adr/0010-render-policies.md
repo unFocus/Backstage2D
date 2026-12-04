@@ -109,10 +109,23 @@ off the engine"), as general features driven by project data, not a game hook:
 - **HDR colour:** in a lit frame the colour transform isn't clamped, so a
   multiply above 1 on something emissive makes it glow brighter. That's how
   an animated pulse reaches the bloom.
+- **Glass** (`Material.glass`, with a `refraction` in stage units): a glass
+  path shows the **backdrop**, everything drawn before the first glass item
+  in the frame, lit, bent by the glass's own normals (relief) and filtered by
+  its fill colour (white is clear), with its own highlights and emission.
+  When a frame has glass, the art pass stops at the first glass item, the
+  backdrop is lit into its own target, and the rest is drawn on. So glass
+  doesn't show other glass behind it, only the backdrop. Render layers (M8)
+  would make the backdrop "the layers below" instead.
 - **Not yet channels in general.** The four targets are fixed (albedo,
-  normal and height, emission, surface), not the declared channels above,
+  normal and height, surface, glass), not the declared channels above,
   and there's no final remap or perception mode. Those, render layers, and
   custom materials stay M8 work.
+- **WebGPU allows 32 bytes a sample** across a pass's colour targets, and
+  each target costs 8 whatever its format. So emission isn't its own colour:
+  it's a strength in the surface target (with gloss and shininess), times the
+  albedo. A colour transform past 1 scales the albedo back into range,
+  keeping its hue, and adds the excess to that strength.
 - **Passes:** art (multisampled channels, resolved), lighting (ambient plus
   every light, diffuse and highlights, in linear light, then exposure;
   emission is the brighter of lit colour and emission, as the experiment
@@ -127,7 +140,8 @@ off the engine"), as general features driven by project data, not a game hook:
   instance transforms, pixel-art snapping, and the editor's overlays
   (`backstage_render::lit`). The editor's stage shows a lit project lit.
 - **Memory:** 24 bytes a pixel of channels, five times over (multisampled and
-  resolved), plus the light and bloom targets: about 280 MB at 1080p.
+  resolved), plus the light, backdrop, and bloom targets: about 290 MB at
+  1080p.
   Lower-resolution or non-multisampled channels remain the saving to try.
 
 ### Text

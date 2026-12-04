@@ -120,7 +120,9 @@ pub enum ValidationError {
     BadLight { comp: CompId, node: NodeId },
     #[error("{comp}: node {node}'s relief has a layer with a measure that isn't a number")]
     BadRelief { comp: CompId, node: NodeId },
-    #[error("material {0}: emission, gloss, and shininess must be 0 or more")]
+    #[error(
+        "material {0}: emission, gloss, shininess, and refraction must be 0 or more (refraction at most 64)"
+    )]
     BadMaterial(MaterialId),
     #[error("lighting: exposure, and bloom's threshold, strength, and radius, must be 0 or more")]
     BadLighting,
@@ -202,7 +204,10 @@ fn non_negative(v: f32) -> bool {
 /// The materials' own numbers make sense.
 fn check_materials(project: &Project, errors: &mut Vec<ValidationError>) {
     for (&id, m) in &project.materials {
-        if ![m.emission, m.gloss, m.shininess].into_iter().all(non_negative) {
+        let refraction = m.glass.map_or(0.0, |g| g.refraction);
+        if ![m.emission, m.gloss, m.shininess, refraction].into_iter().all(non_negative)
+            || refraction > crate::lighting::Glass::MAX_REFRACTION
+        {
             errors.push(ValidationError::BadMaterial(id));
         }
     }
@@ -999,6 +1004,13 @@ mod tests {
             p.materials.insert(MaterialId::from_raw(1), crate::Material::glossy("bad", -1.0, 8.0));
         });
         assert!(has(&e, |e| matches!(e, E::BadMaterial(_))));
+        for refraction in [-1.0, 65.0, f32::NAN] {
+            let e = errors(|p| {
+                p.materials
+                    .insert(MaterialId::from_raw(1), crate::Material::glass("bad", refraction, 1.0, 8.0));
+            });
+            assert!(has(&e, |e| matches!(e, E::BadMaterial(_))), "{refraction}");
+        }
 
         let e = errors(|p| {
             let bloom = crate::Bloom { radius: -4.0, ..crate::Bloom::default() };

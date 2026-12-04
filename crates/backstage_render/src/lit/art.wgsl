@@ -13,7 +13,7 @@ struct Relief {
 
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(1) @binding(0) var<storage, read> paints: array<Paint>;
-// Per paint: emission, gloss, shininess, unused.
+// Per paint: emission, gloss, shininess, and glass's refraction (-1: not glass).
 @group(1) @binding(1) var<storage, read> surfaces: array<vec4<f32>>;
 @group(1) @binding(2) var relief_map: texture_2d<f32>;
 @group(1) @binding(3) var relief_sampler: sampler;
@@ -61,14 +61,16 @@ fn vs_main(v: VertexIn) -> VertexOut {
 }
 
 struct Channels {
-    // The colour as authored (sRGB), for lighting.
+    // The colour as authored (sRGB), for lighting. A colour transform past
+    // 1 is scaled back into range here, keeping its hue, and the excess
+    // goes into the emission strength.
     @location(0) albedo: vec4<f32>,
     // Stage normal xy, height in stage units.
     @location(1) normal_height: vec4<f32>,
-    // Linear light it gives off (HDR).
-    @location(2) emission: vec4<f32>,
-    // Gloss / 8, shininess / 512.
-    @location(3) surface: vec4<f32>,
+    // Emission strength (linear light per unit of albedo), gloss, shininess.
+    @location(2) surface: vec4<f32>,
+    // Glass: coverage, refraction / 64.
+    @location(3) glass: vec4<f32>,
 }
 
 @fragment
@@ -83,10 +85,14 @@ fn fs_main(in: VertexOut) -> Channels {
     let c = paint_color(paints[in.paint], in.local) * in.multiply + in.add;
     let alpha = clamp(c.a, 0.0, 1.0) * in.opacity_height.x;
     let surface = surfaces[in.paint];
+    let rgb = max(c.rgb, vec3(0.0));
+    let over = max(max(rgb.r, max(rgb.g, rgb.b)), 1.0);
     var out: Channels;
-    out.albedo = vec4(clamp(c.rgb, vec3(0.0), vec3(1.0)), alpha);
+    out.albedo = vec4(rgb / over, alpha);
     out.normal_height = vec4(normal, texel.z * in.opacity_height.y, alpha);
-    out.emission = vec4(to_linear(max(c.rgb, vec3(0.0))) * surface.x, alpha);
-    out.surface = vec4(clamp(surface.y / 8.0, 0.0, 1.0), clamp(surface.z / 512.0, 0.0, 1.0), 0.0, alpha);
+    out.surface = vec4(surface.x * to_linear(vec3(over)).x, surface.y, surface.z, alpha);
+    // Anything else drawn over glass covers it.
+    let glass = vec4(1.0, clamp(surface.w / 64.0, 0.0, 1.0), 0.0, alpha);
+    out.glass = select(vec4(0.0, 0.0, 0.0, alpha), glass, surface.w >= 0.0);
     return out;
 }

@@ -253,9 +253,10 @@ frames). The steps inside each milestone get planned when it starts.
     exposure, bloom), and the passes: channels, lighting, bloom, a hue-keeping
     tone map. Unlit projects draw exactly as before. See ADR 0010's and
     0011's implementation notes.
-  - [ ] Part 2: glass. A material that shows the lit backdrop behind it
-    (everything drawn before the first glass item), refracted by its relief
-    and tinted by its fill, with its own highlights.
+  - [x] Part 2: glass. A material (`Material.glass`) that shows the lit
+    backdrop behind it (everything drawn before the first glass item),
+    refracted by its relief and filtered by its fill, with its own
+    highlights.
   - [ ] Part 3: the brick breaker's look. The tapestry (woven threads with
     relief, emissive strands pulsing on their own clock), glass-block bricks
     tinted by row, a lit ball and paddle, glossy walls, and a brick that

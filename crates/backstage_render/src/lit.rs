@@ -1,12 +1,15 @@
 //! Lit frames (ADR 0010's lighting section, the first slice): a project
 //! with [`Lighting`] draws its items into channels (albedo, normal and
-//! height, emission, surface), lights them with the scene's lights, glows
-//! (bloom), and tone-maps the result into the output.
+//! height, surface (emission strength, gloss, shininess), and glass), lights
+//! them with the scene's lights, glows (bloom), and tone-maps the result into
+//! the output.
 //!
 //! The passes, per frame:
 //! 1. **Art**: each item into the four multisampled channels, resolved. Relief
 //!    comes from each shape's baked map ([`crate::relief`]), turned with the
-//!    item; materials come per paint.
+//!    item; materials come per paint. With glass in the frame, the items
+//!    before the first glass are drawn and lit first: the **backdrop**, which
+//!    glass shows, bent by its normals and filtered by its colour.
 //! 2. **Light**: ambient plus every light, diffuse and highlights, in linear
 //!    light, scaled by the exposure. Emission shows through the dark.
 //! 3. **Bloom**, if the project asks for it: light past the threshold,
@@ -26,11 +29,12 @@ use wgpu::util::DeviceExt;
 
 const ALBEDO: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const NORMAL_HEIGHT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
-const EMISSION: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
-const SURFACE: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+const SURFACE: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+const GLASS: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const LIGHT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// The art pass's targets, in location order.
-const CHANNELS: [wgpu::TextureFormat; 4] = [ALBEDO, NORMAL_HEIGHT, EMISSION, SURFACE];
+/// WebGPU allows 32 bytes a sample across them, and each of these costs 8.
+const CHANNELS: [wgpu::TextureFormat; 4] = [ALBEDO, NORMAL_HEIGHT, SURFACE, GLASS];
 /// Bloom never runs more halvings than this.
 const MAX_BLOOM_LEVELS: u32 = 8;
 
@@ -95,8 +99,8 @@ pub fn normal_matrix(m: Mat2) -> Mat2 {
     m.inverse().transpose() * det.abs().sqrt()
 }
 
-/// How a paint answers light: emission, gloss, shininess, and an unused
-/// fourth. Matte without a material; the editor's outlines show their own
+/// How a paint answers light: emission, gloss, shininess, and glass's
+/// refraction (-1 when it isn't glass). Matte without a material; the editor's outlines show their own
 /// colour.
 pub(crate) fn surfaces(
     project: &Project,
@@ -108,11 +112,11 @@ pub(crate) fn surfaces(
         .iter()
         .map(|&path| {
             if outline {
-                return [1.0, 0.0, 1.0, 0.0];
+                return [1.0, 0.0, 1.0, -1.0];
             }
             match material_of_path(path as usize).and_then(|id| project.materials.get(&id)) {
-                Some(m) => [m.emission, m.gloss, m.shininess, 0.0],
-                None => [0.0, 0.0, 1.0, 0.0],
+                Some(m) => [m.emission, m.gloss, m.shininess, m.glass.map_or(-1.0, |g| g.refraction)],
+                None => [0.0, 0.0, 1.0, -1.0],
             }
         })
         .collect()
@@ -178,6 +182,8 @@ pub fn bloom_levels(radius: f32, size: (u32, u32)) -> u32 {
 /// A mesh's bind group for the art pass.
 pub(crate) struct LitMesh {
     pub bind_group: wgpu::BindGroup,
+    /// Some paint is glass: the frame's backdrop ends before it.
+    pub glass: bool,
 }
 
 /// Everything sized to the output.
@@ -188,6 +194,10 @@ struct Targets {
     channels: Vec<(wgpu::TextureView, wgpu::TextureView)>,
     light: wgpu::TextureView,
     light_bind: wgpu::BindGroup,
+    /// The light of what's drawn before the first glass, which glass shows,
+    /// and the bind group that lights it (with no backdrop of its own).
+    backdrop: wgpu::TextureView,
+    backdrop_bind: wgpu::BindGroup,
     /// Halvings of the light: level 1 is half size.
     bloom: Vec<wgpu::TextureView>,
     /// The prefilter's source is the light; each later step's, the level
@@ -456,6 +466,8 @@ impl Lit {
                 texture_entry(3),
                 texture_entry(4),
                 texture_entry(5),
+                texture_entry(6),
+                sampler_entry(7),
             ],
         );
         let bloom_layout = layout(device, "bloom", &[texture_entry(0), sampler_entry(1), uniform_entry(2)]);
@@ -571,6 +583,7 @@ impl Lit {
         surfaces: &[[f32; 4]],
         relief: Option<&Relief>,
     ) -> LitMesh {
+        let glass = surfaces.iter().any(|s| s[3] >= 0.0);
         let surfaces = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("surfaces"),
             contents: bytemuck::cast_slice(surfaces),
@@ -600,7 +613,7 @@ impl Lit {
                 wgpu::BindGroupEntry { binding: 4, resource: uniform.as_entire_binding() },
             ],
         });
-        LitMesh { bind_group }
+        LitMesh { bind_group, glass }
     }
 
     fn targets(&mut self, device: &wgpu::Device, size: (u32, u32), bloom_levels: u32, samples: u32) {
@@ -617,24 +630,35 @@ impl Lit {
             })
             .collect();
         let light = texture(device, "light", size, LIGHT, 1);
-        let mut entries = vec![
-            wgpu::BindGroupEntry { binding: 0, resource: self.lighting.as_entire_binding() },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: self.lights.as_ref().unwrap().1.as_entire_binding(),
-            },
-        ];
-        for (i, (_, resolved)) in channels.iter().enumerate() {
+        let backdrop = texture(device, "backdrop", size, LIGHT, 1);
+        let lighting_group = |behind: &wgpu::TextureView| {
+            let lights = self.lights.as_ref().unwrap().1.as_entire_binding();
+            let mut entries = vec![
+                wgpu::BindGroupEntry { binding: 0, resource: self.lighting.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: lights },
+            ];
+            for (i, (_, resolved)) in channels.iter().enumerate() {
+                entries.push(wgpu::BindGroupEntry {
+                    binding: 2 + i as u32,
+                    resource: wgpu::BindingResource::TextureView(resolved),
+                });
+            }
             entries.push(wgpu::BindGroupEntry {
-                binding: 2 + i as u32,
-                resource: wgpu::BindingResource::TextureView(resolved),
+                binding: 6,
+                resource: wgpu::BindingResource::TextureView(behind),
             });
-        }
-        let light_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("lighting"),
-            layout: &self.light_layout,
-            entries: &entries,
-        });
+            entries.push(wgpu::BindGroupEntry {
+                binding: 7,
+                resource: wgpu::BindingResource::Sampler(&self.sampler),
+            });
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("lighting"),
+                layout: &self.light_layout,
+                entries: &entries,
+            })
+        };
+        let light_bind = lighting_group(&backdrop);
+        let backdrop_bind = lighting_group(&self.black);
 
         let bloom_group = |source: &wgpu::TextureView| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -681,6 +705,8 @@ impl Lit {
             channels,
             light,
             light_bind,
+            backdrop,
+            backdrop_bind,
             bloom,
             bloom_down,
             bloom_up,
@@ -754,38 +780,51 @@ impl Lit {
             wgpu::Color::TRANSPARENT,
             wgpu::Color::TRANSPARENT,
         ];
-        let attachments: Vec<_> = targets
-            .channels
-            .iter()
-            .zip(clears)
-            .map(|((multisampled, resolved), clear)| {
-                Some(wgpu::RenderPassColorAttachment {
-                    view: multisampled,
-                    depth_slice: None,
-                    resolve_target: Some(resolved),
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(clear), store: wgpu::StoreOp::Discard },
-                })
-            })
-            .collect();
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("lit art"),
-                color_attachments: &attachments,
-                ..Default::default()
-            });
-            pass.set_pipeline(&self.art_pipeline);
-            pass.set_bind_group(0, globals, &[]);
-            if !frame.instances.is_empty() {
-                pass.set_vertex_buffer(1, self.instances.as_ref().unwrap().1.slice(..));
-                for (mesh, instance) in draws {
-                    let Some(lit) = mesh.lit.as_ref() else { continue };
-                    pass.set_bind_group(1, &lit.bind_group, &[]);
-                    pass.set_vertex_buffer(0, mesh.vertices.slice(..));
-                    pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..mesh.index_count, 0, instance..instance + 1);
+        let draws: Vec<_> =
+            draws.filter_map(|(mesh, instance)| Some((mesh, mesh.lit.as_ref()?, instance))).collect();
+        // Glass shows what's drawn before the first glass: the backdrop.
+        let split = draws.iter().position(|(_, lit, _)| lit.glass);
+        let instances = self.instances.as_ref().map(|(_, b)| b);
+        let art_pass =
+            |encoder: &mut wgpu::CommandEncoder, draws: &[(&crate::GpuMesh, &LitMesh, u32)], first: bool| {
+                let attachments: Vec<_> = targets
+                    .channels
+                    .iter()
+                    .zip(clears)
+                    .map(|((multisampled, resolved), clear)| {
+                        Some(wgpu::RenderPassColorAttachment {
+                            view: multisampled,
+                            depth_slice: None,
+                            resolve_target: Some(resolved),
+                            ops: wgpu::Operations {
+                                load: if first { wgpu::LoadOp::Clear(clear) } else { wgpu::LoadOp::Load },
+                                // Kept when the rest is drawn on after the backdrop.
+                                store: if first && split.is_some() {
+                                    wgpu::StoreOp::Store
+                                } else {
+                                    wgpu::StoreOp::Discard
+                                },
+                            },
+                        })
+                    })
+                    .collect();
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("lit art"),
+                    color_attachments: &attachments,
+                    ..Default::default()
+                });
+                pass.set_pipeline(&self.art_pipeline);
+                pass.set_bind_group(0, globals, &[]);
+                if let Some(buffer) = instances.filter(|_| !draws.is_empty()) {
+                    pass.set_vertex_buffer(1, buffer.slice(..));
+                    for (mesh, lit, instance) in draws {
+                        pass.set_bind_group(1, &lit.bind_group, &[]);
+                        pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+                        pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+                        pass.draw_indexed(0..mesh.index_count, 0, *instance..*instance + 1);
+                    }
                 }
-            }
-        }
+            };
         let fullscreen_pass = |encoder: &mut wgpu::CommandEncoder,
                                label: &str,
                                target: &wgpu::TextureView,
@@ -807,6 +846,22 @@ impl Lit {
             pass.draw(0..3, 0..1);
         };
         let clear = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
+        match split {
+            Some(at) => {
+                art_pass(encoder, &draws[..at], true);
+                let backdrop = &targets.backdrop_bind;
+                fullscreen_pass(
+                    encoder,
+                    "backdrop",
+                    &targets.backdrop,
+                    clear,
+                    &self.light_pipeline,
+                    backdrop,
+                );
+                art_pass(encoder, &draws[at..], false);
+            }
+            None => art_pass(encoder, &draws, true),
+        }
         fullscreen_pass(
             encoder,
             "lighting",
@@ -909,8 +964,12 @@ mod tests {
         let of_shape = |i: usize| shape.paths[i].material;
         assert_eq!(
             surfaces(&project, of_shape, &[0, 1], false),
-            [[0.0, 0.0, 1.0, 0.0], [3.0, 0.5, Material::DEFAULT_SHININESS, 0.0]]
+            [[0.0, 0.0, 1.0, -1.0], [3.0, 0.5, Material::DEFAULT_SHININESS, -1.0]]
         );
-        assert_eq!(surfaces(&project, of_shape, &[0], true), [[1.0, 0.0, 1.0, 0.0]]);
+        assert_eq!(surfaces(&project, of_shape, &[0], true), [[1.0, 0.0, 1.0, -1.0]]);
+        // Glass carries its refraction, even a flat pane's 0.
+        let pane = backstage_core::MaterialId::from_raw(2);
+        project.materials.insert(pane, Material::glass("pane", 0.0, 1.0, 40.0));
+        assert_eq!(surfaces(&project, |_| Some(pane), &[0], false), [[0.0, 1.0, 40.0, 0.0]]);
     }
 }

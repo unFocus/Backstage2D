@@ -26,8 +26,12 @@ struct Lighting {
 @group(0) @binding(1) var<storage, read> lights: array<Light>;
 @group(0) @binding(2) var albedo_channel: texture_2d<f32>;
 @group(0) @binding(3) var normal_height_channel: texture_2d<f32>;
-@group(0) @binding(4) var emission_channel: texture_2d<f32>;
-@group(0) @binding(5) var surface_channel: texture_2d<f32>;
+// Emission strength, gloss, shininess.
+@group(0) @binding(4) var surface_channel: texture_2d<f32>;
+@group(0) @binding(5) var glass_channel: texture_2d<f32>;
+// The lit backdrop that glass shows (black while lighting the backdrop itself).
+@group(0) @binding(6) var backdrop: texture_2d<f32>;
+@group(0) @binding(7) var smooth_sampler: sampler;
 
 @vertex
 fn vs_main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
@@ -39,10 +43,10 @@ fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let pixel = vec2<i32>(position.xy);
     let albedo = to_linear(textureLoad(albedo_channel, pixel, 0).rgb);
     let normal_height = textureLoad(normal_height_channel, pixel, 0);
-    let emission = textureLoad(emission_channel, pixel, 0).rgb;
     let surface = textureLoad(surface_channel, pixel, 0);
-    let gloss = surface.x * 8.0;
-    let shininess = max(surface.y * 512.0, 1.0);
+    let emission = albedo * surface.x;
+    let gloss = surface.y;
+    let shininess = max(surface.z, 1.0);
 
     let p = lighting.inverse0 * position.x + lighting.inverse1 * position.y + lighting.inverse2;
     let tilt = normal_height.xy;
@@ -67,5 +71,19 @@ fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     // emission, not their sum, so light falling on a glowing surface can't
     // wash it out of its own hue (ADR 0010's findings).
     let lit = max(albedo * received, emission) + highlight * gloss;
-    return vec4(lit * lighting.exposure, 1.0);
+
+    // Glass: the backdrop, bent by the surface's tilt and filtered by its
+    // colour, with its own highlights and glow.
+    let glass = textureLoad(glass_channel, pixel, 0);
+    var shown = lit * lighting.exposure;
+    if glass.r > 0.0 {
+        // Physical pixels per stage unit.
+        let fit = 1.0 / max(length(lighting.inverse0), 1e-6);
+        let bend = glass.g / glass.r * 64.0 * fit;
+        let size = vec2<f32>(textureDimensions(backdrop));
+        let behind = textureSampleLevel(backdrop, smooth_sampler, (position.xy + tilt * bend) / size, 0.0).rgb;
+        let through = max(behind * albedo, emission * lighting.exposure) + highlight * gloss * lighting.exposure;
+        shown = mix(shown, through, glass.r);
+    }
+    return vec4(shown, 1.0);
 }

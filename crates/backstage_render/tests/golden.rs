@@ -431,3 +431,101 @@ fn lit_in_the_editor_keeps_its_marks_unlit() {
     );
     check("lit_editor_500x400_1x", image);
 }
+
+/// Glass (ADR 0010): three panes over a backdrop of glowing stripes and a
+/// checked floor. A pillowed, tinted pane bends the stripes at its edges; a
+/// ribbed clear one bends them along its ribs; a flat one only filters them.
+/// A light gives the panes highlights, and a matte disc drawn after the glass
+/// covers it.
+fn glass_project() -> backstage_core::Project {
+    use backstage_core::shape::rect_path;
+    use backstage_core::{
+        Bloom, Color, Light, Lighting, Material, MaterialId, Node, NodeId, NodeKind, Paint, Props,
+        ReliefLayer, Shape, StyledPath, Vec2,
+    };
+    let mut project = backstage_core::Project::blank();
+    project.settings.stage_width = 400;
+    project.settings.stage_height = 300;
+    project.settings.background = Color::rgb8(0x30, 0x30, 0x38);
+    project.settings.lighting = Some(Lighting {
+        bloom: Some(Bloom { threshold: 1.0, strength: 0.6, radius: 12.0 }),
+        ..Lighting::new(Color::rgb8(0x60, 0x60, 0x68))
+    });
+    let (glow, pane, flat) = (MaterialId::from_raw(1), MaterialId::from_raw(2), MaterialId::from_raw(3));
+    project.materials.insert(glow, Material::emissive("glow", 2.0));
+    project.materials.insert(pane, Material::glass("pane", 14.0, 1.5, 48.0));
+    project.materials.insert(flat, Material::glass("flat", 0.0, 1.5, 48.0));
+    let solid = |c: u32| Some(Paint::Solid(Color::rgb8((c >> 16) as u8, (c >> 8) as u8, c as u8)));
+
+    // The backdrop: a checked floor and glowing stripes.
+    let mut checks = Shape::default();
+    for row in 0..15 {
+        for col in 0..20 {
+            if (row + col) % 2 == 0 {
+                let at = Vec2::new(col as f32 * 20.0, row as f32 * 20.0);
+                checks.paths.push(StyledPath::new(rect_path(at, Vec2::splat(20.0)), solid(0x5a5048), None));
+            }
+        }
+    }
+    let mut stripes = Shape::default();
+    for (i, color) in [0xff3040, 0x30ff60, 0x4060ff, 0xffd030].into_iter().enumerate() {
+        let path = rect_path(Vec2::new(30.0 + i as f32 * 100.0, 0.0), Vec2::new(10.0, 300.0));
+        stripes.paths.push(StyledPath::new(path, solid(color), None).with_material(glow));
+        let path = rect_path(Vec2::new(0.0, 60.0 + i as f32 * 60.0), Vec2::new(400.0, 3.0));
+        stripes.paths.push(StyledPath::new(path, solid(0xc0c0c0), None));
+    }
+
+    let outline = |size: Vec2| rect_path(-size / 2.0, size);
+    let pane_shape = |size: Vec2, fill: u32, material: MaterialId, relief: Vec<ReliefLayer>| {
+        let mut shape = Shape::single(outline(size), solid(fill), None);
+        shape.paths[0].material = Some(material);
+        shape.relief = relief;
+        shape
+    };
+    let size = Vec2::new(110.0, 150.0);
+    let pillow = pane_shape(
+        size,
+        0xa0e8ff,
+        pane,
+        vec![ReliefLayer::Soft { path: outline(size), lift: 10.0, width: 30.0 }],
+    );
+    let ribs = (0..7)
+        .map(|i| {
+            let x = -45.0 + i as f32 * 15.0;
+            ReliefLayer::Line {
+                points: vec![Vec2::new(x, -75.0), Vec2::new(x, 75.0)],
+                width: 7.0,
+                amount: 4.0,
+            }
+        })
+        .collect();
+    let ribbed = pane_shape(size, 0xffffff, pane, ribs);
+    let plain = pane_shape(size, 0xffb0d0, flat, Vec::new());
+    let disc = Shape::ellipse(Vec2::ZERO, Vec2::splat(18.0), solid(0xe0d0b0), None);
+    let nodes = [
+        Node::new("checks", NodeKind::Shape(checks)),
+        Node::new("stripes", NodeKind::Shape(stripes)),
+        Node::new("pillow", NodeKind::Shape(pillow)).with_rest(Props::at(75.0, 150.0)),
+        Node::new("ribbed", NodeKind::Shape(ribbed)).with_rest(Props::at(200.0, 150.0)),
+        Node::new("plain", NodeKind::Shape(plain)).with_rest(Props::at(325.0, 150.0)),
+        Node::new("disc", NodeKind::Shape(disc)).with_rest(Props::at(255.0, 215.0)),
+        Node::new("lamp", NodeKind::Light(Light::new(Color::WHITE, 2.0, 200.0, 60.0)))
+            .with_rest(Props::at(140.0, 40.0)),
+    ];
+    let comp = project.compositions.values_mut().next().unwrap();
+    for (i, node) in nodes.into_iter().enumerate() {
+        let id = NodeId::from_raw(3000 + i as u64);
+        comp.nodes.insert(id, node);
+        comp.nodes.get_mut(&comp.root).unwrap().children.push(id);
+    }
+    project.validate().unwrap();
+    project
+}
+
+#[test]
+fn glass_bends_and_filters_the_backdrop() {
+    let project = glass_project();
+    let image =
+        render_project(&project, Presentation::Player, (400, 300), Time::ZERO, 1.0, |_| None, |_| Vec::new());
+    check("glass_400x300_1x", image);
+}

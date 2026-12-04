@@ -49,7 +49,7 @@ pub use id::{
 };
 pub use input::{Binding, InputEvent, InputFrame, InputState, PointerButton};
 pub use io::{LoadError, SaveError, from_files, load, load_asset_files, save, save_asset_files, to_files};
-pub use lighting::{Bloom, Light, Lighting, Material};
+pub use lighting::{Bloom, Glass, Light, Lighting, Material};
 pub use movie::{
     MOVIE_EXTENSION, MOVIE_VERSION, Movie, MovieError, PublishError, default_movie_name, movie_path, publish,
     publish_to, read_movie,

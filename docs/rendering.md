@@ -52,13 +52,16 @@
 ## Lit frames *(implemented, M6; ADR 0010's first slice)*
 A project with `settings.lighting` draws through `backstage_render::lit`:
 - **Art pass:** each item into four multisampled channels: albedo (as
-  authored, sRGB), normal and height (stage space), emission (linear, HDR),
-  and surface (gloss, shininess). Normals come from the shape's relief map
+  authored, sRGB), normal and height (stage space), surface (emission
+  strength, gloss, shininess), and glass (coverage, refraction). Normals come from the shape's relief map
   (`relief.rs`, baked from `Shape.relief` when first drawn lit) and turn
   with the item; materials come per paint, from the path that made it.
 - **Lighting pass:** ambient plus `Scene.lights` (diffuse with a
   `1 / (1 + (d/r)²)` falloff, Blinn-Phong highlights), in linear light, times
   the exposure. Emission is the brighter of it and the lit colour.
+- **Glass:** with glass in the frame, the items before the first glass are
+  drawn and lit first into the backdrop; glass shows it bent by its normals
+  and filtered by its colour.
 - **Bloom:** light past the threshold, halved until it reaches the radius,
   then added back up with a tent filter.
 - **Final pass:** light plus glow, tone-mapped (a hue-keeping knee at 0.8),

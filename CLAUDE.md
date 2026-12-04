@@ -211,7 +211,9 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   (`StyledPath.material`) and text (`Text.material`): emission (HDR past 1),
   gloss. `Shape.relief` holds height layers, baked at load by
   `backstage_render::relief`. The passes are `backstage_render::lit`. An
-  emissive material of 1 shows text in its own colour.
+  emissive material of 1 shows text in its own colour. Glass
+  (`Material.glass`) shows the backdrop: what's drawn before the first glass
+  item.
 - **Collision is `backstage_core::collide`:** plain values (`Aabb`,
   `Circle`), overlaps, contacts, and swept tests; game code builds its own
   shapes (nothing is authored yet). Resolve motion by sweeping, moving to

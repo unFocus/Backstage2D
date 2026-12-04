@@ -85,6 +85,32 @@ pub struct Material {
     /// How tight its highlights are: higher is a smaller, sharper spot.
     #[serde(default = "Material::default_shininess", skip_serializing_if = "Material::is_default_shininess")]
     pub shininess: f32,
+    /// See-through: what's behind shows through, filtered by the fill.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub glass: Option<Glass>,
+}
+
+/// Glass (ADR 0010): a path that shows the lit **backdrop** (everything
+/// drawn before the first glass item in the frame) through it, bent by its
+/// relief and filtered by its fill colour: white is clear, a colour tints.
+/// It keeps its own highlights and emission. Glass doesn't show other glass
+/// behind it, only the backdrop.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Glass {
+    /// How far a fully tilted surface bends what's behind it, in stage
+    /// units (at most [`Glass::MAX_REFRACTION`]). 0 is a flat pane.
+    pub refraction: f32,
+}
+
+impl Glass {
+    pub const MAX_REFRACTION: f32 = 64.0;
+}
+
+impl Default for Glass {
+    fn default() -> Self {
+        Self { refraction: 8.0 }
+    }
 }
 
 impl Material {
@@ -92,7 +118,12 @@ impl Material {
 
     /// A matte material.
     pub fn new(name: impl Into<String>) -> Self {
-        Self { name: name.into(), emission: 0.0, gloss: 0.0, shininess: Self::DEFAULT_SHININESS }
+        Self { name: name.into(), emission: 0.0, gloss: 0.0, shininess: Self::DEFAULT_SHININESS, glass: None }
+    }
+
+    /// Glass bending what's behind by `refraction`, with highlights.
+    pub fn glass(name: impl Into<String>, refraction: f32, gloss: f32, shininess: f32) -> Self {
+        Self { glass: Some(Glass { refraction }), ..Self::glossy(name, gloss, shininess) }
     }
 
     pub fn emissive(name: impl Into<String>, emission: f32) -> Self {
@@ -177,6 +208,15 @@ mod tests {
         assert_eq!(movie.project.materials, project.materials);
         assert_eq!(movie.project.settings, project.settings);
         assert_eq!(movie.project.compositions, crate::movie::strip_for_publishing(&project).compositions);
+    }
+
+    #[test]
+    fn glass_is_written_only_when_set() {
+        let pane = Material::glass("pane", 12.0, 1.0, 40.0);
+        let text = ron::to_string(&pane).unwrap();
+        assert_eq!(text, r#"(name:"pane",gloss:1.0,shininess:40.0,glass:Some((refraction:12.0)))"#);
+        assert_eq!(ron::from_str::<Material>(&text).unwrap(), pane);
+        assert_eq!(ron::from_str::<Glass>("()").unwrap(), Glass::default());
     }
 
     #[test]
