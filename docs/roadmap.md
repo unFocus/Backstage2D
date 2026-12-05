@@ -245,7 +245,9 @@ frames). The steps inside each milestone get planned when it starts.
   few self-lit RGB strands whose pulses travel along them and show through
   the glass; the **ball, the paddle, and some bricks as lights**; colours
   past white (HDR) that **glow**. Built as general engine features driven by
-  project data (ADR 0010's first slice), not a game hook, in four parts:
+  project data (ADR 0010's first slice), not a game hook, in four parts
+  (the [materials and lighting spec](specs/materials-and-lighting.md) lists
+  each effect and its status):
   - [x] Part 1: an HDR lit pipeline in the renderer. Lights as nodes
     (`NodeKind::Light`, in `Scene.lights`), a materials palette (emission,
     gloss) named per path and text, authored relief layers on shapes
@@ -287,7 +289,8 @@ Templates need art, and channel layers need drawing.
 
 The direction is [ADR 0011](adr/0011-art-with-relief.md) (proposed): drawings
 with sculpted relief and painted materials. Drawing tools start by choosing a
-planar map or paths with boolean operations.
+planar map or paths with boolean operations. What they should do is the
+[drawing and relief editing spec](specs/drawing-and-relief-editing.md).
 
 ### M8: sprites and characters → the platformer template
 - [ ] Bitmaps, sprite sheets, and the cached and baked render policies;

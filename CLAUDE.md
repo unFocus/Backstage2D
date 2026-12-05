@@ -2,7 +2,8 @@
 
 A mostly-2D game engine with a Flash-inspired editor, in Rust (it started
 as a Flash Pro–style animation tool; see `docs/vision.md`). Read
-`docs/roadmap.md` for where things stand, and the ADRs in `docs/adr/` before
+`docs/roadmap.md` for where things stand, `docs/specs/` for what a
+capability should do, and the ADRs in `docs/adr/` before
 changing anything architectural.
 - ADR 0001: GTK 4 + Relm4.
 - ADR 0002: the stage and tools process split.
@@ -301,6 +302,9 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   caught a real bug that the passing tests would otherwise have locked in.
 - **Keep docs current in the same commit:**
   - Check off roadmap items.
+  - Update the spec in `docs/specs/` whose behaviour changed (statuses,
+    the effects catalogue, review items). Specs say what a capability
+    does; ADRs say why. See `docs/specs/README.md`.
   - Record decisions in an ADR.
   - Update `docs/testing.md` and `docs/dev-setup.md` when tests or setup
     change.

@@ -1,0 +1,182 @@
+# Spec: drawing and relief editing
+
+**Status:** Proposed (2026-12-04). Nothing here is built. The editor can
+select, move, scale, and rotate art, but can't draw it, sculpt relief,
+paint materials, or place lights. This is the core of the idea, and the
+drawing model (below) decides most of the rest.
+
+What the art can do when lit is [Materials and lighting](materials-and-lighting.md).
+
+## Intent
+**Draw flat, then sculpt depth, then paint how light responds.** That
+should feel as direct as drawing in Flash did: draw a stroke and it merges,
+draw over something to cut it, and bend an edge by dragging it rather than
+by pulling Bézier handles. It should work well with a **pen**, with touch to
+move the canvas.
+
+**Everything that shapes light is drawn as vectors too:** relief, material
+regions, glowing areas, glass, and (to decide) shapes that filter or shape a
+light. They aren't painted pixels. They're simple drawn layers over the art,
+as ADR 0010's "channel layers" put it, and they move and deform with the
+art they belong to.
+
+**You always see the result lit** while you work: a light follows the pen as
+it hovers, so you can sculpt against a raking light. One key switches to
+the height, normals, or materials view.
+
+## The drawing model: the decision this spec waits on
+ADR 0011 left it open: a **planar map** or **paths with boolean
+operations**. Both can give Flash's feel. They differ in storage, in how
+relief and materials attach, and in how drawings animate. The lean is
+planar, not decided.
+
+### The two models
+**Planar map** (Flash's model, from SmartSketch). A drawing on a layer is a
+graph: **edges** (curves) that meet at points, dividing the plane into
+**faces**. Each edge knows the fill on its left and right. Drawing adds edges
+and splits faces. Painting a face changes one fill. Bending an edge changes
+both of the faces it bounds, so they can't come apart.
+
+**Paths with booleans** (Illustrator, Figma's shape builder, roughly
+today's `Shape`). Each region is its own closed path. Drawing over others
+runs union or difference when the stroke ends, and the result is again a
+list of paths. Neighbouring regions each store their own copy of the edge
+they share.
+
+### How each affects what we want
+| Concern | Planar map | Paths with booleans |
+|---|---|---|
+| **Merge, cut, bend an edge** | Native: what the model is for | Simulated: booleans when a stroke ends; bending a shared edge has to change two paths in step |
+| **Selecting and painting a region** | Click a face | Click a path; regions inside one path need a boolean first |
+| **Relief per region** | A face is a natural place for a profile (dome, swell, bevel) measured from its own edges | A profile per path, as `ReliefLayer`s are today |
+| **Folds and creases** | An **edge** can carry a crease: a fold where two faces meet, or a line drawn inside one | Separate line layers (`ReliefLayer::Line`) |
+| **Materials per region** | Per face, which is ML-21 directly | Per path (built); per region means splitting paths |
+| **Seams between neighbours** | None: one edge, both sides | Antialiased hairline gaps where two paths share an edge (Flash had these with "conflation" and solved them by sharing edges) |
+| **Animating one drawing (blend shapes, moving points)** | Hard if the topology changes: faces split and merge as you draw. Fine when it doesn't (moving points, bones) | Points of a fixed path move cleanly (Rive's model) |
+| **Tweening between two drawings** | Flash's shape tween guessed which edge became which; hints were the fix | The same problem, path by path |
+| **SVG import** | Overlapping SVG paths have to be flattened into a map (and stacking order lost or kept as separate maps) | Direct |
+| **Storage** | A graph in RON: edges, points, faces. Less readable as a diff | Today's paths; RON diffs stay readable |
+| **Hard parts to build** | Robust curve intersection and graph updates (numerical robustness is the classic trap) | Robust booleans on curves; the same trap, a little better trodden |
+
+### A third option: both, by layer
+Flash had both models in one drawing: **merge drawing** on a layer, and
+**drawing objects**, self-contained shapes that don't merge with their
+neighbours. Here that could be: a drawing is a stack of planar maps, each of
+which merges internally, and the stack composites in order. Imported SVG
+becomes one map per path (or merged on request), and an arm drawn as its own
+map can animate without its torso's topology changing.
+
+### How to decide
+A throwaway experiment, as `lit_vectors` was for lighting, before any
+editor work. It should answer, by doing it:
+1. Does merge, cut, and bend feel right with a pen? (Needs pressure in the
+   protocol: `PointerEvent` has only position and modifiers today.)
+2. Can relief profiles attach to faces and creases to edges, and does that
+   beat writing `ReliefLayer`s by hand for the hooded wanderer?
+3. Can one drawing be keyed twice with moved points and blend smoothly,
+   and what happens when a key adds an edge?
+4. Is there a Rust crate to build on? Candidates to evaluate: `flo_curves`
+   (graph paths with Bézier edges, written for FlowBetween, a Rust
+   animation tool) and `i_overlay` (polygon booleans). Licences need
+   checking (no GPL).
+
+## Requirements
+All **Proposed** until reviewed. "Verified by" says what kind of test would
+cover each.
+
+### Drawing
+| ID | Requirement | Verified by |
+|---|---|---|
+| DE-1 | SVG import: paths, fills, strokes, gradients, and groups become a drawing (the roadmap's first step, so real art can be tested before drawing tools exist). | Unit tests on fixtures; a golden of an imported file |
+| DE-2 | A pen or brush tool draws strokes and filled shapes. Pressure can set width. | Headless UI session (`backstage_uidriver`) |
+| DE-3 | Shapes on one layer **merge** where they overlap with the same fill, and **cut** where a new one is drawn over. | Core tests on the model |
+| DE-4 | **Bend an edge** by dragging it; drag a corner to move it. Neighbouring regions follow, with no gap between them. | Core tests; golden |
+| DE-5 | Select a region by clicking it, and an edge by clicking it, as well as whole drawings (today's selection). | Headless UI session |
+| DE-6 | Paint a region's fill (solid or gradient) with a bucket. | Core tests |
+| DE-7 | Something that keeps shapes from merging: drawing objects, or a stack of maps (see "both, by layer"). | Core tests |
+| DE-8 | Every drawing action is one command with an exact inverse, committed by the stage as a gesture (ADRs 0004 and 0006), and it replays the same. | Round-trip proptests, as every command has |
+| DE-9 | Pen and touch: the pen draws; two fingers pan, zoom, and rotate the canvas. Every modifier has an on-screen or pen-button equivalent. | On real hardware (untested so far) |
+
+### Sculpting relief
+| ID | Requirement | Verified by |
+|---|---|---|
+| DE-20 | Pick a region and pull it up or push it down. The drag (or pressure) sets the height, and a **profile** sets its shape: dome, soft swell, bevel. | Core tests; golden |
+| DE-21 | Draw a line as a **fold** or a **crease** (raised or grooved), and turn an existing edge into one. | Core tests; golden |
+| DE-22 | Brushes that raise, lower, smooth, and pinch, for detail the profiles can't give. (These may need raster height; see materials-and-lighting's review item 9.) | Golden |
+| DE-23 | Relief layers stack: a strap over a torso keeps the torso's form under it. | Core tests (built for `ReliefLayer::Over`) |
+| DE-24 | A region with no authored relief is flat; a **derived base** (from distance to the edge) can be turned on per drawing, and authored relief overrides it without being lost when the art changes. | Core tests |
+| DE-25 | Relief belongs to the drawing: each keyframe drawing has its own, and it moves and deforms with the art. | Core tests |
+| DE-26 | Editing relief re-bakes only what changed, fast enough to follow the pen (target to set: under a frame for a region's change). | Benchmark |
+| DE-27 | Import a normal map, and paint normals directly for fine detail. | Golden |
+
+### Painting materials
+| ID | Requirement | Verified by |
+|---|---|---|
+| DE-30 | A **palette panel** lists the project's materials, edits them (gloss, emission, glass, and later kinds), and adds new ones. | Pure model tests (as the other panels have) |
+| DE-31 | A **material brush or bucket** assigns a material to a region. | Core tests |
+| DE-32 | Emissive and glass areas can be drawn as their own shapes over the art, not only by painting regions of it: a glowing strand across a cloth, a lit window in a wall. | Core tests; golden |
+
+### Lights and light shaping
+| ID | Requirement | Verified by |
+|---|---|---|
+| DE-40 | Place a light with a tool. The stage shows lights while editing (a marker, its radius, its height) and they can be picked, though they draw nothing in a published game. | Headless UI session |
+| DE-41 | **Shapes that filter or shape a light,** drawn as vectors: to define (see open questions). | — |
+| DE-42 | Edit the project's lighting (ambient, exposure, bloom) in the Properties panel's document view. | Pure model tests |
+
+### Views while editing
+| ID | Requirement | Verified by |
+|---|---|---|
+| DE-50 | A **preview light** follows the pen while it hovers, in addition to the scene's lights, so relief can be sculpted against a raking light. | Golden |
+| DE-51 | Views: lit (default for a lit project), unlit art, height, normals, materials. One key switches between them. | Goldens |
+| DE-52 | Side by side: the lit result next to the view being edited. | Look at it |
+
+### Animation
+| ID | Requirement | Verified by |
+|---|---|---|
+| DE-60 | A drawing can be keyed as a new drawing at a key, with its relief and materials, and played stepped or held (on twos). | Core tests |
+| DE-61 | **Deformers** change a drawing without changing its structure: moving points, blend shapes, bones. They blend in state machines (ADR 0011's table). | Core tests |
+| DE-62 | A tool that builds blend shapes between two drawings, with Flash-style hints where it guesses wrong. | Core tests |
+
+## Authoring today
+There are no drawing tools. Art comes from:
+- Rust: `sample.rs`, the brick breaker's `project.rs`, and the
+  experiment's hand-written coordinates (which gave stiff art: the reason
+  SVG import is first).
+- RON, by hand.
+
+## Review
+- **Is SVG import still first?** It tests the look with real art soon and
+  doesn't depend on the drawing model, but its result has to fit whichever
+  model is chosen (one map per path, or merged).
+- **Relief as vector layers (built) vs. raster height.** Profiles and creases
+  suit vectors; brushes (DE-22) suit a raster. Possibly both: vector layers,
+  then a raster layer of brush strokes over them.
+
+## Open questions
+- **Planar, paths, or both by layer?** See the drawing model above. Decided
+  by the experiment.
+- **What does "light filters as vectors" mean?** Any of these, possibly
+  more than one:
+  1. **Channel layers drawn as shapes:** vector shapes that set emission,
+     material, or relief over the art without being part of its colour
+     (DE-32). Close to ADR 0010's "a simple drawn layer".
+  2. **Gels and cookies:** shapes attached to a light that colour it or cut
+     its shape, like a theatre gel or a gobo, so light through a window
+     falls in the window's shape.
+  3. **Filters on what's behind:** glass's colour filtering, but drawn as a
+     free shape rather than a material on art.
+- **Do channel layers share the art's regions,** or are they separate
+  drawings over it? Shared: a material always lines up with its region.
+  Separate: a glowing strand can cross the cloth's regions freely. A
+  planar map per channel layer that can snap to the art's edges would give
+  both.
+- **Pen input:** GTK 4 reports pressure and tilt. The stage gets pointer
+  position and modifiers only, so pressure needs a protocol change. Which
+  pen and screen will this be tried on?
+
+## Links
+- [ADR 0011](../adr/0011-art-with-relief.md): drawings, relief, materials,
+  and animation (its "Editing direction" and open questions)
+- [ADR 0010](../adr/0010-render-policies.md): channel layers
+- [ADR 0006](../adr/0006-on-stage-editing.md): stage gestures commit commands
+- Roadmap: "Before M8: getting art in"

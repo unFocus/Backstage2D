@@ -9,6 +9,9 @@
 - [dev-setup.md](dev-setup.md): building on the dev host (GTK via Homebrew)
 - [testing.md](testing.md): automated tests: tiers, goldens, snapshots, `scripts/check.sh`
 - [roadmap.md](roadmap.md): milestones
+- [specs/](specs/): what each capability should do, and its status (living documents)
+  - [Materials and lighting](specs/materials-and-lighting.md) (proposed)
+  - [Drawing and relief editing](specs/drawing-and-relief-editing.md) (proposed)
 - [adr/](adr/): architecture decision records (one file per decision)
   - [0001: GUI framework](adr/0001-gui-framework.md)
   - [0002: Stage process isolation](adr/0002-stage-process-isolation.md)

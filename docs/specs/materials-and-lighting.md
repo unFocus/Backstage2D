@@ -1,0 +1,166 @@
+# Spec: materials and lighting
+
+**Status:** Proposed (2026-12-04). This describes what's built through M6's
+"A look that shows off the engine", parts 1 and 2, and marks what was
+built quickly so it can be reviewed. Editing these things is
+[Drawing and relief editing](drawing-and-relief-editing.md).
+
+## Intent
+Vector art that light falls on the way an illustrator would intend: form
+inside a shape (folds, straps, hewn bricks), not one puffy dome per shape.
+Things that **glow** past white, **glass** that shows and bends what's
+behind it, and surfaces that are matte, glossy, or self-lit. It should look
+like nothing else, and never like a dated emboss filter.
+
+Lighting is **opt-in per project**. An unlit project draws exactly as
+before, and plain art needs no extra authoring to be lit sensibly.
+
+What we can look at now:
+- `cargo run -p backstage_player -- samples/lit.bs2d`: glowing balls
+  carrying lights, a glossy grooved ground, pulsing stripes, and glass
+  panes. It also opens in the editor.
+- `cargo run --release -p backstage_render --example lit_vectors -- --scene character`:
+  the experiment's hooded wanderer with authored relief (its own passes,
+  not the engine's).
+- Goldens: `lit_400x300_1x.png`, `glass_400x300_1x.png`,
+  `lit_sample_550x400_1x.png`, `lit_editor_500x400_1x.png`.
+
+## Effects catalogue
+The looks asked for so far, one row each. "Engine" means the renderer can
+draw it from project data. "Editor" means a person can make it without
+writing Rust or RON.
+
+| Effect | Asked for | Engine | Editor | Seen in |
+|---|---|---|---|---|
+| Glow: colour past white blooms | M6 look | Built | No | `samples/lit.bs2d` |
+| Pulses: emission animated brighter and back | M6 look | Built (a colour transform past 1) | Partly: an animated colour transform, but no material | `samples/lit.bs2d` stripes |
+| Pulses that **travel along** a strand | M6 look (tapestry) | Not yet: needs a gradient or a mask that moves along a path | No | — |
+| A light riding a moving thing (ball, paddle) | M6 look | Built (light nodes) | No: no light tool, can't add a light node | `samples/lit.bs2d` balls |
+| Glossy surfaces (walls, paddle) | M6 look | Built | No | `samples/lit.bs2d` ground |
+| Glass blocks, tinted, showing what's behind | M6 look | Built, but glass doesn't show other glass | No | `glass_400x300_1x.png` |
+| Neon tapestry: woven threads with relief, a few self-lit strands | M6 look, part 3 | Pieces exist (relief `Line`s, emission); not assembled | No | — |
+| A brick that flashes and shatters | M6 look, part 3 | Flash: yes; shatter: needs spawning (M7) or pre-cut pieces | No | — |
+| Form inside a shape: folds, straps, bricks | Experiment round 2 | Built (relief layers) | No | `lit_vectors --scene character` |
+| A sky that ignores lights | Experiment round 1 | No: the background is lit like a wall | No | — |
+| Seeing as a bee does (a perception mode) | ADR 0008 addendum | No: experiment only | No | `lit_vectors` |
+
+## Requirements
+
+### A project is lit or it isn't
+| ID | Requirement | Status | Verified by |
+|---|---|---|---|
+| ML-1 | A project without lighting settings draws exactly as before lighting existed. Lights, materials, and relief in it are ignored. | Built | Every earlier golden unchanged |
+| ML-2 | A lit project has an ambient colour, an exposure, and optional bloom. | Built | Core round-trip tests |
+| ML-3 | The editor's stage shows a lit project lit. The pasteboard, grid, selection marks, and the player's bars stay unlit around it. | Built | `lit_editor_500x400_1x.png` |
+| ML-4 | Lighting never changes `step`. It's visual only, so determinism holds. | Built | Architecture (the renderer draws `Scene`) |
+
+### Lights
+| ID | Requirement | Status | Verified by |
+|---|---|---|---|
+| ML-10 | A light is a node with a colour, an intensity (past 1 is HDR), a radius where it has dimmed to half, and a height above the stage. | Built | Core tests |
+| ML-11 | A light moves, scales, and animates with its node. Opacity scales its intensity, the colour transform tints it, and hiding its subtree turns it off. | Built | Core tests |
+| ML-12 | Game code moves a light by moving its instance (code parity). | Built: lights are ordinary nodes | Core tests (lights riding their nodes); the brick breaker in part 3 |
+| ML-13 | A low light rakes across relief and a high one lights it evenly. | Built | `lit_400x300_1x.png` |
+| ML-14 | Lights draw nothing and can't be picked on the stage. | Built | Core tests. **Review:** the editor needs some way to see and select them (DE-40). |
+| ML-15 | Lights cast shadows from relief (self-shadowing) or from other art. | Proposed | — |
+
+### Materials
+| ID | Requirement | Status | Verified by |
+|---|---|---|---|
+| ML-20 | A project has a **palette** of named materials. Art names one, and without one it's matte. | Built | Core tests |
+| ML-21 | A material assigns per **painted region** of a drawing, not only per whole path. | Partial: per path and per text | — |
+| ML-22 | **Gloss:** highlights of a strength and a tightness. | Built | `lit_400x300_1x.png` |
+| ML-23 | **Emission:** the art shines on its own, unlit; past 1 it glows. It lights nothing else (add a light for that). | Built | `lit_400x300_1x.png` |
+| ML-24 | **Glass:** shows the lit backdrop, bent by its relief and filtered by its fill (white is clear), with its own highlights and emission. | Built | `glass_400x300_1x.png` |
+| ML-25 | Glass shows glass behind it. | Not built: glass shows only what was drawn before the first glass item. Render layers (M8) would make the backdrop "the layers below". | — |
+| ML-26 | A material can be a **custom shader** with parameters (water, heat shimmer), visual only. | Planned (M8, ADR 0010) | — |
+| ML-27 | Further surface kinds: metal, cloth sheen, soft skin, reflective (ADR 0011). | Proposed | — |
+
+### Relief (rendering)
+| ID | Requirement | Status | Verified by |
+|---|---|---|---|
+| ML-30 | A drawing's relief is a **height field** over it, from which normals come. It moves, turns, scales, and mirrors with the art. | Built | `lit_400x300_1x.png` (a turned copy) |
+| ML-31 | Relief is built from layers in painter's order: **cover** (a new surface over what's beneath), **add** (a strap, or a dent), **swell** (no rim at its edge), and **line** (a fold or a groove). | Built | Golden; experiment round 2 |
+| ML-32 | Relief has no visible stair-steps or streaks at ordinary light angles. | Partial: `Soft` over a rectangle creases along its diagonals, and a steep dome streaks under a low light | Look at it |
+| ML-33 | Imported normal maps (bitmaps' `_n` companions) light the same way. | Planned (M8) | Experiment round 2 showed the path works |
+| ML-34 | Published games ship baked relief rather than baking at load (loading is about 40 times faster). | Planned | — |
+
+### Glow and the tone map
+| ID | Requirement | Status | Verified by |
+|---|---|---|---|
+| ML-40 | Light past a threshold blooms around it, over a radius in stage units. | Built | `lit_400x300_1x.png` |
+| ML-41 | Bright light keeps its hue: an orange surface under a strong light stays orange, then burns towards white. | Built (a knee at 0.8) | Look at it |
+| ML-42 | Animating a colour transform past 1 on emissive art makes it glow brighter, so a pulse reaches the bloom. | Built | `samples/lit.bs2d` |
+
+### Later (M8 and on)
+| ID | Requirement | Status |
+|---|---|---|
+| ML-50 | The project declares named channels beyond colour. Only declared ones cost memory, and some can run at lower resolution. | Planned (ADR 0010) |
+| ML-51 | A final pass remaps channels to visible colour (perception modes), blending over time and within masks. | Planned (ADR 0010) |
+| ML-52 | Render layers, each with its own resolution and sampling (a pixel-art world under vector UI). | Planned (ADR 0010) |
+| ML-53 | Art can opt out of lights (a sky, UI). | Proposed |
+| ML-54 | A lit 1080p frame fits in a 60 Hz budget on integrated graphics (the Intel UHD 620 class). | Proposed: the experiment measured 18 ms at 1080p, fitting at 720p |
+
+## Authoring
+Everything above is authored **in Rust** (`sample::lit()`, the brick breaker's
+`project.rs`) or **by hand in RON**. The editor has no material, light, or
+relief UI. It shows lit projects correctly, but can't make one.
+
+| Feature | Today | Planned |
+|---|---|---|
+| Lighting settings | Rust, RON | The Properties panel's document view |
+| Lights | Rust, RON | A light tool and properties (DE-40) |
+| Materials palette | Rust, RON | A palette panel (DE-30) |
+| Which material art uses | Rust, RON, per path | A material brush over regions (DE-31) |
+| Relief | Rust, RON: layers written as coordinates | Sculpting (DE-20 to DE-27) |
+| Animated glow | Timeline keys on the colour transform (already in the editor) | — |
+
+## Review
+These were built quickly for the brick breaker's look and should be settled
+deliberately. Each one names the choice made and the question to answer.
+
+1. **Material: a palette or a shader?** ADR 0010 says a material is "a shader
+   plus its parameters, assigned per asset or node"; ADR 0011 says a palette
+   painted onto regions. What's built is a palette assigned per whole path.
+   *Are these two layers (painted surface materials, plus per-node custom
+   shaders on top), and should ADR 0010 say so?*
+2. **Emission is a strength, not a colour.** It's emission times the art's
+   own colour, because of WebGPU's 32-byte limit on a pass's targets. A
+   white thread can't glow red. *Is "glows in its own colour" enough, or do
+   we need an emission colour (a channel of its own, or the colour
+   transform)?*
+3. **The lighting model is Blinn-Phong point lights** with a
+   `1 / (1 + (d/r)²)` falloff and no shadows. *Enough for the four
+   templates? Do we want spot or directional lights, shaped light (DE-41),
+   and self-shadowing from relief?*
+4. **Glass shows only the backdrop** (what's drawn before the first glass
+   item). Glass bricks in front of glass would look wrong. *Acceptable until
+   render layers, or does the brick breaker need glass behind glass?*
+5. **The background is lit like a wall.** *Should it be, or should the
+   background and some art opt out (ML-53)?*
+6. **The tone map is fixed** (a knee at 0.8). *Should it be a project
+   setting, along with a colour grade?*
+7. **HDR through the colour transform:** a multiply past 1 on emissive art
+   glows. It's clever, but it overloads the colour transform. *Keep it, or
+   animate an emission property instead?*
+8. **Memory:** about 290 MB of targets at 1080p (four multisampled
+   channels). *Try lower-resolution or non-multisampled channels before M8?*
+9. **Relief is vector layers baked to a raster at load,** at two texels a
+   unit, at most 512 on a side. This settles ADR 0011's storage question for
+   now. *Should it stay vector layers once there's a sculpting tool (DE-20),
+   or become raster height, or both?*
+
+## Open questions
+- **Does perception depend on lighting?** In the experiment, lit UV went dim
+  away from lights. That's a gameplay choice per mode (ADR 0010's findings).
+- **A UV channel, or shapes visible only in a perception mode?** Undecided;
+  add a channel only if a game needs one.
+
+## Links
+- [ADR 0010](../adr/0010-render-policies.md): channels, materials, lighting,
+  and the experiment's findings
+- [ADR 0011](../adr/0011-art-with-relief.md): relief and painted materials
+- [rendering.md](../rendering.md#lit-frames-implemented-m6-adr-0010s-first-slice):
+  the passes as built
+- Roadmap: M6 "A look that shows off the engine"; M8's channels and render
+  layers
