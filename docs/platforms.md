@@ -27,22 +27,21 @@ name a machine from this list.
 | Machine | GPU | CPU, memory | OS | Role |
 |---|---|---|---|---|
 | Main PC | Radeon RX 6800 (16 GB) | Ryzen 7 5700X, 32 GB | Bazzite, KDE (newest HDR) | Development; the fast end |
-| 2018 15" Lenovo Yoga, 4K screen | GeForce GTX 1050 (2 GB), and Intel UHD 620 integrated | Core i5-8250U, 16 GB | Bazzite, GNOME | **Pen and touch**; a weak integrated GPU (`--low-power`); memory at 4K. ADR 0010's experiment numbers come from it |
+| 2018 15" Lenovo Yoga, 4K screen | GeForce GTX 1050 (2 GB), and Intel UHD 620 integrated | Core i5-8250U, 16 GB | Bazzite's NVIDIA image (desktop, no Gaming Mode), GNOME | **Pen and touch**; a weak integrated GPU (`--low-power`); memory at 4K. ADR 0010's experiment numbers come from it |
 | Ryzen laptop | Radeon Vega 8 integrated (shared memory) | Ryzen 5 2500U, 8 GB | Bazzite, GNOME | **Pen and touch**; probably the slowest GPU: the performance floor |
 | Older PC | Radeon RX 580 (8 GB) | Ryzen 5 2600 | Bazzite | A mid-range discrete GPU from 2017 |
 | Steam Deck | Van Gogh (RDNA 2) integrated | 16 GB shared | SteamOS | The player at 1280×800 with a gamepad; a likely performance target |
 | MacBook Pro (M5) | Apple M5 | | macOS | The macOS player and editor (Metal) |
+| Borrowed laptop | GeForce RTX 2080 Super (mobile) | | | Occasional: a second NVIDIA generation |
+| Borrowed laptop | GeForce RTX 3080 (mobile) | | | Occasional: a recent NVIDIA laptop |
 
 Not a target: a Radeon HD 4850 (512 MB). It predates Vulkan, so it's below
 the Vulkan 1.3 floor above.
 
 ### Checking a pen
-To see whether a pen reports pressure and tilt to the system, run this on
-the laptop. It reads the kernel's list of input devices and needs no root:
-
-```sh
-awk '/^N:/{name=$0} /^B: ABS=/{n=split(substr($0,8),w," "); v=strtonum("0x" w[n]); print name, "pressure:" (and(rshift(v,24),1)?"yes":"no"), "tilt:" (and(rshift(v,26),3)==3?"yes":"no")}' /proc/bus/input/devices
-```
+To see whether a pen reports pressure and tilt to the system, run
+`scripts/pen-check.sh` on the laptop. It reads the kernel's list of input
+devices and needs no root.
 
 The pen is usually the line naming a pen, a stylus, Wacom, or ELAN. The
 digitizer can claim tilt that a given pen doesn't send, so check it live as
