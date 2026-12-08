@@ -392,4 +392,7 @@ rustc as the referee against a checker of our own
 - Dockable panels (libpanel)
 - Raster painting, shape tweens, masks, filters, blend modes
 - GPU compute rasterization for live vectors
-- Windows 11 editor; web player
+- Windows 11 editor; web player (WebGPU, `wasm32-unknown-unknown`; a
+  "maybe" per [platforms.md](platforms.md), with Opus decoding per
+  [ADR 0012](adr/0012-audio.md)), whose first use would be a small
+  interactive demo on the promo site
