@@ -154,17 +154,27 @@ fn play<G: Game>(game: G, built_in: Option<Movie>) -> Result<()> {
     if args.record.is_some() {
         inputs.record = Some(InputLog::default());
     }
-    let event_loop = EventLoop::new().context("opening a Wayland connection")?;
+    let event_loop = EventLoop::new().context("creating window event loop")?;
     let mut app = App::new(project, files, game, title, &args, inputs, &event_loop);
     event_loop.run_app(&mut app)?;
-    if let (Some(path), Some(log)) = (&args.record, &app.input.record) {
-        log.save(path).with_context(|| format!("saving the input log to {}", path.display()))?;
-        eprintln!("backstage_player: recorded {} ticks to {}", log.ticks(), path.display());
-    }
+    // `exiting` already saves on normal exit and macOS AppKit `Cmd+Q`; call
+    // again as a no-op fallback if `run_app` returns without `exiting`.
+    app.save_record();
     match app.error {
         Some(e) => Err(e),
         None => Ok(()),
     }
+}
+
+/// Saves `log` to `record_path` once (clearing both so repeated calls at
+/// shutdown are idempotent).
+fn save_recorded_log(record_path: &mut Option<PathBuf>, log: &mut Option<InputLog>) -> Result<()> {
+    let (Some(path), Some(log)) = (record_path.take(), log.take()) else {
+        return Ok(());
+    };
+    log.save(&path).with_context(|| format!("saving the input log to {}", path.display()))?;
+    eprintln!("backstage_player: recorded {} ticks to {}", log.ticks(), path.display());
+    Ok(())
 }
 
 /// Where each tick's game input comes from: the window, or a replay until
@@ -250,6 +260,7 @@ struct App<G> {
     played: Time,
     /// Game input since the last tick (or a replay's), and any recording.
     input: Inputs,
+    record_path: Option<PathBuf>,
     instance: wgpu::Instance,
     gpu: Option<Gpu>,
     clock: Clock,
@@ -324,6 +335,7 @@ impl<G: Game> App<G> {
             game,
             played: Time::ZERO,
             input,
+            record_path: args.record.clone(),
             instance,
             gpu: None,
             clock: Clock::new(),
@@ -341,6 +353,17 @@ impl<G: Game> App<G> {
     fn fail(&mut self, event_loop: &ActiveEventLoop, error: anyhow::Error) {
         self.error = Some(error);
         event_loop.exit();
+    }
+
+    fn save_record(&mut self) {
+        if let Err(e) = save_recorded_log(&mut self.record_path, &mut self.input.record) {
+            // Print right away too: on macOS, AppKit `Cmd+Q` terminates after
+            // `exiting` without returning from `run_app`.
+            eprintln!("backstage_player: {e:#}");
+            if self.error.is_none() {
+                self.error = Some(e);
+            }
+        }
     }
 
     fn create_gpu(&self, event_loop: &ActiveEventLoop) -> Result<Gpu> {
@@ -466,7 +489,7 @@ impl<G: Game> App<G> {
     }
 
     fn key(&mut self, event_loop: &ActiveEventLoop, event: KeyEvent) {
-        let hit = shortcut(self.dev_keys, &event.logical_key.as_ref(), self.modifiers.control_key());
+        let hit = shortcut(self.dev_keys, &event.logical_key.as_ref(), self.modifiers);
         if hit.is_none()
             && let PhysicalKey::Code(code) = event.physical_key
             && let Some(key) = game_key(code)
@@ -504,14 +527,27 @@ enum Shortcut {
 }
 
 /// Player shortcuts that suppress game input for the key. `F11` and `Ctrl+Q`
-/// are always reserved; `Space`, `F`, and `Escape` require `--dev-keys`.
-fn shortcut(dev_keys: bool, logical: &Key<&str>, ctrl: bool) -> Option<Shortcut> {
+/// are always reserved; on macOS, `Cmd+Q` and `Ctrl+Cmd+F` are also reserved.
+/// `Space`, `F`, and `Escape` require `--dev-keys`.
+fn shortcut(dev_keys: bool, logical: &Key<&str>, modifiers: ModifiersState) -> Option<Shortcut> {
+    shortcut_for(dev_keys, logical, modifiers, cfg!(target_os = "macos"))
+}
+
+fn shortcut_for(
+    dev_keys: bool,
+    logical: &Key<&str>,
+    modifiers: ModifiersState,
+    macos: bool,
+) -> Option<Shortcut> {
+    let ctrl = modifiers.control_key();
+    let cmd = macos && modifiers.super_key();
     match logical {
         Key::Named(NamedKey::F11) => Some(Shortcut::Fullscreen),
-        Key::Character("q") if ctrl => Some(Shortcut::Quit),
+        Key::Character("f") if ctrl && cmd => Some(Shortcut::Fullscreen),
+        Key::Character("q") if ctrl || cmd => Some(Shortcut::Quit),
         Key::Named(NamedKey::Space) if dev_keys => Some(Shortcut::Pause),
         Key::Named(NamedKey::Escape) if dev_keys => Some(Shortcut::Quit),
-        Key::Character("f") if dev_keys && !ctrl => Some(Shortcut::Fullscreen),
+        Key::Character("f") if dev_keys && !ctrl && !cmd => Some(Shortcut::Fullscreen),
         _ => None,
     }
 }
@@ -716,6 +752,10 @@ impl<G: Game> ApplicationHandler for App<G> {
             gpu.window.request_redraw();
         }
     }
+
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        self.save_record();
+    }
 }
 
 #[cfg(test)]
@@ -755,18 +795,53 @@ mod tests {
         let space = Key::Named(NamedKey::Space);
         let escape = Key::Named(NamedKey::Escape);
         let f11 = Key::Named(NamedKey::F11);
+        let none = ModifiersState::empty();
+        let ctrl = ModifiersState::CONTROL;
+        let super_key = ModifiersState::SUPER;
+        let ctrl_super = ModifiersState::CONTROL | ModifiersState::SUPER;
 
-        assert_eq!(shortcut(false, &space, false), None);
-        assert_eq!(shortcut(false, &f, false), None);
-        assert_eq!(shortcut(false, &escape, false), None);
-        assert_eq!(shortcut(false, &f11, false), Some(Shortcut::Fullscreen));
-        assert_eq!(shortcut(false, &q, true), Some(Shortcut::Quit));
-        assert_eq!(shortcut(false, &q, false), None);
+        for macos in [false, true] {
+            assert_eq!(shortcut_for(false, &space, none, macos), None);
+            assert_eq!(shortcut_for(false, &f, none, macos), None);
+            assert_eq!(shortcut_for(false, &escape, none, macos), None);
+            assert_eq!(shortcut_for(false, &f11, none, macos), Some(Shortcut::Fullscreen));
+            assert_eq!(shortcut_for(false, &q, ctrl, macos), Some(Shortcut::Quit));
+            assert_eq!(shortcut_for(false, &q, none, macos), None);
 
-        assert_eq!(shortcut(true, &space, false), Some(Shortcut::Pause));
-        assert_eq!(shortcut(true, &f, false), Some(Shortcut::Fullscreen));
-        assert_eq!(shortcut(true, &f, true), None);
-        assert_eq!(shortcut(true, &escape, false), Some(Shortcut::Quit));
+            assert_eq!(shortcut_for(true, &space, none, macos), Some(Shortcut::Pause));
+            assert_eq!(shortcut_for(true, &f, none, macos), Some(Shortcut::Fullscreen));
+            assert_eq!(shortcut_for(true, &f, ctrl, macos), None);
+            assert_eq!(shortcut_for(true, &escape, none, macos), Some(Shortcut::Quit));
+        }
+
+        // Super only maps to Cmd shortcuts on macOS; Linux passes Super+Q/F through.
+        assert_eq!(shortcut_for(false, &q, super_key, false), None);
+        assert_eq!(shortcut_for(false, &f, ctrl_super, false), None);
+        assert_eq!(shortcut_for(true, &f, super_key, false), Some(Shortcut::Fullscreen));
+
+        assert_eq!(shortcut_for(false, &q, super_key, true), Some(Shortcut::Quit));
+        assert_eq!(shortcut_for(false, &f, ctrl_super, true), Some(Shortcut::Fullscreen));
+        assert_eq!(shortcut_for(true, &f, super_key, true), None);
+    }
+
+    #[test]
+    fn recorded_log_saves_once_on_exit() {
+        let path = std::env::temp_dir().join(format!("backstage-player-record-{}.ron", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut log = InputLog::default();
+        log.push(InputFrame::default());
+        let mut slot_path = Some(path.clone());
+        let mut slot_log = Some(log);
+
+        save_recorded_log(&mut slot_path, &mut slot_log).unwrap();
+        assert!(slot_path.is_none() && slot_log.is_none());
+        assert_eq!(InputLog::load(&path).unwrap().ticks(), 1);
+
+        // Overwrite with sentinel and verify a second call is a no-op.
+        std::fs::write(&path, "sentinel").unwrap();
+        save_recorded_log(&mut slot_path, &mut slot_log).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "sentinel");
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]

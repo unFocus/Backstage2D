@@ -109,7 +109,8 @@ impl Supervisor {
         self.writer = Arc::default();
         self.latest = Arc::default();
 
-        let socket_path = runtime_dir()?.join(format!("tools-{}-{session}.sock", std::process::id()));
+        let socket_path =
+            backstage_protocol::runtime_dir()?.join(format!("tools-{}-{session}.sock", std::process::id()));
         let _ = std::fs::remove_file(&socket_path);
         let listener = UnixListener::bind(&socket_path)?;
         let child = Command::new(&self.stage_binary).arg("--socket").arg(&socket_path).spawn()?;
@@ -273,18 +274,24 @@ fn run_session(
     }
 }
 
-/// Directory holding the stage socket and frame rings, and Play's movie.
-pub fn runtime_dir() -> io::Result<PathBuf> {
-    let base = std::env::var_os("XDG_RUNTIME_DIR")
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "XDG_RUNTIME_DIR is not set"))?;
-    let dir = PathBuf::from(base).join("backstage2d");
-    std::fs::create_dir_all(&dir)?;
-    Ok(dir)
+/// Whether `pid` refers to a live process (using POSIX `kill(pid, 0)`).
+pub fn pid_alive(pid: u32) -> bool {
+    let Ok(pid) = i32::try_from(pid) else {
+        return false;
+    };
+    if pid <= 0 {
+        return false;
+    }
+    // SAFETY: signal 0 performs error/existence checking without sending a signal.
+    if unsafe { libc::kill(pid, 0) } == 0 {
+        return true;
+    }
+    io::Error::last_os_error().kind() == io::ErrorKind::PermissionDenied
 }
 
 /// A killed stage can't clean up its frame rings; do it for it.
 fn remove_ring_files(stage_pid: u32) {
-    let Ok(dir) = runtime_dir() else { return };
+    let Ok(dir) = backstage_protocol::runtime_dir() else { return };
     let prefix = format!("stage-{stage_pid}-");
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         if entry.file_name().to_string_lossy().starts_with(&prefix) {
@@ -296,10 +303,10 @@ fn remove_ring_files(stage_pid: u32) {
 /// Removes sockets and frame rings left behind by processes that died without
 /// cleaning up (for example when the whole process group was killed).
 pub fn remove_stale_files() {
-    let Ok(dir) = runtime_dir() else { return };
+    let Ok(dir) = backstage_protocol::runtime_dir() else { return };
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let owner = owner_pid(&entry.file_name().to_string_lossy());
-        if owner.is_some_and(|pid| !Path::new(&format!("/proc/{pid}")).exists()) {
+        if owner.is_some_and(|pid| !pid_alive(pid)) {
             let _ = std::fs::remove_file(entry.path());
         }
     }
@@ -318,7 +325,7 @@ fn owner_pid(file_name: &str) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
-    use super::owner_pid;
+    use super::{owner_pid, pid_alive};
 
     #[test]
     fn owner_pid_parses_runtime_file_names() {
@@ -328,5 +335,15 @@ mod tests {
         assert_eq!(owner_pid("stage-abc-1.frames"), None);
         assert_eq!(owner_pid("other-1234-1"), None);
         assert_eq!(owner_pid("stage-"), None);
+    }
+
+    #[test]
+    fn pid_alive_checks_process_existence() {
+        assert!(!pid_alive(0));
+        assert!(pid_alive(std::process::id()));
+        let mut child = std::process::Command::new("true").spawn().unwrap();
+        let pid = child.id();
+        child.wait().unwrap();
+        assert!(!pid_alive(pid));
     }
 }

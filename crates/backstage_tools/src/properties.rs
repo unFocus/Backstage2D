@@ -447,7 +447,10 @@ impl SimpleComponent for Properties {
         let grid_spacing = spin(1.0, 200.0, 1.0, 0);
         let grid_snap = gtk::Switch::new();
         grid_snap.set_halign(gtk::Align::Start);
-        grid_snap.set_tooltip_text(Some("Snap to grid, and show it (Ctrl+')"));
+        grid_snap.set_tooltip_text(Some(&format!(
+            "Snap to grid, and show it ({})",
+            crate::app::primary_shortcut(false, "'")
+        )));
         // Publish settings: the entries commit on Enter or leaving them.
         let commit_entry = |entry: &gtk::Entry, msg: fn(String) -> PropertiesMsg| {
             entry.set_hexpand(true);

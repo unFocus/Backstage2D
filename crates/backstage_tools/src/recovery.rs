@@ -11,6 +11,7 @@
 
 use backstage_core::{Document, Entry, Project};
 use serde::{Deserialize, Serialize};
+use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -38,17 +39,11 @@ pub struct Recovery {
 }
 
 impl Recovery {
-    /// `$XDG_STATE_HOME/backstage2d/recovery/`, which holds one directory
-    /// per editor run.
+    /// `$XDG_STATE_HOME/backstage2d/recovery/` when set; otherwise
+    /// `~/Library/Application Support/Backstage2D/recovery/` on macOS or
+    /// `~/.local/state/backstage2d/recovery/` on other Unix platforms.
     pub fn root() -> io::Result<PathBuf> {
-        let state = match std::env::var_os("XDG_STATE_HOME") {
-            Some(dir) => PathBuf::from(dir),
-            None => {
-                PathBuf::from(std::env::var_os("HOME").ok_or_else(|| io::Error::other("HOME is not set"))?)
-                    .join(".local/state")
-            }
-        };
-        Ok(state.join("backstage2d/recovery"))
+        root_from(std::env::var_os("XDG_STATE_HOME"), std::env::var_os("HOME"))
     }
 
     /// A fresh directory for this run: `<root>/<pid>-<unix seconds>/`.
@@ -120,6 +115,18 @@ impl Recovery {
         drop(self.log);
         let _ = fs::remove_dir_all(&self.dir);
     }
+}
+
+fn root_from(xdg: Option<OsString>, home: Option<OsString>) -> io::Result<PathBuf> {
+    if let Some(dir) = xdg.filter(|s| !s.is_empty()) {
+        return Ok(PathBuf::from(dir).join("backstage2d/recovery"));
+    }
+    let home = PathBuf::from(home.ok_or_else(|| io::Error::other("HOME is not set"))?);
+    #[cfg(target_os = "macos")]
+    // macOS Application Support uses TitleCase app names (XDG uses lowercase).
+    return Ok(home.join("Library/Application Support/Backstage2D/recovery"));
+    #[cfg(not(target_os = "macos"))]
+    Ok(home.join(".local/state/backstage2d/recovery"))
 }
 
 /// Takes the exclusive lock on a log without waiting.
@@ -351,5 +358,20 @@ mod tests {
         let err = read_recovery(&dir).unwrap().replay().unwrap_err();
         assert!(err.contains("past the log"), "{err}");
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn root_prefers_xdg_state_home_and_uses_platform_default() {
+        let xdg = root_from(Some(OsString::from("/tmp/state")), Some(OsString::from("/home/u"))).unwrap();
+        assert_eq!(xdg, PathBuf::from("/tmp/state/backstage2d/recovery"));
+
+        let default = root_from(None, Some(OsString::from("/Users/u"))).unwrap();
+        if cfg!(target_os = "macos") {
+            assert_eq!(default, PathBuf::from("/Users/u/Library/Application Support/Backstage2D/recovery"));
+        } else {
+            assert_eq!(default, PathBuf::from("/Users/u/.local/state/backstage2d/recovery"));
+        }
+
+        assert!(root_from(None, None).is_err());
     }
 }

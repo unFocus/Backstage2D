@@ -54,9 +54,13 @@ fn cursor_name(cursor: CursorKind) -> &'static str {
 
 /// A pointer event's position and modifiers, for the stage.
 fn pointer_at(state: gdk::ModifierType, x: f64, y: f64) -> PointerAt {
+    #[cfg(target_os = "macos")]
+    let ctrl = state.contains(gdk::ModifierType::META_MASK);
+    #[cfg(not(target_os = "macos"))]
+    let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
     let modifiers = Modifiers {
         shift: state.contains(gdk::ModifierType::SHIFT_MASK),
-        ctrl: state.contains(gdk::ModifierType::CONTROL_MASK),
+        ctrl,
         alt: state.contains(gdk::ModifierType::ALT_MASK),
     };
     PointerAt { x: x as f32, y: y as f32, modifiers }
@@ -69,8 +73,44 @@ pub const SHOTS_ENV: &str = "BACKSTAGE_UI_SHOTS";
 /// one; neither means the built-in sample.
 pub const PROJECT_ENV: &str = "BACKSTAGE_PROJECT";
 
+/// Formats a primary-modifier shortcut label (`⌘K` / `⇧⌘K` on macOS,
+/// `Ctrl+K` / `Ctrl+Shift+K` elsewhere).
+pub(crate) fn primary_shortcut(shift: bool, key: &str) -> String {
+    primary_shortcut_for(shift, key, cfg!(target_os = "macos"))
+}
+
+fn primary_shortcut_for(shift: bool, key: &str, macos: bool) -> String {
+    match (macos, shift) {
+        (true, false) => format!("⌘{key}"),
+        (true, true) => format!("⇧⌘{key}"),
+        (false, false) => format!("Ctrl+{key}"),
+        (false, true) => format!("Ctrl+Shift+{key}"),
+    }
+}
+
+/// Formats a GTK 4 accelerator trigger (`<Meta>...` on macOS, `<Control>...`
+/// elsewhere). GTK 4 maps `<Primary>` to `<Control>` everywhere, not `⌘`.
+fn primary_accel(shift: bool, key: &str) -> String {
+    primary_accel_for(shift, key, cfg!(target_os = "macos"))
+}
+
+fn primary_accel_for(shift: bool, key: &str, macos: bool) -> String {
+    match (macos, shift) {
+        (true, false) => format!("<Meta>{key}"),
+        (true, true) => format!("<Meta><Shift>{key}"),
+        (false, false) => format!("<Control>{key}"),
+        (false, true) => format!("<Control><Shift>{key}"),
+    }
+}
+
 /// What the stage section says while no project is open.
-const NO_PROJECT: &str = "No project open\nFile → New (Ctrl+N) or Open… (Ctrl+O)";
+fn no_project_banner() -> String {
+    format!(
+        "No project open\nFile → New ({}) or Open… ({})",
+        primary_shortcut(false, "N"),
+        primary_shortcut(false, "O")
+    )
+}
 
 /// What the editor starts with.
 pub struct Startup {
@@ -277,14 +317,14 @@ impl SimpleComponent for App {
                 },
                 pack_start = &gtk::Button {
                     set_icon_name: "edit-undo-symbolic",
-                    set_tooltip_text: Some("Undo (Ctrl+Z)"),
+                    set_tooltip_text: Some(&format!("Undo ({})", primary_shortcut(false, "Z"))),
                     #[watch]
                     set_sensitive: model.can_edit(|c| c.document().can_undo()),
                     connect_clicked => AppMsg::Undo,
                 },
                 pack_start = &gtk::Button {
                     set_icon_name: "edit-redo-symbolic",
-                    set_tooltip_text: Some("Redo (Ctrl+Shift+Z)"),
+                    set_tooltip_text: Some(&format!("Redo ({})", primary_shortcut(true, "Z"))),
                     #[watch]
                     set_sensitive: model.can_edit(|c| c.document().can_redo()),
                     connect_clicked => AppMsg::Redo,
@@ -998,7 +1038,7 @@ impl App {
         self.fps = 0;
         self.frames_this_second = 0;
         self.status = "No project".into();
-        self.banner = Some(NO_PROJECT.into());
+        self.banner = Some(no_project_banner());
         self.refresh_panels();
         let step = self.smoke.as_mut().and_then(SmokeTest::closed);
         self.run_smoke_step(step, sender);
@@ -1158,7 +1198,7 @@ impl App {
         self.player.stop();
         let project = copy.document().project();
         let name = copy.display_name();
-        let movie = match crate::supervisor::runtime_dir() {
+        let movie = match backstage_protocol::runtime_dir() {
             Ok(dir) => crate::play::movie_path(&dir, std::process::id()),
             Err(e) => return self.alert("Could not play", &e.to_string()),
         };
@@ -1327,7 +1367,7 @@ impl App {
             Some("a project is still open".to_owned())
         } else if self.supervisor.is_running() {
             Some("a stage is running with no project".to_owned())
-        } else if self.banner.as_deref() != Some(NO_PROJECT) {
+        } else if self.banner.as_deref() != Some(no_project_banner().as_str()) {
             Some(format!("the stage section says {:?}", self.banner))
         } else {
             None
@@ -1582,12 +1622,12 @@ fn shortcuts(sender: &ComponentSender<App>) -> gtk::ShortcutController {
         ToggleGridSnap,
     }
     let mut bindings =
-        vec![("<Control>z".to_owned(), Action::Undo), ("<Control><Shift>z".to_owned(), Action::Redo)];
+        vec![(primary_accel(false, "z"), Action::Undo), (primary_accel(true, "z"), Action::Redo)];
     for key in ["Return", "KP_Enter"] {
         bindings.push((key.to_owned(), Action::TogglePlay));
     }
     bindings.push(("Escape".to_owned(), Action::Escape));
-    bindings.push(("<Control>apostrophe".to_owned(), Action::ToggleGridSnap));
+    bindings.push((primary_accel(false, "apostrophe"), Action::ToggleGridSnap));
     for (key, dx, dy) in [("Left", -1.0, 0.0), ("Right", 1.0, 0.0), ("Up", 0.0, -1.0), ("Down", 0.0, 1.0)] {
         bindings.push((key.to_owned(), Action::Nudge(dx, dy)));
         bindings.push((format!("<Shift>{key}"), Action::Nudge(dx * 10.0, dy * 10.0)));
@@ -1667,14 +1707,22 @@ fn register_file_actions(window: &gtk::ApplicationWindow, sender: &ComponentSend
     group.add_action(RelmAction::<QuitAction>::new_stateless(move |_| s.input(AppMsg::CloseRequested)));
     group.register_for_widget(window);
     let app = relm4::main_application();
-    app.set_accelerators_for_action::<NewAction>(&["<Control>n"]);
-    app.set_accelerators_for_action::<OpenAction>(&["<Control>o"]);
-    app.set_accelerators_for_action::<SaveAction>(&["<Control>s"]);
-    app.set_accelerators_for_action::<SaveAsAction>(&["<Control><Shift>s"]);
-    app.set_accelerators_for_action::<PlayAction>(&["<Control>Return", "<Control>KP_Enter"]);
+    let new_accel = primary_accel(false, "n");
+    let open_accel = primary_accel(false, "o");
+    let save_accel = primary_accel(false, "s");
+    let save_as_accel = primary_accel(true, "s");
+    let play_return = primary_accel(false, "Return");
+    let play_kp_enter = primary_accel(false, "KP_Enter");
+    let close_accel = primary_accel(false, "w");
+    let quit_accel = primary_accel(false, "q");
+    app.set_accelerators_for_action::<NewAction>(&[&new_accel]);
+    app.set_accelerators_for_action::<OpenAction>(&[&open_accel]);
+    app.set_accelerators_for_action::<SaveAction>(&[&save_accel]);
+    app.set_accelerators_for_action::<SaveAsAction>(&[&save_as_accel]);
+    app.set_accelerators_for_action::<PlayAction>(&[&play_return, &play_kp_enter]);
     app.set_accelerators_for_action::<PublishAction>(&["<Shift>F12"]);
-    app.set_accelerators_for_action::<CloseAction>(&["<Control>w"]);
-    app.set_accelerators_for_action::<QuitAction>(&["<Control>q"]);
+    app.set_accelerators_for_action::<CloseAction>(&[&close_accel]);
+    app.set_accelerators_for_action::<QuitAction>(&[&quit_accel]);
 }
 
 /// Opens the project in `dir`.
@@ -1730,7 +1778,7 @@ const CSS: &str = "
 
 #[cfg(test)]
 mod tests {
-    use super::{cursor_name, frame_rate};
+    use super::{cursor_name, frame_rate, primary_accel_for, primary_shortcut_for};
     use backstage_protocol::CursorKind;
 
     #[test]
@@ -1745,5 +1793,21 @@ mod tests {
     fn no_frames_reads_as_idle() {
         assert_eq!(frame_rate(0), "idle");
         assert_eq!(frame_rate(60), "60 fps");
+    }
+
+    #[test]
+    fn primary_shortcut_formats_per_platform() {
+        assert_eq!(primary_shortcut_for(false, "Z", false), "Ctrl+Z");
+        assert_eq!(primary_shortcut_for(true, "Z", false), "Ctrl+Shift+Z");
+        assert_eq!(primary_shortcut_for(false, "Z", true), "⌘Z");
+        assert_eq!(primary_shortcut_for(true, "Z", true), "⇧⌘Z");
+    }
+
+    #[test]
+    fn primary_accel_uses_meta_on_macos_and_control_elsewhere() {
+        assert_eq!(primary_accel_for(false, "q", false), "<Control>q");
+        assert_eq!(primary_accel_for(true, "s", false), "<Control><Shift>s");
+        assert_eq!(primary_accel_for(false, "q", true), "<Meta>q");
+        assert_eq!(primary_accel_for(true, "s", true), "<Meta><Shift>s");
     }
 }

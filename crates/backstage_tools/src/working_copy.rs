@@ -625,7 +625,7 @@ mod tests {
     #[test]
     fn default_dir_is_under_the_state_home() {
         let dir = Recovery::default_dir().unwrap();
-        assert!(dir.to_string_lossy().contains("backstage2d/recovery/"), "{}", dir.display());
+        assert_eq!(dir.parent(), Some(Recovery::root().unwrap().as_path()), "{}", dir.display());
         let name = dir.file_name().unwrap().to_string_lossy().into_owned();
         assert!(name.starts_with(&format!("{}-", std::process::id())), "{name}");
     }
