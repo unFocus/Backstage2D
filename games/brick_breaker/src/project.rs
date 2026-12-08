@@ -34,6 +34,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub mod backdrop;
+pub mod bricks;
 
 /// Where things are, shared with the game code.
 pub mod layout {
@@ -82,6 +83,16 @@ pub mod ids {
     pub const FIBRE: MaterialId = MaterialId::from_raw(0xbb00_7002);
     /// The ball: it shines.
     pub const GLOW: MaterialId = MaterialId::from_raw(0xbb00_7003);
+    /// The bricks' materials (see [`bricks`](super::bricks)).
+    pub const GLASS_MATERIAL: MaterialId = MaterialId::from_raw(0xbb00_7004);
+    pub const STONE_MATERIAL: MaterialId = MaterialId::from_raw(0xbb00_7005);
+    pub const BRONZE_MATERIAL: MaterialId = MaterialId::from_raw(0xbb00_7006);
+    pub const PANEL_MATERIAL: MaterialId = MaterialId::from_raw(0xbb00_7007);
+    /// The tech side's self-lit inlay: the ogham, the paddle's strip.
+    pub const INLAY_MATERIAL: MaterialId = MaterialId::from_raw(0xbb00_7008);
+    /// The paddle's lacquer and the walls' polished slate.
+    pub const LACQUER: MaterialId = MaterialId::from_raw(0xbb00_7009);
+    pub const SLATE: MaterialId = MaterialId::from_raw(0xbb00_700a);
 
     pub const TITLE_SCENE: StateId = StateId::from_raw(0xbb01_3000);
     pub const PLAY_SCENE: StateId = StateId::from_raw(0xbb02_3000);
@@ -426,7 +437,7 @@ pub fn project() -> Project {
     let compositions: BTreeMap<CompId, Composition> =
         [title(), play(), over(), paddle(), ball(), life(), backdrop::tile(), backdrop::backdrop()]
             .into_iter()
-            .chain([Kind::Glass, Kind::Stone, Kind::Bronze, Kind::Tech].map(brick))
+            .chain([Kind::Glass, Kind::Stone, Kind::Bronze, Kind::Tech].map(bricks::brick))
             .map(|c| (c.id, c))
             .collect();
     let scene = |name: &str, comp| backstage_core::project::Scene { name: name.into(), comp };
@@ -495,6 +506,13 @@ pub fn project() -> Project {
             (INK_MATERIAL, Material::emissive("ink", 1.0)),
             (FIBRE, Material::emissive("fibre", 2.5)),
             (GLOW, Material::emissive("glow", 1.6)),
+            (GLASS_MATERIAL, Material { emission: 0.18, ..Material::glass("glass", 8.0, 1.4, 60.0) }),
+            (STONE_MATERIAL, Material::glossy("stone", 0.12, 8.0)),
+            (BRONZE_MATERIAL, Material::glossy("bronze", 1.3, 48.0)),
+            (PANEL_MATERIAL, Material::glossy("panel", 0.6, 30.0)),
+            (INLAY_MATERIAL, Material::emissive("inlay", 2.2)),
+            (LACQUER, Material::glossy("lacquer", 1.0, 40.0)),
+            (SLATE, Material::glossy("slate", 0.6, 24.0)),
         ]),
     }
 }
@@ -527,13 +545,18 @@ fn instance(name: impl Into<String>, comp: CompId, animation: Option<AnimId>, re
     Node::new(name, NodeKind::Instance(Instance::new(comp, TimeMode::Free { animation }))).with_rest(rest)
 }
 
+/// The paddle: lacquered, softly pillowed, with a self-lit strip along its
+/// top (it belongs to the tech side).
 fn paddle() -> Composition {
-    let body = Shape::rect(
-        Vec2::new(-PADDLE_HALF_W, -PADDLE_HALF_H),
-        Vec2::new(2.0 * PADDLE_HALF_W, 2.0 * PADDLE_HALF_H),
-        solid(0x8a93a8),
-        outline(INK, 2.0),
-    );
+    let (w, h) = (PADDLE_HALF_W, PADDLE_HALF_H);
+    let rect = backstage_core::shape::rect_path(Vec2::new(-w, -h), Vec2::new(2.0 * w, 2.0 * h));
+    let mut body = Shape::single(rect.clone(), solid(0x8a93a8), None);
+    body.paths[0].material = Some(LACQUER);
+    body.relief.push(ReliefLayer::Soft { path: rect.clone(), lift: 4.0, width: 4.0 });
+    let strip =
+        backstage_core::shape::rect_path(Vec2::new(-w + 6.0, -h + 1.5), Vec2::new(2.0 * w - 12.0, 2.0));
+    body.paths.push(StyledPath::new(strip, solid(0x5ee6e0), None).with_material(INLAY_MATERIAL));
+    body.paths.push(StyledPath::new(rect, None, outline(INK, 2.0)));
     let id = node(PADDLE, 1);
     composition(PADDLE, "Paddle", vec![(id, Node::new("body", NodeKind::Shape(body)))], vec![id])
 }
@@ -583,42 +606,29 @@ fn backdrop_node() -> Node {
     instance("backdrop", BACKDROP, None, Props::default())
 }
 
-/// A brick of `kind`: its body, and hidden cracks (`crack 1`, `crack 2`)
-/// for each hit it survives, which the game shows. Flat for now.
-fn brick(kind: Kind) -> Composition {
-    let comp = kind.comp();
-    let (name, fill) = match kind {
-        Kind::Glass => ("Glass brick", 0xd6e8f0),
-        Kind::Stone => ("Stone brick", 0x9a968e),
-        Kind::Bronze => ("Bronze brick", 0xb07a3c),
-        Kind::Tech => ("Tech brick", 0x2a2f3d),
-    };
-    let (w, h) = (BRICK_W / 2.0, BRICK_H / 2.0);
-    let body = Shape::rect(Vec2::new(-w, -h), Vec2::new(BRICK_W, BRICK_H), solid(fill), outline(INK, 2.0));
-    let mut nodes = vec![(node(comp, 1), Node::new("body", NodeKind::Shape(body)))];
-    if kind == Kind::Tech {
-        let stripe =
-            Shape::rect(Vec2::new(-w + 6.0, -1.5), Vec2::new(BRICK_W - 12.0, 3.0), solid(0x5ee6e0), None);
-        nodes.push((node(comp, 2), Node::new("stripe", NodeKind::Shape(stripe))));
-    }
-    // Zigzags in from the top edge, the second from the bottom.
-    let cracks = [
-        [(-6.0, -h), (-2.0, -3.0), (-7.0, 1.0), (-3.0, 5.0)],
-        [(9.0, h), (12.0, 2.0), (7.0, -1.0), (11.0, -5.0)],
-    ];
-    for n in 1..kind.hits() {
-        let points = cracks[n as usize - 1];
-        let mut path = vec![PathCmd::MoveTo(Vec2::new(points[0].0, points[0].1))];
-        path.extend(points[1..].iter().map(|&(x, y)| PathCmd::LineTo(Vec2::new(x, y))));
-        let crack = Shape::single(path, None, outline(INK, 1.5));
-        let rest = Props { visible: false, ..Props::default() };
-        nodes.push((
-            node(comp, 10 + u64::from(n)),
-            Node::new(format!("crack {n}"), NodeKind::Shape(crack)).with_rest(rest),
-        ));
-    }
-    let children = nodes.iter().map(|(id, _)| *id).collect();
-    composition(comp, name, nodes, children)
+/// The bricks with the glass ones first, in painter's order: glass shows
+/// what was drawn before the first glass item, so this way it shows the
+/// backdrop and never a neighbouring brick bent into its edge. Bricks never
+/// overlap, so nothing else changes.
+fn glass_first(mut bricks: Vec<(usize, usize, Kind)>) -> Vec<(usize, usize, Kind)> {
+    bricks.sort_by_key(|&(_, _, kind)| kind != Kind::Glass);
+    bricks
+}
+
+/// A colour from `0xrrggbb`.
+fn rgb(rgb: u32) -> Color {
+    Color::rgb8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
+}
+
+/// The next of a splitmix64 sequence: plain, seeded numbers for laying out
+/// the art when the project is built (never at play, which stays
+/// deterministic without them).
+fn splitmix(state: &mut u64) -> u64 {
+    *state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
 }
 
 /// Where brick `(row, column)` sits: centred columns 2 px apart, from y = 60.
@@ -629,8 +639,13 @@ pub fn brick_position(row: usize, column: usize) -> Vec2 {
 }
 
 fn play() -> Composition {
+    // Polished slate, softly bevelled.
     let wall = |name: &str, origin: Vec2, size: Vec2| {
-        Node::new(name, NodeKind::Shape(Shape::rect(origin, size, solid(0x262b38), None)))
+        let rect = backstage_core::shape::rect_path(origin, size);
+        let mut shape = Shape::single(rect.clone(), solid(0x2e3442), None);
+        shape.paths[0].material = Some(SLATE);
+        shape.relief.push(ReliefLayer::Soft { path: rect, lift: 3.0, width: 4.0 });
+        Node::new(name, NodeKind::Shape(shape))
     };
     let mut nodes = vec![
         (node(PLAY, 7), backdrop_node()),
@@ -646,7 +661,7 @@ fn play() -> Composition {
             instance(format!("life {}", life + 1), LIFE, None, rest),
         ));
     }
-    for (row, column, kind) in level_kinds() {
+    for (row, column, kind) in glass_first(level_kinds()) {
         let n = node(PLAY, 0x100 + (row * COLUMNS + column) as u64);
         let at = brick_position(row, column);
         nodes.push((n, instance(format!("brick {row}-{column}"), kind.comp(), None, Props::at(at.x, at.y))));
@@ -682,7 +697,7 @@ fn over() -> Composition {
 
 fn title() -> Composition {
     let mut nodes = vec![(node(TITLE, 5), backdrop_node())];
-    for (row, column, kind) in level_kinds() {
+    for (row, column, kind) in glass_first(level_kinds()) {
         if row < 3 && (2..8).contains(&column) {
             let n = node(TITLE, 0x100 + (row * COLUMNS + column) as u64);
             let at = brick_position(row, column) + Vec2::new(0.0, 30.0);
@@ -769,6 +784,29 @@ mod tests {
                     assert!(!comp.nodes[&id].rest.visible, "hidden until hit");
                 }
             }
+        }
+    }
+
+    /// Glass shows what was drawn before the first glass item, so no other
+    /// brick may come before any glass one.
+    #[test]
+    fn glass_bricks_are_drawn_before_the_others() {
+        let project = project();
+        for comp in [PLAY, TITLE] {
+            let c = &project.compositions[&comp];
+            let kinds: Vec<bool> = c.nodes[&c.root]
+                .children
+                .iter()
+                .filter_map(|id| match &c.nodes[id].kind {
+                    NodeKind::Instance(i) if [GLASS, STONE, BRONZE, TECH].contains(&i.comp) => {
+                        Some(i.comp == GLASS)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert!(kinds.contains(&true) && kinds.contains(&false));
+            let first_other = kinds.iter().position(|&glass| !glass).unwrap();
+            assert!(kinds[first_other..].iter().all(|&glass| !glass), "{}", c.name);
         }
     }
 

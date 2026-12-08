@@ -989,5 +989,43 @@
             name: "glow",
             emission: 1.6,
         ),
+        "mat_0000002xg0w04": (
+            name: "glass",
+            emission: 0.18,
+            gloss: 1.4,
+            shininess: 60.0,
+            glass: (
+                refraction: 8.0,
+            ),
+        ),
+        "mat_0000002xg0w05": (
+            name: "stone",
+            gloss: 0.12,
+            shininess: 8.0,
+        ),
+        "mat_0000002xg0w06": (
+            name: "bronze",
+            gloss: 1.3,
+            shininess: 48.0,
+        ),
+        "mat_0000002xg0w07": (
+            name: "panel",
+            gloss: 0.6,
+            shininess: 30.0,
+        ),
+        "mat_0000002xg0w08": (
+            name: "inlay",
+            emission: 2.2,
+        ),
+        "mat_0000002xg0w09": (
+            name: "lacquer",
+            gloss: 1.0,
+            shininess: 40.0,
+        ),
+        "mat_0000002xg0w0a": (
+            name: "slate",
+            gloss: 0.6,
+            shininess: 24.0,
+        ),
     },
 )

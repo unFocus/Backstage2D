@@ -278,9 +278,12 @@ frames). The steps inside each milestone get planned when it starts.
       (`surge`, then a fade back). Lighting is on: a dark slate field,
       unlit bone text, a glowing ball carrying a warm light. A ripple
       through the strands comes later.
-    - [ ] Brick materials: thick reeded or pebbled glass that bends the
-      backdrop, hammered bronze, carved stone, and ogham-inscribed tech
-      inlay; a lit ball and paddle; glossy walls.
+    - [x] Brick materials (`project::bricks`): frosted, reeded glass that
+      bends the backdrop (drawn before the other bricks, so it never shows
+      them); matte stone with a carved S-scroll; glossy bronze hammered by a
+      seed; dark tech panels inscribed in ogham ("SOLAS", light) with a
+      self-lit inlay and a small light each, which goes out with the brick.
+      A lacquered paddle with a self-lit strip; glossy slate walls.
     - [ ] Break clips per material, with shards kept inside the brick's own
       footprint. Shards flying over other bricks wait for a layering answer
       (render layers or a draw-order override).

@@ -89,6 +89,11 @@ impl Replay {
 
     /// The world as the player shows it at a tick, at the stage's size.
     fn frame(&self) -> RgbaImage {
+        self.frame_at(1)
+    }
+
+    /// The world at a tick, at `zoom` times the stage's size.
+    fn frame_at(&self, zoom: u32) -> RgbaImage {
         let shown = self.world.looking_ahead(&self.project, Time::ZERO);
         let at = Time::from_flicks(self.project.tick().flicks() * self.world.ticks() as i64);
         let scene = evaluate(&self.project, &shown, at);
@@ -104,7 +109,7 @@ impl Replay {
             overlay: &[],
             grid: None,
         };
-        golden::render(&frame, (STAGE_W as u32, STAGE_H as u32))
+        golden::render(&frame, (STAGE_W as u32 * zoom, STAGE_H as u32 * zoom))
     }
 }
 
@@ -225,4 +230,30 @@ fn replaying_twice_gives_the_same_state_every_tick() {
         b.step(frame);
         assert_eq!(state_hash(&a.world, &a.game), state_hash(&b.world, &b.game), "tick {}", a.world.ticks());
     }
+}
+
+/// The bricks up close: the Play scene at 2×, the ball just under them,
+/// cropped to the brick rows. One of each material, lit by the ball and the
+/// tech bricks' own lights: reeded glass bending the backdrop, carved
+/// stone, hammered bronze, and the tech bricks' ogham.
+#[test]
+fn the_bricks_up_close() {
+    use backstage_core::{InputEvent, InputState, Property, Value, input::Key};
+    let mut replay = Replay::new();
+    let mut keys = InputState::default();
+    for event in [Some(InputEvent::KeyDown(Key::Enter)), Some(InputEvent::KeyUp(Key::Enter)), None] {
+        if let Some(e) = event {
+            keys.apply(e);
+        }
+        replay.step(&keys.take_frame());
+    }
+    assert_eq!(replay.scene(), "Play");
+    let ball = replay.game.handles.ball.unwrap();
+    let project = replay.project.clone();
+    replay.world.set(&project, ball, Property::X, Value::Number(250.0));
+    replay.world.set(&project, ball, Property::Y, Value::Number(172.0));
+    replay.world.snap(ball);
+    let image = replay.frame_at(2);
+    let rows = golden::image::imageops::crop_imm(&image, 0, 2 * 45, 2 * STAGE_W as u32, 2 * 135).to_image();
+    golden::check(&dir("golden"), "bricks_2x", &rows);
 }

@@ -39,7 +39,7 @@ writing Rust or RON.
 | Glossy surfaces (walls, paddle) | M6 look | Built | No | `samples/lit.bs2d` ground |
 | Glass blocks, tinted, showing what's behind | M6 look | Built, but glass doesn't show other glass | No | `glass_400x300_1x.png` |
 | A knotwork backdrop generated from a seed: interlaced strands with relief, a few self-lit groups | M6 look, part 3 | Built in game code (`brick_breaker::project::backdrop`): one weave tile instanced and turned | Partly: the tile is one composition, so editing it changes the whole weave | `cargo run -p brick_breaker`, `clear_title.png` |
-| Brick materials: reeded glass, hammered bronze, carved stone, ogham tech inlay | M6 look, part 3 | Pieces exist (glass, gloss, emission, relief); the kinds play (flat) | No | `cargo run -p brick_breaker` (flat) |
+| Brick materials: reeded glass, hammered bronze, carved stone, ogham tech inlay | M6 look, part 3 | Built in game code (`brick_breaker::project::bricks`) from glass, gloss, emission, relief, and lights | No: materials and relief are Rust | `bricks_2x.png` |
 | A backdrop that answers game events (a tech brick's surge lights its strands) | M6 look, part 3 | Built: game code plays the backdrop's `surge` clip (a colour multiply past 1 on emissive fibres), then crossfades to `idle` | The clips are on the timeline | `clear_surge.png` |
 | A brick that flashes and shatters | M6 look, part 3 | Flash: yes; shatter: a break clip on shards inside the brick (planned), kept in its own footprint | No | — |
 | Form inside a shape: folds, straps, bricks | Experiment round 2 | Built (relief layers) | No | `lit_vectors --scene character` |
@@ -61,7 +61,7 @@ writing Rust or RON.
 |---|---|---|---|
 | ML-10 | A light is a node with a colour, an intensity (past 1 is HDR), a radius where it has dimmed to half, and a height above the stage. | Built | Core tests |
 | ML-11 | A light moves, scales, and animates with its node. Opacity scales its intensity, the colour transform tints it, and hiding its subtree turns it off. | Built | Core tests |
-| ML-12 | Game code moves a light by moving its instance (code parity). | Built: lights are ordinary nodes | Core tests (lights riding their nodes); the brick breaker in part 3 |
+| ML-12 | Game code moves a light by moving its instance (code parity). | Built: lights are ordinary nodes | Core tests (lights riding their nodes); the brick breaker: the ball's light, and the tech bricks' lights going out when game code hides a broken brick |
 | ML-13 | A low light rakes across relief and a high one lights it evenly. | Built | `lit_400x300_1x.png` |
 | ML-14 | Lights draw nothing and can't be picked on the stage. | Built | Core tests. **Review:** the editor needs some way to see and select them (DE-40). |
 | ML-15 | Lights cast shadows from relief (self-shadowing) or from other art. | Proposed | — |

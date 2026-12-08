@@ -140,15 +140,11 @@ pub fn fibre_strands(seed: u64) -> [Vec<Strand>; 2] {
             candidates.push(Strand { horizontal, index });
         }
     }
-    // A Fisher–Yates shuffle on splitmix64.
+    // A Fisher–Yates shuffle.
     let mut state = seed;
     for n in (1..candidates.len()).rev() {
-        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^= z >> 31;
-        candidates.swap(n, (z % (n as u64 + 1)) as usize);
+        let pick = splitmix(&mut state) % (n as u64 + 1);
+        candidates.swap(n, pick as usize);
     }
     [candidates[0..3].to_vec(), candidates[3..6].to_vec()]
 }
@@ -236,11 +232,6 @@ pub fn backdrop() -> Composition {
     c.animations.insert(BACKDROP_SURGE, surge);
     c.default_animation = Some(BACKDROP_IDLE);
     c
-}
-
-/// A colour from `0xrrggbb`.
-fn rgb(rgb: u32) -> Color {
-    Color::rgb8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
 }
 
 #[cfg(test)]

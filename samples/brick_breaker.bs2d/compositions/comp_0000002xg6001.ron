@@ -25,10 +25,44 @@
                             Close,
                         ],
                         fill: Solid("#8a93a8"),
+                        material: "mat_0000002xg0w09",
+                    ),
+                    (
+                        path: [
+                            MoveTo(-34.0, -4.5),
+                            LineTo(34.0, -4.5),
+                            LineTo(34.0, -2.5),
+                            LineTo(-34.0, -2.5),
+                            Close,
+                        ],
+                        fill: Solid("#5ee6e0"),
+                        material: "mat_0000002xg0w08",
+                    ),
+                    (
+                        path: [
+                            MoveTo(-40.0, -6.0),
+                            LineTo(40.0, -6.0),
+                            LineTo(40.0, 6.0),
+                            LineTo(-40.0, 6.0),
+                            Close,
+                        ],
                         stroke: (
                             paint: Solid("#1d2433"),
                             width: 2.0,
                         ),
+                    ),
+                ],
+                relief: [
+                    Soft(
+                        path: [
+                            MoveTo(-40.0, -6.0),
+                            LineTo(40.0, -6.0),
+                            LineTo(40.0, 6.0),
+                            LineTo(-40.0, 6.0),
+                            Close,
+                        ],
+                        lift: 4.0,
+                        width: 4.0,
                     ),
                 ],
             ),

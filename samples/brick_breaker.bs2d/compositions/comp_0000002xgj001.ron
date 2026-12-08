@@ -11,6 +11,7 @@
             children: [
                 "node_0000002xgj401",
                 "node_0000002xgj402",
+                "node_0000002xgj403",
             ],
         ),
         "node_0000002xgj401": (
@@ -25,30 +26,202 @@
                             LineTo(-25.0, 9.0),
                             Close,
                         ],
-                        fill: Solid("#2a2f3d"),
+                        fill: Solid("#262a36"),
+                        material: "mat_0000002xg0w07",
+                    ),
+                    (
+                        path: [
+                            MoveTo(-25.0, -9.0),
+                            LineTo(25.0, -9.0),
+                            LineTo(25.0, 9.0),
+                            LineTo(-25.0, 9.0),
+                            Close,
+                        ],
                         stroke: (
                             paint: Solid("#1d2433"),
-                            width: 2.0,
+                            width: 1.5,
                         ),
+                    ),
+                ],
+                relief: [
+                    Soft(
+                        path: [
+                            MoveTo(-25.0, -9.0),
+                            LineTo(25.0, -9.0),
+                            LineTo(25.0, 9.0),
+                            LineTo(-25.0, 9.0),
+                            Close,
+                        ],
+                        lift: 3.0,
+                        width: 2.5,
+                    ),
+                    Line(
+                        points: [
+                            (-20.6, 0.0),
+                            (20.6, 0.0),
+                        ],
+                        width: 1.2,
+                        amount: -1.5,
+                    ),
+                    Line(
+                        points: [
+                            (-17.6, 0.0),
+                            (-17.6, 5.0),
+                        ],
+                        width: 1.2,
+                        amount: -1.5,
+                    ),
+                    Line(
+                        points: [
+                            (-15.200001, 0.0),
+                            (-15.200001, 5.0),
+                        ],
+                        width: 1.2,
+                        amount: -1.5,
+                    ),
+                    Line(
+                        points: [
+                            (-12.800001, 0.0),
+                            (-12.800001, 5.0),
+                        ],
+                        width: 1.2,
+                        amount: -1.5,
+                    ),
+                    Line(
+                        points: [
+                            (-10.400002, 0.0),
+                            (-10.400002, 5.0),
+                        ],
+                        width: 1.2,
+                        amount: -1.5,
+                    ),
+                    Line(
+                        points: [
+                            (-6.400002, -2.0),
+                            (-6.400002, 2.0),
+                        ],
+                        width: 1.2,
+                        amount: -1.5,
+                    ),
+                    Line(
+                        points: [
+                            (-4.000002, -2.0),
+                            (-4.000002, 2.0),
+                        ],
+                        width: 1.2,
+                        amount: -1.5,
+                    ),
+                    Line(
+                        points: [
+                            (-0.0000019073486, 0.0),
+                            (-0.0000019073486, 5.0),
+                        ],
+                        width: 1.2,
+                        amount: -1.5,
+                    ),
+                    Line(
+                        points: [
+                            (2.3999982, 0.0),
+                            (2.3999982, 5.0),
+                        ],
+                        width: 1.2,
+                        amount: -1.5,
+                    ),
+                    Line(
+                        points: [
+                            (6.399998, -2.0),
+                            (6.399998, 2.0),
+                        ],
+                        width: 1.2,
+                        amount: -1.5,
+                    ),
+                    Line(
+                        points: [
+                            (10.399998, 0.0),
+                            (10.399998, 5.0),
+                        ],
+                        width: 1.2,
+                        amount: -1.5,
+                    ),
+                    Line(
+                        points: [
+                            (12.799997, 0.0),
+                            (12.799997, 5.0),
+                        ],
+                        width: 1.2,
+                        amount: -1.5,
+                    ),
+                    Line(
+                        points: [
+                            (15.199997, 0.0),
+                            (15.199997, 5.0),
+                        ],
+                        width: 1.2,
+                        amount: -1.5,
+                    ),
+                    Line(
+                        points: [
+                            (17.599997, 0.0),
+                            (17.599997, 5.0),
+                        ],
+                        width: 1.2,
+                        amount: -1.5,
                     ),
                 ],
             ),
         ),
         "node_0000002xgj402": (
-            name: "stripe",
+            name: "inlay",
             kind: Shape(
                 paths: [
                     (
                         path: [
-                            MoveTo(-19.0, -1.5),
-                            LineTo(19.0, -1.5),
-                            LineTo(19.0, 1.5),
-                            LineTo(-19.0, 1.5),
-                            Close,
+                            MoveTo(-20.6, 0.0),
+                            LineTo(20.6, 0.0),
+                            MoveTo(-17.6, 0.0),
+                            LineTo(-17.6, 5.0),
+                            MoveTo(-15.200001, 0.0),
+                            LineTo(-15.200001, 5.0),
+                            MoveTo(-12.800001, 0.0),
+                            LineTo(-12.800001, 5.0),
+                            MoveTo(-10.400002, 0.0),
+                            LineTo(-10.400002, 5.0),
+                            MoveTo(-6.400002, -2.0),
+                            LineTo(-6.400002, 2.0),
+                            MoveTo(-4.000002, -2.0),
+                            LineTo(-4.000002, 2.0),
+                            MoveTo(-0.0000019073486, 0.0),
+                            LineTo(-0.0000019073486, 5.0),
+                            MoveTo(2.3999982, 0.0),
+                            LineTo(2.3999982, 5.0),
+                            MoveTo(6.399998, -2.0),
+                            LineTo(6.399998, 2.0),
+                            MoveTo(10.399998, 0.0),
+                            LineTo(10.399998, 5.0),
+                            MoveTo(12.799997, 0.0),
+                            LineTo(12.799997, 5.0),
+                            MoveTo(15.199997, 0.0),
+                            LineTo(15.199997, 5.0),
+                            MoveTo(17.599997, 0.0),
+                            LineTo(17.599997, 5.0),
                         ],
-                        fill: Solid("#5ee6e0"),
+                        stroke: (
+                            paint: Solid("#5ee6e0"),
+                            width: 1.1,
+                            cap: Butt,
+                        ),
+                        material: "mat_0000002xg0w08",
                     ),
                 ],
+            ),
+        ),
+        "node_0000002xgj403": (
+            name: "light",
+            kind: Light(
+                color: "#5ee6e0",
+                intensity: 0.9,
+                radius: 34.0,
+                height: 12.0,
             ),
         ),
     },

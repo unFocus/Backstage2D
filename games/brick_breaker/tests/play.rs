@@ -619,3 +619,28 @@ fn other_bricks_dont_flare_the_backdrop() {
     assert_eq!(s.game.surges, 0);
     assert_eq!(backdrop_playing(&s), Some(project::ids::BACKDROP_IDLE));
 }
+
+/// The live instances whose lights are shining now.
+fn lit_by(s: &Session) -> Vec<Handle> {
+    let shown = s.world.looking_ahead(&s.project, backstage_core::Time::ZERO);
+    let scene = backstage_core::evaluate(&s.project, &shown, backstage_core::Time::ZERO);
+    scene.lights.iter().filter_map(|l| l.instance).collect()
+}
+
+#[test]
+fn each_tech_brick_is_a_light_that_goes_out_when_it_breaks() {
+    let (row, column) = (2, 2);
+    let mut s = column_open_to(row, column);
+    let tech: Vec<Handle> =
+        s.game.standing.iter().filter(|b| b.kind == project::Kind::Tech).map(|b| b.handle).collect();
+    let ball = s.game.handles.ball.unwrap();
+    let lit = lit_by(&s);
+    assert!(lit.contains(&ball), "the ball carries a light");
+    assert!(tech.iter().all(|h| lit.contains(h)), "every tech brick shines");
+    assert_eq!(lit.len(), tech.len() + 1, "and nothing else");
+    let gone = brick_at(&s, row, column).unwrap().handle;
+    shoot_up_at(&mut s, row, column);
+    let lit = lit_by(&s);
+    assert!(!lit.contains(&gone), "its light went out with it");
+    assert_eq!(lit.len(), tech.len(), "the others shine on");
+}

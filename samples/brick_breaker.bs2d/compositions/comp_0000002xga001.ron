@@ -24,11 +24,98 @@
                             LineTo(-25.0, 9.0),
                             Close,
                         ],
-                        fill: Solid("#d6e8f0"),
+                        fill: Solid("#e4f2f8"),
+                        material: "mat_0000002xg0w04",
+                    ),
+                    (
+                        path: [
+                            MoveTo(-25.0, -9.0),
+                            LineTo(25.0, -9.0),
+                            LineTo(25.0, 9.0),
+                            LineTo(-25.0, 9.0),
+                            Close,
+                        ],
                         stroke: (
                             paint: Solid("#1d2433"),
-                            width: 2.0,
+                            width: 1.5,
                         ),
+                    ),
+                ],
+                relief: [
+                    Soft(
+                        path: [
+                            MoveTo(-25.0, -9.0),
+                            LineTo(25.0, -9.0),
+                            LineTo(25.0, 9.0),
+                            LineTo(-25.0, 9.0),
+                            Close,
+                        ],
+                        lift: 6.0,
+                        width: 6.0,
+                    ),
+                    Line(
+                        points: [
+                            (-21.0, -9.0),
+                            (-21.0, 9.0),
+                        ],
+                        width: 3.0,
+                        amount: 1.2,
+                    ),
+                    Line(
+                        points: [
+                            (-15.0, -9.0),
+                            (-15.0, 9.0),
+                        ],
+                        width: 3.0,
+                        amount: 1.2,
+                    ),
+                    Line(
+                        points: [
+                            (-9.0, -9.0),
+                            (-9.0, 9.0),
+                        ],
+                        width: 3.0,
+                        amount: 1.2,
+                    ),
+                    Line(
+                        points: [
+                            (-3.0, -9.0),
+                            (-3.0, 9.0),
+                        ],
+                        width: 3.0,
+                        amount: 1.2,
+                    ),
+                    Line(
+                        points: [
+                            (3.0, -9.0),
+                            (3.0, 9.0),
+                        ],
+                        width: 3.0,
+                        amount: 1.2,
+                    ),
+                    Line(
+                        points: [
+                            (9.0, -9.0),
+                            (9.0, 9.0),
+                        ],
+                        width: 3.0,
+                        amount: 1.2,
+                    ),
+                    Line(
+                        points: [
+                            (15.0, -9.0),
+                            (15.0, 9.0),
+                        ],
+                        width: 3.0,
+                        amount: 1.2,
+                    ),
+                    Line(
+                        points: [
+                            (21.0, -9.0),
+                            (21.0, 9.0),
+                        ],
+                        width: 3.0,
+                        amount: 1.2,
                     ),
                 ],
             ),
