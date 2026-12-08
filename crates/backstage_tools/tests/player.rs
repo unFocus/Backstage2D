@@ -2,6 +2,7 @@
 //! GTK, no Wayland). The real player runs in the headless UI smoke test.
 
 use backstage_tools::play::{Player, PlayerEvent};
+use backstage_tools::supervisor::pid_alive;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
@@ -73,15 +74,15 @@ fn playing_again_replaces_the_running_player_quietly() {
     let (second, second_events) = start(&mut player, "game.bs2m");
     assert_ne!(first, second);
     assert_eq!(first_events.recv_timeout(TIMEOUT).unwrap(), (first, PlayerEvent::Exited { report: None }));
-    assert!(!Path::new(&format!("/proc/{first_pid}")).exists(), "the first player is gone");
+    assert!(!pid_alive(first_pid), "the first player is gone");
 
     let (running, second_pid) = player.running().unwrap();
     assert_eq!(running, second);
-    assert!(Path::new(&format!("/proc/{second_pid}")).exists(), "the second player runs");
+    assert!(pid_alive(second_pid), "the second player runs");
     player.stop();
     assert_eq!(player.running(), None);
     assert_eq!(second_events.recv_timeout(TIMEOUT).unwrap(), (second, PlayerEvent::Exited { report: None }));
-    assert!(!Path::new(&format!("/proc/{second_pid}")).exists(), "stop killed it");
+    assert!(!pid_alive(second_pid), "stop killed it");
 }
 
 #[test]
@@ -91,5 +92,5 @@ fn dropping_the_player_stops_it() {
     let (_, pid) = player.running().unwrap();
     drop(player);
     assert_eq!(events.recv_timeout(TIMEOUT).unwrap().1, PlayerEvent::Exited { report: None });
-    assert!(!Path::new(&format!("/proc/{pid}")).exists());
+    assert!(!pid_alive(pid));
 }

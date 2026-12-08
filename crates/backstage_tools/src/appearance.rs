@@ -3,15 +3,23 @@
 //! Plain GTK (no libadwaita) goes dark only through
 //! `gtk-application-prefer-dark-theme` or a dark theme name. KDE sets those
 //! for GTK apps; GNOME only publishes `color-scheme` through the settings
-//! portal, so the editor reads it there itself. See ADR 0001.
+//! portal, so the editor reads it there itself. On macOS, it checks
+//! `AppleInterfaceStyle`. See ADR 0001.
 
+#[cfg(target_os = "linux")]
 use gtk::prelude::*;
+#[cfg(target_os = "linux")]
 use gtk::{gio, glib};
 
+#[cfg(target_os = "linux")]
 const PORTAL_NAME: &str = "org.freedesktop.portal.Desktop";
+#[cfg(target_os = "linux")]
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
+#[cfg(target_os = "linux")]
 const SETTINGS_IFACE: &str = "org.freedesktop.portal.Settings";
+#[cfg(target_os = "linux")]
 const NAMESPACE: &str = "org.freedesktop.appearance";
+#[cfg(target_os = "linux")]
 const KEY: &str = "color-scheme";
 
 /// The portal's `color-scheme`: 0 no preference, 1 prefer dark, 2 prefer
@@ -20,8 +28,14 @@ pub fn prefers_dark(color_scheme: u32) -> bool {
     color_scheme == 1
 }
 
+/// Whether `defaults read -g AppleInterfaceStyle` output asks for dark mode.
+pub fn is_macos_dark(output: &str) -> bool {
+    output.trim().eq_ignore_ascii_case("dark")
+}
+
 /// Applies the portal's preference now and whenever it changes. Without a
-/// portal (macOS, Windows, a bare session) GTK's own default stays.
+/// portal (a bare session) GTK's own default stays.
+#[cfg(target_os = "linux")]
 pub fn follow_system() {
     let Ok(proxy) = gio::DBusProxy::for_bus_sync(
         gio::BusType::Session,
@@ -52,7 +66,28 @@ pub fn follow_system() {
     std::mem::forget(proxy);
 }
 
+/// Applies macOS's `AppleInterfaceStyle` setting at startup.
+#[cfg(target_os = "macos")]
+pub fn follow_system() {
+    let Ok(output) =
+        std::process::Command::new("defaults").args(["read", "-g", "AppleInterfaceStyle"]).output()
+    else {
+        return;
+    };
+    if output.status.success()
+        && is_macos_dark(&String::from_utf8_lossy(&output.stdout))
+        && let Some(settings) = gtk::Settings::default()
+    {
+        settings.set_gtk_application_prefer_dark_theme(true);
+    }
+}
+
+/// Keeps GTK's own default on platforms without portal or macOS appearance hooks.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub fn follow_system() {}
+
 /// `ReadOne` returns `(v)`; the older `Read` wraps the value once more.
+#[cfg(target_os = "linux")]
 fn read_scheme(proxy: &gio::DBusProxy) -> Option<u32> {
     let call = |method| {
         proxy
@@ -72,6 +107,7 @@ fn read_scheme(proxy: &gio::DBusProxy) -> Option<u32> {
     reply.child_value(0).as_variant()?.as_variant()?.get::<u32>()
 }
 
+#[cfg(target_os = "linux")]
 fn apply(scheme: u32) {
     if let Some(settings) = gtk::Settings::default() {
         settings.set_gtk_application_prefer_dark_theme(prefers_dark(scheme));
@@ -80,7 +116,7 @@ fn apply(scheme: u32) {
 
 #[cfg(test)]
 mod tests {
-    use super::prefers_dark;
+    use super::{is_macos_dark, prefers_dark};
 
     #[test]
     fn only_prefer_dark_turns_dark() {
@@ -88,5 +124,13 @@ mod tests {
         assert!(prefers_dark(1), "prefer dark");
         assert!(!prefers_dark(2), "prefer light");
         assert!(!prefers_dark(7), "unknown");
+    }
+
+    #[test]
+    fn macos_dark_checks_apple_interface_style() {
+        assert!(is_macos_dark("Dark\n"));
+        assert!(is_macos_dark("dark"));
+        assert!(!is_macos_dark(""));
+        assert!(!is_macos_dark("Light\n"));
     }
 }

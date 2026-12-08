@@ -9,7 +9,6 @@ use backstage_protocol::{Snapshot, ToStage};
 use backstage_tools::recovery::Recovery;
 use backstage_tools::supervisor::{self, StageEvent, Supervisor};
 use backstage_tools::working_copy::WorkingCopy;
-use std::path::Path;
 use std::sync::Once;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
@@ -21,7 +20,8 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 fn setup() {
     static ENV: Once = Once::new();
     ENV.call_once(|| {
-        let dir = std::env::temp_dir().join(format!("backstage-tools-it-{}", std::process::id()));
+        // Keep the path short so Unix sockets under it stay below macOS's 104-byte SUN_LEN.
+        let dir = std::env::temp_dir().join(format!("bs-it-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         // SAFETY: runs once, before this binary's tests start processes or
         // read these variables.
@@ -66,7 +66,7 @@ fn connected_pid(events: &Events, session: u64) -> u32 {
 
 fn rings_of(pid: u32) -> Vec<String> {
     let prefix = format!("stage-{pid}-");
-    std::fs::read_dir(supervisor::runtime_dir().unwrap())
+    std::fs::read_dir(backstage_protocol::runtime_dir().unwrap())
         .unwrap()
         .flatten()
         .map(|e| e.file_name().to_string_lossy().into_owned())
@@ -130,14 +130,14 @@ fn stop_shuts_the_stage_down() {
     let pid = connected_pid(&events, session);
     sup.stop();
     wait_for(&events, |s, e| (s == session && matches!(e, StageEvent::Exited(_))).then_some(()));
-    assert!(!Path::new(&format!("/proc/{pid}")).exists(), "stage {pid} still running");
+    assert!(!supervisor::pid_alive(pid), "stage {pid} still running");
     assert_eq!(rings_of(pid), Vec::<String>::new());
 }
 
 #[test]
 fn stale_files_from_dead_processes_are_swept() {
     setup();
-    let dir = supervisor::runtime_dir().unwrap();
+    let dir = backstage_protocol::runtime_dir().unwrap();
     let mut dead = std::process::Command::new("true").spawn().unwrap();
     let dead_pid = dead.id();
     dead.wait().unwrap();
