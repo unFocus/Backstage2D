@@ -310,7 +310,16 @@ frames). The steps inside each milestone get planned when it starts.
     paddle, multi-ball with a light per ball), and bomb bricks that break
     their neighbours with ceremony: a hit-stop together with a screen shake
     and a thunkier sound. A hit-stop alone reads as lag, so ordinary hits get
-    none. Replays re-recorded.
+    none. Replays re-recorded. Four steps; extra balls and drops are
+    pre-authored pools shown by game code (M7's spawning replaces them):
+    - [x] A camera in the world, a first slice of M8's: a position and a
+      screen shake (`Cx::set_camera`, `Cx::shake`, `shake_on` a clock),
+      applied by `evaluate` and interpolated between ticks (see ADR 0008's
+      implementation notes).
+    - [ ] Bomb bricks and the heavy hit: a bomb breaks its neighbours (and
+      sets off other bombs), with a hit-stop, a shake, and a boom.
+    - [ ] Drops and the wide paddle.
+    - [ ] Multi-ball, a light per ball.
 
 ### M7: dynamic content → the falling-block template
 - [ ] Spawning and destroying instances from game code; timers.

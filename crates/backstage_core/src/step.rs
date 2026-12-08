@@ -41,6 +41,8 @@ pub fn step(project: &Project, world: &mut World, game: &mut impl Game, input: &
     // 6. Clocks, and with them every instance's time. After a scene change
     //    this is the new scene's first tick.
     world.advance(tick);
+    // 7. The camera's shake, on its clock's advance.
+    world.settle_camera(tick);
     world.finish_music(tick);
     world.ticks += 1;
 }
@@ -621,6 +623,111 @@ mod tests {
             assert_eq!(run(&p, &frames), (world.clone(), mover.clone()));
             let text = ron::to_string(&(&world, &mover)).unwrap();
             assert_eq!(ron::from_str::<(World, Mover)>(&text).unwrap(), (world, mover), "both serialize");
+        }
+    }
+
+    mod camera {
+        use super::*;
+        use crate::game::{self, Cx, Game};
+        use crate::geom::Vec2;
+        use serde::{Deserialize, Serialize};
+
+        /// Shakes on tick 2: in real time, or on the "slow" clock, which it
+        /// hit-stops on the same tick.
+        #[derive(Clone, Default, Serialize, Deserialize)]
+        struct Shaker {
+            on_clock: bool,
+        }
+        impl Game for Shaker {
+            fn tick(&mut self, cx: &mut Cx) {
+                if cx.ticks() != 2 {
+                    return;
+                }
+                let four = Time::from_flicks(cx.dt().flicks() * 4);
+                if self.on_clock {
+                    assert!(cx.shake_on("slow", 6.0, four));
+                    assert!(!cx.shake_on("nowhere", 6.0, four));
+                    assert!(cx.hit_stop("slow", four));
+                } else {
+                    cx.shake(6.0, four);
+                    cx.hit_stop("slow", four);
+                }
+            }
+        }
+
+        fn project() -> Project {
+            let mut p = sample::scenes();
+            let slow = crate::id::ClockId::from_raw(1);
+            p.clocks.insert(slow, crate::ClockDef::new("slow"));
+            p
+        }
+
+        /// The view after each of `n` ticks.
+        fn views(p: &Project, shaker: Shaker, n: usize) -> Vec<Vec2> {
+            let mut shaker = shaker;
+            let mut world = game::start(p, &mut shaker);
+            (0..n)
+                .map(|_| {
+                    step(p, &mut world, &mut shaker, &InputFrame::default());
+                    world.camera().view()
+                })
+                .collect()
+        }
+
+        #[test]
+        fn a_shake_runs_in_real_time_through_a_hit_stop() {
+            let p = project();
+            let v = views(&p, Shaker { on_clock: false }, 9);
+            assert!(v[..2].iter().all(|v| *v == Vec2::ZERO), "{v:?}");
+            assert!(v[2..5].iter().all(|v| *v != Vec2::ZERO), "{v:?}");
+            assert!(v[6..].iter().all(|v| *v == Vec2::ZERO), "over after four ticks: {v:?}");
+            assert_eq!(views(&p, Shaker { on_clock: false }, 9), v, "deterministic");
+        }
+
+        #[test]
+        fn a_camera_at_rest_stays_out_of_saved_worlds() {
+            let p = project();
+            let mut shaker = Shaker::default();
+            let mut world = game::start(&p, &mut shaker);
+            for _ in 0..10 {
+                step(&p, &mut world, &mut shaker, &InputFrame::default());
+            }
+            assert_eq!(world.camera(), &crate::world::Camera::default(), "back at rest after the shake");
+            let text = ron::to_string(&world).unwrap();
+            assert!(!text.contains("camera"), "replay hashes don't change: {text}");
+        }
+
+        #[test]
+        fn a_shake_on_a_clock_waits_out_its_hit_stop() {
+            let p = project();
+            let v = views(&p, Shaker { on_clock: true }, 12);
+            assert!(v[2..9].iter().all(|v| *v != Vec2::ZERO), "held four ticks, then four more: {v:?}");
+            assert!(v[10..].iter().all(|v| *v == Vec2::ZERO), "{v:?}");
+        }
+
+        #[test]
+        fn frames_between_ticks_move_the_view_smoothly() {
+            let p = project();
+            let mut shaker = Shaker::default();
+            let mut world = game::start(&p, &mut shaker);
+            for _ in 0..4 {
+                step(&p, &mut world, &mut shaker, &InputFrame::default());
+            }
+            let before = {
+                let mut w = world.clone();
+                w.remember_overrides();
+                w
+            };
+            let from = before.camera().view();
+            step(&p, &mut world, &mut shaker, &InputFrame::default());
+            let to = world.camera().view();
+            let half = Time::from_flicks(p.tick().flicks() / 2);
+            let shown = world.looking_ahead(&p, half).camera().view();
+            assert!((shown - from.lerp(to, 0.5)).length() < 1e-4, "{from} → {to}: {shown}");
+            world.snap_camera();
+            assert_eq!(world.looking_ahead(&p, half).camera().view(), to, "a cut doesn't move");
+            let text = ron::to_string(&world).unwrap();
+            assert_eq!(ron::from_str::<World>(&text).unwrap(), world, "it serializes");
         }
     }
 

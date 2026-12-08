@@ -313,6 +313,32 @@ impl<'a> Cx<'a> {
         self.project.clock_named(clock).is_some_and(|id| self.world.hit_stop(id, duration))
     }
 
+    // The camera (a first slice; M8 brings following and bounds).
+
+    /// Points the view at `(x, y)`: that stage point is drawn at the
+    /// stage's origin. Frames between ticks move there smoothly.
+    pub fn set_camera(&mut self, x: f32, y: f32) {
+        self.world.set_camera(crate::geom::Vec2::new(x, y));
+    }
+
+    /// Cuts the view to where it is now, with no motion between ticks.
+    pub fn snap_camera(&mut self) {
+        self.world.snap_camera();
+    }
+
+    /// Shakes the view up to `amplitude` stage pixels, fading out over
+    /// `duration` of real time, so it runs through a hit-stop. A stronger
+    /// shake already running wins.
+    pub fn shake(&mut self, amplitude: f32, duration: Time) {
+        self.world.shake(amplitude, duration, None);
+    }
+
+    /// Shakes the view on a named clock instead: it slows, pauses, and
+    /// holds with it. False if there's no such clock.
+    pub fn shake_on(&mut self, clock: &str, amplitude: f32, duration: Time) -> bool {
+        self.project.clock_named(clock).is_some_and(|id| self.world.shake(amplitude, duration, Some(id)))
+    }
+
     // Sound (ADR 0012).
 
     /// Plays the sound named `name` once, fire and forget. False if there's

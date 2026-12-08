@@ -12,9 +12,11 @@
 //! instance's own `time`, each at its rate. Mixer layers and fades are timed
 //! on their instance's `time`. See ADR 0008's addendum.
 
+pub mod camera;
 pub mod clocks;
 pub mod mixer;
 
+pub use camera::{Camera, Shake};
 pub use clocks::ClockState;
 
 pub use mixer::{Layer, Mixer, Weight};
@@ -26,6 +28,7 @@ use crate::project::Project;
 use crate::rate::{Accumulator, Rate};
 use crate::sound::{Music, MusicId};
 use crate::time::Time;
+use glam::Vec2;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -165,6 +168,13 @@ pub struct World {
     music: BTreeMap<MusicId, Music>,
     #[serde(default, skip_serializing_if = "is_zero_count")]
     next_music: u32,
+    /// Where the view looks, and any shake. Scene changes leave it as it is.
+    #[serde(default, skip_serializing_if = "is_default_camera")]
+    camera: Camera,
+}
+
+fn is_default_camera(c: &Camera) -> bool {
+    *c == Camera::default()
 }
 
 fn is_zero_count(n: &u32) -> bool {
@@ -503,12 +513,15 @@ impl World {
                 }
             }
         }
+        // The view moves the same way, and the copy shows it as it stands.
+        ahead.camera = Camera { position: self.camera.view_at(w), ..Camera::default() };
         ahead
     }
 
     /// Starts a tick's game code: each instance remembers its overrides as
     /// they are now, for [`World::looking_ahead`].
     pub(crate) fn remember_overrides(&mut self) {
+        self.camera.remember();
         for slot in &mut self.slots {
             if let Some(i) = slot.instance.as_mut()
                 && (!i.overrides.is_empty() || !i.previous.is_empty())
@@ -583,6 +596,48 @@ impl World {
             Some((since, fade)) => tick * ((end - since) as i64) < fade,
             None => true,
         });
+    }
+
+    // The camera.
+
+    /// The camera: its position, any shake, and the view they make.
+    pub fn camera(&self) -> &Camera {
+        &self.camera
+    }
+
+    /// Points the view at `position`: that stage point is drawn at the
+    /// stage's origin. Frames between ticks move there from where the view
+    /// was; [`World::snap_camera`] cuts instead.
+    pub fn set_camera(&mut self, position: Vec2) {
+        self.camera.position = position;
+    }
+
+    /// Shows the view where it is now on the frames until the next tick,
+    /// without moving there: for a cut.
+    pub fn snap_camera(&mut self) {
+        self.camera.snap();
+    }
+
+    /// Shakes the view: a jitter up to `amplitude` stage pixels that fades
+    /// to nothing over `duration` of `clock` (real time for `None`, so it
+    /// runs through a hit-stop on any clock). A stronger shake already
+    /// running wins. False, starting nothing, for a clock the world lacks.
+    pub fn shake(&mut self, amplitude: f32, duration: Time, clock: Option<ClockId>) -> bool {
+        if clock.is_some_and(|c| !self.clocks.contains_key(&c)) {
+            return false;
+        }
+        self.camera.shake(amplitude, duration, clock);
+        true
+    }
+
+    /// Ends a tick's camera: any shake runs its clock's advance (`tick` of
+    /// real time for none) and takes this tick's displacement.
+    pub(crate) fn settle_camera(&mut self, tick: Time) {
+        let advance = match self.camera.shake.and_then(|s| s.clock) {
+            Some(clock) => self.clock_advance(clock).unwrap_or(Time::ZERO),
+            None => tick,
+        };
+        self.camera.settle(advance, self.ticks);
     }
 
     /// How many logic ticks `step` has run on this world.

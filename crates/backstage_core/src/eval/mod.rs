@@ -40,7 +40,11 @@ pub fn evaluate_from<'p>(project: &'p Project, world: &World, root: CompId, now:
         let handle = world.root().filter(|&h| world.get(h).is_some_and(|i| i.comp == root));
         let default = comp.default_animation;
         let (layers, reading) = eval.free_layers(comp, handle, default, now);
-        eval.composition(comp, layers, Place { handle, top: None, reading }, &Inherited::ROOT, 0);
+        // The camera moves everything, lights included: the stage point it
+        // looks at is drawn at the origin.
+        let view =
+            Inherited { transform: Affine2::from_translation(-world.camera().view()), ..Inherited::ROOT };
+        eval.composition(comp, layers, Place { handle, top: None, reading }, &view, 0);
     }
     let lighting = project.lighting_for(world.scene(), root);
     Scene { items: eval.items, nodes: eval.nodes, lights: eval.lights, lighting }
@@ -620,6 +624,25 @@ mod tests {
         world.set(&p, ball, Property::Visible, Value::Bool(false));
         let scene = evaluate(&p, &world, Time::ZERO);
         assert!(!scene.items.iter().any(|i| i.top == FREE_BALL));
+    }
+
+    #[test]
+    fn the_camera_moves_everything_drawn_and_every_light() {
+        let p = sample::lit();
+        let mut world = World::start(&p);
+        let still = evaluate(&p, &world, Time::ZERO);
+        assert!(!still.lights.is_empty(), "the lit sample has lights");
+        world.set_camera(Vec2::new(10.0, -4.0));
+        let moved = evaluate(&p, &world, Time::ZERO);
+        assert_eq!(moved.items.len(), still.items.len());
+        for (a, b) in still.items.iter().zip(&moved.items) {
+            assert!(close(b.transform.translation, a.transform.translation - Vec2::new(10.0, -4.0)));
+            assert_eq!(b.transform.matrix2, a.transform.matrix2);
+        }
+        for (a, b) in still.lights.iter().zip(&moved.lights) {
+            assert!(close(b.position, a.position - Vec2::new(10.0, -4.0)));
+            assert_eq!((b.radius, b.height), (a.radius, a.height), "moving doesn't scale it");
+        }
     }
 
     #[test]

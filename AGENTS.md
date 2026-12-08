@@ -207,6 +207,11 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   clock sets the tempo, not the pitch. The brick breaker's music is one
   (`project::theme`). Listen with
   `cargo run -p backstage_audio --example bake -- <project> <folder>`.
+- **The camera** (`world::Camera`, a first slice of M8's): world state that
+  `evaluate` applies as the root's transform. `cx.set_camera(x, y)` points
+  the view; `cx.shake(amplitude, duration)` shakes it on real time (through
+  any hit-stop), `shake_on(clock, …)` on a clock. Interpolated between
+  ticks; `snap_camera` cuts.
 - **Script overrides** (`World::set` for an instance's placement,
   `set_node` inside it) beat animation, which beats rest values. Frames
   between ticks interpolate them from the tick's start

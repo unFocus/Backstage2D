@@ -534,7 +534,33 @@ Game code runs in `step` and can move things.
   with a PNG within the usual tolerance. The renderer's goldens and the
   games' replay goldens use it.
 
-
+### A first slice of the camera: a view and a shake (2026-12-08, M6)
+- **Why now:** the brick breaker's heavy hits want a screen shake with
+  their hit-stop (see "The template, part 1"). Shaking a group of the scene
+  from game code was the alternative; a camera in the world instead is
+  what M8's following camera grows from, and it shakes everything (lights,
+  the backdrop) without the scene being built for it.
+- **The camera is world state** (`world::Camera`): a `position` game code
+  sets (`Cx::set_camera`; that stage point is drawn at the origin) and an
+  optional `Shake`. It serializes with the world, so replays hash it, and
+  is left out of files while it's at rest. Scene changes leave it as it is.
+- **`evaluate` applies the view** (the position plus the shake's offset)
+  as the root's transform, so draw items, lights, and node states all
+  move; the renderer and picking see the scene as it's drawn. The editor's
+  root-only world has no camera, so editing is unaffected.
+- **A shake** (`Cx::shake(amplitude, duration)`, or `shake_on(clock, …)`)
+  jitters the view up to `amplitude` px, falling linearly to zero over
+  `duration`. Each tick's displacement comes from the world's tick count
+  (SplitMix64's finaliser), so it's deterministic without random state.
+  `step` settles it after the clocks advance, by its clock's last advance:
+  on real time (the default) it runs through a hit-stop on any clock; on a
+  game clock it holds and slows with it. A new shake replaces the running
+  one only if it's stronger than what's left of it.
+- **Frames between ticks interpolate the view** from where it stood when
+  the tick's game code began, like overrides; `snap_camera` cuts. The
+  jitter is per tick, so between ticks it moves in straight lines.
+- **Later, with M8:** following a target, bounds, zoom, and per-scene
+  cameras.
 
 ### Clocks: independent playback speed
 Different things need to run at different speeds: a hit-stop (a brief pause
