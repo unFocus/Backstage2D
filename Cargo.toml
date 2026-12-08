@@ -7,7 +7,7 @@ version = "0.1.0"
 edition = "2024"
 license-file = "LICENSE"
 publish = false
-repository = ""
+repository = "https://github.com/unFocus/Backstage2D"
 
 [workspace.dependencies]
 backstage_audio = { path = "crates/backstage_audio" }

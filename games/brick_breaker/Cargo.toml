@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license-file.workspace = true
 publish.workspace = true
+repository.workspace = true
 description = "The brick breaker template: M6's game, as a plain Rust crate in the ADR 0009 subset."
 
 [dependencies]
