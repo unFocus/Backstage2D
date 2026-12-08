@@ -247,6 +247,7 @@ dependencies = [
  "backstage_core",
  "backstage_protocol",
  "gtk4",
+ "libc",
  "relm4",
  "serde",
  "serde_json",

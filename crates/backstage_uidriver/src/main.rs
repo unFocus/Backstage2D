@@ -22,16 +22,28 @@
 //! The driver exits with the app's status. With `--script`, it runs the
 //! script, then stops the app and exits 0 (or 1 if a command failed).
 
+#[cfg(any(target_os = "linux", test))]
 mod commands;
+#[cfg(target_os = "linux")]
 mod wayland;
 
-use anyhow::{Context, Result, bail};
+#[cfg(any(target_os = "linux", test))]
+use anyhow::Context;
+use anyhow::{Result, bail};
+#[cfg(target_os = "linux")]
 use commands::{Command, Key};
+#[cfg(target_os = "linux")]
 use std::io::{BufRead, BufReader, Write};
+#[cfg(target_os = "linux")]
 use std::os::unix::net::{UnixListener, UnixStream};
+#[cfg(any(target_os = "linux", test))]
 use std::path::PathBuf;
-use std::process::{Child, ExitCode};
+#[cfg(target_os = "linux")]
+use std::process::Child;
+use std::process::ExitCode;
+#[cfg(target_os = "linux")]
 use std::sync::mpsc;
+#[cfg(target_os = "linux")]
 use std::time::Duration;
 
 /// The socket the app is given, as an environment variable.
@@ -47,11 +59,13 @@ fn main() -> ExitCode {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
 struct Args {
     script: Option<PathBuf>,
     app: Vec<String>,
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn parse_args(args: impl Iterator<Item = String>) -> Result<Args> {
     let usage = "usage: backstage_uidriver [--script FILE] -- APP [ARGS…]";
     let mut args = args.peekable();
@@ -71,8 +85,15 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Args> {
 }
 
 /// A command from the app, and where its answer goes.
+#[cfg(target_os = "linux")]
 type Request = (String, mpsc::Sender<String>);
 
+#[cfg(not(target_os = "linux"))]
+fn run() -> Result<ExitCode> {
+    bail!("backstage_uidriver requires Linux/Wayland")
+}
+
+#[cfg(target_os = "linux")]
 fn run() -> Result<ExitCode> {
     let Args { script, app } = parse_args(std::env::args().skip(1))?;
     let mut driver = wayland::Driver::connect()?;
@@ -107,6 +128,7 @@ fn run() -> Result<ExitCode> {
 }
 
 /// Carries out the app's commands until it exits, then exits likewise.
+#[cfg(target_os = "linux")]
 fn serve_app(
     driver: &mut wayland::Driver,
     requests: &mpsc::Receiver<Request>,
@@ -135,6 +157,7 @@ fn serve_app(
     }
 }
 
+#[cfg(target_os = "linux")]
 fn run_script(driver: &mut wayland::Driver, path: &std::path::Path, child: &mut Child) -> Result<ExitCode> {
     let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     for (n, line) in text.lines().enumerate() {
@@ -149,6 +172,7 @@ fn run_script(driver: &mut wayland::Driver, path: &std::path::Path, child: &mut 
     Ok(ExitCode::SUCCESS)
 }
 
+#[cfg(target_os = "linux")]
 fn execute(driver: &mut wayland::Driver, command: Command) -> Result<()> {
     match command {
         Command::Move { x, y } => driver.move_to(x, y),
@@ -179,6 +203,7 @@ fn execute(driver: &mut wayland::Driver, command: Command) -> Result<()> {
 }
 
 /// Reads one app connection's lines, answering each in turn.
+#[cfg(target_os = "linux")]
 fn serve(stream: UnixStream, tx: mpsc::Sender<Request>) {
     let Ok(mut writer) = stream.try_clone() else { return };
     for line in BufReader::new(stream).lines() {

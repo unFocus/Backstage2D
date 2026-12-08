@@ -146,12 +146,12 @@ pub fn exit_report(status: ExitStatus, tail: &[String]) -> Option<String> {
 
 fn signal_name(signal: i32) -> Option<&'static str> {
     Some(match signal {
-        4 => "SIGILL",
-        6 => "SIGABRT",
-        7 => "SIGBUS",
-        8 => "SIGFPE",
-        9 => "SIGKILL",
-        11 => "SIGSEGV",
+        libc::SIGILL => "SIGILL",
+        libc::SIGABRT => "SIGABRT",
+        libc::SIGBUS => "SIGBUS",
+        libc::SIGFPE => "SIGFPE",
+        libc::SIGKILL => "SIGKILL",
+        libc::SIGSEGV => "SIGSEGV",
         _ => return None,
     })
 }
@@ -191,6 +191,10 @@ mod tests {
         assert_eq!(
             exit_report(ExitStatus::from_raw(15), &[]).as_deref(),
             Some("The player was stopped by signal 15.")
+        );
+        assert_eq!(
+            exit_report(ExitStatus::from_raw(libc::SIGBUS), &[]).as_deref(),
+            Some(format!("The player crashed (SIGBUS, signal {}).", libc::SIGBUS).as_str())
         );
     }
 

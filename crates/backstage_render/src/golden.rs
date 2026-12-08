@@ -43,9 +43,16 @@ pub fn render(frame: &Frame, size: (u32, u32)) -> RgbaImage {
 
 /// Compares `actual` with `dir/name.png`, or writes it there when
 /// `BACKSTAGE_BLESS=1`. Panics on a mismatch, after saving what differs.
+///
+/// Linux (lavapipe) enforces the tight `MAX_BAD_PIXELS` budget; non-Linux
+/// hardware GPUs still diff every pixel against the lavapipe reference using a
+/// loose `0.1%` budget to allow minor rasterization differences.
 pub fn check(dir: &Path, name: &str, actual: &RgbaImage) {
     let golden_path = dir.join(format!("{name}.png"));
     if std::env::var("BACKSTAGE_BLESS").is_ok_and(|v| v == "1") {
+        if !cfg!(target_os = "linux") {
+            panic!("golden images must be blessed on Linux (lavapipe), not {}", std::env::consts::OS);
+        }
         std::fs::create_dir_all(dir).unwrap();
         actual.save(&golden_path).unwrap();
         eprintln!("blessed {}", golden_path.display());
@@ -67,13 +74,27 @@ pub fn check(dir: &Path, name: &str, actual: &RgbaImage) {
             *d = Rgba([a[0] / 4, a[1] / 4, a[2] / 4, 255]);
         }
     }
-    if bad > MAX_BAD_PIXELS {
+    // Linux runs on lavapipe (the canonical software reference) and uses the
+    // strict pixel budget; hardware GPUs on other platforms get 0.1%.
+    let budget = max_bad_pixels(actual.width(), actual.height(), cfg!(target_os = "linux"));
+    if bad > budget {
         let ratio = bad as f64 / (actual.width() * actual.height()) as f64;
         let out = failures_dir();
         actual.save(out.join(format!("{name}.actual.png"))).unwrap();
         diff.save(out.join(format!("{name}.diff.png"))).unwrap();
-        panic!("{name}: {bad} pixels ({:.3}%) differ; see {}", ratio * 100.0, out.display());
+        panic!(
+            "{name}: {bad} pixels ({:.3}%) differ (budget {budget}); see {}",
+            ratio * 100.0,
+            out.display()
+        );
     }
+}
+
+/// Allowed differing pixels: `MAX_BAD_PIXELS` when `strict` (the canonical
+/// Linux/lavapipe software reference), or 0.1% of pixels (at least
+/// `MAX_BAD_PIXELS`) on hardware GPUs.
+pub fn max_bad_pixels(width: u32, height: u32, strict: bool) -> usize {
+    if strict { MAX_BAD_PIXELS } else { (width as usize * height as usize / 1000).max(MAX_BAD_PIXELS) }
 }
 
 /// `target/golden-failures/` at the workspace's root.
@@ -81,4 +102,16 @@ pub fn failures_dir() -> PathBuf {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/golden-failures");
     std::fs::create_dir_all(&dir).unwrap();
     dir
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_BAD_PIXELS, max_bad_pixels};
+
+    #[test]
+    fn hardware_budget_allows_zero_point_one_percent_floored_at_software_limit() {
+        assert_eq!(max_bad_pixels(400, 300, true), MAX_BAD_PIXELS);
+        assert_eq!(max_bad_pixels(400, 300, false), 120);
+        assert_eq!(max_bad_pixels(64, 64, false), MAX_BAD_PIXELS);
+    }
 }

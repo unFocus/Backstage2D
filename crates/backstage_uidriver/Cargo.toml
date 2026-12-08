@@ -9,6 +9,8 @@ description = "Test tool: real pointer and keyboard input, and screenshots, in a
 
 [dependencies]
 anyhow.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
 image.workspace = true
 memmap2.workspace = true
 wayland-client.workspace = true

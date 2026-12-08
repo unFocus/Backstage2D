@@ -18,6 +18,7 @@ use backstage_core::{
     AnimId, AssetFiles, AssetId, CompId, Entry, LoadError, NodeId, Project, SaveError, Time,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::ffi::OsString;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
@@ -328,6 +329,27 @@ pub fn read_message<T: DeserializeOwned>(r: &mut impl Read) -> io::Result<T> {
     let mut buf = vec![0u8; len as usize];
     r.read_exact(&mut buf)?;
     postcard::from_bytes(&buf).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+}
+
+/// Directory holding the stage socket, frame rings, and Play's temporary
+/// movie, created on disk (`create_dir_all`) if it does not yet exist.
+/// Uses `$XDG_RUNTIME_DIR/backstage2d` when set; on macOS, falls back to
+/// `<temp_dir>/bs2d` (kept short so Unix socket paths stay well within
+/// macOS's 104-byte `sun_path` limit).
+pub fn runtime_dir() -> io::Result<PathBuf> {
+    let dir = runtime_dir_from(std::env::var_os("XDG_RUNTIME_DIR"), std::env::temp_dir())?;
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+fn runtime_dir_from(xdg: Option<OsString>, temp: PathBuf) -> io::Result<PathBuf> {
+    if let Some(base) = xdg.filter(|s| !s.is_empty()) {
+        return Ok(PathBuf::from(base).join("backstage2d"));
+    }
+    if cfg!(target_os = "macos") {
+        return Ok(temp.join("bs2d"));
+    }
+    Err(io::Error::new(io::ErrorKind::NotFound, "XDG_RUNTIME_DIR is not set"))
 }
 
 #[cfg(test)]
@@ -654,5 +676,26 @@ mod tests {
             out += &format!("{msg:?} => {}\n", hex(&msg));
         }
         insta::assert_snapshot!(out);
+    }
+
+    #[test]
+    fn runtime_dir_prefers_xdg_and_stays_short_on_macos_fallback() {
+        let dir = runtime_dir_from(Some(OsString::from("/run/user/1000")), PathBuf::from("/tmp")).unwrap();
+        assert_eq!(dir, PathBuf::from("/run/user/1000/backstage2d"));
+
+        let fallback = runtime_dir_from(None, std::env::temp_dir());
+        if cfg!(target_os = "macos") {
+            let dir = fallback.unwrap();
+            assert_eq!(dir, std::env::temp_dir().join("bs2d"));
+            let sock = dir.join(format!("tools-{}-999.sock", u32::MAX));
+            assert!(
+                sock.as_os_str().len() < 104,
+                "socket path {} ({} bytes) must fit macOS sun_path limit",
+                sock.display(),
+                sock.as_os_str().len()
+            );
+        } else {
+            assert_eq!(fallback.unwrap_err().kind(), io::ErrorKind::NotFound);
+        }
     }
 }

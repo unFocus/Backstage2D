@@ -885,9 +885,7 @@ impl Drop for Target {
 }
 
 fn ring_path(generation: u64) -> Result<PathBuf> {
-    let runtime = std::env::var_os("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR is not set")?;
-    let dir = PathBuf::from(runtime).join("backstage2d");
-    std::fs::create_dir_all(&dir)?;
+    let dir = backstage_protocol::runtime_dir()?;
     Ok(dir.join(format!("stage-{}-{generation}.frames", std::process::id())))
 }
 

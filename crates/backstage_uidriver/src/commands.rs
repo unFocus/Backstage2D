@@ -59,6 +59,7 @@ impl Key {
     }
 
     /// `linux/input-event-codes.h`.
+    #[cfg(target_os = "linux")]
     pub fn evdev(self) -> u32 {
         match self {
             Key::Escape => 1,
