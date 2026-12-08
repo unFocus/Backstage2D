@@ -262,10 +262,28 @@ frames). The steps inside each milestone get planned when it starts.
     backdrop behind it (everything drawn before the first glass item),
     refracted by its relief and filtered by its fill, with its own
     highlights.
-  - [ ] Part 3: the brick breaker's look. The tapestry (woven threads with
-    relief, emissive strands pulsing on their own clock), glass-block bricks
-    tinted by row, a lit ball and paddle, glossy walls, and a brick that
-    flashes and shatters when it breaks. Goldens re-blessed after review.
+  - [ ] Part 3: the brick breaker's look. The direction (2026-12-07): old
+    Irish meets future tech. The backdrop is a stage for effects rather
+    than art to admire, and it's generated in code (no artist). Five steps:
+    - [x] Brick kinds as gameplay (`project::Kind`, laid out by
+      `project::LEVEL`): glass and tech break at a touch, stone takes two
+      hits and bronze three, cracking for each hit survived; scores by
+      kind; a tech brick sets off a surge (`BrickBreaker::surges`, and a
+      sound) for the backdrop to answer. Flat looks for now; replays
+      re-recorded.
+    - [ ] A knotwork backdrop generated from a seed: interlaced strands
+      with relief, a few emissive groups, and clips (`idle`, `wake`,
+      `surge`) that game events play. A ripple through the strands comes
+      later.
+    - [ ] Brick materials: thick reeded or pebbled glass that bends the
+      backdrop, hammered bronze, carved stone, and ogham-inscribed tech
+      inlay; a lit ball and paddle; glossy walls.
+    - [ ] Break clips per material, with shards kept inside the brick's own
+      footprint. Shards flying over other bricks wait for a layering answer
+      (render layers or a draw-order override).
+    - [ ] Three levels, three colour stories: per-scene lighting settings
+      (ambient, exposure, bloom), with light colours and tints.
+    Goldens re-blessed after review.
   - [ ] Part 4: power-ups and heavy hits. Drops caught by the paddle (a wide
     paddle, multi-ball with a light per ball), and bomb bricks that break
     their neighbours with ceremony: a hit-stop together with a screen shake

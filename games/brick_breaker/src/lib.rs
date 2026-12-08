@@ -8,25 +8,30 @@
 //! What it does so far: the paddle follows the arrow keys (or A and D) or
 //! the pointer, and the ball rides on it until `launch`. The ball then
 //! bounces off the walls, the paddle (which aims it: the further from the
-//! middle, the steeper), and the bricks, which break. Collision is
+//! middle, the steeper), and the bricks. Each brick has a kind
+//! ([`project::Kind`]): glass and tech break at a touch, stone takes two
+//! hits and bronze three, showing a crack for each hit survived. Breaking a
+//! tech brick sets off a surge (counted in [`BrickBreaker::surges`]; the
+//! backdrop will answer it). Collision is
 //! `backstage_core::collide`'s swept queries, so a fast ball can't pass
 //! through anything. A ball past the bottom costs a life, and after the last
-//! one the game raises `lost`. A broken brick scores more the higher its
-//! row ([`points`]), shown by the play scene's `score` text. The paddle and
+//! one the game raises `lost`. A broken brick scores by its kind
+//! ([`project::Kind::points`]), shown by the play scene's `score` text. The paddle and
 //! ball move by the `play` clock ([`project::PLAY_CLOCK`]), so a hit-stop on
 //! it freezes the field; none is used yet. A bare freeze on every brick
 //! read as lag, so hit-stops wait for heavy hits (drops, exploding
 //! bricks) with ceremony to go with them. Breaking the last brick raises
 //! `cleared`. Either event takes the director to the
 //! Over scene, which shows how it went and the final score.
-//! Launching, every bounce (paddle, wall, brick), a lost ball, and a
-//! cleared board play their sounds ([`project::SOUNDS`], synths), and the theme
+//! Launching, every bounce (paddle, wall, a brick chipped or broken), a
+//! surge, a lost ball, and a cleared board play their sounds ([`project::SOUNDS`], synths), and the theme
 //! ([`project::THEME`], a song) plays from the start, across scenes.
 
 pub mod project;
 
 use backstage_core::collide::{self, Circle, Collider, Hit};
 use backstage_core::{Cx, Game, Handle, MusicId, Property, Time, Value, Vec2};
+use project::Kind;
 use project::layout::*;
 use serde::{Deserialize, Serialize};
 
@@ -60,6 +65,8 @@ pub struct BrickBreaker {
     pub cleared: bool,
     /// The bricks not yet broken, top row first.
     pub standing: Vec<Brick>,
+    /// How many tech bricks have broken this game.
+    pub surges: u32,
     pub handles: Handles,
     /// The theme, started once and kept playing.
     pub music: Option<MusicId>,
@@ -69,6 +76,9 @@ pub struct BrickBreaker {
 pub struct Brick {
     pub row: usize,
     pub column: usize,
+    pub kind: Kind,
+    /// Hits still to take before it breaks.
+    pub hits_left: u32,
     pub handle: Handle,
 }
 
@@ -109,18 +119,17 @@ impl Game for BrickBreaker {
         }
         let mut bricks = Vec::new();
         self.standing.clear();
-        for row in 0..ROWS {
-            for column in 0..COLUMNS {
-                if let Some(handle) = cx.find(&format!("brick {row}-{column}")) {
-                    bricks.push(handle);
-                    self.standing.push(Brick { row, column, handle });
-                }
+        for (row, column, kind) in project::level_kinds() {
+            if let Some(handle) = cx.find(&format!("brick {row}-{column}")) {
+                bricks.push(handle);
+                self.standing.push(Brick { row, column, kind, hits_left: kind.hits(), handle });
             }
         }
         let lives = (1..=LIVES).filter_map(|n| cx.find(&format!("life {n}"))).collect();
         self.handles = Handles { paddle: cx.find("paddle"), ball: cx.find("ball"), lives, bricks };
         self.lives = LIVES;
         self.score = 0;
+        self.surges = 0;
         self.cleared = false;
         self.show_score(cx);
         self.paddle_x = STAGE_W / 2.0;
@@ -230,19 +239,36 @@ impl BrickBreaker {
                 cx.play_sound("wall");
             }
             Obstacle::Brick(i) => {
-                cx.play_sound("brick");
-                let brick = self.standing.remove(i);
-                cx.set(brick.handle, Property::Visible, Value::Bool(false));
-                self.score += points(brick.row);
-                self.show_score(cx);
                 self.velocity = collide::reflect(self.velocity, hit.normal);
-                if self.standing.is_empty() {
-                    self.cleared = true;
-                    self.velocity = Vec2::ZERO;
-                    cx.play_sound("cleared");
-                    cx.raise("cleared");
-                }
+                self.hit_brick(cx, i);
             }
+        }
+    }
+
+    /// Brick `i` of `standing` takes a hit: it cracks, or it breaks.
+    fn hit_brick(&mut self, cx: &mut Cx, i: usize) {
+        self.standing[i].hits_left = self.standing[i].hits_left.saturating_sub(1);
+        let brick = self.standing[i];
+        if brick.hits_left > 0 {
+            let crack = brick.kind.hits() - brick.hits_left;
+            cx.set_node(brick.handle, &format!("crack {crack}"), Property::Visible, Value::Bool(true));
+            cx.play_sound("chip");
+            return;
+        }
+        cx.play_sound("brick");
+        self.standing.remove(i);
+        cx.set(brick.handle, Property::Visible, Value::Bool(false));
+        self.score += brick.kind.points();
+        self.show_score(cx);
+        if brick.kind == Kind::Tech {
+            self.surges += 1;
+            cx.play_sound("surge");
+        }
+        if self.standing.is_empty() {
+            self.cleared = true;
+            self.velocity = Vec2::ZERO;
+            cx.play_sound("cleared");
+            cx.raise("cleared");
         }
     }
 
@@ -274,17 +300,6 @@ impl BrickBreaker {
             cx.set_position(ball, self.ball.x, self.ball.y);
             cx.snap(ball);
         }
-    }
-}
-
-/// What breaking a brick in `row` scores: the top rows, harder to reach,
-/// are worth more (7, 5, 3, then 1).
-pub fn points(row: usize) -> u32 {
-    match row {
-        0 => 7,
-        1 => 5,
-        2 => 3,
-        _ => 1,
     }
 }
 

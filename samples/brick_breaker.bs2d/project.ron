@@ -67,6 +67,9 @@
         "comp_0000002xg8001",
         "comp_0000002xga001",
         "comp_0000002xgc001",
+        "comp_0000002xge001",
+        "comp_0000002xgg001",
+        "comp_0000002xgj001",
     ],
     assets: {
         "asset_0000002xg0g01": (
@@ -289,6 +292,59 @@
                             low_pass: 4000.0,
                             volume: 0.25,
                             delay: "0.27s",
+                        ),
+                    ],
+                ),
+            ],
+        ),
+        "sound_0000002xg0m07": (
+            name: "chip",
+            sources: [
+                Synth(
+                    voices: [
+                        (
+                            wave: Triangle,
+                            pitch: "D5",
+                            envelope: (
+                                attack: "0.002s",
+                                decay: "0.045s",
+                            ),
+                            low_pass: 2500.0,
+                            volume: 0.4,
+                        ),
+                        (
+                            wave: Noise,
+                            pitch: 9000.0,
+                            envelope: (
+                                decay: "0.012s",
+                            ),
+                            high_pass: 2000.0,
+                            volume: 0.15,
+                        ),
+                    ],
+                ),
+            ],
+        ),
+        "sound_0000002xg0m08": (
+            name: "surge",
+            sources: [
+                Synth(
+                    voices: [
+                        (
+                            wave: Saw,
+                            pitch: "A3",
+                            sweep: "A5",
+                            vibrato: (
+                                depth: 0.2,
+                                rate: 18.0,
+                            ),
+                            envelope: (
+                                attack: "0.01s",
+                                hold: "0.06s",
+                                decay: "0.26s",
+                            ),
+                            low_pass: 2600.0,
+                            volume: 0.3,
                         ),
                     ],
                 ),

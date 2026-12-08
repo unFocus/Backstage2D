@@ -1,0 +1,83 @@
+#![enable(implicit_some)]
+#![enable(unwrap_variant_newtypes)]
+(
+    id: "comp_0000002xgg001",
+    name: "Bronze brick",
+    root: "node_0000002xgg400",
+    nodes: {
+        "node_0000002xgg400": (
+            name: "bronze brick",
+            kind: Group,
+            children: [
+                "node_0000002xgg401",
+                "node_0000002xgg40b",
+                "node_0000002xgg40c",
+            ],
+        ),
+        "node_0000002xgg401": (
+            name: "body",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(-25.0, -9.0),
+                            LineTo(25.0, -9.0),
+                            LineTo(25.0, 9.0),
+                            LineTo(-25.0, 9.0),
+                            Close,
+                        ],
+                        fill: Solid("#b07a3c"),
+                        stroke: (
+                            paint: Solid("#1d2433"),
+                            width: 2.0,
+                        ),
+                    ),
+                ],
+            ),
+        ),
+        "node_0000002xgg40b": (
+            name: "crack 1",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(-6.0, -9.0),
+                            LineTo(-2.0, -3.0),
+                            LineTo(-7.0, 1.0),
+                            LineTo(-3.0, 5.0),
+                        ],
+                        stroke: (
+                            paint: Solid("#1d2433"),
+                            width: 1.5,
+                        ),
+                    ),
+                ],
+            ),
+            rest: (
+                visible: false,
+            ),
+        ),
+        "node_0000002xgg40c": (
+            name: "crack 2",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(9.0, 9.0),
+                            LineTo(12.0, 2.0),
+                            LineTo(7.0, -1.0),
+                            LineTo(11.0, -5.0),
+                        ],
+                        stroke: (
+                            paint: Solid("#1d2433"),
+                            width: 1.5,
+                        ),
+                    ),
+                ],
+            ),
+            rest: (
+                visible: false,
+            ),
+        ),
+    },
+)

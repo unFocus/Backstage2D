@@ -209,11 +209,12 @@ fn one_brick_left(row: usize, column: usize) -> Session {
 
 #[test]
 fn breaking_the_last_brick_clears_the_board() {
-    let mut s = one_brick_left(2, 5);
+    let mut s = one_brick_left(2, 6);
+    assert_eq!(s.game.standing[0].kind, project::Kind::Glass);
     s.game.score = 20;
     until(&mut s, 60, |g| g.cleared);
     assert!(s.game.standing.is_empty());
-    assert_eq!(s.game.score, 20 + points(2));
+    assert_eq!(s.game.score, 21);
     assert_eq!(s.game.velocity, Vec2::ZERO, "the ball stops");
     assert_eq!(names(&s.heard).last(), Some(&"cleared"));
     let ball = s.game.ball;
@@ -221,12 +222,12 @@ fn breaking_the_last_brick_clears_the_board() {
     assert_eq!(s.scene(), "Over", "the director takes `cleared` next tick");
     assert_eq!(s.game.ball, ball, "the ball stayed put");
     assert_eq!(text_shown(&s, project::ids::OVER, "headline"), "Cleared!");
-    assert_eq!(text_shown(&s, project::ids::OVER, "score"), project::score_text(23));
+    assert_eq!(text_shown(&s, project::ids::OVER, "score"), project::score_text(21));
 }
 
 #[test]
 fn the_over_scene_goes_back_to_the_title_after_six_seconds() {
-    let mut s = one_brick_left(0, 0);
+    let mut s = one_brick_left(2, 6);
     until(&mut s, 120, |g| g.cleared);
     s.ticks(1);
     assert_eq!(s.scene(), "Over");
@@ -367,31 +368,96 @@ fn score_shown(s: &Session) -> String {
     text_shown(s, project::ids::PLAY, "score")
 }
 
-#[test]
-fn a_top_row_brick_scores_more_and_the_score_shows_it() {
-    let column = 4;
+/// A game in play with the column under brick `(row, column)` cleared, so
+/// the ball can reach it from below.
+fn column_open_to(row: usize, column: usize) -> Session {
     let mut s = started();
-    assert_eq!((s.game.score, score_shown(&s)), (0, project::score_text(0)));
-    // Clear the column below the top row, so the ball reaches it.
-    s.game.standing.retain(|b| b.column != column || b.row == 0);
-    let under = brick_box(1, column);
-    s.game.serving = false;
-    s.game.ball = Vec2::new(under.center().x, under.center().y);
-    s.game.velocity = Vec2::new(0.0, -300.0);
-    let before = s.game.standing.len();
-    until(&mut s, 60, |g| g.standing.len() < before);
-    assert!(!s.game.standing.iter().any(|b| b.row == 0 && b.column == column), "the top brick broke");
-    assert_eq!(s.game.score, points(0));
-    assert_eq!(points(0), 7);
-    assert_eq!(score_shown(&s), "Score 7");
+    s.game.standing.retain(|b| b.column != column || b.row <= row);
+    s
+}
 
-    // A bottom-row brick is worth 1.
-    let under = brick_box(ROWS - 1, 8);
+/// Sends the ball straight up into brick `(row, column)` from below, and
+/// ticks until it has bounced off.
+fn shoot_up_at(s: &mut Session, row: usize, column: usize) {
+    let under = brick_box(row, column);
+    s.game.serving = false;
     s.game.ball = Vec2::new(under.center().x, under.max.y + 40.0);
     s.game.velocity = Vec2::new(0.0, -300.0);
-    let before = s.game.standing.len();
-    until(&mut s, 60, |g| g.standing.len() < before);
-    assert_eq!(score_shown(&s), "Score 8");
+    until(s, 60, |g| g.velocity.y > 0.0 || g.cleared);
+}
+
+fn brick_at(s: &Session, row: usize, column: usize) -> Option<Brick> {
+    s.game.standing.iter().copied().find(|b| (b.row, b.column) == (row, column))
+}
+
+/// Whether brick `handle` shows its crack `n`.
+fn cracked(s: &Session, handle: Handle, kind: project::Kind, n: u32) -> bool {
+    let comp = &s.project.compositions[&kind.comp()];
+    let node = comp.node_named(&format!("crack {n}")).unwrap();
+    s.world.node_override(handle, node, Property::Visible) == Some(Value::Bool(true))
+}
+
+#[test]
+fn a_stone_brick_cracks_on_the_first_hit_and_breaks_on_the_second() {
+    let (row, column) = (3, 2);
+    let mut s = column_open_to(row, column);
+    let brick = brick_at(&s, row, column).unwrap();
+    assert_eq!((brick.kind, brick.hits_left), (project::Kind::Stone, 2));
+    s.heard.clear();
+    shoot_up_at(&mut s, row, column);
+    assert_eq!(brick_at(&s, row, column).map(|b| b.hits_left), Some(1), "still standing");
+    assert!(cracked(&s, brick.handle, brick.kind, 1), "and cracked");
+    assert!(!hidden(&s, brick.handle));
+    assert_eq!((s.game.score, score_shown(&s)), (0, "Score 0".to_owned()), "a chip scores nothing");
+    assert_eq!(names(&s.heard), ["chip"]);
+
+    shoot_up_at(&mut s, row, column);
+    assert_eq!(brick_at(&s, row, column), None, "broken");
+    assert!(hidden(&s, brick.handle));
+    assert_eq!((s.game.score, score_shown(&s)), (3, "Score 3".to_owned()));
+    assert_eq!(names(&s.heard), ["chip", "brick"]);
+}
+
+#[test]
+fn a_bronze_brick_takes_three_hits_and_cracks_twice() {
+    let (row, column) = (1, 1);
+    let mut s = column_open_to(row, column);
+    let brick = brick_at(&s, row, column).unwrap();
+    assert_eq!(brick.kind, project::Kind::Bronze);
+    shoot_up_at(&mut s, row, column);
+    assert!(cracked(&s, brick.handle, brick.kind, 1) && !cracked(&s, brick.handle, brick.kind, 2));
+    shoot_up_at(&mut s, row, column);
+    assert!(cracked(&s, brick.handle, brick.kind, 2), "the second crack");
+    assert_eq!(brick_at(&s, row, column).map(|b| b.hits_left), Some(1));
+    shoot_up_at(&mut s, row, column);
+    assert_eq!(brick_at(&s, row, column), None);
+    assert_eq!(s.game.score, 5);
+}
+
+#[test]
+fn a_tech_brick_breaks_at_a_touch_and_sets_off_a_surge() {
+    let (row, column) = (2, 2);
+    let mut s = column_open_to(row, column);
+    assert_eq!(brick_at(&s, row, column).unwrap().kind, project::Kind::Tech);
+    s.heard.clear();
+    shoot_up_at(&mut s, row, column);
+    assert_eq!(brick_at(&s, row, column), None);
+    assert_eq!((s.game.score, s.game.surges), (7, 1));
+    assert_eq!(names(&s.heard), ["brick", "surge"]);
+}
+
+#[test]
+fn every_brick_scores_by_its_kind() {
+    use project::Kind::*;
+    let scored: Vec<u32> = [Glass, Stone, Bronze, Tech].iter().map(|k| k.points()).collect();
+    assert_eq!(scored, [1, 3, 5, 7]);
+    let hits: Vec<u32> = [Glass, Stone, Bronze, Tech].iter().map(|k| k.hits()).collect();
+    assert_eq!(hits, [1, 2, 3, 1]);
+    // A glass brick on the bottom row breaks at once and scores 1.
+    let mut s = started();
+    shoot_up_at(&mut s, ROWS - 1, 8);
+    assert_eq!(brick_at(&s, ROWS - 1, 8), None);
+    assert_eq!(score_shown(&s), "Score 1");
 }
 
 #[test]

@@ -3,9 +3,10 @@
 //! test keeps them in sync. Our own art: flat shapes on a 550×400 stage.
 //!
 //! - **Title** (the start): a big paddle under a hopping ball and three rows
-//!   of bricks. `start` (Enter, or a click) goes to Play.
-//! - **Play**: walls on three sides, 5 × 10 bricks tinted per row, the
-//!   paddle, the ball, three life markers, and the score. The game raises
+//!   of the level's bricks. `start` (Enter, or a click) goes to Play.
+//! - **Play**: walls on three sides, 5 × 10 bricks of four kinds laid out by
+//!   [`LEVEL`] (see [`Kind`]), the paddle, the ball, three life markers, and
+//!   the score. The game raises
 //!   `lost` when the last ball falls, or `cleared` when the last brick
 //!   breaks; either goes to Over. Everything in play moves on the `play`
 //!   clock ([`PLAY_CLOCK`]), so a hit-stop on it would freeze the field.
@@ -23,11 +24,12 @@ use backstage_core::input::Key;
 use backstage_core::{
     Align, AnimId, Animation, Asset, AssetFiles, AssetId, AssetKind, Beats, Binding, ClockDef, ClockId,
     Color, CompId, Composition, Ease, EasePreset, Envelope, Graph, Instance, Instrument, Key as Keyframe,
-    LoopMode, Node, NodeId, NodeKind, Note, Paint, Part, Pattern, Pitch, PointerButton, Project, Property,
-    Props, Shape, Song, SongNote, Sound, SoundId, StateId, Stroke, Synth, Text, TimeMode, Track, Transition,
-    Trigger, Value, Vec2, Vibrato, Voice, Wave,
+    LoopMode, Node, NodeId, NodeKind, Note, Paint, Part, PathCmd, Pattern, Pitch, PointerButton, Project,
+    Property, Props, Shape, Song, SongNote, Sound, SoundId, StateId, Stroke, Synth, Text, TimeMode, Track,
+    Transition, Trigger, Value, Vec2, Vibrato, Voice, Wave,
 };
 use backstage_core::{EditorPrefs, ProjectSettings, PublishSettings, Time};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Where things are, shared with the game code.
@@ -58,7 +60,10 @@ pub mod ids {
     pub const PLAY: CompId = CompId::from_raw(0xbb02_0001);
     pub const PADDLE: CompId = CompId::from_raw(0xbb03_0001);
     pub const BALL: CompId = CompId::from_raw(0xbb04_0001);
-    pub const BRICK: CompId = CompId::from_raw(0xbb05_0001);
+    pub const GLASS: CompId = CompId::from_raw(0xbb05_0001);
+    pub const STONE: CompId = CompId::from_raw(0xbb07_0001);
+    pub const BRONZE: CompId = CompId::from_raw(0xbb08_0001);
+    pub const TECH: CompId = CompId::from_raw(0xbb09_0001);
     pub const OVER: CompId = CompId::from_raw(0xbb06_0001);
 
     pub const BALL_HOP: AnimId = AnimId::from_raw(0xbb04_2000);
@@ -79,14 +84,90 @@ pub const OVER_FOR: Time = Time::from_secs(6);
 
 /// The sound effects, each a sound of that name made by [`synth`], which
 /// the game code plays.
-pub const SOUNDS: [(&str, SoundId); 6] = [
+pub const SOUNDS: [(&str, SoundId); 8] = [
     ("launch", SoundId::from_raw(0xbb00_5001)),
     ("paddle", SoundId::from_raw(0xbb00_5002)),
     ("wall", SoundId::from_raw(0xbb00_5003)),
     ("brick", SoundId::from_raw(0xbb00_5004)),
     ("lost", SoundId::from_raw(0xbb00_5005)),
     ("cleared", SoundId::from_raw(0xbb00_5006)),
+    ("chip", SoundId::from_raw(0xbb00_5007)),
+    ("surge", SoundId::from_raw(0xbb00_5008)),
 ];
+
+/// What a brick is made of, which sets how many hits it takes, what it
+/// scores, and what breaking it does. Each kind is its own composition
+/// ([`Kind::comp`]), where its look will go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Kind {
+    /// Breaks at a touch.
+    Glass,
+    /// Cracks, then breaks.
+    Stone,
+    /// Takes three hits, cracking twice.
+    Bronze,
+    /// Breaks at a touch, scores the most, and sets off a surge.
+    Tech,
+}
+
+impl Kind {
+    /// How many hits it takes to break.
+    pub fn hits(self) -> u32 {
+        match self {
+            Kind::Glass | Kind::Tech => 1,
+            Kind::Stone => 2,
+            Kind::Bronze => 3,
+        }
+    }
+
+    /// What breaking it scores.
+    pub fn points(self) -> u32 {
+        match self {
+            Kind::Glass => 1,
+            Kind::Stone => 3,
+            Kind::Bronze => 5,
+            Kind::Tech => 7,
+        }
+    }
+
+    /// The kind a [`LEVEL`] character names: `g`, `s`, `b`, or `t`.
+    pub fn from_char(c: char) -> Option<Kind> {
+        match c {
+            'g' => Some(Kind::Glass),
+            's' => Some(Kind::Stone),
+            'b' => Some(Kind::Bronze),
+            't' => Some(Kind::Tech),
+            _ => None,
+        }
+    }
+
+    pub fn comp(self) -> CompId {
+        match self {
+            Kind::Glass => GLASS,
+            Kind::Stone => STONE,
+            Kind::Bronze => BRONZE,
+            Kind::Tech => TECH,
+        }
+    }
+}
+
+/// The level, a row of characters a row of bricks: `g`lass, `s`tone,
+/// `b`ronze, `t`ech, or `.` for none. Mirrored left to right; the bottom
+/// row is all glass, an easy start.
+pub const LEVEL: [&str; ROWS] = ["bsstbbtssb", "sbggssggbs", "gstgssgtsg", "ggsggggsgg", "gggggggggg"];
+
+/// The level's bricks, `(row, column, kind)`, top row first.
+pub fn level_kinds() -> Vec<(usize, usize, Kind)> {
+    let mut bricks = Vec::new();
+    for (row, line) in LEVEL.iter().enumerate() {
+        for (column, c) in line.chars().enumerate() {
+            if let Some(kind) = Kind::from_char(c) {
+                bricks.push((row, column, kind));
+            }
+        }
+    }
+    bricks
+}
 
 /// The music: [`theme`], looping on the music bus.
 pub const THEME: (&str, SoundId) = ("theme", SoundId::from_raw(0xbb00_5101));
@@ -259,6 +340,25 @@ pub fn synth(name: &str) -> Synth {
                 })
                 .collect(),
         },
+        // A dull knock with a tick on top: a brick hit that doesn't break it.
+        "chip" => Synth {
+            voices: vec![
+                Voice {
+                    low_pass: Some(2500.0),
+                    volume: 0.4,
+                    ..Voice::new(Wave::Triangle, note("D5"), decay(45))
+                },
+                click(0.15, 9000.0, 12),
+            ],
+        },
+        // A rising, warbling buzz, A3 to A5: a tech brick going up.
+        "surge" => Synth::voice(Voice {
+            sweep: Some(note("A5")),
+            vibrato: Some(Vibrato { depth: 0.2, rate: 18.0 }),
+            low_pass: Some(2600.0),
+            volume: 0.3,
+            ..Voice::new(Wave::Saw, note("A3"), Envelope { attack: ms(10), hold: ms(60), decay: ms(260) })
+        }),
         _ => panic!("no sound effect named {name:?}"),
     }
 }
@@ -301,18 +401,13 @@ fn outline(rgb: u32, width: f32) -> Option<Stroke> {
 }
 
 const INK: u32 = 0x1d2433;
-/// Row tints, top to bottom, as a color transform's multiply on white bricks.
-const ROW_TINTS: [[f32; 4]; ROWS] = [
-    [0.93, 0.33, 0.36, 1.0],
-    [0.97, 0.60, 0.25, 1.0],
-    [0.98, 0.83, 0.30, 1.0],
-    [0.40, 0.78, 0.45, 1.0],
-    [0.33, 0.60, 0.93, 1.0],
-];
 
 pub fn project() -> Project {
-    let compositions: BTreeMap<CompId, Composition> =
-        [title(), play(), over(), paddle(), ball(), brick()].into_iter().map(|c| (c.id, c)).collect();
+    let compositions: BTreeMap<CompId, Composition> = [title(), play(), over(), paddle(), ball()]
+        .into_iter()
+        .chain([Kind::Glass, Kind::Stone, Kind::Bronze, Kind::Tech].map(brick))
+        .map(|c| (c.id, c))
+        .collect();
     let scene = |name: &str, comp| backstage_core::project::Scene { name: name.into(), comp };
     let director = Graph {
         start: TITLE_SCENE,
@@ -432,15 +527,42 @@ fn ball() -> Composition {
     c
 }
 
-fn brick() -> Composition {
-    let body = Shape::rect(
-        Vec2::new(-BRICK_W / 2.0, -BRICK_H / 2.0),
-        Vec2::new(BRICK_W, BRICK_H),
-        solid(0xffffff),
-        outline(INK, 2.0),
-    );
-    let id = node(BRICK, 1);
-    composition(BRICK, "Brick", vec![(id, Node::new("body", NodeKind::Shape(body)))], vec![id])
+/// A brick of `kind`: its body, and hidden cracks (`crack 1`, `crack 2`)
+/// for each hit it survives, which the game shows. Flat for now.
+fn brick(kind: Kind) -> Composition {
+    let comp = kind.comp();
+    let (name, fill) = match kind {
+        Kind::Glass => ("Glass brick", 0xd6e8f0),
+        Kind::Stone => ("Stone brick", 0x9a968e),
+        Kind::Bronze => ("Bronze brick", 0xb07a3c),
+        Kind::Tech => ("Tech brick", 0x2a2f3d),
+    };
+    let (w, h) = (BRICK_W / 2.0, BRICK_H / 2.0);
+    let body = Shape::rect(Vec2::new(-w, -h), Vec2::new(BRICK_W, BRICK_H), solid(fill), outline(INK, 2.0));
+    let mut nodes = vec![(node(comp, 1), Node::new("body", NodeKind::Shape(body)))];
+    if kind == Kind::Tech {
+        let stripe =
+            Shape::rect(Vec2::new(-w + 6.0, -1.5), Vec2::new(BRICK_W - 12.0, 3.0), solid(0x5ee6e0), None);
+        nodes.push((node(comp, 2), Node::new("stripe", NodeKind::Shape(stripe))));
+    }
+    // Zigzags in from the top edge, the second from the bottom.
+    let cracks = [
+        [(-6.0, -h), (-2.0, -3.0), (-7.0, 1.0), (-3.0, 5.0)],
+        [(9.0, h), (12.0, 2.0), (7.0, -1.0), (11.0, -5.0)],
+    ];
+    for n in 1..kind.hits() {
+        let points = cracks[n as usize - 1];
+        let mut path = vec![PathCmd::MoveTo(Vec2::new(points[0].0, points[0].1))];
+        path.extend(points[1..].iter().map(|&(x, y)| PathCmd::LineTo(Vec2::new(x, y))));
+        let crack = Shape::single(path, None, outline(INK, 1.5));
+        let rest = Props { visible: false, ..Props::default() };
+        nodes.push((
+            node(comp, 10 + u64::from(n)),
+            Node::new(format!("crack {n}"), NodeKind::Shape(crack)).with_rest(rest),
+        ));
+    }
+    let children = nodes.iter().map(|(id, _)| *id).collect();
+    composition(comp, name, nodes, children)
 }
 
 /// Where brick `(row, column)` sits: centred columns 2 px apart, from y = 60.
@@ -448,12 +570,6 @@ pub fn brick_position(row: usize, column: usize) -> Vec2 {
     let pitch = BRICK_W + 2.0;
     let left = (STAGE_W - pitch * COLUMNS as f32 + 2.0) / 2.0 + BRICK_W / 2.0;
     Vec2::new(left + pitch * column as f32, 60.0 + (BRICK_H + 4.0) * row as f32)
-}
-
-fn tinted(at: Vec2, row: usize) -> Props {
-    let mut rest = Props::at(at.x, at.y);
-    rest.color.multiply = ROW_TINTS[row];
-    rest
 }
 
 fn play() -> Composition {
@@ -473,12 +589,10 @@ fn play() -> Composition {
             instance(format!("life {}", life + 1), BALL, None, rest),
         ));
     }
-    for row in 0..ROWS {
-        for column in 0..COLUMNS {
-            let n = node(PLAY, 0x100 + (row * COLUMNS + column) as u64);
-            let rest = tinted(brick_position(row, column), row);
-            nodes.push((n, instance(format!("brick {row}-{column}"), BRICK, None, rest)));
-        }
+    for (row, column, kind) in level_kinds() {
+        let n = node(PLAY, 0x100 + (row * COLUMNS + column) as u64);
+        let at = brick_position(row, column);
+        nodes.push((n, instance(format!("brick {row}-{column}"), kind.comp(), None, Props::at(at.x, at.y))));
     }
     let serve_y = PADDLE_Y - PADDLE_HALF_H - BALL_R;
     nodes.push((node(PLAY, 4), instance("paddle", PADDLE, None, Props::at(STAGE_W / 2.0, PADDLE_Y))));
@@ -510,11 +624,14 @@ fn over() -> Composition {
 
 fn title() -> Composition {
     let mut nodes = Vec::new();
-    for row in 0..3 {
-        for column in 2..8 {
+    for (row, column, kind) in level_kinds() {
+        if row < 3 && (2..8).contains(&column) {
             let n = node(TITLE, 0x100 + (row * COLUMNS + column) as u64);
             let at = brick_position(row, column) + Vec2::new(0.0, 30.0);
-            nodes.push((n, instance(format!("brick {row}-{column}"), BRICK, None, tinted(at, row))));
+            nodes.push((
+                n,
+                instance(format!("brick {row}-{column}"), kind.comp(), None, Props::at(at.x, at.y)),
+            ));
         }
     }
     let mut big = Props::at(STAGE_W / 2.0, 300.0);
@@ -564,6 +681,37 @@ mod tests {
         // Its font too, byte for byte.
         let files = backstage_core::load_asset_files(&loaded, &checked_in()).expect("bless to copy the font");
         assert!(files == asset_files(), "samples/brick_breaker.bs2d's font differs (bless to update)");
+    }
+
+    #[test]
+    fn the_level_is_full_mirrored_and_has_every_kind() {
+        for line in LEVEL {
+            assert_eq!(line.chars().count(), COLUMNS, "{line}");
+            assert!(line.chars().eq(line.chars().rev()), "mirrored: {line}");
+            assert!(line.chars().all(|c| c == '.' || Kind::from_char(c).is_some()), "{line}");
+        }
+        let kinds: Vec<Kind> = level_kinds().into_iter().map(|(_, _, k)| k).collect();
+        assert_eq!(kinds.len(), ROWS * COLUMNS);
+        for kind in [Kind::Glass, Kind::Stone, Kind::Bronze, Kind::Tech] {
+            assert!(kinds.contains(&kind), "{kind:?}");
+        }
+        assert!(LEVEL[ROWS - 1].chars().all(|c| c == 'g'), "an easy bottom row");
+    }
+
+    /// A brick shows a crack for each hit it survives, and no more.
+    #[test]
+    fn each_brick_has_a_crack_for_each_hit_it_survives() {
+        let project = project();
+        for kind in [Kind::Glass, Kind::Stone, Kind::Bronze, Kind::Tech] {
+            let comp = &project.compositions[&kind.comp()];
+            for n in 1..=3 {
+                let crack = comp.node_named(&format!("crack {n}"));
+                assert_eq!(crack.is_some(), n < kind.hits(), "{kind:?} crack {n}");
+                if let Some(id) = crack {
+                    assert!(!comp.nodes[&id].rest.visible, "hidden until hit");
+                }
+            }
+        }
     }
 
     #[test]

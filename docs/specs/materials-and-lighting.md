@@ -38,8 +38,10 @@ writing Rust or RON.
 | A light riding a moving thing (ball, paddle) | M6 look | Built (light nodes) | No: no light tool, can't add a light node | `samples/lit.bs2d` balls |
 | Glossy surfaces (walls, paddle) | M6 look | Built | No | `samples/lit.bs2d` ground |
 | Glass blocks, tinted, showing what's behind | M6 look | Built, but glass doesn't show other glass | No | `glass_400x300_1x.png` |
-| Neon tapestry: woven threads with relief, a few self-lit strands | M6 look, part 3 | Pieces exist (relief `Line`s, emission); not assembled | No | — |
-| A brick that flashes and shatters | M6 look, part 3 | Flash: yes; shatter: needs spawning (M7) or pre-cut pieces | No | — |
+| A knotwork backdrop generated from a seed: interlaced strands with relief, a few self-lit groups | M6 look, part 3 | Pieces exist (relief `Line`s, emission); not assembled | No | — |
+| Brick materials: reeded glass, hammered bronze, carved stone, ogham tech inlay | M6 look, part 3 | Pieces exist (glass, gloss, emission, relief); the kinds play (flat) | No | `cargo run -p brick_breaker` (flat) |
+| A backdrop that answers game events (a tech brick's surge lights its strands) | M6 look, part 3 | Clips on emissive art: yes; the surge is counted in game code; no backdrop yet | No | — |
+| A brick that flashes and shatters | M6 look, part 3 | Flash: yes; shatter: a break clip on shards inside the brick (planned), kept in its own footprint | No | — |
 | Form inside a shape: folds, straps, bricks | Experiment round 2 | Built (relief layers) | No | `lit_vectors --scene character` |
 | A sky that ignores lights | Experiment round 1 | No: the background is lit like a wall | No | — |
 | Seeing as a bee does (a perception mode) | ADR 0008 addendum | No: experiment only | No | `lit_vectors` |
@@ -149,6 +151,10 @@ deliberately. Each one names the choice made and the question to answer.
    unit, at most 512 on a side. This settles ADR 0011's storage question for
    now. *Should it stay vector layers once there's a sculpting tool (DE-20),
    or become raster height, or both?*
+10. **Layering shards.** A brick's shards live inside the brick, so in
+    painter's order they'd fly *under* every brick drawn after it, and glass
+    shards over a glass brick hit ML-25. *Keep shards within the brick's own
+    footprint until render layers (M8) or a draw-order override settle it?*
 
 ## Open questions
 - **Does perception depend on lighting?** In the experiment, lit UV went dim

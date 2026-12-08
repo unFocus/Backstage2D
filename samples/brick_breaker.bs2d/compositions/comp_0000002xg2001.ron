@@ -95,90 +95,72 @@
         "node_0000002xg2482": (
             name: "brick 0-2",
             kind: Instance(
-                comp: "comp_0000002xga001",
+                comp: "comp_0000002xge001",
                 time: Free(),
             ),
             rest: (
                 transform: (
                     position: (145.0, 90.0),
                 ),
-                color: (
-                    multiply: (0.93, 0.33, 0.36, 1.0),
-                ),
             ),
         ),
         "node_0000002xg2483": (
             name: "brick 0-3",
             kind: Instance(
-                comp: "comp_0000002xga001",
+                comp: "comp_0000002xgj001",
                 time: Free(),
             ),
             rest: (
                 transform: (
                     position: (197.0, 90.0),
                 ),
-                color: (
-                    multiply: (0.93, 0.33, 0.36, 1.0),
-                ),
             ),
         ),
         "node_0000002xg2484": (
             name: "brick 0-4",
             kind: Instance(
-                comp: "comp_0000002xga001",
+                comp: "comp_0000002xgg001",
                 time: Free(),
             ),
             rest: (
                 transform: (
                     position: (249.0, 90.0),
                 ),
-                color: (
-                    multiply: (0.93, 0.33, 0.36, 1.0),
-                ),
             ),
         ),
         "node_0000002xg2485": (
             name: "brick 0-5",
             kind: Instance(
-                comp: "comp_0000002xga001",
+                comp: "comp_0000002xgg001",
                 time: Free(),
             ),
             rest: (
                 transform: (
                     position: (301.0, 90.0),
                 ),
-                color: (
-                    multiply: (0.93, 0.33, 0.36, 1.0),
-                ),
             ),
         ),
         "node_0000002xg2486": (
             name: "brick 0-6",
             kind: Instance(
-                comp: "comp_0000002xga001",
+                comp: "comp_0000002xgj001",
                 time: Free(),
             ),
             rest: (
                 transform: (
                     position: (353.0, 90.0),
                 ),
-                color: (
-                    multiply: (0.93, 0.33, 0.36, 1.0),
-                ),
             ),
         ),
         "node_0000002xg2487": (
             name: "brick 0-7",
             kind: Instance(
-                comp: "comp_0000002xga001",
+                comp: "comp_0000002xge001",
                 time: Free(),
             ),
             rest: (
                 transform: (
                     position: (405.0, 90.0),
-                ),
-                color: (
-                    multiply: (0.93, 0.33, 0.36, 1.0),
                 ),
             ),
         ),
@@ -192,9 +174,6 @@
                 transform: (
                     position: (145.0, 112.0),
                 ),
-                color: (
-                    multiply: (0.97, 0.6, 0.25, 1.0),
-                ),
             ),
         ),
         "node_0000002xg248d": (
@@ -207,38 +186,29 @@
                 transform: (
                     position: (197.0, 112.0),
                 ),
-                color: (
-                    multiply: (0.97, 0.6, 0.25, 1.0),
-                ),
             ),
         ),
         "node_0000002xg248e": (
             name: "brick 1-4",
             kind: Instance(
-                comp: "comp_0000002xga001",
+                comp: "comp_0000002xge001",
                 time: Free(),
             ),
             rest: (
                 transform: (
                     position: (249.0, 112.0),
                 ),
-                color: (
-                    multiply: (0.97, 0.6, 0.25, 1.0),
-                ),
             ),
         ),
         "node_0000002xg248f": (
             name: "brick 1-5",
             kind: Instance(
-                comp: "comp_0000002xga001",
+                comp: "comp_0000002xge001",
                 time: Free(),
             ),
             rest: (
                 transform: (
                     position: (301.0, 112.0),
-                ),
-                color: (
-                    multiply: (0.97, 0.6, 0.25, 1.0),
                 ),
             ),
         ),
@@ -252,9 +222,6 @@
                 transform: (
                     position: (353.0, 112.0),
                 ),
-                color: (
-                    multiply: (0.97, 0.6, 0.25, 1.0),
-                ),
             ),
         ),
         "node_0000002xg248h": (
@@ -267,23 +234,17 @@
                 transform: (
                     position: (405.0, 112.0),
                 ),
-                color: (
-                    multiply: (0.97, 0.6, 0.25, 1.0),
-                ),
             ),
         ),
         "node_0000002xg248p": (
             name: "brick 2-2",
             kind: Instance(
-                comp: "comp_0000002xga001",
+                comp: "comp_0000002xgj001",
                 time: Free(),
             ),
             rest: (
                 transform: (
                     position: (145.0, 134.0),
-                ),
-                color: (
-                    multiply: (0.98, 0.83, 0.3, 1.0),
                 ),
             ),
         ),
@@ -297,38 +258,29 @@
                 transform: (
                     position: (197.0, 134.0),
                 ),
-                color: (
-                    multiply: (0.98, 0.83, 0.3, 1.0),
-                ),
             ),
         ),
         "node_0000002xg248r": (
             name: "brick 2-4",
             kind: Instance(
-                comp: "comp_0000002xga001",
+                comp: "comp_0000002xge001",
                 time: Free(),
             ),
             rest: (
                 transform: (
                     position: (249.0, 134.0),
                 ),
-                color: (
-                    multiply: (0.98, 0.83, 0.3, 1.0),
-                ),
             ),
         ),
         "node_0000002xg248s": (
             name: "brick 2-5",
             kind: Instance(
-                comp: "comp_0000002xga001",
+                comp: "comp_0000002xge001",
                 time: Free(),
             ),
             rest: (
                 transform: (
                     position: (301.0, 134.0),
-                ),
-                color: (
-                    multiply: (0.98, 0.83, 0.3, 1.0),
                 ),
             ),
         ),
@@ -342,23 +294,17 @@
                 transform: (
                     position: (353.0, 134.0),
                 ),
-                color: (
-                    multiply: (0.98, 0.83, 0.3, 1.0),
-                ),
             ),
         ),
         "node_0000002xg248v": (
             name: "brick 2-7",
             kind: Instance(
-                comp: "comp_0000002xga001",
+                comp: "comp_0000002xgj001",
                 time: Free(),
             ),
             rest: (
                 transform: (
                     position: (405.0, 134.0),
-                ),
-                color: (
-                    multiply: (0.98, 0.83, 0.3, 1.0),
                 ),
             ),
         ),

@@ -1,0 +1,60 @@
+#![enable(implicit_some)]
+#![enable(unwrap_variant_newtypes)]
+(
+    id: "comp_0000002xge001",
+    name: "Stone brick",
+    root: "node_0000002xge400",
+    nodes: {
+        "node_0000002xge400": (
+            name: "stone brick",
+            kind: Group,
+            children: [
+                "node_0000002xge401",
+                "node_0000002xge40b",
+            ],
+        ),
+        "node_0000002xge401": (
+            name: "body",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(-25.0, -9.0),
+                            LineTo(25.0, -9.0),
+                            LineTo(25.0, 9.0),
+                            LineTo(-25.0, 9.0),
+                            Close,
+                        ],
+                        fill: Solid("#9a968e"),
+                        stroke: (
+                            paint: Solid("#1d2433"),
+                            width: 2.0,
+                        ),
+                    ),
+                ],
+            ),
+        ),
+        "node_0000002xge40b": (
+            name: "crack 1",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(-6.0, -9.0),
+                            LineTo(-2.0, -3.0),
+                            LineTo(-7.0, 1.0),
+                            LineTo(-3.0, 5.0),
+                        ],
+                        stroke: (
+                            paint: Solid("#1d2433"),
+                            width: 1.5,
+                        ),
+                    ),
+                ],
+            ),
+            rest: (
+                visible: false,
+            ),
+        ),
+    },
+)

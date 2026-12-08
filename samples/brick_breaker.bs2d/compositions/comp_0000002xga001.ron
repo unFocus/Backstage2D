@@ -2,11 +2,11 @@
 #![enable(unwrap_variant_newtypes)]
 (
     id: "comp_0000002xga001",
-    name: "Brick",
+    name: "Glass brick",
     root: "node_0000002xga400",
     nodes: {
         "node_0000002xga400": (
-            name: "brick",
+            name: "glass brick",
             kind: Group,
             children: [
                 "node_0000002xga401",
@@ -24,7 +24,7 @@
                             LineTo(-25.0, 9.0),
                             Close,
                         ],
-                        fill: Solid("#ffffff"),
+                        fill: Solid("#d6e8f0"),
                         stroke: (
                             paint: Solid("#1d2433"),
                             width: 2.0,

@@ -1,0 +1,55 @@
+#![enable(implicit_some)]
+#![enable(unwrap_variant_newtypes)]
+(
+    id: "comp_0000002xgj001",
+    name: "Tech brick",
+    root: "node_0000002xgj400",
+    nodes: {
+        "node_0000002xgj400": (
+            name: "tech brick",
+            kind: Group,
+            children: [
+                "node_0000002xgj401",
+                "node_0000002xgj402",
+            ],
+        ),
+        "node_0000002xgj401": (
+            name: "body",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(-25.0, -9.0),
+                            LineTo(25.0, -9.0),
+                            LineTo(25.0, 9.0),
+                            LineTo(-25.0, 9.0),
+                            Close,
+                        ],
+                        fill: Solid("#2a2f3d"),
+                        stroke: (
+                            paint: Solid("#1d2433"),
+                            width: 2.0,
+                        ),
+                    ),
+                ],
+            ),
+        ),
+        "node_0000002xgj402": (
+            name: "stripe",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(-19.0, -1.5),
+                            LineTo(19.0, -1.5),
+                            LineTo(19.0, 1.5),
+                            LineTo(-19.0, 1.5),
+                            Close,
+                        ],
+                        fill: Solid("#5ee6e0"),
+                    ),
+                ],
+            ),
+        ),
+    },
+)
