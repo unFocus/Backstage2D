@@ -42,7 +42,8 @@ pub fn evaluate_from<'p>(project: &'p Project, world: &World, root: CompId, now:
         let (layers, reading) = eval.free_layers(comp, handle, default, now);
         eval.composition(comp, layers, Place { handle, top: None, reading }, &Inherited::ROOT, 0);
     }
-    Scene { items: eval.items, nodes: eval.nodes, lights: eval.lights }
+    let lighting = project.lighting_for(world.scene(), root);
+    Scene { items: eval.items, nodes: eval.nodes, lights: eval.lights, lighting }
 }
 
 /// What a node inherits from its ancestors.
@@ -491,6 +492,7 @@ mod tests {
         Scene {
             items: scene.items.iter().map(drawn_item).collect(),
             nodes: scene.nodes.clone(),
+            lighting: scene.lighting,
             lights: scene.lights.iter().map(|l| scene::LightItem { instance: None, ..*l }).collect(),
         }
     }

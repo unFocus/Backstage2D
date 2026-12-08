@@ -59,7 +59,7 @@ impl Project {
             settings: ProjectSettings::default(),
             editor: EditorPrefs::default(),
             publish: PublishSettings::default(),
-            director: Graph::single(StateId::new(), Scene { name: "Main".into(), comp }),
+            director: Graph::single(StateId::new(), Scene::new("Main", comp)),
             compositions: BTreeMap::from([(comp, stage)]),
             assets: BTreeMap::new(),
             clocks: BTreeMap::new(),
@@ -99,13 +99,26 @@ impl Project {
         self.director.states.iter().find(|(_, s)| s.name == name).map(|(&id, _)| id)
     }
 
+    /// The lighting to draw composition `root` in, while the director is
+    /// in `scene` (ADR 0010, per-scene lighting): that scene's own, if it
+    /// shows `root` and has some; else the first scene showing `root` that
+    /// has some (the editor shows a composition with no scene running);
+    /// else the project's. A scene's lighting replaces the project's whole.
+    pub fn lighting_for(&self, scene: Option<StateId>, root: CompId) -> Option<Lighting> {
+        let current = scene.and_then(|id| self.director.states.get(&id)).filter(|s| s.comp == root);
+        current
+            .and_then(|s| s.lighting)
+            .or_else(|| self.director.states.values().filter(|s| s.comp == root).find_map(|s| s.lighting))
+            .or(self.settings.lighting)
+    }
+
     /// A director of one scene on `comp`, named after it: what a project
     /// from before the director (format 1) had. The scene's ID comes from
     /// the composition's, so converting the same file twice gives the same
     /// project.
     pub fn director_for(comp: CompId, compositions: &BTreeMap<CompId, Composition>) -> Graph<Scene> {
         let name = compositions.get(&comp).map_or_else(|| "Main".into(), |c| c.name.clone());
-        Graph::single(StateId::from_raw(comp.raw()), Scene { name, comp })
+        Graph::single(StateId::from_raw(comp.raw()), Scene::new(name, comp))
     }
 }
 
@@ -196,12 +209,26 @@ impl PublishSettings {
     }
 }
 
-/// A director state: a composition to load as the world's root, and later
-/// its world settings (camera, bounds; ADR 0008).
+/// A director state: a composition to load as the world's root, and its
+/// world settings: so far its lighting; later camera and bounds (ADR 0008).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Scene {
     pub name: String,
     pub comp: CompId,
+    /// How this scene is lit, in place of the project's
+    /// [`ProjectSettings::lighting`] (see [`Project::lighting_for`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lighting: Option<Lighting>,
+}
+
+impl Scene {
+    pub fn new(name: impl Into<String>, comp: CompId) -> Self {
+        Self { name: name.into(), comp, lighting: None }
+    }
+
+    pub fn lit(self, lighting: Lighting) -> Self {
+        Self { lighting: Some(lighting), ..self }
+    }
 }
 
 /// A named clock: how fast it runs relative to its parent clock, or to real

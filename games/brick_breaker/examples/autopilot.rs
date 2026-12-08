@@ -5,8 +5,9 @@
 //! `cargo run -p brick_breaker --example autopilot -- <clear | lose> <out.ron>`
 //!
 //! - `clear` steers with the pointer under the ball, offset so the paddle
-//!   aims it at the lowest brick still standing, until the board is clear,
-//!   then presses Enter on the Over scene to go back to the title.
+//!   aims it at the lowest brick still standing, through every level until
+//!   the last is clear, then presses Enter on the Over scene to go back to
+//!   the title.
 //! - `lose` launches and moves the paddle away from the ball, three times,
 //!   then waits on Over until it goes back to the title by itself.
 //!
@@ -23,8 +24,8 @@ use brick_breaker::project::layout::*;
 use brick_breaker::*;
 use std::path::PathBuf;
 
-/// Gives up after this many ticks (five minutes at 60 Hz).
-const MAX_TICKS: u64 = 5 * 60 * 60;
+/// Gives up after this many ticks (fifteen minutes at 60 Hz).
+const MAX_TICKS: u64 = 15 * 60 * 60;
 
 struct Pilot {
     project: Project,
@@ -68,7 +69,7 @@ impl Pilot {
         self.tick(&[InputEvent::KeyUp(key)])
     }
 
-    /// From the title, a moment's wait, then Enter into Play.
+    /// From the title, a moment's wait, then Enter into the first level.
     fn start(&mut self) -> Result<()> {
         self.idle(45)?;
         self.tap(Key::Enter)?;

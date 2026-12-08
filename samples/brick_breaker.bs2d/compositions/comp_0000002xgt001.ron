@@ -1,0 +1,204 @@
+#![enable(implicit_some)]
+#![enable(unwrap_variant_newtypes)]
+(
+    id: "comp_0000002xgt001",
+    name: "Fibres A",
+    root: "node_0000002xgt400",
+    nodes: {
+        "node_0000002xgt400": (
+            name: "fibres a",
+            kind: Group,
+            children: [
+                "node_0000002xgt402",
+            ],
+        ),
+        "node_0000002xgt402": (
+            name: "fibres",
+            kind: Group,
+            children: [
+                "node_0000002xgt500",
+                "node_0000002xgt501",
+                "node_0000002xgt502",
+            ],
+        ),
+        "node_0000002xgt500": (
+            name: "fibre column 16",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(135.0, -358.0),
+                            LineTo(135.0, -356.0),
+                            MoveTo(135.0, -334.0),
+                            LineTo(135.0, -296.0),
+                            MoveTo(135.0, -274.0),
+                            LineTo(135.0, -236.0),
+                            MoveTo(135.0, -214.0),
+                            LineTo(135.0, -176.0),
+                            MoveTo(135.0, -154.0),
+                            LineTo(135.0, -116.0),
+                            MoveTo(135.0, -94.0),
+                            LineTo(135.0, -56.0),
+                            MoveTo(135.0, -34.0),
+                            LineTo(135.0, 4.0),
+                            MoveTo(135.0, 26.0),
+                            LineTo(135.0, 64.0),
+                            MoveTo(135.0, 86.0),
+                            LineTo(135.0, 124.0),
+                            MoveTo(135.0, 146.0),
+                            LineTo(135.0, 184.0),
+                            MoveTo(135.0, 206.0),
+                            LineTo(135.0, 244.0),
+                            MoveTo(135.0, 266.0),
+                            LineTo(135.0, 304.0),
+                            MoveTo(135.0, 326.0),
+                            LineTo(135.0, 358.0),
+                        ],
+                        stroke: (
+                            paint: Solid("#ffffff"),
+                            width: 2.5,
+                        ),
+                        material: "mat_0000002xg0w02",
+                    ),
+                ],
+            ),
+        ),
+        "node_0000002xgt501": (
+            name: "fibre row 5",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(-358.0, -195.0),
+                            LineTo(-356.0, -195.0),
+                            MoveTo(-334.0, -195.0),
+                            LineTo(-296.0, -195.0),
+                            MoveTo(-274.0, -195.0),
+                            LineTo(-236.0, -195.0),
+                            MoveTo(-214.0, -195.0),
+                            LineTo(-176.0, -195.0),
+                            MoveTo(-154.0, -195.0),
+                            LineTo(-116.0, -195.0),
+                            MoveTo(-94.0, -195.0),
+                            LineTo(-56.0, -195.0),
+                            MoveTo(-34.0, -195.0),
+                            LineTo(4.0, -195.0),
+                            MoveTo(26.0, -195.0),
+                            LineTo(64.0, -195.0),
+                            MoveTo(86.0, -195.0),
+                            LineTo(124.0, -195.0),
+                            MoveTo(146.0, -195.0),
+                            LineTo(184.0, -195.0),
+                            MoveTo(206.0, -195.0),
+                            LineTo(244.0, -195.0),
+                            MoveTo(266.0, -195.0),
+                            LineTo(304.0, -195.0),
+                            MoveTo(326.0, -195.0),
+                            LineTo(358.0, -195.0),
+                        ],
+                        stroke: (
+                            paint: Solid("#ffffff"),
+                            width: 2.5,
+                        ),
+                        material: "mat_0000002xg0w02",
+                    ),
+                ],
+            ),
+        ),
+        "node_0000002xgt502": (
+            name: "fibre row 8",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(-358.0, -105.0),
+                            LineTo(-326.0, -105.0),
+                            MoveTo(-304.0, -105.0),
+                            LineTo(-266.0, -105.0),
+                            MoveTo(-244.0, -105.0),
+                            LineTo(-206.0, -105.0),
+                            MoveTo(-184.0, -105.0),
+                            LineTo(-146.0, -105.0),
+                            MoveTo(-124.0, -105.0),
+                            LineTo(-86.0, -105.0),
+                            MoveTo(-64.0, -105.0),
+                            LineTo(-26.0, -105.0),
+                            MoveTo(-4.0, -105.0),
+                            LineTo(34.0, -105.0),
+                            MoveTo(56.0, -105.0),
+                            LineTo(94.0, -105.0),
+                            MoveTo(116.0, -105.0),
+                            LineTo(154.0, -105.0),
+                            MoveTo(176.0, -105.0),
+                            LineTo(214.0, -105.0),
+                            MoveTo(236.0, -105.0),
+                            LineTo(274.0, -105.0),
+                            MoveTo(296.0, -105.0),
+                            LineTo(334.0, -105.0),
+                            MoveTo(356.0, -105.0),
+                            LineTo(358.0, -105.0),
+                        ],
+                        stroke: (
+                            paint: Solid("#ffffff"),
+                            width: 2.5,
+                        ),
+                        material: "mat_0000002xg0w02",
+                    ),
+                ],
+            ),
+        ),
+    },
+    animations: {
+        "anim_0000002xgt800": (
+            name: "idle",
+            duration: "4s",
+            looping: PingPong,
+            tracks: [
+                (
+                    node: "node_0000002xgt402",
+                    property: ColorMultiply,
+                    keys: [
+                        (
+                            at: "0s",
+                            value: Rgba(0.15, 0.15, 0.15, 1.0),
+                            ease: Preset(EaseInOut),
+                        ),
+                        (
+                            at: "4s",
+                            value: Rgba(0.3, 0.3, 0.3, 1.0),
+                            ease: Preset(EaseInOut),
+                        ),
+                    ],
+                ),
+            ],
+        ),
+        "anim_0000002xgt801": (
+            name: "surge",
+            duration: "1.2s",
+            tracks: [
+                (
+                    node: "node_0000002xgt402",
+                    property: ColorMultiply,
+                    keys: [
+                        (
+                            at: "0s",
+                            value: Rgba(0.3, 0.3, 0.3, 1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.08s",
+                            value: Rgba(2.4, 2.4, 2.4, 1.0),
+                            ease: Preset(EaseInOut),
+                        ),
+                        (
+                            at: "1.2s",
+                            value: Rgba(0.15, 0.15, 0.15, 1.0),
+                            ease: Preset(EaseInOut),
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    },
+    default_animation: "anim_0000002xgt800",
+)

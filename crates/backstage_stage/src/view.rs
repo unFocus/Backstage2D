@@ -44,7 +44,7 @@ pub fn editor_view<'p>(
         .filter(|light| !flags.get(&light.top).is_some_and(|f| f.hidden))
         .map(|light| backstage_core::LightItem { position: light.position + origin, ..light })
         .collect();
-    (Scene { items, nodes, lights }, outlines)
+    (Scene { items, nodes, lights, lighting: scene.lighting }, outlines)
 }
 
 #[cfg(test)]

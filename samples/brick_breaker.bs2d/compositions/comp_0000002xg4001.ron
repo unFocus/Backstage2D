@@ -2,14 +2,16 @@
 #![enable(unwrap_variant_newtypes)]
 (
     id: "comp_0000002xg4001",
-    name: "Play",
+    name: "Solas",
     root: "node_0000002xg4400",
     nodes: {
         "node_0000002xg4400": (
-            name: "play",
+            name: "solas",
             kind: Group,
             children: [
                 "node_0000002xg4407",
+                "node_0000002xg4408",
+                "node_0000002xg4409",
                 "node_0000002xg4401",
                 "node_0000002xg4402",
                 "node_0000002xg4403",
@@ -186,6 +188,9 @@
                 transform: (
                     position: (275.0, 357.0),
                 ),
+                color: (
+                    multiply: (1.0, 0.89411765, 0.76862746, 1.0),
+                ),
             ),
         ),
         "node_0000002xg4406": (
@@ -206,10 +211,48 @@
             ),
         ),
         "node_0000002xg4407": (
-            name: "backdrop",
+            name: "weave",
             kind: Instance(
                 comp: "comp_0000002xgp001",
                 time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (275.0, 200.0),
+                    rotation: 45.0,
+                ),
+            ),
+        ),
+        "node_0000002xg4408": (
+            name: "fibres a",
+            kind: Instance(
+                comp: "comp_0000002xgt001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (275.0, 200.0),
+                    rotation: 45.0,
+                ),
+                color: (
+                    multiply: (0.2509804, 0.9411765, 1.0, 1.0),
+                ),
+            ),
+        ),
+        "node_0000002xg4409": (
+            name: "fibres b",
+            kind: Instance(
+                comp: "comp_0000002xgw001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (275.0, 200.0),
+                    rotation: 45.0,
+                ),
+                color: (
+                    multiply: (1.0, 0.28235295, 0.78431374, 1.0),
+                ),
             ),
         ),
         "node_0000002xg440a": (
@@ -297,6 +340,9 @@
                 transform: (
                     position: (197.0, 60.0),
                 ),
+                color: (
+                    multiply: (0.36862746, 0.9019608, 0.8784314, 1.0),
+                ),
             ),
         ),
         "node_0000002xg4484": (
@@ -332,6 +378,9 @@
             rest: (
                 transform: (
                     position: (353.0, 60.0),
+                ),
+                color: (
+                    multiply: (0.36862746, 0.9019608, 0.8784314, 1.0),
                 ),
             ),
         ),
@@ -525,6 +574,9 @@
                 transform: (
                     position: (145.0, 104.0),
                 ),
+                color: (
+                    multiply: (0.36862746, 0.9019608, 0.8784314, 1.0),
+                ),
             ),
         ),
         "node_0000002xg448q": (
@@ -584,6 +636,9 @@
             rest: (
                 transform: (
                     position: (405.0, 104.0),
+                ),
+                color: (
+                    multiply: (0.36862746, 0.9019608, 0.8784314, 1.0),
                 ),
             ),
         ),

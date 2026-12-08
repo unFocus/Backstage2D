@@ -41,7 +41,7 @@
         "node_0000002xg8402": (
             name: "lamp",
             kind: Light(
-                color: "#ffc888",
+                color: "#ffffff",
                 intensity: 2.5,
                 radius: 110.0,
                 height: 22.0,

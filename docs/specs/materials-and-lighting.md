@@ -1,7 +1,7 @@
 # Spec: materials and lighting
 
 **Status:** Proposed (2026-12-04). This describes what's built through M6's
-"A look that shows off the engine", parts 1 and 2, and marks what was
+"A look that shows off the engine", parts 1 to 3, and marks what was
 built quickly so it can be reviewed. Editing these things is
 [Drawing and relief editing](drawing-and-relief-editing.md).
 
@@ -12,8 +12,9 @@ Things that **glow** past white, **glass** that shows and bends what's
 behind it, and surfaces that are matte, glossy, or self-lit. It should look
 like nothing else, and never like a dated emboss filter.
 
-Lighting is **opt-in per project**. An unlit project draws exactly as
-before, and plain art needs no extra authoring to be lit sensibly.
+Lighting is **opt-in per project**, and a scene can be lit its own way. An
+unlit project draws exactly as before, and plain art needs no extra
+authoring to be lit sensibly.
 
 What we can look at now:
 - `cargo run -p backstage_player -- samples/lit.bs2d`: glowing balls
@@ -38,9 +39,10 @@ writing Rust or RON.
 | A light riding a moving thing (ball, paddle) | M6 look | Built (light nodes) | No: no light tool, can't add a light node | `samples/lit.bs2d` balls |
 | Glossy surfaces (walls, paddle) | M6 look | Built | No | `samples/lit.bs2d` ground |
 | Glass blocks, tinted, showing what's behind | M6 look | Built, but glass doesn't show other glass | No | `glass_400x300_1x.png` |
-| A knotwork backdrop generated from a seed: interlaced strands with relief, a few self-lit groups | M6 look, part 3 | Built in game code (`brick_breaker::project::backdrop`): one weave tile instanced and turned | Partly: the tile is one composition, so editing it changes the whole weave | `cargo run -p brick_breaker`, `clear_title.png` |
+| A knotwork backdrop generated from a seed: interlaced strands with relief, a few self-lit groups | M6 look, part 3 | Built in game code (`brick_breaker::project::backdrop`): one weave tile instanced in a `Weave`, and two groups of white fibres (`Fibres A`, `Fibres B`), each scene placing all three turned and tinted | Partly: the tile is one composition, so editing it changes the whole weave; the tints are instance colour transforms | `cargo run -p brick_breaker`, `clear_title.png` |
+| A colour story per level, told like stage lighting: the scene's own lighting, coloured lights over the field, and tints on neutral art | M6 look, part 3 | Built: per-scene lighting (ML-5) and the brick breaker's three levels (`brick_breaker::project::levels()`: Solas, Muir, Tine) | Partly: lights, tints, and layouts show in the editor, but no light tool or lighting settings panel, and materials are Rust | `clear_mid_play.png`, `clear_muir.png`, `clear_tine.png` |
 | Brick materials: reeded glass, hammered bronze, carved stone, ogham tech inlay | M6 look, part 3 | Built in game code (`brick_breaker::project::bricks`) from glass, gloss, emission, relief, and lights | No: materials and relief are Rust | `bricks_2x.png` |
-| A backdrop that answers game events (a tech brick's surge lights its strands) | M6 look, part 3 | Built: game code plays the backdrop's `surge` clip (a colour multiply past 1 on emissive fibres), then crossfades to `idle` | The clips are on the timeline | `clear_surge.png` |
+| A backdrop that answers game events (a tech brick's surge lights its strands) | M6 look, part 3 | Built: game code plays each fibre group's `surge` clip (a colour multiply past 1 on emissive fibres), then crossfades them to `idle` | The clips are on the timeline | `clear_surge.png` |
 | A brick that flashes and shatters | M6 look, part 3 | Built in game code (`brick_breaker::project::bricks`): a `break` clip per kind, a colour multiply past 1 for the flash, then pre-cut shards hidden at rest, kept in the brick's own footprint | The clips are on the timeline; the shards are Rust | `bricks_breaking_2x.png`, `clear_mid_play.png` |
 | Form inside a shape: folds, straps, bricks | Experiment round 2 | Built (relief layers) | No | `lit_vectors --scene character` |
 | A sky that ignores lights | Experiment round 1 | No: the background is lit like a wall | No | — |
@@ -55,6 +57,7 @@ writing Rust or RON.
 | ML-2 | A lit project has an ambient colour, an exposure, and optional bloom. | Built | Core round-trip tests |
 | ML-3 | The editor's stage shows a lit project lit. The pasteboard, grid, selection marks, and the player's bars stay unlit around it. | Built | `lit_editor_500x400_1x.png` |
 | ML-4 | Lighting never changes `step`. It's visual only, so determinism holds. | Built | Architecture (the renderer draws `Scene`) |
+| ML-5 | A director scene can have its own lighting, which replaces the project's while that scene runs (an unlit project can have lit scenes). The editor shows a scene's composition in that scene's lighting. Files without it load as before. | Built | Core tests (files, movies, validation, which lighting applies); `a_scene_lit_its_own_way_draws_by_its_lighting`; the brick breaker's levels |
 
 ### Lights
 | ID | Requirement | Status | Verified by |

@@ -413,6 +413,32 @@ fn lit_relief_gloss_and_glow() {
     check("lit_400x300_1x", image);
 }
 
+/// Per-scene lighting (ADR 0010): the renderer lights by the evaluated
+/// scene's lighting, so lighting on the scene draws exactly as the same
+/// lighting on the project, and a scene's lighting beats the project's.
+#[test]
+fn a_scene_lit_its_own_way_draws_by_its_lighting() {
+    let draw = |project: &backstage_core::Project| {
+        render_project(project, Presentation::Player, (400, 300), Time::ZERO, 1.0, |_| None, |_| Vec::new())
+    };
+    let lit = lit_project();
+    let lighting = lit.settings.lighting.unwrap();
+    let start = lit.director.start;
+    let mut by_scene = lit.clone();
+    by_scene.settings.lighting = None;
+    by_scene.director.states.get_mut(&start).unwrap().lighting = Some(lighting);
+    assert!(draw(&by_scene) == draw(&lit), "the scene's lighting draws as the project's");
+
+    let mut overridden = lit.clone();
+    overridden.settings.lighting =
+        Some(backstage_core::Lighting { ambient: backstage_core::Color::WHITE, ..lighting });
+    overridden.director.states.get_mut(&start).unwrap().lighting = Some(lighting);
+    assert!(draw(&overridden) == draw(&lit), "the scene's beats the project's");
+    let mut project_only = overridden.clone();
+    project_only.director.states.get_mut(&start).unwrap().lighting = None;
+    assert!(draw(&project_only) != draw(&lit), "a brighter ambient shows");
+}
+
 #[test]
 fn lit_in_the_editor_keeps_its_marks_unlit() {
     let project = lit_project();

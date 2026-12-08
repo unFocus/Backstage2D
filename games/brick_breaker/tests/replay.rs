@@ -149,21 +149,31 @@ fn every_checked_in_replay_has_a_test() {
     assert_eq!(names, ["clear.ron", "lose.ron"], "add a test for each new replay");
 }
 
-/// The autopilot clears the board: its frames show the title, the field
-/// ten bricks in, the backdrop flaring at the first surge, and the Over
+/// The autopilot clears every level: its frames show the title, the first
+/// level ten bricks in, the backdrop flaring at the first surge, the second
+/// and third levels ten bricks in (each its own colour story), and the Over
 /// scene.
 #[test]
-fn the_clear_replay_clears_the_board() {
+fn the_clear_replay_clears_every_level() {
     let mut shot_mid_play = false;
     let mut first_surge = None;
     let mut shots = Vec::new();
+    let mut shot_levels = Vec::new();
     check_replay("clear", |r| {
         let ticks = r.world.ticks();
         if ticks == 30 {
             shots.push(("clear_title", r.frame()));
         }
+        // Each later level ten bricks in.
+        for (n, name, shot) in [(1, "Muir", "clear_muir"), (2, "Tine", "clear_tine")] {
+            let laid = project::level_kinds(n).len();
+            if !shot_levels.contains(&n) && r.scene() == name && r.game.standing.len() <= laid - 10 {
+                shot_levels.push(n);
+                shots.push((shot, r.frame()));
+            }
+        }
         // The tick ten bricks are down, mid-play.
-        if !shot_mid_play && r.scene() == "Play" && r.game.standing.len() <= ROWS * COLUMNS - 10 {
+        if !shot_mid_play && r.scene() == "Solas" && r.game.standing.len() <= ROWS * COLUMNS - 10 {
             shot_mid_play = true;
             shots.push(("clear_mid_play", r.frame()));
         }
@@ -179,7 +189,10 @@ fn the_clear_replay_clears_the_board() {
         }
     });
     let names: Vec<_> = shots.iter().map(|(name, _)| *name).collect();
-    assert_eq!(names, ["clear_title", "clear_mid_play", "clear_surge", "clear_over"]);
+    assert_eq!(
+        names,
+        ["clear_title", "clear_mid_play", "clear_surge", "clear_muir", "clear_tine", "clear_over"]
+    );
     for (name, image) in &shots {
         golden::check(&dir("golden"), name, image);
     }
@@ -209,11 +222,11 @@ fn the_expectations_say_what_the_replays_do() {
     let scenes = |e: &Expected| e.scenes.iter().map(|(_, s)| s.as_str()).collect::<Vec<_>>().join(" → ");
     let clear = read("clear");
     assert!(clear.cleared);
-    assert_eq!(scenes(&clear), "Title → Play → Over → Title");
+    assert_eq!(scenes(&clear), "Title → Solas → Muir → Tine → Over → Title");
     let lose = read("lose");
     assert!(!lose.cleared);
     assert_eq!(lose.lives, 0);
-    assert_eq!(scenes(&lose), "Title → Play → Over → Title");
+    assert_eq!(scenes(&lose), "Title → Solas → Over → Title");
     // Over goes back by itself after 6 s when nobody presses anything.
     let (over, title) = (lose.scenes[2].0, lose.scenes[3].0);
     assert_eq!(title - over, 360);
@@ -232,7 +245,7 @@ fn replaying_twice_gives_the_same_state_every_tick() {
     }
 }
 
-/// A replay just into the Play scene, the ball served.
+/// A replay just into the first level, the ball served.
 fn in_play() -> Replay {
     use backstage_core::{InputEvent, InputState, input::Key};
     let mut replay = Replay::new();
@@ -243,11 +256,11 @@ fn in_play() -> Replay {
         }
         replay.step(&keys.take_frame());
     }
-    assert_eq!(replay.scene(), "Play");
+    assert_eq!(replay.scene(), "Solas");
     replay
 }
 
-/// The bricks up close: the Play scene at 2×, the ball just under them,
+/// The bricks up close: the first level at 2×, the ball just under them,
 /// cropped to the brick rows. One of each material, lit by the ball and the
 /// tech bricks' own lights: reeded glass bending the backdrop, carved
 /// stone, hammered bronze, and the tech bricks' ogham.
@@ -278,9 +291,9 @@ fn the_bricks_breaking_up_close() {
     let broken = [(1, 1, Kind::Bronze), (2, 0, Kind::Glass), (2, 1, Kind::Stone), (2, 2, Kind::Tech)];
     for (row, column, kind) in broken {
         let handle = replay.game.handles.bricks[row * COLUMNS + column];
-        assert!(replay.world.play(handle, break_clip(kind)), "{kind:?}");
+        assert!(replay.world.play(handle, break_clip(kind.comp(0))), "{kind:?}");
         if kind == Kind::Tech {
-            let light = project.compositions[&kind.comp()].node_named("light").unwrap();
+            let light = project.compositions[&kind.comp(0)].node_named("light").unwrap();
             replay.world.set_node(&project, handle, light, Property::Visible, Value::Bool(false));
         }
     }

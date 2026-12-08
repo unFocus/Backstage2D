@@ -7,7 +7,9 @@
 //! - **Bronze**: glossy and hammered, dents placed by a seed.
 //! - **Tech**: a dark glossy panel inscribed in ogham (the old Irish
 //!   script) with a self-lit inlay, carrying a small light of its own,
-//!   which goes out with it.
+//!   which goes out with it. Each level has its own, inscribed with its
+//!   word ([`Level::word`]); the inlay and light are white, coloured by the
+//!   level's tint on the brick.
 //!
 //! Each has hidden cracks (`crack 1`, `crack 2`) for the hits it survives,
 //! which the game shows, and a `break` clip that breaks it its own way
@@ -20,14 +22,13 @@
 use super::*;
 use backstage_core::shape::{ellipse_path, rect_path};
 
-/// What the tech bricks are inscribed with: Irish for "light".
-pub const INSCRIPTION: &str = "SOLAS";
 /// Places the bronze's hammer dents.
 pub const DENT_SEED: u64 = 0x6f72_6461;
 /// How many dents a bronze brick has.
 pub const DENTS: usize = 14;
 
-const INLAY: u32 = 0x5ee6e0;
+/// The inlay and sparks: white, for each level's tint to colour.
+const INLAY: u32 = 0xffffff;
 
 /// An ogham letter's family (aicme): where its strokes go on the stem.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -337,27 +338,24 @@ fn outline_path() -> StyledPath {
 }
 
 /// A brick's `break` clip, by its kind.
-pub fn break_clip(kind: Kind) -> AnimId {
-    match kind {
-        Kind::Glass => GLASS_BREAK,
-        Kind::Stone => STONE_BREAK,
-        Kind::Bronze => BRONZE_BREAK,
-        Kind::Tech => TECH_BREAK,
-    }
+/// The `break` clip of brick composition `comp`: `0x2000` in its prefix.
+pub fn break_clip(comp: CompId) -> AnimId {
+    AnimId::from_raw((comp.raw() & !0xffff) | 0x2000)
 }
 
-/// A brick of `kind`: its body, its marks, and hidden cracks, all in the
-/// `whole` group; for tech, its light; and the hidden `shards` its `break`
-/// clip plays.
-pub fn brick(kind: Kind) -> Composition {
-    let comp = kind.comp();
+/// A brick of `kind` in level `level` (which only tech's inscription
+/// depends on): its body, its marks, and hidden cracks, all in the `whole`
+/// group; for tech, its light; and the hidden `shards` its `break` clip
+/// plays.
+pub fn brick(kind: Kind, level: usize) -> Composition {
+    let comp = kind.comp(level);
     let (w, h) = (BRICK_W / 2.0, BRICK_H / 2.0);
     let rect = rect_path(Vec2::new(-w, -h), Vec2::new(BRICK_W, BRICK_H));
     let (name, fill, material) = match kind {
         Kind::Glass => ("Glass brick", 0xe4f2f8, GLASS_MATERIAL),
         Kind::Stone => ("Stone brick", 0x9a958c, STONE_MATERIAL),
         Kind::Bronze => ("Bronze brick", 0xb07c38, BRONZE_MATERIAL),
-        Kind::Tech => ("Tech brick", 0x262a36, PANEL_MATERIAL),
+        Kind::Tech => (["Tech brick", "Tech brick Muir", "Tech brick Tine"][level], 0x262a36, PANEL_MATERIAL),
     };
     let mut body = Shape::single(rect.clone(), solid(fill), None);
     body.paths[0].material = Some(material);
@@ -403,7 +401,7 @@ pub fn brick(kind: Kind) -> Composition {
             // inlay, and a small light of its own.
             body.relief.push(ReliefLayer::Soft { path: rect.clone(), lift: 3.0, width: 2.5 });
             let mut path = Vec::new();
-            for (a, b) in ogham(INSCRIPTION) {
+            for (a, b) in ogham(&level_info(level).word) {
                 body.relief.push(ReliefLayer::Line { points: vec![a, b], width: 1.2, amount: -1.5 });
                 path.push(PathCmd::MoveTo(a));
                 path.push(PathCmd::LineTo(b));
@@ -570,7 +568,7 @@ pub fn brick(kind: Kind) -> Composition {
     ));
 
     let mut c = composition(comp, name, nodes, top);
-    c.animations.insert(break_clip(kind), clip);
+    c.animations.insert(break_clip(comp), clip);
     c
 }
 
@@ -666,10 +664,10 @@ mod tests {
     #[test]
     fn every_kind_breaks_with_a_clip_and_its_shards_wait_hidden() {
         for kind in KINDS {
-            let c = brick(kind);
-            assert_eq!(c.animation_named("break"), Some(break_clip(kind)), "{kind:?}");
-            assert_eq!(c.animations[&break_clip(kind)].duration, BREAK_LENGTH);
-            assert_eq!(c.animations[&break_clip(kind)].looping, LoopMode::Once);
+            let c = brick(kind, 0);
+            assert_eq!(c.animation_named("break"), Some(break_clip(c.id)), "{kind:?}");
+            assert_eq!(c.animations[&break_clip(c.id)].duration, BREAK_LENGTH);
+            assert_eq!(c.animations[&break_clip(c.id)].looping, LoopMode::Once);
             assert_eq!(c.default_animation, None, "at rest, a brick stands still");
             let shards = &c.nodes[&c.node_named("shards").unwrap()];
             assert!(!shards.rest.visible && !shards.children.is_empty(), "{kind:?}");
@@ -694,13 +692,13 @@ mod tests {
         let (w, h) = (BRICK_W / 2.0, BRICK_H / 2.0);
         let tick = project.tick();
         for kind in KINDS {
-            let comp = kind.comp();
+            let comp = kind.comp(0);
             let c = &project.compositions[&comp];
             let shards = &c.nodes[&c.node_named("shards").unwrap()].children;
             let mut seen = 0;
             let mut t = Time::ZERO;
             while t <= BREAK_LENGTH {
-                let at = backstage_core::edit::At { anim: Some(break_clip(kind)), clock: t };
+                let at = backstage_core::edit::At { anim: Some(break_clip(comp)), clock: t };
                 let scene = backstage_core::evaluate_from(&project, &at.state(comp), comp, t);
                 for item in scene.items.iter().filter(|i| shards.contains(&i.node)) {
                     seen += 1;
@@ -721,13 +719,39 @@ mod tests {
     #[test]
     fn each_kind_has_its_material_and_relief_and_tech_carries_a_light() {
         for kind in [Kind::Glass, Kind::Stone, Kind::Bronze, Kind::Tech] {
-            let c = brick(kind);
+            let c = brick(kind, 0);
             let body = &c.nodes[&c.node_named("body").unwrap()];
             let NodeKind::Shape(shape) = &body.kind else { panic!("{kind:?}") };
             assert!(shape.paths[0].material.is_some(), "{kind:?}");
             assert!(!shape.relief.is_empty(), "{kind:?}");
             let lights = c.nodes.values().filter(|n| matches!(n.kind, NodeKind::Light(_))).count();
             assert_eq!(lights, usize::from(kind == Kind::Tech), "{kind:?}");
+        }
+    }
+
+    /// Each level's tech brick is its own composition, inscribed with its
+    /// own word, and breaks with its own clip.
+    #[test]
+    fn each_level_inscribes_its_tech_bricks_with_its_word() {
+        let mut comps = Vec::new();
+        for (level, l) in levels().iter().enumerate() {
+            let c = brick(Kind::Tech, level);
+            assert!(!comps.contains(&c.id), "{}", l.name);
+            comps.push(c.id);
+            assert_eq!(c.animation_named("break"), Some(break_clip(c.id)));
+            let inlay = &c.nodes[&c.node_named("inlay").unwrap()];
+            let NodeKind::Shape(shape) = &inlay.kind else { panic!() };
+            let strokes = shape.paths[0].path.iter().filter(|p| matches!(p, PathCmd::MoveTo(_))).count();
+            assert_eq!(strokes, ogham(&l.word).len(), "{}", l.name);
+            assert!(
+                !ogham(&l.word).is_empty() && l.word.chars().all(|c| ogham_letter(c).is_some()),
+                "{}",
+                l.word
+            );
+        }
+        // The other kinds are the same in every level.
+        for kind in [Kind::Glass, Kind::Stone, Kind::Bronze] {
+            assert!((0..LEVEL_COUNT).all(|level| kind.comp(level) == kind.comp(0)));
         }
     }
 }

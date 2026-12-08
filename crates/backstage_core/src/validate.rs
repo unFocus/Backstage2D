@@ -126,6 +126,8 @@ pub enum ValidationError {
     BadMaterial(MaterialId),
     #[error("lighting: exposure, and bloom's threshold, strength, and radius, must be 0 or more")]
     BadLighting,
+    #[error("scene {0}'s lighting: exposure, and bloom's threshold, strength, and radius, must be 0 or more")]
+    BadSceneLighting(StateId),
 }
 
 fn fmt_cycle(cycle: &[CompId]) -> String {
@@ -188,12 +190,19 @@ fn check_settings(project: &Project, errors: &mut Vec<ValidationError>) {
     if rate == 0 || crate::time::FLICKS_PER_SECOND % rate as i64 != 0 {
         errors.push(ValidationError::BadTickRate(rate));
     }
-    if let Some(lighting) = project.settings.lighting {
-        let bloom = lighting.bloom.map_or([0.0; 3], |b| [b.threshold, b.strength, b.radius]);
-        if !std::iter::once(lighting.exposure).chain(bloom).all(non_negative) {
-            errors.push(ValidationError::BadLighting);
+    if project.settings.lighting.is_some_and(|l| !lighting_ok(l)) {
+        errors.push(ValidationError::BadLighting);
+    }
+    for (&id, scene) in &project.director.states {
+        if scene.lighting.is_some_and(|l| !lighting_ok(l)) {
+            errors.push(ValidationError::BadSceneLighting(id));
         }
     }
+}
+
+fn lighting_ok(lighting: crate::Lighting) -> bool {
+    let bloom = lighting.bloom.map_or([0.0; 3], |b| [b.threshold, b.strength, b.radius]);
+    std::iter::once(lighting.exposure).chain(bloom).all(non_negative)
 }
 
 /// A finite number, 0 or more.
@@ -667,7 +676,7 @@ mod tests {
     }
 
     fn add_scene(p: &mut Project, n: u64, name: &str, comp: CompId) {
-        p.director.states.insert(scene(n), crate::project::Scene { name: name.into(), comp });
+        p.director.states.insert(scene(n), crate::project::Scene::new(name, comp));
     }
 
     fn transition(p: &mut Project, from: Option<u64>, to: u64, on: crate::graph::Trigger) {
@@ -1018,6 +1027,15 @@ mod tests {
                 Some(crate::Lighting { bloom: Some(bloom), ..crate::Lighting::new(Color::BLACK) });
         });
         assert!(has(&e, |e| matches!(e, E::BadLighting)));
+
+        // A scene's own lighting is checked the same way.
+        let e = errors(|p| {
+            let start = p.director.start;
+            let scene = p.director.states.get_mut(&start).unwrap();
+            scene.lighting = Some(crate::Lighting { exposure: -1.0, ..crate::Lighting::new(Color::BLACK) });
+        });
+        assert!(has(&e, |e| matches!(e, E::BadSceneLighting(_))));
+        assert!(!has(&e, |e| matches!(e, E::BadLighting)));
     }
 
     #[test]

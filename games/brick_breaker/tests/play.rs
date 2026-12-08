@@ -115,7 +115,7 @@ fn started() -> Session {
     let mut s = Session::new();
     assert_eq!(s.scene(), "Title");
     s.tap(Key::Enter);
-    assert_eq!(s.scene(), "Play");
+    assert_eq!(s.scene(), "Solas");
     s
 }
 
@@ -194,7 +194,7 @@ fn losing_the_last_ball_ends_the_game_and_enter_goes_back_to_the_title() {
         s.until_served(1200);
         assert_eq!(s.game.lives, lives);
     }
-    assert_eq!(s.scene(), "Play", "the director takes `lost` next tick");
+    assert_eq!(s.scene(), "Solas", "the director takes `lost` next tick");
     s.ticks(1);
     assert_eq!(s.scene(), "Over");
     assert_eq!(s.game.handles, Handles::default());
@@ -204,44 +204,114 @@ fn losing_the_last_ball_ends_the_game_and_enter_goes_back_to_the_title() {
     s.tap(Key::Enter);
     assert_eq!(s.scene(), "Title");
     s.tap(Key::Enter);
-    assert_eq!((s.scene(), s.game.lives), ("Play", 3), "and a new game starts");
+    assert_eq!((s.scene(), s.game.lives), ("Solas", 3), "and a new game starts");
 }
 
-/// A game in play with every brick broken but `(row, column)`, and the
-/// ball on its way up into it from below.
-fn one_brick_left(row: usize, column: usize) -> Session {
-    let mut s = started();
-    s.game.standing.retain(|b| (b.row, b.column) == (row, column));
-    let under = brick_box(row, column);
+/// Breaks every brick of the level in play: all but its lowest glass one
+/// are taken off the board, and the ball is sent up into that.
+fn break_the_last_brick(s: &mut Session) {
+    let last = *s.game.standing.iter().rev().find(|b| b.kind == project::Kind::Glass).expect("a glass brick");
+    s.game.standing.retain(|b| *b == last);
+    let under = brick_box(last.row, last.column);
     s.game.serving = false;
     s.game.ball = Vec2::new(under.center().x, under.max.y + 40.0);
     s.game.velocity = Vec2::new(0.0, -300.0);
-    s
+    until(s, 60, |g| g.cleared);
+}
+
+/// How many ticks a cleared level stays.
+fn hold_ticks(s: &Session) -> u32 {
+    (project::CLEAR_HOLD.flicks() / s.project.tick().flicks()) as u32
 }
 
 #[test]
-fn breaking_the_last_brick_clears_the_board() {
-    let mut s = one_brick_left(2, 6);
-    assert_eq!(s.game.standing[0].kind, project::Kind::Glass);
+fn breaking_the_last_brick_clears_the_level() {
+    let mut s = started();
     s.game.score = 20;
-    until(&mut s, 60, |g| g.cleared);
+    break_the_last_brick(&mut s);
     assert!(s.game.standing.is_empty());
     assert_eq!(s.game.score, 21);
     assert_eq!(s.game.velocity, Vec2::ZERO, "the ball stops");
     assert_eq!(names(&s.heard).last(), Some(&"cleared"));
-    let ball = s.game.ball;
-    s.ticks(1);
-    assert_eq!(s.scene(), "Over", "the director takes `cleared` next tick");
+    assert_eq!(s.game.clear_left, Some(project::CLEAR_HOLD));
+}
+
+/// A cleared level stays a moment, then the next starts with fresh bricks
+/// laid out its way, keeping the score and the lives (the spent markers
+/// hidden).
+#[test]
+fn clearing_a_level_holds_a_moment_then_starts_the_next() {
+    let mut s = started();
+    s.game.lives = 2;
+    break_the_last_brick(&mut s);
+    let (score, ball) = (s.game.score, s.game.ball);
+    s.ticks(hold_ticks(&s));
+    assert_eq!(s.scene(), "Solas", "still, for the hold");
     assert_eq!(s.game.ball, ball, "the ball stayed put");
+    s.ticks(1);
+    assert_eq!(s.scene(), "Muir");
+    assert_eq!(s.game.level, 1);
+    assert!(!s.game.cleared && s.game.serving);
+    assert_eq!((s.game.score, s.game.lives), (score, 2), "carried on");
+    assert_eq!(score_shown(&s), project::score_text(score));
+    let laid: Vec<_> = s.game.standing.iter().map(|b| (b.row, b.column, b.kind)).collect();
+    assert_eq!(laid, project::level_kinds(1), "the gate, all standing");
+    assert!(laid.len() < ROWS * COLUMNS, "with gaps");
+    let markers = &s.game.handles.lives;
+    assert_eq!(markers.len(), LIVES as usize);
+    assert!(!hidden(&s, markers[0]) && !hidden(&s, markers[1]));
+    assert!(hidden(&s, markers[2]), "the spent life's marker is gone");
+    // Its tech bricks are Muir's own.
+    let tech = s.game.standing.iter().find(|b| b.kind == project::Kind::Tech).unwrap();
+    assert_eq!(s.world.get(tech.handle).unwrap().comp, project::ids::TECH_MUIR);
+}
+
+#[test]
+fn clearing_the_last_level_ends_on_over_cleared() {
+    let mut s = started();
+    for (n, next) in [(0, "Muir"), (1, "Tine"), (2, "Over")] {
+        assert_eq!(s.game.level, n);
+        break_the_last_brick(&mut s);
+        s.ticks(hold_ticks(&s) + 1);
+        assert_eq!(s.scene(), next);
+    }
+    assert!(s.game.cleared);
+    assert_eq!(s.game.score, 3, "a glass brick a level");
     assert_eq!(text_shown(&s, project::ids::OVER, "headline"), "Cleared!");
-    assert_eq!(text_shown(&s, project::ids::OVER, "score"), project::score_text(21));
+    assert_eq!(text_shown(&s, project::ids::OVER, "score"), project::score_text(3));
+}
+
+/// Losing the last ball on a later level ends the run; the next game starts
+/// over at the first level.
+#[test]
+fn losing_on_a_later_level_ends_the_run() {
+    let mut s = started();
+    break_the_last_brick(&mut s);
+    s.ticks(hold_ticks(&s) + 1);
+    assert_eq!(s.scene(), "Muir");
+    s.game.lives = 1;
+    s.game.serving = false;
+    s.game.ball = Vec2::new(STAGE_W / 2.0, STAGE_H + 50.0);
+    s.game.velocity = Vec2::new(0.0, 100.0);
+    s.ticks(2);
+    assert_eq!(s.scene(), "Over");
+    assert_eq!(text_shown(&s, project::ids::OVER, "headline"), "Game over");
+    assert_eq!(text_shown(&s, project::ids::OVER, "score"), project::score_text(1));
+    s.tap(Key::Enter);
+    s.tap(Key::Enter);
+    assert_eq!(s.scene(), "Solas");
+    assert_eq!((s.game.level, s.game.score, s.game.lives), (0, 0, LIVES));
+    assert!(s.game.handles.lives.iter().all(|&m| !hidden(&s, m)), "every marker back");
 }
 
 #[test]
 fn the_over_scene_goes_back_to_the_title_after_six_seconds() {
-    let mut s = one_brick_left(2, 6);
-    until(&mut s, 120, |g| g.cleared);
-    s.ticks(1);
+    let mut s = started();
+    s.game.lives = 1;
+    s.game.serving = false;
+    s.game.ball = Vec2::new(STAGE_W / 2.0, STAGE_H + 50.0);
+    s.game.velocity = Vec2::new(0.0, 100.0);
+    s.ticks(2);
     assert_eq!(s.scene(), "Over");
     s.ticks(359);
     assert_eq!(s.scene(), "Over", "still, a tick short of 6 s");
@@ -378,9 +448,9 @@ fn text_shown(s: &Session, comp: backstage_core::CompId, name: &str) -> String {
     }
 }
 
-/// The string the play scene's `score` shows.
+/// The string the level's `score` shows.
 fn score_shown(s: &Session) -> String {
-    text_shown(s, project::ids::PLAY, "score")
+    text_shown(s, project::level_info(s.game.level).comp, "score")
 }
 
 /// A game in play with the column under brick `(row, column)` cleared, so
@@ -407,7 +477,7 @@ fn brick_at(s: &Session, row: usize, column: usize) -> Option<Brick> {
 
 /// Whether brick `handle` shows its crack `n`.
 fn cracked(s: &Session, handle: Handle, kind: project::Kind, n: u32) -> bool {
-    let comp = &s.project.compositions[&kind.comp()];
+    let comp = &s.project.compositions[&kind.comp(0)];
     let node = comp.node_named(&format!("crack {n}")).unwrap();
     s.world.node_override(handle, node, Property::Visible) == Some(Value::Bool(true))
 }
@@ -491,7 +561,7 @@ fn the_score_starts_over_with_each_game() {
     s.tap(Key::Enter);
     assert_eq!(s.scene(), "Title");
     s.tap(Key::Enter);
-    assert_eq!(s.scene(), "Play");
+    assert_eq!(s.scene(), "Solas");
     assert_eq!((s.game.score, score_shown(&s)), (0, "Score 0".to_owned()));
 }
 
@@ -564,7 +634,7 @@ fn the_theme_plays_from_the_start_across_scenes() {
     assert_eq!(playing(&s), 1, "started with the game, on the title");
     assert!(s.game.music.is_some());
     s.tap(Key::Enter);
-    assert_eq!(s.scene(), "Play");
+    assert_eq!(s.scene(), "Solas");
     s.ticks(30);
     assert_eq!(playing(&s), 1, "the same theme, not a second one");
     assert_eq!(s.world.music().keys().next(), s.game.music.as_ref());
@@ -580,47 +650,58 @@ fn the_theme_is_a_song_that_bakes() {
     assert_eq!((song.clips.len(), song.onsets.len()), (32, 184), "distinct notes baked, and notes");
 }
 
-/// What the backdrop plays on top: the last layer of its mixer, else its
-/// default.
-fn backdrop_playing(s: &Session) -> Option<backstage_core::AnimId> {
-    let backdrop = s.game.handles.backdrop.expect("the play scene has a backdrop");
-    let instance = s.world.get(backdrop).unwrap();
-    match instance.mixer.as_ref().and_then(|m| m.layers.last()) {
-        Some(layer) => Some(layer.animation),
-        None => s.world.default_animation(&s.project, backdrop),
-    }
+/// What each group of the backdrop's fibres plays on top: the last layer of
+/// its mixer, else its default.
+fn backdrop_playing(s: &Session) -> Vec<backstage_core::AnimId> {
+    assert_eq!(s.game.handles.fibres.len(), 2, "the level has both groups of fibres");
+    let playing = |fibres| {
+        let instance = s.world.get(fibres).unwrap();
+        match instance.mixer.as_ref().and_then(|m| m.layers.last()) {
+            Some(layer) => Some(layer.animation),
+            None => s.world.default_animation(&s.project, fibres),
+        }
+    };
+    s.game.handles.fibres.iter().map(|&f| playing(f).unwrap()).collect()
 }
 
-/// How bright the backdrop's cyan fibres are drawn now: their colour
-/// multiply, which times their emission past 1 glows.
+fn idle() -> Vec<backstage_core::AnimId> {
+    project::backdrop::FIBRES.iter().map(|f| f.1).collect()
+}
+
+fn surge() -> Vec<backstage_core::AnimId> {
+    project::backdrop::FIBRES.iter().map(|f| f.2).collect()
+}
+
+/// How bright the first group of fibres is drawn now: its colour multiply
+/// in its strongest channel (the level's tint times its clip's brightness),
+/// which times their emission past 1 glows.
 fn fibre_brightness(s: &Session) -> f32 {
-    let backdrop = &s.project.compositions[&project::ids::BACKDROP];
-    let group = backdrop.node_named("fibres cyan").unwrap();
-    let fibre = backdrop.nodes[&group].children[0];
+    let fibres = &s.project.compositions[&project::ids::FIBRES_A];
+    let group = fibres.node_named("fibres").unwrap();
+    let fibre = fibres.nodes[&group].children[0];
     let shown = s.world.looking_ahead(&s.project, backstage_core::Time::ZERO);
     let now = backstage_core::Time::from_flicks(s.project.tick().flicks() * s.world.ticks() as i64);
     let scene = backstage_core::evaluate(&s.project, &shown, now);
     let item = scene.items.iter().find(|i| i.node == fibre).expect("the fibre is drawn");
-    item.color.multiply[0]
+    item.color.multiply[..3].iter().copied().fold(0.0, f32::max)
 }
 
 #[test]
 fn breaking_a_tech_brick_flares_the_backdrop_then_it_settles() {
-    use project::ids::{BACKDROP_IDLE, BACKDROP_SURGE};
     let (row, column) = (2, 2);
     let mut s = column_open_to(row, column);
-    assert_eq!(backdrop_playing(&s), Some(BACKDROP_IDLE));
+    assert_eq!(backdrop_playing(&s), idle());
     let resting = fibre_brightness(&s);
     assert!(resting < 1.0, "at rest the fibres don't glow: {resting}");
     shoot_up_at(&mut s, row, column);
     assert_eq!(s.game.surges, 1);
-    assert_eq!(backdrop_playing(&s), Some(BACKDROP_SURGE));
+    assert_eq!(backdrop_playing(&s), surge(), "both groups");
     s.ticks(4);
     let flare = fibre_brightness(&s);
     assert!(flare > 2.0, "they flare past white: {flare}");
     // The surge plays out, then the backdrop fades back to idle.
     s.ticks(70);
-    assert_eq!(backdrop_playing(&s), Some(BACKDROP_IDLE));
+    assert_eq!(backdrop_playing(&s), idle());
     assert_eq!(s.game.surge_left, None);
     s.ticks(30);
     let settled = fibre_brightness(&s);
@@ -635,7 +716,7 @@ fn other_bricks_dont_flare_the_backdrop() {
     shoot_up_at(&mut s, row, column);
     assert_eq!(brick_at(&s, row, column), None, "the stone broke");
     assert_eq!(s.game.surges, 0);
-    assert_eq!(backdrop_playing(&s), Some(project::ids::BACKDROP_IDLE));
+    assert_eq!(backdrop_playing(&s), idle());
 }
 
 /// The live instances whose lights are shining now.
@@ -667,7 +748,7 @@ fn each_tech_brick_is_a_light_that_goes_out_when_it_breaks() {
 /// What brick `handle` draws now, by node name: its colour multiply and
 /// opacity.
 fn drawn(s: &Session, handle: Handle, kind: project::Kind) -> Vec<(String, f32, f32)> {
-    let comp = &s.project.compositions[&kind.comp()];
+    let comp = &s.project.compositions[&kind.comp(0)];
     let shown = s.world.looking_ahead(&s.project, backstage_core::Time::ZERO);
     let now = backstage_core::Time::from_flicks(s.project.tick().flicks() * s.world.ticks() as i64);
     let scene = backstage_core::evaluate(&s.project, &shown, now);
@@ -688,10 +769,10 @@ fn a_broken_brick_plays_its_break_then_hides() {
     until(&mut s, 60, |g| g.standing.len() < ROWS * COLUMNS);
     let broke = s.world.ticks();
     let gone = s.game.handles.bricks[row * COLUMNS + column];
-    let kind = project::level_kinds().into_iter().find(|&(r, c, _)| (r, c) == (row, column)).unwrap().2;
+    let kind = project::level_kinds(0).into_iter().find(|&(r, c, _)| (r, c) == (row, column)).unwrap().2;
     let instance = s.world.get(gone).unwrap();
     let playing = instance.mixer.as_ref().and_then(|m| m.layers.last()).map(|l| l.animation);
-    assert_eq!(playing, Some(break_clip(kind)), "it plays its break");
+    assert_eq!(playing, Some(break_clip(kind.comp(0))), "it plays its break");
     assert!(!hidden(&s, gone), "and still shows");
 
     // It flashes: the whole brick drawn brighter than white.

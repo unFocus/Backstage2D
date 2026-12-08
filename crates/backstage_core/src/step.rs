@@ -323,7 +323,7 @@ mod tests {
             // Title → Play → Over, all on the same event: one tick moves one step.
             let mut p = sample::scenes();
             let over = crate::StateId::from_raw(0x0e7e);
-            p.director.states.insert(over, crate::project::Scene { name: "Over".into(), comp: BALL });
+            p.director.states.insert(over, crate::project::Scene::new("Over", BALL));
             let go = || Trigger::Event("go".into());
             p.director.transitions = vec![
                 Transition { from: Some(TITLE_SCENE), to: PLAY_SCENE, on: go() },

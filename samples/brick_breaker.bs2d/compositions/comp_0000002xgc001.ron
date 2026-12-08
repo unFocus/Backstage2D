@@ -10,6 +10,8 @@
             kind: Group,
             children: [
                 "node_0000002xgc404",
+                "node_0000002xgc405",
+                "node_0000002xgc406",
                 "node_0000002xgc401",
                 "node_0000002xgc402",
                 "node_0000002xgc403",
@@ -66,10 +68,48 @@
             ),
         ),
         "node_0000002xgc404": (
-            name: "backdrop",
+            name: "weave",
             kind: Instance(
                 comp: "comp_0000002xgp001",
                 time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (275.0, 200.0),
+                    rotation: 45.0,
+                ),
+            ),
+        ),
+        "node_0000002xgc405": (
+            name: "fibres a",
+            kind: Instance(
+                comp: "comp_0000002xgt001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (275.0, 200.0),
+                    rotation: 45.0,
+                ),
+                color: (
+                    multiply: (0.2509804, 0.9411765, 1.0, 1.0),
+                ),
+            ),
+        ),
+        "node_0000002xgc406": (
+            name: "fibres b",
+            kind: Instance(
+                comp: "comp_0000002xgw001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (275.0, 200.0),
+                    rotation: 45.0,
+                ),
+                color: (
+                    multiply: (1.0, 0.28235295, 0.78431374, 1.0),
+                ),
             ),
         ),
     },

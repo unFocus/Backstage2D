@@ -20,6 +20,10 @@ pub struct Scene<'p> {
     /// The lights shining on it, wherever they sit in the tree. A lit
     /// project's renderer uses them; an unlit one ignores them.
     pub lights: Vec<LightItem>,
+    /// How it's lit: the scene's lighting, else the project's
+    /// ([`Project::lighting_for`](crate::Project::lighting_for)). With
+    /// none, the renderer draws it unlit.
+    pub lighting: Option<crate::lighting::Lighting>,
 }
 
 /// A light as evaluated: where it is on the stage and how bright.

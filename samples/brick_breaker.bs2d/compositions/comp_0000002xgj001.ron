@@ -206,7 +206,7 @@
                             LineTo(17.599997, 5.0),
                         ],
                         stroke: (
-                            paint: Solid("#5ee6e0"),
+                            paint: Solid("#ffffff"),
                             width: 1.1,
                             cap: Butt,
                         ),
@@ -218,7 +218,7 @@
         "node_0000002xgj403": (
             name: "light",
             kind: Light(
-                color: "#5ee6e0",
+                color: "#ffffff",
                 intensity: 0.9,
                 radius: 34.0,
                 height: 12.0,
@@ -317,7 +317,7 @@
                             LineTo(1.4706469, 0.29529315),
                         ],
                         stroke: (
-                            paint: Solid("#5ee6e0"),
+                            paint: Solid("#ffffff"),
                             width: 1.2,
                         ),
                         material: "mat_0000002xg0w08",
@@ -340,7 +340,7 @@
                             LineTo(0.85324717, 1.2336812),
                         ],
                         stroke: (
-                            paint: Solid("#5ee6e0"),
+                            paint: Solid("#ffffff"),
                             width: 1.2,
                         ),
                         material: "mat_0000002xg0w08",
@@ -363,7 +363,7 @@
                             LineTo(0.22589532, 1.482893),
                         ],
                         stroke: (
-                            paint: Solid("#5ee6e0"),
+                            paint: Solid("#ffffff"),
                             width: 1.2,
                         ),
                         material: "mat_0000002xg0w08",
@@ -386,7 +386,7 @@
                             LineTo(-0.6753278, 1.3393776),
                         ],
                         stroke: (
-                            paint: Solid("#5ee6e0"),
+                            paint: Solid("#ffffff"),
                             width: 1.2,
                         ),
                         material: "mat_0000002xg0w08",
@@ -409,7 +409,7 @@
                             LineTo(-1.3642249, 0.6236111),
                         ],
                         stroke: (
-                            paint: Solid("#5ee6e0"),
+                            paint: Solid("#ffffff"),
                             width: 1.2,
                         ),
                         material: "mat_0000002xg0w08",
@@ -432,7 +432,7 @@
                             LineTo(-1.4084976, -0.5158824),
                         ],
                         stroke: (
-                            paint: Solid("#5ee6e0"),
+                            paint: Solid("#ffffff"),
                             width: 1.2,
                         ),
                         material: "mat_0000002xg0w08",
@@ -455,7 +455,7 @@
                             LineTo(-1.1895618, -0.91375196),
                         ],
                         stroke: (
-                            paint: Solid("#5ee6e0"),
+                            paint: Solid("#ffffff"),
                             width: 1.2,
                         ),
                         material: "mat_0000002xg0w08",
@@ -478,7 +478,7 @@
                             LineTo(-0.1003997, -1.4966362),
                         ],
                         stroke: (
-                            paint: Solid("#5ee6e0"),
+                            paint: Solid("#ffffff"),
                             width: 1.2,
                         ),
                         material: "mat_0000002xg0w08",
@@ -501,7 +501,7 @@
                             LineTo(0.61269534, -1.3691618),
                         ],
                         stroke: (
-                            paint: Solid("#5ee6e0"),
+                            paint: Solid("#ffffff"),
                             width: 1.2,
                         ),
                         material: "mat_0000002xg0w08",
@@ -524,7 +524,7 @@
                             LineTo(1.2752099, -0.7898351),
                         ],
                         stroke: (
-                            paint: Solid("#5ee6e0"),
+                            paint: Solid("#ffffff"),
                             width: 1.2,
                         ),
                         material: "mat_0000002xg0w08",

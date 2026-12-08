@@ -15,8 +15,8 @@
 //! shards that splinter, crumble, crumple, or spark by kind, inside its own
 //! footprint), and is hidden when the clip has played. Breaking a tech
 //! brick puts out its light at once and sets off a surge (counted in
-//! [`BrickBreaker::surges`]): the backdrop ([`project::backdrop`]) plays its `surge` clip, its fibres
-//! flaring, then fades back to `idle`. Collision is
+//! [`BrickBreaker::surges`]): the backdrop's fibres ([`project::backdrop`])
+//! play their `surge` clips, flaring, then fade back to `idle`. Collision is
 //! `backstage_core::collide`'s swept queries, so a fast ball can't pass
 //! through anything. A ball past the bottom costs a life, and after the last
 //! one the game raises `lost`. A broken brick scores by its kind
@@ -24,9 +24,14 @@
 //! ball move by the `play` clock ([`project::PLAY_CLOCK`]), so a hit-stop on
 //! it freezes the field; none is used yet. A bare freeze on every brick
 //! read as lag, so hit-stops wait for heavy hits (drops, exploding
-//! bricks) with ceremony to go with them. Breaking the last brick raises
-//! `cleared`. Either event takes the director to the
-//! Over scene, which shows how it went and the final score.
+//! bricks) with ceremony to go with them.
+//!
+//! There are three levels ([`project::levels`]), each a scene. Breaking a
+//! level's last brick stops the ball; a moment later
+//! ([`project::CLEAR_HOLD`]) the game raises `cleared`, which takes the
+//! director to the next level, where the score and lives carry on, or after
+//! the last to the Over scene. `lost` goes to Over from any level. Over
+//! shows how it went and the final score.
 //! Launching, every bounce (paddle, wall, a brick chipped or broken), a
 //! surge, a lost ball, and a cleared board play their sounds ([`project::SOUNDS`], synths), and the theme
 //! ([`project::THEME`], a song) plays from the start, across scenes.
@@ -65,13 +70,18 @@ pub struct BrickBreaker {
     pub pointer_x: Option<f32>,
     /// The press that started the scene doesn't also launch.
     pub just_started: bool,
-    /// Every brick is broken: the ball stops, and the game is won.
+    /// The level being played, of [`project::levels`].
+    pub level: usize,
+    /// Every brick of the level is broken: the ball stops. After the last
+    /// level, the game is won.
     pub cleared: bool,
+    /// How long until a cleared level raises `cleared`.
+    pub clear_left: Option<Time>,
     /// The bricks not yet broken, top row first.
     pub standing: Vec<Brick>,
     /// How many tech bricks have broken this game.
     pub surges: u32,
-    /// How much of the backdrop's surge is left to play, before it fades
+    /// How much of the fibres' surge is left to play, before they fade
     /// back to idle.
     pub surge_left: Option<Time>,
     /// Bricks playing their `break` clip, hidden when it ends.
@@ -108,7 +118,7 @@ pub enum Obstacle {
     Brick(usize),
 }
 
-/// The play scene's instances, found when it starts. A scene change
+/// The level's instances, found when its scene starts. A scene change
 /// replaces them all, so they're found again each time.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Handles {
@@ -116,7 +126,8 @@ pub struct Handles {
     pub ball: Option<Handle>,
     pub lives: Vec<Handle>,
     pub bricks: Vec<Handle>,
-    pub backdrop: Option<Handle>,
+    /// The backdrop's two groups of fibres.
+    pub fibres: Vec<Handle>,
 }
 
 impl Game for BrickBreaker {
@@ -125,7 +136,7 @@ impl Game for BrickBreaker {
     }
 
     fn scene_started(&mut self, cx: &mut Cx) {
-        if cx.scene() != Some("Play") {
+        let Some(level) = cx.scene().and_then(project::level_named) else {
             self.handles = Handles::default();
             self.standing.clear();
             self.breaking.clear();
@@ -136,11 +147,11 @@ impl Game for BrickBreaker {
                 cx.set_text(root, "score", &project::score_text(self.score));
             }
             return;
-        }
+        };
         let mut bricks = Vec::new();
         self.standing.clear();
         self.breaking.clear();
-        for (row, column, kind) in project::level_kinds() {
+        for (row, column, kind) in project::level_kinds(level) {
             if let Some(handle) = cx.find(&format!("brick {row}-{column}")) {
                 bricks.push(handle);
                 self.standing.push(Brick { row, column, kind, hits_left: kind.hits(), handle });
@@ -152,13 +163,22 @@ impl Game for BrickBreaker {
             ball: cx.find("ball"),
             lives,
             bricks,
-            backdrop: cx.find("backdrop"),
+            fibres: ["fibres a", "fibres b"].iter().filter_map(|name| cx.find(name)).collect(),
         };
         self.surge_left = None;
-        self.lives = LIVES;
-        self.score = 0;
-        self.surges = 0;
+        self.level = level;
         self.cleared = false;
+        self.clear_left = None;
+        if level == 0 {
+            // A new game.
+            self.lives = LIVES;
+            self.score = 0;
+            self.surges = 0;
+        }
+        // Later levels carry the lives on: the spent markers go.
+        for &marker in self.handles.lives.iter().skip(self.lives as usize) {
+            cx.set(marker, Property::Visible, Value::Bool(false));
+        }
         self.show_score(cx);
         self.paddle_x = STAGE_W / 2.0;
         self.pointer_x = cx.input().pointer().map(|p| p.x);
@@ -167,12 +187,13 @@ impl Game for BrickBreaker {
     }
 
     fn tick(&mut self, cx: &mut Cx) {
-        if cx.scene() != Some("Play") {
+        if cx.scene().and_then(project::level_named).is_none() {
             return;
         }
         self.settle_backdrop(cx);
         self.settle_breaks(cx);
         if self.cleared {
+            self.settle_clear(cx);
             return;
         }
         // The play clock's last tick: zero while a hit-stop holds it, so
@@ -300,20 +321,32 @@ impl BrickBreaker {
             cx.set_node(brick.handle, "light", Property::Visible, Value::Bool(false));
             self.surges += 1;
             cx.play_sound("surge");
-            if let Some(backdrop) = self.handles.backdrop {
-                cx.play(backdrop, "surge");
+            for &fibres in &self.handles.fibres {
+                cx.play(fibres, "surge");
                 self.surge_left = Some(project::SURGE_LENGTH);
             }
         }
         if self.standing.is_empty() {
             self.cleared = true;
+            self.clear_left = Some(project::CLEAR_HOLD);
             self.velocity = Vec2::ZERO;
             cx.play_sound("cleared");
-            cx.raise("cleared");
         }
     }
 
-    /// Counts down a surge on the backdrop, then fades it back to idle.
+    /// Counts down a cleared level's moment on screen, then raises
+    /// `cleared`, once.
+    fn settle_clear(&mut self, cx: &mut Cx) {
+        let Some(left) = self.clear_left else { return };
+        if left > cx.dt() {
+            self.clear_left = Some(left - cx.dt());
+            return;
+        }
+        self.clear_left = None;
+        cx.raise("cleared");
+    }
+
+    /// Counts down a surge on the fibres, then fades them back to idle.
     fn settle_backdrop(&mut self, cx: &mut Cx) {
         let Some(left) = self.surge_left else { return };
         if left > cx.dt() {
@@ -321,8 +354,8 @@ impl BrickBreaker {
             return;
         }
         self.surge_left = None;
-        if let Some(backdrop) = self.handles.backdrop {
-            cx.crossfade(backdrop, "idle", Time::from_ratio(3, 10));
+        for &fibres in &self.handles.fibres {
+            cx.crossfade(fibres, "idle", Time::from_ratio(3, 10));
         }
     }
 

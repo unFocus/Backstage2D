@@ -11,8 +11,11 @@
 //!
 //! Fibres are thin emissive lines along a few strands, picked from a seed
 //! ([`fibre_strands`]) when the project is built, and dashed where their
-//! strand is visible. The backdrop's clips (`idle`, the default, and
-//! `surge`) brighten them past white, where they glow.
+//! strand is visible. They come in two groups, each its own composition
+//! (`Fibres A`, `Fibres B`), drawn white: a scene places the weave and both
+//! groups, turned by [`TURN`] about the stage's middle, and tints each, which
+//! is how a level colours its threads. Each group's clips (`idle`, the
+//! default, and `surge`) brighten it past white, where it glows.
 
 use super::*;
 
@@ -39,8 +42,9 @@ const BODY: u32 = 0x34363c;
 const EDGE_WIDTH: f32 = 13.0;
 const BODY_WIDTH: f32 = 9.0;
 
-/// The fibre groups: name, colour.
-pub const FIBRES: [(&str, u32); 2] = [("fibres cyan", 0x40f0ff), ("fibres magenta", 0xff48c8)];
+/// The fibre groups' compositions and their `idle` and `surge` clips.
+pub const FIBRES: [(CompId, AnimId, AnimId); 2] =
+    [(FIBRES_A, FIBRES_A_IDLE, FIBRES_A_SURGE), (FIBRES_B, FIBRES_B_IDLE, FIBRES_B_SURGE)];
 
 /// At the crossing of column `i` and row `j`, whether the horizontal
 /// strand goes over. Along any strand, over and under alternate.
@@ -131,7 +135,7 @@ pub fn tile() -> Composition {
     composition(WEAVE_TILE, "Weave tile", vec![(id, Node::new("strands", NodeKind::Shape(shape)))], vec![id])
 }
 
-/// The strands carrying fibres, for each of [`FIBRES`], picked by `seed`
+/// The strands carrying fibres, for each group of [`FIBRES`], picked by `seed`
 /// from those that cross the stage's middle, none twice.
 pub fn fibre_strands(seed: u64) -> [Vec<Strand>; 2] {
     let mut candidates = Vec::new();
@@ -170,67 +174,60 @@ pub fn fibre(strand: Strand, rgb_: u32) -> Shape {
     Shape { paths: vec![StyledPath::new(path, None, Some(stroke)).with_material(FIBRE)], relief: Vec::new() }
 }
 
-/// The backdrop: the weave and its fibres, turned about the stage's middle,
-/// with its `idle` and `surge` clips.
-pub fn backdrop() -> Composition {
+/// The weave: the tile in a grid, centred on its origin, unturned (a scene
+/// turns it).
+pub fn weave() -> Composition {
     let mut nodes = Vec::new();
-    let mut weave = Vec::new();
+    let mut tiles = Vec::new();
     let half = TILES as f32 * 2.0 * CELL / 2.0 - CELL;
     for ty in 0..TILES {
         for tx in 0..TILES {
-            let id = node(BACKDROP, 0x100 + (ty * TILES + tx) as u64);
+            let id = node(WEAVE, 0x100 + (ty * TILES + tx) as u64);
             let at = Vec2::new(tx as f32 * 2.0 * CELL - half, ty as f32 * 2.0 * CELL - half);
             nodes.push((id, instance(format!("tile {tx}-{ty}"), WEAVE_TILE, None, Props::at(at.x, at.y))));
-            weave.push(id);
+            tiles.push(id);
         }
     }
-    let mut groups = Vec::new();
-    for (g, strands) in fibre_strands(SEED).into_iter().enumerate() {
-        let (name, colour) = FIBRES[g];
-        let mut fibres = Vec::new();
-        for (k, strand) in strands.into_iter().enumerate() {
-            let id = node(BACKDROP, 0x400 + (g * 16 + k) as u64);
-            let line = if strand.horizontal { "row" } else { "column" };
-            let label = format!("fibre {line} {}", strand.index);
-            nodes.push((id, Node::new(label, NodeKind::Shape(fibre(strand, colour)))));
-            fibres.push(id);
-        }
-        let id = node(BACKDROP, 2 + g as u64);
-        nodes.push((id, Node::new(name, NodeKind::Group).with_children(fibres)));
-        groups.push(id);
-    }
-    let mut placed = Props::at(STAGE_W / 2.0, STAGE_H / 2.0);
-    placed.transform.rotation = TURN;
-    let weave_id = node(BACKDROP, 1);
-    weave.extend(groups.iter().copied());
-    nodes.push((weave_id, Node::new("weave", NodeKind::Group).with_children(weave).with_rest(placed)));
-    let mut c = composition(BACKDROP, "Backdrop", nodes, vec![weave_id]);
+    composition(WEAVE, "Weave", nodes, tiles)
+}
 
-    // The fibres breathe, out of step, and flare on a surge.
+/// Fibre group `g` (0 or 1, of [`FIBRES`]): white fibres along its strands,
+/// in the weave's space, in a `fibres` group its clips brighten. The two
+/// groups breathe out of step at rest, and flare on a surge.
+pub fn fibres(g: usize) -> Composition {
+    let (comp, idle_id, surge_id) = FIBRES[g];
+    let mut nodes = Vec::new();
+    let mut lines = Vec::new();
+    for (k, strand) in fibre_strands(SEED)[g].iter().enumerate() {
+        let id = node(comp, 0x400 + k as u64);
+        let line = if strand.horizontal { "row" } else { "column" };
+        let label = format!("fibre {line} {}", strand.index);
+        nodes.push((id, Node::new(label, NodeKind::Shape(fibre(*strand, 0xffffff)))));
+        lines.push(id);
+    }
+    let group = node(comp, 2);
+    nodes.push((group, Node::new("fibres", NodeKind::Group).with_children(lines)));
+    let name = ["Fibres A", "Fibres B"][g];
+    let mut c = composition(comp, name, nodes, vec![group]);
+
     let ease = Ease::Preset(EasePreset::EaseInOut);
     let rgba = |at: Time, v: f32, ease| Keyframe::new(at, Value::Rgba([v, v, v, 1.0]), ease);
-    let track = |node, keys| Track { node, property: Property::ColorMultiply, keys };
+    let track = |keys| Track { node: group, property: Property::ColorMultiply, keys };
+    let (from, to) = if g == 0 { (IDLE_LOW, IDLE_HIGH) } else { (IDLE_HIGH, IDLE_LOW) };
     let mut idle = Animation::new("idle", Time::from_secs(4), LoopMode::PingPong);
-    idle.tracks.push(track(
-        groups[0],
-        vec![rgba(Time::ZERO, IDLE_LOW, ease), rgba(Time::from_secs(4), IDLE_HIGH, ease)],
-    ));
-    idle.tracks.push(track(
-        groups[1],
-        vec![rgba(Time::ZERO, IDLE_HIGH, ease), rgba(Time::from_secs(4), IDLE_LOW, ease)],
-    ));
+    idle.tracks.push(track(vec![rgba(Time::ZERO, from, ease), rgba(Time::from_secs(4), to, ease)]));
     let mut surge = Animation::new("surge", SURGE_LENGTH, LoopMode::Once);
     let peak = Time::from_ratio(2, 25);
     let out = Ease::Preset(EasePreset::EaseOut);
-    for (&group, (top, rest)) in groups.iter().zip([(2.4, IDLE_LOW), (2.0, IDLE_HIGH)]) {
-        surge.tracks.push(track(
-            group,
-            vec![rgba(Time::ZERO, IDLE_HIGH, out), rgba(peak, top, ease), rgba(SURGE_LENGTH, rest, ease)],
-        ));
-    }
-    c.animations.insert(BACKDROP_IDLE, idle);
-    c.animations.insert(BACKDROP_SURGE, surge);
-    c.default_animation = Some(BACKDROP_IDLE);
+    let (top, rest) = [(2.4, IDLE_LOW), (2.0, IDLE_HIGH)][g];
+    surge.tracks.push(track(vec![
+        rgba(Time::ZERO, IDLE_HIGH, out),
+        rgba(peak, top, ease),
+        rgba(SURGE_LENGTH, rest, ease),
+    ]));
+    c.animations.insert(idle_id, idle);
+    c.animations.insert(surge_id, surge);
+    c.default_animation = Some(idle_id);
     c
 }
 
@@ -330,14 +327,29 @@ mod tests {
     }
 
     #[test]
-    fn the_backdrop_idles_by_default_and_can_surge() {
-        let c = backdrop();
-        assert_eq!(c.default_animation, Some(BACKDROP_IDLE));
-        assert_eq!(c.animation_named("idle"), Some(BACKDROP_IDLE));
-        assert_eq!(c.animation_named("surge"), Some(BACKDROP_SURGE));
-        assert_eq!(c.animations[&BACKDROP_SURGE].duration, SURGE_LENGTH);
-        for (name, _) in FIBRES {
-            assert!(c.node_named(name).is_some(), "{name}");
+    fn each_fibre_group_idles_by_default_and_can_surge() {
+        for (g, (comp, idle, surge)) in FIBRES.into_iter().enumerate() {
+            let c = fibres(g);
+            assert_eq!(c.id, comp);
+            assert_eq!(c.default_animation, Some(idle));
+            assert_eq!(c.animation_named("idle"), Some(idle));
+            assert_eq!(c.animation_named("surge"), Some(surge));
+            assert_eq!(c.animations[&surge].duration, SURGE_LENGTH);
+            let group = c.node_named("fibres").unwrap();
+            assert_eq!(c.nodes[&group].children.len(), 3, "group {g}");
+        }
+    }
+
+    /// The fibres are drawn white: the scene's tint is their colour.
+    #[test]
+    fn the_fibres_are_white_for_the_scene_to_tint() {
+        for g in 0..2 {
+            for node in fibres(g).nodes.values() {
+                if let NodeKind::Shape(shape) = &node.kind {
+                    let stroke = shape.paths[0].stroke.as_ref().unwrap();
+                    assert_eq!(stroke.paint, Paint::Solid(Color::WHITE), "{}", node.name);
+                }
+            }
         }
     }
 }

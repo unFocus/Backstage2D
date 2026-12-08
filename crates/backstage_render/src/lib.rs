@@ -517,7 +517,7 @@ impl Renderer {
 
         // Background quads (shadow, stage), then items, then the crosshair.
         let (quads, under) = overlay_quads(&framing, frame, settings.background);
-        let lighting = settings.lighting;
+        let lighting = frame.scene.lighting;
         let mut instances = Vec::with_capacity(frame.scene.items.len());
         let mut lit_instances = Vec::new();
         let mut draws = Vec::with_capacity(frame.scene.items.len());

@@ -144,6 +144,28 @@ off the engine"), as general features driven by project data, not a game hook:
   1080p.
   Lower-resolution or non-multisampled channels remain the saving to try.
 
+#### Addendum: per-scene lighting (2026-12-08)
+The brick breaker's three levels each tell a colour story the way stage
+lighting does: neutral art, coloured lights, tints, and **their own lighting
+settings**. Lighting settings were project-wide, so:
+- **A director scene can carry lighting** (`project::Scene.lighting`, a whole
+  `Lighting`). Lighting is part of what a scene is, beside the world settings
+  ADR 0008 gives scenes (camera, bounds), not a property of a composition: a
+  composition is a template that can be instanced anywhere, and a lighting
+  setting on a nested one would mean nothing.
+- **Which lighting applies** (`Project::lighting_for`): the running scene's,
+  if it shows the composition being drawn; else the first scene showing it
+  that has lighting (the editor shows a composition with no scene running,
+  so it shows a level in its own light); else the project's. A scene's
+  lighting replaces the project's whole, and lights an unlit project.
+  Turning lighting off for one scene of a lit project isn't expressible yet.
+- **`evaluate` resolves it** into `Scene.lighting`, and the renderer reads only
+  that, so the renderer still draws only what `evaluate` gives it.
+- **No format bump.** The field is optional and left out when absent, so older
+  files and movies load unchanged and are written byte for byte as before.
+  Older readers ignore it (serde skips unknown fields), drawing such a scene
+  in the project's lighting.
+
 ### Text
 - Shaping and layout with a cosmic-text/swash-class library (MIT or Apache).
 - Glyphs from an atlas at small sizes, tessellated outlines at large ones.

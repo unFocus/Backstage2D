@@ -210,6 +210,61 @@ mod tests {
         assert_eq!(movie.project.compositions, crate::movie::strip_for_publishing(&project).compositions);
     }
 
+    /// The bounce with a second scene on the ball, lit its own way.
+    fn with_lit_scene() -> (crate::Project, crate::StateId, Lighting) {
+        let mut project = crate::sample::bounce();
+        let own = Lighting { exposure: 1.5, ..Lighting::new(Color::rgb8(0x20, 0x40, 0x60)) };
+        let id = crate::StateId::from_raw(0x5ce2);
+        project
+            .director
+            .states
+            .insert(id, crate::project::Scene::new("Ball", crate::sample::ids::BALL).lit(own));
+        (project, id, own)
+    }
+
+    #[test]
+    fn scene_lighting_travels_in_project_files_and_movies() {
+        let (project, _, _) = with_lit_scene();
+        project.validate().unwrap();
+        let files = crate::to_files(&project).unwrap();
+        assert_eq!(files.iter().filter(|(_, text)| text.contains("lighting:")).count(), 1, "one scene's");
+        assert_eq!(crate::from_files(&files).unwrap(), project);
+        let movie = crate::read_movie(&crate::publish(&project, &crate::AssetFiles::new()).unwrap()).unwrap();
+        assert_eq!(movie.project.director, project.director);
+
+        // A scene without lighting writes none: older files are unchanged.
+        let plain = crate::sample::bounce();
+        assert!(crate::to_files(&plain).unwrap().iter().all(|(_, text)| !text.contains("lighting:")));
+    }
+
+    #[test]
+    fn a_scene_lights_its_composition_in_place_of_the_project() {
+        use crate::sample::ids::{BALL, STAGE};
+        let (mut project, id, own) = with_lit_scene();
+        let home = project.director.start;
+        // Unlit project: only the ball's scene is lit, running or not.
+        assert_eq!(project.lighting_for(Some(id), BALL), Some(own));
+        assert_eq!(project.lighting_for(None, BALL), Some(own), "the editor, with no scene running");
+        assert_eq!(project.lighting_for(Some(home), STAGE), None);
+        // The project's lighting for scenes without their own.
+        let everywhere = Lighting::new(Color::WHITE);
+        project.settings.lighting = Some(everywhere);
+        assert_eq!(project.lighting_for(Some(home), STAGE), Some(everywhere));
+        assert_eq!(project.lighting_for(Some(home), BALL), Some(own), "a scene showing it");
+        // Another scene on the ball, lit differently: the running one wins.
+        let other = Lighting::new(Color::rgb8(0x80, 0, 0));
+        let second = crate::StateId::from_raw(0x5ce1);
+        project.director.states.insert(second, crate::project::Scene::new("Red", BALL).lit(other));
+        assert_eq!(project.lighting_for(Some(second), BALL), Some(other));
+        assert_eq!(project.lighting_for(Some(id), BALL), Some(own));
+
+        // `evaluate` hands it to the renderer with the scene.
+        let world = crate::World::start(&project);
+        assert_eq!(crate::evaluate(&project, &world, crate::Time::ZERO).lighting, Some(everywhere));
+        let empty = crate::World::default();
+        assert_eq!(crate::evaluate_from(&project, &empty, BALL, crate::Time::ZERO).lighting, Some(other));
+    }
+
     #[test]
     fn glass_is_written_only_when_set() {
         let pane = Material::glass("pane", 12.0, 1.0, 40.0);

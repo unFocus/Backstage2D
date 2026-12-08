@@ -10,6 +10,8 @@
             kind: Group,
             children: [
                 "node_0000002xg2405",
+                "node_0000002xg2406",
+                "node_0000002xg2407",
                 "node_0000002xg248c",
                 "node_0000002xg248d",
                 "node_0000002xg248g",
@@ -60,6 +62,9 @@
                     position: (275.0, 280.5),
                     scale: (1.5, 1.5),
                 ),
+                color: (
+                    multiply: (1.0, 0.89411765, 0.76862746, 1.0),
+                ),
             ),
         ),
         "node_0000002xg2403": (
@@ -96,10 +101,48 @@
             ),
         ),
         "node_0000002xg2405": (
-            name: "backdrop",
+            name: "weave",
             kind: Instance(
                 comp: "comp_0000002xgp001",
                 time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (275.0, 200.0),
+                    rotation: 45.0,
+                ),
+            ),
+        ),
+        "node_0000002xg2406": (
+            name: "fibres a",
+            kind: Instance(
+                comp: "comp_0000002xgt001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (275.0, 200.0),
+                    rotation: 45.0,
+                ),
+                color: (
+                    multiply: (0.2509804, 0.9411765, 1.0, 1.0),
+                ),
+            ),
+        ),
+        "node_0000002xg2407": (
+            name: "fibres b",
+            kind: Instance(
+                comp: "comp_0000002xgw001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (275.0, 200.0),
+                    rotation: 45.0,
+                ),
+                color: (
+                    multiply: (1.0, 0.28235295, 0.78431374, 1.0),
+                ),
             ),
         ),
         "node_0000002xg2482": (
@@ -123,6 +166,9 @@
             rest: (
                 transform: (
                     position: (197.0, 90.0),
+                ),
+                color: (
+                    multiply: (0.36862746, 0.9019608, 0.8784314, 1.0),
                 ),
             ),
         ),
@@ -159,6 +205,9 @@
             rest: (
                 transform: (
                     position: (353.0, 90.0),
+                ),
+                color: (
+                    multiply: (0.36862746, 0.9019608, 0.8784314, 1.0),
                 ),
             ),
         ),
@@ -256,6 +305,9 @@
                 transform: (
                     position: (145.0, 134.0),
                 ),
+                color: (
+                    multiply: (0.36862746, 0.9019608, 0.8784314, 1.0),
+                ),
             ),
         ),
         "node_0000002xg248q": (
@@ -315,6 +367,9 @@
             rest: (
                 transform: (
                     position: (405.0, 134.0),
+                ),
+                color: (
+                    multiply: (0.36862746, 0.9019608, 0.8784314, 1.0),
                 ),
             ),
         ),

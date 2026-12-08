@@ -102,7 +102,7 @@ pub fn scenes() -> Project {
         "start".into(),
         vec![Binding::Key(InputKey::Enter), Binding::Pointer(PointerButton::Primary)],
     );
-    let scene = |name: &str, comp| Scene { name: name.into(), comp };
+    let scene = |name: &str, comp| Scene::new(name, comp);
     project.director = Graph {
         start: TITLE_SCENE,
         states: BTreeMap::from([(TITLE_SCENE, scene("Title", TITLE)), (PLAY_SCENE, scene("Play", STAGE))]),

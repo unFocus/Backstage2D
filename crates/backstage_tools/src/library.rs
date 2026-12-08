@@ -234,7 +234,7 @@ mod tests {
     fn scenes_are_marked_start_first() {
         use backstage_core::{StateId, project::Scene};
         let mut project = sample::bounce();
-        let scene = |name: &str, comp| Scene { name: name.into(), comp };
+        let scene = |name: &str, comp| Scene::new(name, comp);
         project.director.states.insert(StateId::from_raw(1), scene("Title", BALL));
         project.director.states.insert(StateId::from_raw(2), scene("Attract", BALL));
         project.director.states.insert(StateId::from_raw(3), scene("Bonus", STAGE));

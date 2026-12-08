@@ -208,7 +208,9 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   (`looking_ahead(project, dt)`); call `snap` after a teleport.
 - **Lighting** (ADR 0010's first slice; `samples/lit.bs2d` shows it): a project with
   `settings.lighting` is lit; without, lights, materials, and relief are
-  ignored and it draws as before. Lights are `NodeKind::Light` nodes (in
+  ignored and it draws as before. A director scene's own `lighting` replaces
+  the project's (`Project::lighting_for`); `evaluate` resolves it into
+  `Scene.lighting`, which is all the renderer reads. Lights are `NodeKind::Light` nodes (in
   `Scene.lights`); `project.materials` is a palette named per path
   (`StyledPath.material`) and text (`Text.material`): emission (HDR past 1),
   gloss. `Shape.relief` holds height layers, baked at load by

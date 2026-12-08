@@ -32,12 +32,46 @@
                 comp: "comp_0000002xg2001",
             ),
             "state_0000002xg4c00": (
-                name: "Play",
+                name: "Solas",
                 comp: "comp_0000002xg4001",
+                lighting: (
+                    ambient: "#9a98a8",
+                    bloom: (
+                        threshold: 1.0,
+                        strength: 0.8,
+                        radius: 20.0,
+                    ),
+                ),
             ),
             "state_0000002xgcc00": (
                 name: "Over",
                 comp: "comp_0000002xgc001",
+            ),
+            "state_0000002xh2c00": (
+                name: "Muir",
+                comp: "comp_0000002xh2001",
+                lighting: (
+                    ambient: "#5e8296",
+                    exposure: 1.05,
+                    bloom: (
+                        threshold: 1.0,
+                        strength: 0.9,
+                        radius: 20.0,
+                    ),
+                ),
+            ),
+            "state_0000002xh4c00": (
+                name: "Tine",
+                comp: "comp_0000002xh4001",
+                lighting: (
+                    ambient: "#7a5c54",
+                    exposure: 1.1,
+                    bloom: (
+                        threshold: 1.0,
+                        strength: 1.1,
+                        radius: 20.0,
+                    ),
+                ),
             ),
         },
         transitions: [
@@ -53,6 +87,26 @@
             ),
             (
                 from: "state_0000002xg4c00",
+                to: "state_0000002xh2c00",
+                on: Event("cleared"),
+            ),
+            (
+                from: "state_0000002xh2c00",
+                to: "state_0000002xgcc00",
+                on: Event("lost"),
+            ),
+            (
+                from: "state_0000002xh2c00",
+                to: "state_0000002xh4c00",
+                on: Event("cleared"),
+            ),
+            (
+                from: "state_0000002xh4c00",
+                to: "state_0000002xgcc00",
+                on: Event("lost"),
+            ),
+            (
+                from: "state_0000002xh4c00",
                 to: "state_0000002xgcc00",
                 on: Event("cleared"),
             ),
@@ -81,6 +135,12 @@
         "comp_0000002xgm001",
         "comp_0000002xgp001",
         "comp_0000002xgr001",
+        "comp_0000002xgt001",
+        "comp_0000002xgw001",
+        "comp_0000002xgy001",
+        "comp_0000002xh0001",
+        "comp_0000002xh2001",
+        "comp_0000002xh4001",
     ],
     assets: {
         "asset_0000002xg0g01": (

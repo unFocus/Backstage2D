@@ -262,7 +262,7 @@ frames). The steps inside each milestone get planned when it starts.
     backdrop behind it (everything drawn before the first glass item),
     refracted by its relief and filtered by its fill, with its own
     highlights.
-  - [ ] Part 3: the brick breaker's look. The direction (2026-12-07): old
+  - [x] Part 3: the brick breaker's look. The direction (2026-12-07): old
     Irish meets future tech. The backdrop is a stage for effects rather
     than art to admire, and it's generated in code (no artist). Five steps:
     - [x] Brick kinds as gameplay (`project::Kind`, laid out by
@@ -294,8 +294,17 @@ frames). The steps inside each milestone get planned when it starts.
       brick's light out at once, and hides the brick once the clip has
       played (`BrickBreaker::breaking`). Shards flying over other bricks
       wait for a layering answer (render layers or a draw-order override).
-    - [ ] Three levels, three colour stories: per-scene lighting settings
-      (ambient, exposure, bloom), with light colours and tints.
+    - [x] Three levels, three colour stories (`project::levels()`), played in
+      turn: Solas (light: slate dusk, cyan and magenta threads), Muir (the
+      sea: blue-green, aqua and gold threads, a teal wash), and Tine (fire:
+      ember, orange and violet threads, a forge's glow from below), each
+      with its own layout (full, a gate, a crown) and ogham word. Colour
+      comes like stage lighting: per-scene lighting settings (ambient,
+      exposure, bloom; an addendum to ADR 0010), lights over the field, and
+      tints on neutral art (the backdrop split into a weave and two fibre
+      groups, each tinted). A cleared level holds 1.5 s, then the next starts
+      with the score and lives kept; clearing Tine ends on "Cleared!". The
+      clear replay re-recorded through all three levels.
     Goldens re-blessed after review.
   - [ ] Part 4: power-ups and heavy hits. Drops caught by the paddle (a wide
     paddle, multi-ball with a light per ball), and bomb bricks that break

@@ -3,15 +3,25 @@
 //! test keeps them in sync. Our own art: flat shapes on a 550×400 stage.
 //!
 //! - **Title** (the start): a big paddle under a hopping ball and three rows
-//!   of the level's bricks. `start` (Enter, or a click) goes to Play.
-//! - **Play**: walls on three sides, 5 × 10 bricks of four kinds laid out by
-//!   [`LEVEL`] (see [`Kind`]), the paddle, the ball, three life markers, and
-//!   the score. The game raises
-//!   `lost` when the last ball falls, or `cleared` when the last brick
-//!   breaks; either goes to Over. Everything in play moves on the `play`
-//!   clock ([`PLAY_CLOCK`]), so a hit-stop on it would freeze the field.
+//!   of the first level's bricks. `start` (Enter, or a click) goes to the
+//!   first level.
+//! - **The levels**, [`levels`] in turn: Solas, Muir, and Tine (light, sea,
+//!   and fire). Each is a scene of its own: walls on three sides, up to
+//!   5 × 10 bricks of four kinds laid out by its [`Level::layout`] (see
+//!   [`Kind`]), the paddle, the ball, three life markers, and the score.
+//!   The game raises `cleared` a moment ([`CLEAR_HOLD`]) after the last
+//!   brick breaks, which goes on to the next level, or to Over after the
+//!   last; `lost`, when the last ball falls, goes to Over. Everything in
+//!   play moves on the `play` clock ([`PLAY_CLOCK`]), so a hit-stop on it
+//!   would freeze the field.
 //! - **Over**: "Cleared!" or "Game over" and the final score, filled in by
 //!   the game. `start`, or 6 s, goes back to Title.
+//!
+//! Each level tells its own colour story the way stage lighting does
+//! ([`Palette`]): the art stays mostly neutral, and the level's scene brings
+//! its own lighting settings (ambient, exposure, bloom), coloured lights,
+//! and tints on its instances (the backdrop's weave and fibres, the ball and
+//! its light, glass, and the tech bricks' inlay and light).
 //!
 //! Text is set in Atkinson Hyperlegible Next (SIL Open Font License; see
 //! `assets/fonts/atkinson-hyperlegible-next/OFL.txt` at the repository's
@@ -67,20 +77,27 @@ pub mod ids {
     pub const GLASS: CompId = CompId::from_raw(0xbb05_0001);
     pub const STONE: CompId = CompId::from_raw(0xbb07_0001);
     pub const BRONZE: CompId = CompId::from_raw(0xbb08_0001);
+    /// The tech bricks, one per level for its inscription.
     pub const TECH: CompId = CompId::from_raw(0xbb09_0001);
+    pub const TECH_MUIR: CompId = CompId::from_raw(0xbb0f_0001);
+    pub const TECH_TINE: CompId = CompId::from_raw(0xbb10_0001);
+    /// The second and third levels (the first is `PLAY`).
+    pub const MUIR: CompId = CompId::from_raw(0xbb11_0001);
+    pub const TINE: CompId = CompId::from_raw(0xbb12_0001);
     pub const OVER: CompId = CompId::from_raw(0xbb06_0001);
     pub const WEAVE_TILE: CompId = CompId::from_raw(0xbb0a_0001);
-    pub const BACKDROP: CompId = CompId::from_raw(0xbb0b_0001);
+    /// The backdrop: the weave, and two groups of fibres over it.
+    pub const WEAVE: CompId = CompId::from_raw(0xbb0b_0001);
+    pub const FIBRES_A: CompId = CompId::from_raw(0xbb0d_0001);
+    pub const FIBRES_B: CompId = CompId::from_raw(0xbb0e_0001);
     pub const LIFE: CompId = CompId::from_raw(0xbb0c_0001);
 
     pub const BALL_HOP: AnimId = AnimId::from_raw(0xbb04_2000);
-    pub const BACKDROP_IDLE: AnimId = AnimId::from_raw(0xbb0b_2000);
-    pub const BACKDROP_SURGE: AnimId = AnimId::from_raw(0xbb0b_2001);
-    /// Each brick kind's `break` clip.
-    pub const GLASS_BREAK: AnimId = AnimId::from_raw(0xbb05_2000);
-    pub const STONE_BREAK: AnimId = AnimId::from_raw(0xbb07_2000);
-    pub const BRONZE_BREAK: AnimId = AnimId::from_raw(0xbb08_2000);
-    pub const TECH_BREAK: AnimId = AnimId::from_raw(0xbb09_2000);
+    /// Each fibre group's clips.
+    pub const FIBRES_A_IDLE: AnimId = AnimId::from_raw(0xbb0d_2000);
+    pub const FIBRES_A_SURGE: AnimId = AnimId::from_raw(0xbb0d_2001);
+    pub const FIBRES_B_IDLE: AnimId = AnimId::from_raw(0xbb0e_2000);
+    pub const FIBRES_B_SURGE: AnimId = AnimId::from_raw(0xbb0e_2001);
 
     /// Text shows its own colour, unlit.
     pub const INK_MATERIAL: MaterialId = MaterialId::from_raw(0xbb00_7001);
@@ -100,7 +117,10 @@ pub mod ids {
     pub const SLATE: MaterialId = MaterialId::from_raw(0xbb00_700a);
 
     pub const TITLE_SCENE: StateId = StateId::from_raw(0xbb01_3000);
+    /// The levels' scenes.
     pub const PLAY_SCENE: StateId = StateId::from_raw(0xbb02_3000);
+    pub const MUIR_SCENE: StateId = StateId::from_raw(0xbb11_3000);
+    pub const TINE_SCENE: StateId = StateId::from_raw(0xbb12_3000);
     pub const OVER_SCENE: StateId = StateId::from_raw(0xbb06_3000);
 
     pub const FONT: AssetId = AssetId::from_raw(0xbb00_4001);
@@ -110,8 +130,12 @@ pub mod ids {
 /// and ball by its advance, so a hit-stop on it freezes the field.
 pub const PLAY_CLOCK: (&str, ClockId) = ("play", ClockId::from_raw(0xbb00_6001));
 
-/// How long the backdrop's `surge` clip lasts.
+/// How long the fibres' `surge` clips last.
 pub const SURGE_LENGTH: Time = Time::from_flicks(backstage_core::FLICKS_PER_SECOND * 6 / 5);
+
+/// How long a cleared level stays on screen, the last brick breaking and
+/// the `cleared` sound playing, before the game raises `cleared`.
+pub const CLEAR_HOLD: Time = Time::from_flicks(backstage_core::FLICKS_PER_SECOND * 3 / 2);
 
 /// How long the Over scene stays before going back to the title.
 pub const OVER_FOR: Time = Time::from_secs(6);
@@ -131,7 +155,7 @@ pub const SOUNDS: [(&str, SoundId); 8] = [
 
 /// What a brick is made of, which sets how many hits it takes, what it
 /// scores, and what breaking it does. Each kind is its own composition
-/// ([`Kind::comp`]), where its look will go.
+/// ([`Kind::comp`]); tech has one per level, for its inscription.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Kind {
     /// Breaks at a touch.
@@ -164,7 +188,7 @@ impl Kind {
         }
     }
 
-    /// The kind a [`LEVEL`] character names: `g`, `s`, `b`, or `t`.
+    /// The kind a [`Level::layout`] character names: `g`, `s`, `b`, or `t`.
     pub fn from_char(c: char) -> Option<Kind> {
         match c {
             'g' => Some(Kind::Glass),
@@ -175,25 +199,177 @@ impl Kind {
         }
     }
 
-    pub fn comp(self) -> CompId {
+    /// Its composition in level `level` (only tech's differs by level).
+    pub fn comp(self, level: usize) -> CompId {
         match self {
             Kind::Glass => GLASS,
             Kind::Stone => STONE,
             Kind::Bronze => BRONZE,
-            Kind::Tech => TECH,
+            Kind::Tech => [TECH, TECH_MUIR, TECH_TINE][level],
         }
     }
 }
 
-/// The level, a row of characters a row of bricks: `g`lass, `s`tone,
-/// `b`ronze, `t`ech, or `.` for none. Mirrored left to right; the bottom
-/// row is all glass, an easy start.
-pub const LEVEL: [&str; ROWS] = ["bsstbbtssb", "sbggssggbs", "gstgssgtsg", "ggsggggsgg", "gggggggggg"];
+/// A level: its scene, its bricks, and its colour story.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Level {
+    /// Its scene's name (and its composition's).
+    pub name: String,
+    pub scene: StateId,
+    pub comp: CompId,
+    /// A row of characters a row of bricks: `g`lass, `s`tone, `b`ronze,
+    /// `t`ech, or `.` for none. Mirrored left to right.
+    pub layout: Vec<String>,
+    /// What its tech bricks are inscribed with, in ogham.
+    pub word: String,
+    pub palette: Palette,
+}
 
-/// The level's bricks, `(row, column, kind)`, top row first.
-pub fn level_kinds() -> Vec<(usize, usize, Kind)> {
+/// A level's colour story, told like stage lighting: its lighting
+/// settings, its own lights, and tints (colour multiplies, `0xrrggbb`; white
+/// leaves the art as it is) on what it places.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Palette {
+    /// The light everything gets, and the scene's exposure and bloom.
+    pub ambient: u32,
+    pub exposure: f32,
+    pub bloom: f32,
+    /// The weave, and the backdrop's two groups of fibres.
+    pub weave: u32,
+    pub fibres: [u32; 2],
+    /// The ball, and the light it carries.
+    pub ball: u32,
+    /// The tech bricks' inlay and light.
+    pub inlay: u32,
+    pub glass: u32,
+    /// Lights hung over the field, like a theatre's.
+    pub lights: Vec<StageLight>,
+}
+
+/// A light placed in a level's scene.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StageLight {
+    pub name: String,
+    pub color: u32,
+    pub at: Vec2,
+    pub intensity: f32,
+    pub radius: f32,
+    pub height: f32,
+}
+
+/// How many levels there are.
+pub const LEVEL_COUNT: usize = 3;
+
+/// The levels, played in turn.
+pub fn levels() -> Vec<Level> {
+    let layout = |rows: [&str; ROWS]| rows.iter().map(|r| r.to_string()).collect::<Vec<String>>();
+    let light = |name: &str, color, at: Vec2, intensity, radius, height| StageLight {
+        name: name.into(),
+        color,
+        at,
+        intensity,
+        radius,
+        height,
+    };
+    vec![
+        // Light: a slate dusk, cyan and magenta threads, a warm ball.
+        Level {
+            name: "Solas".into(),
+            scene: PLAY_SCENE,
+            comp: PLAY,
+            // The bottom row all glass, an easy start.
+            layout: layout(["bsstbbtssb", "sbggssggbs", "gstgssgtsg", "ggsggggsgg", "gggggggggg"]),
+            word: "SOLAS".into(),
+            palette: Palette {
+                ambient: 0x9a98a8,
+                exposure: 1.0,
+                bloom: 0.8,
+                weave: 0xffffff,
+                fibres: [0x40f0ff, 0xff48c8],
+                ball: 0xffe4c4,
+                inlay: 0x5ee6e0,
+                glass: 0xffffff,
+                lights: Vec::new(),
+            },
+        },
+        // The sea: a deep blue-green, aqua and pale gold threads, a cool
+        // ball, and a teal wash from the left.
+        Level {
+            name: "Muir".into(),
+            scene: MUIR_SCENE,
+            comp: MUIR,
+            // A gate: an open arch, quick to clear, with gaps to get behind.
+            layout: layout(["tbsbbbbsbt", "s.gg..gg.s", "s.tg..gt.s", "b.gg..gg.b", "g.gg..gg.g"]),
+            word: "MUIR".into(),
+            palette: Palette {
+                ambient: 0x5e8296,
+                exposure: 1.05,
+                bloom: 0.9,
+                weave: 0xc4e0ea,
+                fibres: [0x40ffd0, 0xffd890],
+                ball: 0xd8f0ff,
+                inlay: 0xffe08a,
+                glass: 0xc8f4ec,
+                lights: vec![light("wash", 0x30c8c0, Vec2::new(-40.0, 160.0), 1.6, 260.0, 120.0)],
+            },
+        },
+        // Fire: a dark ember, orange and violet threads, an amber ball, and
+        // a forge's red glow from below.
+        Level {
+            name: "Tine".into(),
+            scene: TINE_SCENE,
+            comp: TINE,
+            // A crown: dense and bronze-heavy, the hardest.
+            layout: layout(["tbbsbbsbbt", "bsttssttsb", "sbgbggbgbs", "bsgsttsgsb", "gggggggggg"]),
+            word: "TINE".into(),
+            palette: Palette {
+                ambient: 0x7a5c54,
+                exposure: 1.1,
+                bloom: 1.1,
+                weave: 0xf0d4c4,
+                fibres: [0xff8030, 0xa060ff],
+                ball: 0xffb878,
+                inlay: 0xff9040,
+                glass: 0xffd8c0,
+                lights: vec![
+                    light("forge", 0xff4020, Vec2::new(275.0, 440.0), 2.0, 240.0, 80.0),
+                    light("embers", 0x8040ff, Vec2::new(560.0, -20.0), 1.0, 220.0, 120.0),
+                ],
+            },
+        },
+    ]
+}
+
+/// Level `n`, of [`levels`].
+pub fn level_info(n: usize) -> Level {
+    levels().swap_remove(n)
+}
+
+/// The level whose scene is named `name`, by index.
+pub fn level_named(name: &str) -> Option<usize> {
+    levels().iter().position(|l| l.name == name)
+}
+
+/// Level `level`'s lighting: its scene's, in place of the project's.
+pub fn level_lighting(level: usize) -> Lighting {
+    let p = level_info(level).palette;
+    Lighting {
+        exposure: p.exposure,
+        bloom: Some(Bloom { threshold: 1.0, strength: p.bloom, radius: 20.0 }),
+        ..Lighting::new(rgb(p.ambient))
+    }
+}
+
+/// A tint: a colour multiply by `0xrrggbb`.
+pub fn tint(rgb_: u32) -> backstage_core::ColorTransform {
+    let c = rgb(rgb_);
+    backstage_core::ColorTransform { multiply: [c.r, c.g, c.b, 1.0], add: [0.0; 4] }
+}
+
+/// Level `level`'s bricks, `(row, column, kind)`, top row first.
+pub fn level_kinds(level: usize) -> Vec<(usize, usize, Kind)> {
     let mut bricks = Vec::new();
-    for (row, line) in LEVEL.iter().enumerate() {
+    for (row, line) in level_info(level).layout.iter().enumerate() {
         for (column, c) in line.chars().enumerate() {
             if let Some(kind) = Kind::from_char(c) {
                 bricks.push((row, column, kind));
@@ -439,28 +615,43 @@ const INK: u32 = 0x1d2433;
 const BONE: u32 = 0xe8e2d0;
 
 pub fn project() -> Project {
-    let compositions: BTreeMap<CompId, Composition> =
-        [title(), play(), over(), paddle(), ball(), life(), backdrop::tile(), backdrop::backdrop()]
-            .into_iter()
-            .chain([Kind::Glass, Kind::Stone, Kind::Bronze, Kind::Tech].map(bricks::brick))
-            .map(|c| (c.id, c))
-            .collect();
-    let scene = |name: &str, comp| backstage_core::project::Scene { name: name.into(), comp };
-    let director = Graph {
-        start: TITLE_SCENE,
-        states: BTreeMap::from([
-            (TITLE_SCENE, scene("Title", TITLE)),
-            (PLAY_SCENE, scene("Play", PLAY)),
-            (OVER_SCENE, scene("Over", OVER)),
-        ]),
-        transitions: vec![
-            Transition { from: Some(TITLE_SCENE), to: PLAY_SCENE, on: Trigger::Action("start".into()) },
-            Transition { from: Some(PLAY_SCENE), to: OVER_SCENE, on: Trigger::Event("lost".into()) },
-            Transition { from: Some(PLAY_SCENE), to: OVER_SCENE, on: Trigger::Event("cleared".into()) },
-            Transition { from: Some(OVER_SCENE), to: TITLE_SCENE, on: Trigger::Action("start".into()) },
-            Transition { from: Some(OVER_SCENE), to: TITLE_SCENE, on: Trigger::After(OVER_FOR) },
-        ],
-    };
+    let compositions: BTreeMap<CompId, Composition> = [
+        title(),
+        over(),
+        paddle(),
+        ball(),
+        life(),
+        backdrop::tile(),
+        backdrop::weave(),
+        backdrop::fibres(0),
+        backdrop::fibres(1),
+    ]
+    .into_iter()
+    .chain((0..LEVEL_COUNT).map(level))
+    .chain([Kind::Glass, Kind::Stone, Kind::Bronze].map(|kind| bricks::brick(kind, 0)))
+    .chain((0..LEVEL_COUNT).map(|level| bricks::brick(Kind::Tech, level)))
+    .map(|c| (c.id, c))
+    .collect();
+    let scene = |name: &str, comp| backstage_core::project::Scene::new(name, comp);
+    let mut states =
+        BTreeMap::from([(TITLE_SCENE, scene("Title", TITLE)), (OVER_SCENE, scene("Over", OVER))]);
+    let event = |from, to, name: &str| Transition { from: Some(from), to, on: Trigger::Event(name.into()) };
+    let mut transitions =
+        vec![Transition { from: Some(TITLE_SCENE), to: PLAY_SCENE, on: Trigger::Action("start".into()) }];
+    let all = levels();
+    for (n, l) in all.iter().enumerate() {
+        states.insert(l.scene, scene(&l.name, l.comp).lit(level_lighting(n)));
+        let next = all.get(n + 1).map_or(OVER_SCENE, |next| next.scene);
+        transitions.push(event(l.scene, OVER_SCENE, "lost"));
+        transitions.push(event(l.scene, next, "cleared"));
+    }
+    transitions.push(Transition {
+        from: Some(OVER_SCENE),
+        to: TITLE_SCENE,
+        on: Trigger::Action("start".into()),
+    });
+    transitions.push(Transition { from: Some(OVER_SCENE), to: TITLE_SCENE, on: Trigger::After(OVER_FOR) });
+    let director = Graph { start: TITLE_SCENE, states, transitions };
     let keys = |list: &[Key]| list.iter().map(|&k| Binding::Key(k)).collect::<Vec<_>>();
     let mut launch = keys(&[Key::ArrowUp, Key::KeyW, Key::Enter]);
     launch.push(Binding::Pointer(PointerButton::Primary));
@@ -492,11 +683,8 @@ pub fn project() -> Project {
             stage_width: STAGE_W as u32,
             stage_height: STAGE_H as u32,
             background: Color::rgb8(0x15, 0x17, 0x1d),
-            lighting: Some(Lighting {
-                exposure: 1.0,
-                bloom: Some(Bloom { threshold: 1.0, strength: 0.8, radius: 20.0 }),
-                ..Lighting::new(Color::rgb8(0x9a, 0x98, 0xa8))
-            }),
+            // The title and Over: lit as the first level.
+            lighting: Some(level_lighting(0)),
             ..ProjectSettings::default()
         },
         editor: EditorPrefs::default(),
@@ -566,14 +754,15 @@ fn paddle() -> Composition {
     composition(PADDLE, "Paddle", vec![(id, Node::new("body", NodeKind::Shape(body)))], vec![id])
 }
 
-/// The ball: it shines, and carries a warm light low over the stage, which
-/// rakes across the backdrop's weave.
+/// The ball: it shines, and carries a light low over the stage, which
+/// rakes across the backdrop's weave. The light is white: each level's tint
+/// on the ball colours it.
 fn ball() -> Composition {
     let mut body = Shape::ellipse(Vec2::ZERO, Vec2::splat(BALL_R), solid(0xfff4e0), outline(INK, 2.0));
     body.paths[0].material = Some(GLOW);
     let id = node(BALL, 1);
     let lamp = node(BALL, 2);
-    let light = Light::new(Color::rgb8(0xff, 0xc8, 0x88), 2.5, 110.0, 22.0);
+    let light = Light::new(Color::WHITE, 2.5, 110.0, 22.0);
     let mut c = composition(
         BALL,
         "Ball",
@@ -606,9 +795,40 @@ fn life() -> Composition {
     composition(LIFE, "Life", vec![(id, Node::new("body", NodeKind::Shape(body)))], vec![id])
 }
 
-/// The backdrop, under everything in a scene.
-fn backdrop_node() -> Node {
-    instance("backdrop", BACKDROP, None, Props::default())
+/// The backdrop, under everything in a scene: the weave, then its two
+/// groups of fibres (`fibres a`, `fibres b`), turned about the stage's
+/// middle and tinted by `palette`. Nodes `first`, `first + 1`, and
+/// `first + 2` of `comp`.
+fn backdrop_nodes(comp: CompId, first: u64, palette: &Palette) -> Vec<(NodeId, Node)> {
+    let placed = |colour: u32| {
+        let mut props = Props::at(STAGE_W / 2.0, STAGE_H / 2.0);
+        props.transform.rotation = backdrop::TURN;
+        props.color = tint(colour);
+        props
+    };
+    vec![
+        (node(comp, first), instance("weave", WEAVE, None, placed(palette.weave))),
+        (node(comp, first + 1), instance("fibres a", FIBRES_A, None, placed(palette.fibres[0]))),
+        (node(comp, first + 2), instance("fibres b", FIBRES_B, None, placed(palette.fibres[1]))),
+    ]
+}
+
+/// A brick of `kind` at `at`, in level `level`'s tints.
+fn brick_node(name: String, kind: Kind, level: usize, at: Vec2) -> Node {
+    let palette = level_info(level).palette;
+    let mut rest = Props::at(at.x, at.y);
+    rest.color = match kind {
+        Kind::Glass => tint(palette.glass),
+        Kind::Tech => tint(palette.inlay),
+        Kind::Stone | Kind::Bronze => backstage_core::ColorTransform::default(),
+    };
+    instance(name, kind.comp(level), None, rest)
+}
+
+/// The ball at `rest`, tinted by `palette` (its light too).
+fn ball_node(animation: Option<AnimId>, mut rest: Props, palette: &Palette) -> Node {
+    rest.color = tint(palette.ball);
+    instance("ball", BALL, animation, rest)
 }
 
 /// The bricks with the glass ones first, in painter's order: glass shows
@@ -643,7 +863,9 @@ pub fn brick_position(row: usize, column: usize) -> Vec2 {
     Vec2::new(left + pitch * column as f32, 60.0 + (BRICK_H + 4.0) * row as f32)
 }
 
-fn play() -> Composition {
+/// Level `n`'s composition (its scene's root).
+fn level(n: usize) -> Composition {
+    let Level { name, comp, palette, .. } = level_info(n);
     // Polished slate, softly bevelled.
     let wall = |name: &str, origin: Vec2, size: Vec2| {
         let rect = backstage_core::shape::rect_path(origin, size);
@@ -652,64 +874,69 @@ fn play() -> Composition {
         shape.relief.push(ReliefLayer::Soft { path: rect, lift: 3.0, width: 4.0 });
         Node::new(name, NodeKind::Shape(shape))
     };
-    let mut nodes = vec![
-        (node(PLAY, 7), backdrop_node()),
-        (node(PLAY, 1), wall("wall left", Vec2::ZERO, Vec2::new(LEFT, STAGE_H))),
-        (node(PLAY, 2), wall("wall right", Vec2::new(RIGHT, 0.0), Vec2::new(STAGE_W - RIGHT, STAGE_H))),
-        (node(PLAY, 3), wall("wall top", Vec2::ZERO, Vec2::new(STAGE_W, TOP))),
-    ];
+    let mut nodes = backdrop_nodes(comp, 7, &palette);
+    nodes.extend([
+        (node(comp, 1), wall("wall left", Vec2::ZERO, Vec2::new(LEFT, STAGE_H))),
+        (node(comp, 2), wall("wall right", Vec2::new(RIGHT, 0.0), Vec2::new(STAGE_W - RIGHT, STAGE_H))),
+        (node(comp, 3), wall("wall top", Vec2::ZERO, Vec2::new(STAGE_W, TOP))),
+    ]);
     for life in 0..LIVES {
         let mut rest = Props::at(RIGHT - 14.0 - 18.0 * life as f32, 28.0);
         rest.transform.scale = Vec2::splat(0.75);
         nodes.push((
-            node(PLAY, 10 + u64::from(life)),
+            node(comp, 10 + u64::from(life)),
             instance(format!("life {}", life + 1), LIFE, None, rest),
         ));
     }
-    for (row, column, kind) in glass_first(level_kinds()) {
-        let n = node(PLAY, 0x100 + (row * COLUMNS + column) as u64);
-        let at = brick_position(row, column);
-        nodes.push((n, instance(format!("brick {row}-{column}"), kind.comp(), None, Props::at(at.x, at.y))));
+    for (row, column, kind) in glass_first(level_kinds(n)) {
+        let id = node(comp, 0x100 + (row * COLUMNS + column) as u64);
+        nodes.push((id, brick_node(format!("brick {row}-{column}"), kind, n, brick_position(row, column))));
     }
     let serve_y = PADDLE_Y - PADDLE_HALF_H - BALL_R;
-    nodes.push((node(PLAY, 4), instance("paddle", PADDLE, None, Props::at(STAGE_W / 2.0, PADDLE_Y))));
-    nodes.push((node(PLAY, 5), instance("ball", BALL, None, Props::at(STAGE_W / 2.0, serve_y))));
+    nodes.push((node(comp, 4), instance("paddle", PADDLE, None, Props::at(STAGE_W / 2.0, PADDLE_Y))));
+    nodes.push((node(comp, 5), ball_node(None, Props::at(STAGE_W / 2.0, serve_y), &palette)));
     // Tabular figures, so the score doesn't shift as its digits change.
     let mut score = text("score", &score_text(0), 20.0, 700.0, Align::Start, Vec2::new(LEFT + 10.0, 36.0));
     if let NodeKind::Text(t) = &mut score.kind {
         t.figures = Figures::Tabular;
     }
-    nodes.push((node(PLAY, 6), score));
+    nodes.push((node(comp, 6), score));
+    // Its lights, over the field (they draw nothing).
+    for (k, l) in palette.lights.iter().enumerate() {
+        let light = Light::new(rgb(l.color), l.intensity, l.radius, l.height);
+        let at = Props::at(l.at.x, l.at.y);
+        nodes.push((
+            node(comp, 0x20 + k as u64),
+            Node::new(l.name.as_str(), NodeKind::Light(light)).with_rest(at),
+        ));
+    }
     // Painter's order: the backdrop, walls, lives, bricks, then the paddle, ball, and score.
     let children = nodes.iter().map(|(id, _)| *id).collect();
-    composition(PLAY, "Play", nodes, children)
+    composition(comp, &name, nodes, children)
 }
 
 fn over() -> Composition {
     let middle = STAGE_W / 2.0;
-    let nodes = vec![
-        (node(OVER, 4), backdrop_node()),
+    let mut nodes = backdrop_nodes(OVER, 4, &level_info(0).palette);
+    nodes.extend([
         (
             node(OVER, 1),
             text("headline", &headline_text(false), 48.0, 800.0, Align::Center, Vec2::new(middle, 170.0)),
         ),
         (node(OVER, 2), text("score", &score_text(0), 26.0, 600.0, Align::Center, Vec2::new(middle, 230.0))),
         (node(OVER, 3), text("prompt", "Press Enter", 22.0, 400.0, Align::Center, Vec2::new(middle, 362.0))),
-    ];
+    ]);
     let children = nodes.iter().map(|(id, _)| *id).collect();
     composition(OVER, "Over", nodes, children)
 }
 
 fn title() -> Composition {
-    let mut nodes = vec![(node(TITLE, 5), backdrop_node())];
-    for (row, column, kind) in glass_first(level_kinds()) {
+    let mut nodes = backdrop_nodes(TITLE, 5, &level_info(0).palette);
+    for (row, column, kind) in glass_first(level_kinds(0)) {
         if row < 3 && (2..8).contains(&column) {
             let n = node(TITLE, 0x100 + (row * COLUMNS + column) as u64);
             let at = brick_position(row, column) + Vec2::new(0.0, 30.0);
-            nodes.push((
-                n,
-                instance(format!("brick {row}-{column}"), kind.comp(), None, Props::at(at.x, at.y)),
-            ));
+            nodes.push((n, brick_node(format!("brick {row}-{column}"), kind, 0, at)));
         }
     }
     let mut big = Props::at(STAGE_W / 2.0, 300.0);
@@ -717,7 +944,7 @@ fn title() -> Composition {
     nodes.push((node(TITLE, 1), instance("paddle", PADDLE, None, big)));
     let mut ball = Props::at(STAGE_W / 2.0, 300.0 - 1.5 * PADDLE_HALF_H - 1.5 * BALL_R);
     ball.transform.scale = Vec2::splat(1.5);
-    nodes.push((node(TITLE, 2), instance("ball", BALL, Some(BALL_HOP), ball)));
+    nodes.push((node(TITLE, 2), ball_node(Some(BALL_HOP), ball, &level_info(0).palette)));
     let middle = STAGE_W / 2.0;
     nodes.push((
         node(TITLE, 3),
@@ -762,18 +989,46 @@ mod tests {
     }
 
     #[test]
-    fn the_level_is_full_mirrored_and_has_every_kind() {
-        for line in LEVEL {
-            assert_eq!(line.chars().count(), COLUMNS, "{line}");
-            assert!(line.chars().eq(line.chars().rev()), "mirrored: {line}");
-            assert!(line.chars().all(|c| c == '.' || Kind::from_char(c).is_some()), "{line}");
+    fn every_level_is_mirrored_and_has_every_kind() {
+        for (n, level) in levels().iter().enumerate() {
+            for line in &level.layout {
+                assert_eq!(line.chars().count(), COLUMNS, "{line}");
+                assert!(line.chars().eq(line.chars().rev()), "mirrored: {line}");
+                assert!(line.chars().all(|c| c == '.' || Kind::from_char(c).is_some()), "{line}");
+            }
+            let kinds: Vec<Kind> = level_kinds(n).into_iter().map(|(_, _, k)| k).collect();
+            for kind in [Kind::Glass, Kind::Stone, Kind::Bronze, Kind::Tech] {
+                assert!(kinds.contains(&kind), "{} {kind:?}", level.name);
+            }
+            assert_eq!(level_named(&level.name), Some(n));
         }
-        let kinds: Vec<Kind> = level_kinds().into_iter().map(|(_, _, k)| k).collect();
-        assert_eq!(kinds.len(), ROWS * COLUMNS);
-        for kind in [Kind::Glass, Kind::Stone, Kind::Bronze, Kind::Tech] {
-            assert!(kinds.contains(&kind), "{kind:?}");
+        assert_eq!(level_kinds(0).len(), ROWS * COLUMNS, "the first level is full");
+        assert!(level_info(0).layout[ROWS - 1].chars().all(|c| c == 'g'), "an easy bottom row");
+    }
+
+    /// Each level is a scene of its own, lit its own way, which goes on to
+    /// the next level when cleared, and to Over when lost.
+    #[test]
+    fn each_level_is_a_scene_with_its_own_lighting() {
+        let project = project();
+        let mut seen = Vec::new();
+        assert_eq!(levels().len(), LEVEL_COUNT);
+        for (n, level) in levels().iter().enumerate() {
+            let scene = &project.director.states[&level.scene];
+            assert_eq!((scene.name.as_str(), scene.comp), (level.name.as_str(), level.comp));
+            let lighting = scene.lighting.expect("lit");
+            assert!(!seen.contains(&lighting), "{}: its own lighting", level.name);
+            seen.push(lighting);
+            assert_eq!(project.lighting_for(Some(level.scene), level.comp), Some(lighting));
+            let to = |event: &str| {
+                project.director.transitions.iter().find_map(|t| {
+                    (t.from == Some(level.scene) && t.on == Trigger::Event(event.into())).then_some(t.to)
+                })
+            };
+            assert_eq!(to("lost"), Some(OVER_SCENE));
+            assert_eq!(to("cleared"), Some(levels().get(n + 1).map_or(OVER_SCENE, |l| l.scene)));
         }
-        assert!(LEVEL[ROWS - 1].chars().all(|c| c == 'g'), "an easy bottom row");
+        assert_eq!(project.settings.lighting, Some(level_lighting(0)), "the title and Over, lit as Solas");
     }
 
     /// A brick shows a crack for each hit it survives, and no more.
@@ -781,7 +1036,7 @@ mod tests {
     fn each_brick_has_a_crack_for_each_hit_it_survives() {
         let project = project();
         for kind in [Kind::Glass, Kind::Stone, Kind::Bronze, Kind::Tech] {
-            let comp = &project.compositions[&kind.comp()];
+            let comp = &project.compositions[&kind.comp(0)];
             for n in 1..=3 {
                 let crack = comp.node_named(&format!("crack {n}"));
                 assert_eq!(crack.is_some(), n < kind.hits(), "{kind:?} crack {n}");
@@ -797,13 +1052,15 @@ mod tests {
     #[test]
     fn glass_bricks_are_drawn_before_the_others() {
         let project = project();
-        for comp in [PLAY, TITLE] {
+        for comp in [PLAY, MUIR, TINE, TITLE] {
             let c = &project.compositions[&comp];
             let kinds: Vec<bool> = c.nodes[&c.root]
                 .children
                 .iter()
                 .filter_map(|id| match &c.nodes[id].kind {
-                    NodeKind::Instance(i) if [GLASS, STONE, BRONZE, TECH].contains(&i.comp) => {
+                    NodeKind::Instance(i)
+                        if [GLASS, STONE, BRONZE, TECH, TECH_MUIR, TECH_TINE].contains(&i.comp) =>
+                    {
                         Some(i.comp == GLASS)
                     }
                     _ => None,
