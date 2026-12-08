@@ -392,4 +392,4 @@ rustc as the referee against a checker of our own
 - Dockable panels (libpanel)
 - Raster painting, shape tweens, masks, filters, blend modes
 - GPU compute rasterization for live vectors
-- macOS and Windows 11 editor; web player
+- Windows 11 editor; web player

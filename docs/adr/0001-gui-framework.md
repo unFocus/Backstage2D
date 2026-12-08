@@ -97,8 +97,19 @@ GNOME) first, then macOS and Windows 11. The criteria are now:
   for GTK apps, but GNOME only publishes `color-scheme` through the settings
   portal. So the editor reads the portal itself at startup, follows its
   `SettingChanged` signal, and sets the GTK setting (`appearance.rs`;
-  added 2026-10-21). Panels drawn with cairo pick a light or dark palette
+  added 2026-10-21). On macOS, `appearance.rs` reads `AppleInterfaceStyle`
+  at startup. Panels drawn with cairo pick a light or dark palette
   from the widget's text colour (`timeline::palette_for`).
+- **macOS editor enabled early (2026-12-07 addendum):** Originally deferred
+  to "Later" in [platforms.md](../platforms.md) and [roadmap.md](../roadmap.md),
+  the GTK 4 native macOS backend + Metal through wgpu + Core Audio through
+  cpal required no architectural or wire-protocol changes (only POSIX process
+  and runtime-dir helpers, `<Meta>`/`⌘` shortcuts on macOS, and `cfg(linux)`
+  gating on `backstage_uidriver`). Keeping macOS enabled now avoids drift
+  later. A hosted macOS build and the non-GPU tests run on pull requests
+  that touch platform-sensitive code (`.github/workflows/macos.yml`; limited
+  because hosted macOS minutes count 10× against the free allowance), and
+  the full suite, GPU included, runs with `scripts/check.sh` on Mac hardware.
 
 ### Alternatives not chosen
 - **GPUI:** Apache-2.0, polished, and strong on macOS/Windows. But its API

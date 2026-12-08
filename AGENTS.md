@@ -38,6 +38,8 @@ changing anything architectural.
 
 ## Environment
 - **Dev host:** Bazzite (immutable Fedora 44), KDE on Wayland, AMD RX 6800.
+  macOS (Apple Silicon / Metal) is also supported via Homebrew (`gtk4`,
+  `pkgconf`, `cmake`; no `alsa-lib` needed, since cpal uses Core Audio).
 - **Audio build deps:** brew's `cmake` (libopus is built from source) and
   `alsa-lib` (headers for cpal; the binary loads the system's libasound).
 - **Installing system libraries:** use **Homebrew or ujust**, never
@@ -72,12 +74,15 @@ cargo run --release -p backstage_render --example lit_vectors    # ADR 0010's ex
 cargo run --release -p backstage_render --example lit_vectors -- --scene character    # with a matching normal map; also --export-normals out.png, --normals in.png
 # lit_vectors keys: I stats overlay (FPS, CPU/GPU ms per pass, memory), P vsync; --low-power picks the integrated GPU
 ```
-- `BACKSTAGE_WGPU_FALLBACK=1` forces the software renderer (lavapipe). Tests
-  set it. `BACKSTAGE_AUDIO=off` keeps the player silent; `scripts/check.sh`
-  and the smoke tests set it.
+- `BACKSTAGE_WGPU_FALLBACK=1` forces the software renderer (lavapipe) on Linux;
+  macOS ignores it because Metal has no software adapter. `BACKSTAGE_AUDIO=off`
+  keeps the player silent; `scripts/check.sh` and the smoke tests set it.
 - A project path on the command line (or `BACKSTAGE_PROJECT=<dir>`; the
   argument wins) makes the editor open that project at startup instead of
-  the built-in sample. File → Open (Ctrl+O) sends another one to the
+  the built-in sample. On macOS, editor accelerators (`<Meta>`) and
+  stage deepest-node picking use `⌘` instead of `Ctrl` (every `Ctrl+…`
+  shortcut below is `⌘…` on macOS), and the player also accepts `⌘Q` and
+  `Ctrl+⌘F`. File → Open (Ctrl+O) sends another one to the
   running stage with `Load`; the stage takes no project argument. New is
   Ctrl+N (`Project::blank`, untitled), Save Ctrl+S, Save As Ctrl+Shift+S,
   Quit Ctrl+Q. Play (Ctrl+Enter) publishes to a temporary movie and runs
@@ -312,7 +317,10 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
     change.
 - **Commits go to `main`** (solo project) with a descriptive message, then
   get pushed. CI (`.github/workflows/ci.yml`, Fedora 44 container) runs
-  `scripts/check.sh`. Watch it with `gh run watch`.
+  `scripts/check.sh`. Watch it with `gh run watch`. macOS CI
+  (`macos.yml`) runs only on pull requests touching Cargo files or the
+  platform-sensitive crates, or by hand (`gh workflow run macos.yml --ref
+  <branch>`): hosted macOS minutes count 10× against the free allowance.
 - **To check interactive states (hover, clicks, drags), use a headless
   session:** `cage -- backstage_uidriver --script s.txt -- backstage_tools`.
   The script can move, click (with modifiers), press keys, and take

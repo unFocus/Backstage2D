@@ -8,7 +8,7 @@ scripts/check.sh
 
 It runs `cargo fmt --check`, clippy with `-D warnings`, `cargo test
 --workspace`, and the two headless smoke tests (the editor and the player).
-It takes about 1.5 minutes on the dev host with a warm build cache. Tests need **no GPU and no display**:
+It takes about 1.5 minutes on the dev host with a warm build cache. On Linux, tests need **no GPU and no display**:
 - Rendering uses wgpu's software fallback adapter (Mesa **lavapipe**) through
   `BACKSTAGE_WGPU_FALLBACK=1`.
 - The UI runs inside a **headless `cage`** Wayland compositor.
@@ -18,6 +18,8 @@ It takes about 1.5 minutes on the dev host with a warm build cache. Tests need *
   screen (`zwlr_screencopy_v1`). GTK sees real input, so the path from a
   press to a `Pointer` message is covered too. See "Headless sessions"
   below.
+
+On **macOS** (local Apple hardware), `BACKSTAGE_WGPU_FALLBACK=1` is ignored because Metal has no software adapter, so GPU tests run against the real Metal adapter. Golden tests still render every frame and diff every pixel against the lavapipe reference using a loose `0.1%` budget (`golden::max_bad_pixels`), while tight `MAX_BAD_PIXELS` checks and `BACKSTAGE_BLESS=1` remain Linux/lavapipe-only; `scripts/check.sh` skips the `cage` UI smoke tests on non-Linux hosts.
 
 ## Tiers
 
@@ -63,7 +65,9 @@ It takes about 1.5 minutes on the dev host with a warm build cache. Tests need *
   `cargo run -p backstage_audio --example bake -- samples/brick_breaker.bs2d <folder>`.
 - **Replays:** when a game change is meant to change how a replay goes,
   look at the frames (`target/golden-failures/` on a mismatch), then
-  re-bless the expectations and frames:
+  re-bless the expectations and frames on Linux (lavapipe) — blessing
+  rewrites golden frames too, so non-Linux platforms refuse
+  `BACKSTAGE_BLESS=1` here:
   ```sh
   BACKSTAGE_BLESS=1 cargo test -p brick_breaker --test replay
   ```
@@ -146,10 +150,20 @@ env -u WAYLAND_DISPLAY WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO
   tested offline.
 
 ## CI
-`.github/workflows/ci.yml` runs `scripts/check.sh` on every push to `main`,
-on pull requests, and on demand.
-- **Environment:** a `fedora:44` container, to match the dev host's GTK,
-  cage, and Mesa lavapipe.
+Two workflows:
+- **`ci.yml`, `scripts/check.sh` (`fedora:44` container):** runs on every
+  push to `main`, on pull requests, and on demand. It matches the primary dev
+  host's GTK 4, `cage`, and Mesa lavapipe, so golden images rendered on
+  lavapipe match.
+- **`macos.yml` (`macos-15`):** installs `gtk4`, `pkgconf`, and `cmake` via
+  Homebrew and runs `cargo clippy --workspace --all-targets --locked`,
+  `cargo build --workspace --locked`, and all non-GPU test crates. Hosted
+  macOS minutes count 10× against the free allowance, so it runs only on pull
+  requests that touch Cargo files or the platform-sensitive crates (its
+  `paths` list), or by hand: Actions → macOS → Run workflow, or
+  `gh workflow run macos.yml --ref <branch>`. Pushes straight to `main` don't
+  run it. Hosted macOS VMs have no Metal GPU, so the GPU, stage, and golden
+  tests need `scripts/check.sh` on Mac hardware.
 - **Toolchain:** `rust-toolchain.toml` says `stable`, so CI gets the newest
   stable Rust while a local rustup may lag behind. Rust 1.100 moved test
   binaries under `target/<profile>/build/`, which broke a test helper that
