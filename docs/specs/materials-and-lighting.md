@@ -41,7 +41,7 @@ writing Rust or RON.
 | A knotwork backdrop generated from a seed: interlaced strands with relief, a few self-lit groups | M6 look, part 3 | Built in game code (`brick_breaker::project::backdrop`): one weave tile instanced and turned | Partly: the tile is one composition, so editing it changes the whole weave | `cargo run -p brick_breaker`, `clear_title.png` |
 | Brick materials: reeded glass, hammered bronze, carved stone, ogham tech inlay | M6 look, part 3 | Built in game code (`brick_breaker::project::bricks`) from glass, gloss, emission, relief, and lights | No: materials and relief are Rust | `bricks_2x.png` |
 | A backdrop that answers game events (a tech brick's surge lights its strands) | M6 look, part 3 | Built: game code plays the backdrop's `surge` clip (a colour multiply past 1 on emissive fibres), then crossfades to `idle` | The clips are on the timeline | `clear_surge.png` |
-| A brick that flashes and shatters | M6 look, part 3 | Flash: yes; shatter: a break clip on shards inside the brick (planned), kept in its own footprint | No | — |
+| A brick that flashes and shatters | M6 look, part 3 | Built in game code (`brick_breaker::project::bricks`): a `break` clip per kind, a colour multiply past 1 for the flash, then pre-cut shards hidden at rest, kept in the brick's own footprint | The clips are on the timeline; the shards are Rust | `bricks_breaking_2x.png`, `clear_mid_play.png` |
 | Form inside a shape: folds, straps, bricks | Experiment round 2 | Built (relief layers) | No | `lit_vectors --scene character` |
 | A sky that ignores lights | Experiment round 1 | No: the background is lit like a wall | No | — |
 | Seeing as a bee does (a perception mode) | ADR 0008 addendum | No: experiment only | No | `lit_vectors` |

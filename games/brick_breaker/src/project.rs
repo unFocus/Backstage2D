@@ -76,6 +76,11 @@ pub mod ids {
     pub const BALL_HOP: AnimId = AnimId::from_raw(0xbb04_2000);
     pub const BACKDROP_IDLE: AnimId = AnimId::from_raw(0xbb0b_2000);
     pub const BACKDROP_SURGE: AnimId = AnimId::from_raw(0xbb0b_2001);
+    /// Each brick kind's `break` clip.
+    pub const GLASS_BREAK: AnimId = AnimId::from_raw(0xbb05_2000);
+    pub const STONE_BREAK: AnimId = AnimId::from_raw(0xbb07_2000);
+    pub const BRONZE_BREAK: AnimId = AnimId::from_raw(0xbb08_2000);
+    pub const TECH_BREAK: AnimId = AnimId::from_raw(0xbb09_2000);
 
     /// Text shows its own colour, unlit.
     pub const INK_MATERIAL: MaterialId = MaterialId::from_raw(0xbb00_7001);

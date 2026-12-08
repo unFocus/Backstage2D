@@ -9,9 +9,9 @@
             name: "tech brick",
             kind: Group,
             children: [
-                "node_0000002xgj401",
-                "node_0000002xgj402",
+                "node_0000002xgj404",
                 "node_0000002xgj403",
+                "node_0000002xgj405",
             ],
         ),
         "node_0000002xgj401": (
@@ -223,6 +223,1233 @@
                 radius: 34.0,
                 height: 12.0,
             ),
+        ),
+        "node_0000002xgj404": (
+            name: "whole",
+            kind: Group,
+            children: [
+                "node_0000002xgj401",
+                "node_0000002xgj402",
+            ],
+        ),
+        "node_0000002xgj405": (
+            name: "shards",
+            kind: Group,
+            rest: (
+                visible: false,
+            ),
+            children: [
+                "node_0000002xgj410",
+                "node_0000002xgj411",
+                "node_0000002xgj412",
+                "node_0000002xgj413",
+                "node_0000002xgj414",
+                "node_0000002xgj415",
+                "node_0000002xgj416",
+                "node_0000002xgj417",
+                "node_0000002xgj418",
+                "node_0000002xgj419",
+                "node_0000002xgj41a",
+                "node_0000002xgj41b",
+            ],
+        ),
+        "node_0000002xgj410": (
+            name: "shard 0",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(-12.5, -9.0),
+                            LineTo(12.5, -9.0),
+                            LineTo(12.5, 9.0),
+                            LineTo(-12.5, 9.0),
+                            Close,
+                        ],
+                        fill: Solid("#262a36"),
+                        stroke: (
+                            paint: Solid("#1d2433"),
+                            width: 1.0,
+                        ),
+                        material: "mat_0000002xg0w07",
+                    ),
+                ],
+            ),
+            rest: (
+                transform: (
+                    position: (-12.5, 0.0),
+                ),
+            ),
+        ),
+        "node_0000002xgj411": (
+            name: "shard 1",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(-12.5, -9.0),
+                            LineTo(12.5, -9.0),
+                            LineTo(12.5, 9.0),
+                            LineTo(-12.5, 9.0),
+                            Close,
+                        ],
+                        fill: Solid("#262a36"),
+                        stroke: (
+                            paint: Solid("#1d2433"),
+                            width: 1.0,
+                        ),
+                        material: "mat_0000002xg0w07",
+                    ),
+                ],
+            ),
+            rest: (
+                transform: (
+                    position: (12.5, 0.0),
+                ),
+            ),
+        ),
+        "node_0000002xgj412": (
+            name: "spark 0",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(-1.4706466, -0.29529315),
+                            LineTo(1.4706469, 0.29529315),
+                        ],
+                        stroke: (
+                            paint: Solid("#5ee6e0"),
+                            width: 1.2,
+                        ),
+                        material: "mat_0000002xg0w08",
+                    ),
+                ],
+            ),
+            rest: (
+                transform: (
+                    position: (2.227706, 0.49215525),
+                ),
+            ),
+        ),
+        "node_0000002xgj413": (
+            name: "spark 1",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(-0.8532471, -1.2336812),
+                            LineTo(0.85324717, 1.2336812),
+                        ],
+                        stroke: (
+                            paint: Solid("#5ee6e0"),
+                            width: 1.2,
+                        ),
+                        material: "mat_0000002xg0w08",
+                    ),
+                ],
+            ),
+            rest: (
+                transform: (
+                    position: (1.1987066, 2.0561354),
+                ),
+            ),
+        ),
+        "node_0000002xgj414": (
+            name: "spark 2",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(-0.2258953, -1.4828928),
+                            LineTo(0.22589532, 1.482893),
+                        ],
+                        stroke: (
+                            paint: Solid("#5ee6e0"),
+                            width: 1.2,
+                        ),
+                        material: "mat_0000002xg0w08",
+                    ),
+                ],
+            ),
+            rest: (
+                transform: (
+                    position: (0.15312031, 2.471488),
+                ),
+            ),
+        ),
+        "node_0000002xgj415": (
+            name: "spark 3",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(0.67532766, -1.3393778),
+                            LineTo(-0.6753278, 1.3393776),
+                        ],
+                        stroke: (
+                            paint: Solid("#5ee6e0"),
+                            width: 1.2,
+                        ),
+                        material: "mat_0000002xg0w08",
+                    ),
+                ],
+            ),
+            rest: (
+                transform: (
+                    position: (-1.348918, 2.2322962),
+                ),
+            ),
+        ),
+        "node_0000002xgj416": (
+            name: "spark 4",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(1.3642248, -0.6236111),
+                            LineTo(-1.3642249, 0.6236111),
+                        ],
+                        stroke: (
+                            paint: Solid("#5ee6e0"),
+                            width: 1.2,
+                        ),
+                        material: "mat_0000002xg0w08",
+                    ),
+                ],
+            ),
+            rest: (
+                transform: (
+                    position: (-2.4970798, 1.0393518),
+                ),
+            ),
+        ),
+        "node_0000002xgj417": (
+            name: "spark 5",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(1.4084976, 0.5158824),
+                            LineTo(-1.4084976, -0.5158824),
+                        ],
+                        stroke: (
+                            paint: Solid("#5ee6e0"),
+                            width: 1.2,
+                        ),
+                        material: "mat_0000002xg0w08",
+                    ),
+                ],
+            ),
+            rest: (
+                transform: (
+                    position: (-2.5708678, -0.8598039),
+                ),
+            ),
+        ),
+        "node_0000002xgj418": (
+            name: "spark 6",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(1.189562, 0.913752),
+                            LineTo(-1.1895618, -0.91375196),
+                        ],
+                        stroke: (
+                            paint: Solid("#5ee6e0"),
+                            width: 1.2,
+                        ),
+                        material: "mat_0000002xg0w08",
+                    ),
+                ],
+            ),
+            rest: (
+                transform: (
+                    position: (-2.205975, -1.52292),
+                ),
+            ),
+        ),
+        "node_0000002xgj419": (
+            name: "spark 7",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(0.1003997, 1.4966362),
+                            LineTo(-0.1003997, -1.4966362),
+                        ],
+                        stroke: (
+                            paint: Solid("#5ee6e0"),
+                            width: 1.2,
+                        ),
+                        material: "mat_0000002xg0w08",
+                    ),
+                ],
+            ),
+            rest: (
+                transform: (
+                    position: (-0.3907047, -2.4943936),
+                ),
+            ),
+        ),
+        "node_0000002xgj41a": (
+            name: "spark 8",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(-0.61269534, 1.3691621),
+                            LineTo(0.61269534, -1.3691618),
+                        ],
+                        stroke: (
+                            paint: Solid("#5ee6e0"),
+                            width: 1.2,
+                        ),
+                        material: "mat_0000002xg0w08",
+                    ),
+                ],
+            ),
+            rest: (
+                transform: (
+                    position: (0.7977871, -2.2819366),
+                ),
+            ),
+        ),
+        "node_0000002xgj41b": (
+            name: "spark 9",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(-1.2752099, 0.7898351),
+                            LineTo(1.2752099, -0.7898351),
+                        ],
+                        stroke: (
+                            paint: Solid("#5ee6e0"),
+                            width: 1.2,
+                        ),
+                        material: "mat_0000002xg0w08",
+                    ),
+                ],
+            ),
+            rest: (
+                transform: (
+                    position: (1.901978, -1.3163918),
+                ),
+            ),
+        ),
+    },
+    animations: {
+        "anim_0000002xgj800": (
+            name: "break",
+            duration: "0.5s",
+            tracks: [
+                (
+                    node: "node_0000002xgj410",
+                    property: X,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(-12.5),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(-13.162323),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj410",
+                    property: Y,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(0.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.33116168),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj410",
+                    property: ScaleX,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.9),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj410",
+                    property: ScaleY,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.85),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj410",
+                    property: Rotation,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(0.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(-0.66232336),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj410",
+                    property: ColorMultiply,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Rgba(1.0, 1.0, 1.0, 1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Rgba(0.25, 0.25, 0.25, 1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj411",
+                    property: X,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(12.5),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(13.162323),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj411",
+                    property: Y,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(0.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.33116168),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj411",
+                    property: ScaleX,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.9),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj411",
+                    property: ScaleY,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.85),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj411",
+                    property: Rotation,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(0.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.66232336),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj411",
+                    property: ColorMultiply,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Rgba(1.0, 1.0, 1.0, 1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Rgba(0.25, 0.25, 0.25, 1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj412",
+                    property: X,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(2.227706),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(23.764675),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj412",
+                    property: Y,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(0.49215525),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(4.816592),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj412",
+                    property: ScaleX,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.5),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj412",
+                    property: ScaleY,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.5),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj413",
+                    property: X,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.1987066),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(5.228833),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj413",
+                    property: Y,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(2.0561354),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(7.8831596),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj413",
+                    property: ScaleX,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.5),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj413",
+                    property: ScaleY,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.5),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj414",
+                    property: X,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(0.15312031),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.9585211),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj414",
+                    property: Y,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(2.471488),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(7.758553),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj414",
+                    property: ScaleX,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.5),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj414",
+                    property: ScaleY,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.5),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj415",
+                    property: X,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(-1.348918),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(-4.1714926),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj415",
+                    property: Y,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(2.2322962),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(7.830311),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj415",
+                    property: ScaleX,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.5),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj415",
+                    property: ScaleY,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.5),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj416",
+                    property: X,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(-2.4970798),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(-18.13604),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj416",
+                    property: Y,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0393518),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(8.188194),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj416",
+                    property: ScaleX,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.5),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj416",
+                    property: ScaleY,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.5),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj417",
+                    property: X,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(-2.5708678),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(-22.72641),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj417",
+                    property: Y,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(-0.8598039),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(-8.242059),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj417",
+                    property: ScaleX,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.5),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj417",
+                    property: ScaleY,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.5),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj418",
+                    property: X,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(-2.205975),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(-10.69426),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj418",
+                    property: Y,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(-1.52292),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(-8.043124),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj418",
+                    property: ScaleX,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.5),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj418",
+                    property: ScaleY,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.5),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj419",
+                    property: X,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(-0.3907047),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(-0.74338233),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj419",
+                    property: Y,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(-2.4943936),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(-7.7516823),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj419",
+                    property: ScaleX,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.5),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj419",
+                    property: ScaleY,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.5),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj41a",
+                    property: X,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(0.7977871),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(3.274002),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj41a",
+                    property: Y,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(-2.2819366),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(-7.815419),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj41a",
+                    property: ScaleX,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.5),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj41a",
+                    property: ScaleY,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.5),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj41b",
+                    property: X,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.901978),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(12.862503),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj41b",
+                    property: Y,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(-1.3163918),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(-8.1050825),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj41b",
+                    property: ScaleX,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.5),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj41b",
+                    property: ScaleY,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.5),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj404",
+                    property: Visible,
+                    keys: [
+                        (
+                            at: "0s",
+                            value: Bool(true),
+                            ease: Hold,
+                        ),
+                        (
+                            at: "2/30s",
+                            value: Bool(false),
+                            ease: Hold,
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj404",
+                    property: ColorMultiply,
+                    keys: [
+                        (
+                            at: "0s",
+                            value: Rgba(2.6, 2.6, 2.6, 1.0),
+                            ease: Hold,
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj405",
+                    property: Visible,
+                    keys: [
+                        (
+                            at: "0s",
+                            value: Bool(false),
+                            ease: Hold,
+                        ),
+                        (
+                            at: "2/30s",
+                            value: Bool(true),
+                            ease: Hold,
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj405",
+                    property: ColorMultiply,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Rgba(2.0, 2.0, 2.0, 1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "7/30s",
+                            value: Rgba(1.0, 1.0, 1.0, 1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgj405",
+                    property: Opacity,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                            ease: Preset(EaseIn),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.0),
+                        ),
+                    ],
+                ),
+            ],
         ),
     },
 )

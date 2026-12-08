@@ -232,13 +232,9 @@ fn replaying_twice_gives_the_same_state_every_tick() {
     }
 }
 
-/// The bricks up close: the Play scene at 2×, the ball just under them,
-/// cropped to the brick rows. One of each material, lit by the ball and the
-/// tech bricks' own lights: reeded glass bending the backdrop, carved
-/// stone, hammered bronze, and the tech bricks' ogham.
-#[test]
-fn the_bricks_up_close() {
-    use backstage_core::{InputEvent, InputState, Property, Value, input::Key};
+/// A replay just into the Play scene, the ball served.
+fn in_play() -> Replay {
+    use backstage_core::{InputEvent, InputState, input::Key};
     let mut replay = Replay::new();
     let mut keys = InputState::default();
     for event in [Some(InputEvent::KeyDown(Key::Enter)), Some(InputEvent::KeyUp(Key::Enter)), None] {
@@ -248,6 +244,17 @@ fn the_bricks_up_close() {
         replay.step(&keys.take_frame());
     }
     assert_eq!(replay.scene(), "Play");
+    replay
+}
+
+/// The bricks up close: the Play scene at 2×, the ball just under them,
+/// cropped to the brick rows. One of each material, lit by the ball and the
+/// tech bricks' own lights: reeded glass bending the backdrop, carved
+/// stone, hammered bronze, and the tech bricks' ogham.
+#[test]
+fn the_bricks_up_close() {
+    use backstage_core::{Property, Value};
+    let mut replay = in_play();
     let ball = replay.game.handles.ball.unwrap();
     let project = replay.project.clone();
     replay.world.set(&project, ball, Property::X, Value::Number(250.0));
@@ -256,4 +263,35 @@ fn the_bricks_up_close() {
     let image = replay.frame_at(2);
     let rows = golden::image::imageops::crop_imm(&image, 0, 2 * 45, 2 * STAGE_W as u32, 2 * 135).to_image();
     golden::check(&dir("golden"), "bricks_2x", &rows);
+}
+
+/// One brick of each kind mid-break, at 2×, a fifth of a second in: glass
+/// splintering, stone crumbling, bronze crumpling, and tech sparking as its
+/// panel goes dark, its light already out. Each stays in its own place.
+#[test]
+fn the_bricks_breaking_up_close() {
+    use backstage_core::{InputFrame, Property, Value, Vec2};
+    use brick_breaker::project::bricks::break_clip;
+    use brick_breaker::project::{Kind, brick_position};
+    let mut replay = in_play();
+    let project = replay.project.clone();
+    let broken = [(1, 1, Kind::Bronze), (2, 0, Kind::Glass), (2, 1, Kind::Stone), (2, 2, Kind::Tech)];
+    for (row, column, kind) in broken {
+        let handle = replay.game.handles.bricks[row * COLUMNS + column];
+        assert!(replay.world.play(handle, break_clip(kind)), "{kind:?}");
+        if kind == Kind::Tech {
+            let light = project.compositions[&kind.comp()].node_named("light").unwrap();
+            replay.world.set_node(&project, handle, light, Property::Visible, Value::Bool(false));
+        }
+    }
+    for _ in 0..12 {
+        replay.step(&InputFrame::default());
+    }
+    let image = replay.frame_at(2);
+    let (from, to) = (brick_position(1, 0), brick_position(2, 3));
+    let half = Vec2::new(BRICK_W, BRICK_H) * 0.5 + Vec2::splat(4.0);
+    let (x, y) = ((from.x - half.x) as u32 * 2, (from.y - half.y) as u32 * 2);
+    let (w, h) = (((to.x - from.x) + 2.0 * half.x) as u32 * 2, ((to.y - from.y) + 2.0 * half.y) as u32 * 2);
+    let crop = golden::image::imageops::crop_imm(&image, x, y, w, h).to_image();
+    golden::check(&dir("golden"), "bricks_breaking_2x", &crop);
 }

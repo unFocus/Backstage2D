@@ -99,6 +99,18 @@ fn hidden(s: &Session, handle: Handle) -> bool {
     s.world.placement_override(handle, Property::Visible) == Some(Value::Bool(false))
 }
 
+/// Whether brick `handle` is playing its `break` clip, waiting to be hidden.
+fn breaking(s: &Session, handle: Handle) -> bool {
+    s.game.breaking.iter().any(|b| b.handle == handle)
+}
+
+/// Plays the clips out: ticks past every break, so broken bricks are hidden.
+fn after_breaks(s: &mut Session) {
+    let ticks = project::bricks::BREAK_LENGTH.flicks() / s.project.tick().flicks();
+    s.ticks(ticks as u32);
+    assert!(s.game.breaking.is_empty());
+}
+
 fn started() -> Session {
     let mut s = Session::new();
     assert_eq!(s.scene(), "Title");
@@ -323,11 +335,14 @@ fn a_brick_hit_breaks_that_brick_and_turns_the_ball() {
     until(&mut s, 60, |g| g.standing.len() < ROWS * COLUMNS);
     assert_eq!(s.game.standing.len(), ROWS * COLUMNS - 1, "one brick");
     let gone = s.game.handles.bricks[row * COLUMNS + column];
-    assert!(hidden(&s, gone), "it's hidden");
+    assert!(breaking(&s, gone), "it's breaking");
     assert!(!s.game.standing.iter().any(|b| b.handle == gone));
-    assert_eq!(s.game.handles.bricks.iter().filter(|&&h| hidden(&s, h)).count(), 1, "and only it");
     assert_eq!(s.game.velocity, Vec2::new(0.0, 300.0), "it bounces back down");
     assert!(s.game.ball.y - BALL_R >= under.max.y - 1e-3, "from under the brick: {}", s.game.ball);
+    s.game.velocity = Vec2::ZERO;
+    after_breaks(&mut s);
+    assert!(hidden(&s, gone), "then hidden");
+    assert_eq!(s.game.handles.bricks.iter().filter(|&&h| hidden(&s, h)).count(), 1, "and only it");
 }
 
 #[test]
@@ -336,7 +351,7 @@ fn a_ball_too_fast_to_see_still_hits_what_it_meets() {
     let under = brick_box(ROWS - 1, 6);
     let mut s = in_flight(Vec2::new(under.center().x, PADDLE_Y - 30.0), Vec2::new(0.0, -12_000.0));
     s.ticks(1);
-    let broken: Vec<_> = s.game.handles.bricks.iter().filter(|&&h| hidden(&s, h)).collect();
+    let broken: Vec<_> = s.game.handles.bricks.iter().filter(|&&h| breaking(&s, h)).collect();
     assert_eq!(
         broken,
         [&s.game.handles.bricks[(ROWS - 1) * COLUMNS + 6]],
@@ -413,9 +428,12 @@ fn a_stone_brick_cracks_on_the_first_hit_and_breaks_on_the_second() {
 
     shoot_up_at(&mut s, row, column);
     assert_eq!(brick_at(&s, row, column), None, "broken");
-    assert!(hidden(&s, brick.handle));
+    assert!(breaking(&s, brick.handle));
     assert_eq!((s.game.score, score_shown(&s)), (3, "Score 3".to_owned()));
     assert_eq!(names(&s.heard), ["chip", "brick"]);
+    s.game.velocity = Vec2::ZERO;
+    after_breaks(&mut s);
+    assert!(hidden(&s, brick.handle));
 }
 
 #[test]
@@ -640,7 +658,71 @@ fn each_tech_brick_is_a_light_that_goes_out_when_it_breaks() {
     assert_eq!(lit.len(), tech.len() + 1, "and nothing else");
     let gone = brick_at(&s, row, column).unwrap().handle;
     shoot_up_at(&mut s, row, column);
+    assert!(breaking(&s, gone) && !hidden(&s, gone), "it's still showing its break");
     let lit = lit_by(&s);
-    assert!(!lit.contains(&gone), "its light went out with it");
+    assert!(!lit.contains(&gone), "but its light went out at once");
     assert_eq!(lit.len(), tech.len(), "the others shine on");
+}
+
+/// What brick `handle` draws now, by node name: its colour multiply and
+/// opacity.
+fn drawn(s: &Session, handle: Handle, kind: project::Kind) -> Vec<(String, f32, f32)> {
+    let comp = &s.project.compositions[&kind.comp()];
+    let shown = s.world.looking_ahead(&s.project, backstage_core::Time::ZERO);
+    let now = backstage_core::Time::from_flicks(s.project.tick().flicks() * s.world.ticks() as i64);
+    let scene = backstage_core::evaluate(&s.project, &shown, now);
+    scene
+        .items
+        .iter()
+        .filter(|i| i.instance == Some(handle))
+        .map(|i| (comp.nodes[&i.node].name.clone(), i.color.multiply[0], i.opacity))
+        .collect()
+}
+
+#[test]
+fn a_broken_brick_plays_its_break_then_hides() {
+    use project::bricks::{BREAK_LENGTH, FLASH, break_clip};
+    let (row, column) = (ROWS - 1, 3);
+    let under = brick_box(row, column);
+    let mut s = in_flight(Vec2::new(under.center().x, under.max.y + 40.0), Vec2::new(0.0, -300.0));
+    until(&mut s, 60, |g| g.standing.len() < ROWS * COLUMNS);
+    let broke = s.world.ticks();
+    let gone = s.game.handles.bricks[row * COLUMNS + column];
+    let kind = project::level_kinds().into_iter().find(|&(r, c, _)| (r, c) == (row, column)).unwrap().2;
+    let instance = s.world.get(gone).unwrap();
+    let playing = instance.mixer.as_ref().and_then(|m| m.layers.last()).map(|l| l.animation);
+    assert_eq!(playing, Some(break_clip(kind)), "it plays its break");
+    assert!(!hidden(&s, gone), "and still shows");
+
+    // It flashes: the whole brick drawn brighter than white.
+    let items = drawn(&s, gone, kind);
+    let body = items.iter().find(|(name, _, _)| name == "body").expect("the body shows");
+    assert!(body.1 > 1.5, "it flashes: {items:?}");
+    assert!(!items.iter().any(|(name, _, _)| name.starts_with("shard")), "no shards yet");
+
+    // The ball already passes through it, on up to the brick above.
+    assert!(!s.game.obstacles().iter().any(|&(_, c)| c == backstage_core::collide::Collider::Aabb(under)));
+    s.game.ball = Vec2::new(under.center().x, under.max.y + 10.0);
+    s.game.velocity = Vec2::new(0.0, -300.0);
+    until(&mut s, 30, |g| g.ball.y < under.center().y);
+    assert!(s.game.velocity.y < 0.0, "nothing turned it: {}", s.game.velocity);
+    s.game.velocity = Vec2::ZERO;
+
+    // After the flash, shards, fading.
+    let tick = s.project.tick().flicks();
+    while s.world.ticks() < broke + (FLASH.flicks() / tick) as u64 + 2 {
+        s.ticks(1);
+    }
+    let items = drawn(&s, gone, kind);
+    assert!(!items.iter().any(|(name, _, _)| name == "body"), "the body's gone: {items:?}");
+    assert!(items.iter().any(|(name, _, _)| name.starts_with("shard")), "shards: {items:?}");
+
+    // Hidden once the clip has played, not a tick before.
+    let length = (BREAK_LENGTH.flicks() / tick) as u64;
+    while s.world.ticks() < broke + length {
+        assert!(!hidden(&s, gone), "tick {}", s.world.ticks());
+        s.ticks(1);
+    }
+    assert!(hidden(&s, gone), "hidden {length} ticks after it broke");
+    assert!(s.game.breaking.is_empty());
 }

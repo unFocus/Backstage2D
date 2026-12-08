@@ -9,8 +9,8 @@
             name: "stone brick",
             kind: Group,
             children: [
-                "node_0000002xge401",
-                "node_0000002xge40b",
+                "node_0000002xge404",
+                "node_0000002xge405",
             ],
         ),
         "node_0000002xge401": (
@@ -203,6 +203,31 @@
                 ],
             ),
         ),
+        "node_0000002xge404": (
+            name: "whole",
+            kind: Group,
+            children: [
+                "node_0000002xge401",
+                "node_0000002xge40b",
+            ],
+        ),
+        "node_0000002xge405": (
+            name: "shards",
+            kind: Group,
+            rest: (
+                visible: false,
+            ),
+            children: [
+                "node_0000002xge410",
+                "node_0000002xge411",
+                "node_0000002xge412",
+                "node_0000002xge413",
+                "node_0000002xge414",
+                "node_0000002xge415",
+                "node_0000002xge416",
+                "node_0000002xge417",
+            ],
+        ),
         "node_0000002xge40b": (
             name: "crack 1",
             kind: Shape(
@@ -224,6 +249,968 @@
             rest: (
                 visible: false,
             ),
+        ),
+        "node_0000002xge410": (
+            name: "shard 0",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(-6.880886, -4.3688855),
+                            LineTo(5.77287, -4.3688855),
+                            LineTo(7.988899, 4.292801),
+                            LineTo(-6.880886, 4.444971),
+                            Close,
+                        ],
+                        fill: Solid("#9a958c"),
+                        stroke: (
+                            paint: Solid("#6f6a62"),
+                            width: 0.8,
+                        ),
+                        material: "mat_0000002xg0w05",
+                    ),
+                ],
+                relief: [
+                    Soft(
+                        path: [
+                            MoveTo(-6.880886, -4.3688855),
+                            LineTo(5.77287, -4.3688855),
+                            LineTo(7.988899, 4.292801),
+                            LineTo(-6.880886, 4.444971),
+                            Close,
+                        ],
+                        lift: 2.5,
+                        width: 2.0,
+                    ),
+                ],
+            ),
+            rest: (
+                transform: (
+                    position: (-18.119114, -4.6311145),
+                ),
+            ),
+        ),
+        "node_0000002xge411": (
+            name: "shard 1",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(-7.4181, -3.8789268),
+                            LineTo(5.1042595, -3.8789268),
+                            LineTo(7.5159116, 2.975095),
+                            LineTo(-5.2020707, 4.7827597),
+                            Close,
+                        ],
+                        fill: Solid("#9a958c"),
+                        stroke: (
+                            paint: Solid("#6f6a62"),
+                            width: 0.8,
+                        ),
+                        material: "mat_0000002xg0w05",
+                    ),
+                ],
+                relief: [
+                    Soft(
+                        path: [
+                            MoveTo(-7.4181, -3.8789268),
+                            LineTo(5.1042595, -3.8789268),
+                            LineTo(7.5159116, 2.975095),
+                            LineTo(-5.2020707, 4.7827597),
+                            Close,
+                        ],
+                        lift: 2.5,
+                        width: 2.0,
+                    ),
+                ],
+            ),
+            rest: (
+                transform: (
+                    position: (-4.928144, -5.1210732),
+                ),
+            ),
+        ),
+        "node_0000002xge412": (
+            name: "shard 2",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(-5.982581, -4.007665),
+                            LineTo(5.038069, -4.007665),
+                            LineTo(4.515439, 5.168975),
+                            LineTo(-3.5709286, 2.8463566),
+                            Close,
+                        ],
+                        fill: Solid("#9a958c"),
+                        stroke: (
+                            paint: Solid("#6f6a62"),
+                            width: 0.8,
+                        ),
+                        material: "mat_0000002xg0w05",
+                    ),
+                ],
+                relief: [
+                    Soft(
+                        path: [
+                            MoveTo(-5.982581, -4.007665),
+                            LineTo(5.038069, -4.007665),
+                            LineTo(4.515439, 5.168975),
+                            LineTo(-3.5709286, 2.8463566),
+                            Close,
+                        ],
+                        lift: 2.5,
+                        width: 2.0,
+                    ),
+                ],
+            ),
+            rest: (
+                transform: (
+                    position: (6.158696, -4.992335),
+                ),
+            ),
+        ),
+        "node_0000002xge413": (
+            name: "shard 3",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(-6.770961, -4.152801),
+                            LineTo(7.0322742, -4.152801),
+                            LineTo(7.0322742, 3.281764),
+                            LineTo(-7.2935905, 5.023839),
+                            Close,
+                        ],
+                        fill: Solid("#9a958c"),
+                        stroke: (
+                            paint: Solid("#6f6a62"),
+                            width: 0.8,
+                        ),
+                        material: "mat_0000002xg0w05",
+                    ),
+                ],
+                relief: [
+                    Soft(
+                        path: [
+                            MoveTo(-6.770961, -4.152801),
+                            LineTo(7.0322742, -4.152801),
+                            LineTo(7.0322742, 3.281764),
+                            LineTo(-7.2935905, 5.023839),
+                            Close,
+                        ],
+                        lift: 2.5,
+                        width: 2.0,
+                    ),
+                ],
+            ),
+            rest: (
+                transform: (
+                    position: (17.967726, -4.847199),
+                ),
+            ),
+        ),
+        "node_0000002xge414": (
+            name: "shard 4",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(-6.7006187, -4.5550294),
+                            LineTo(8.169167, -4.7071996),
+                            LineTo(5.2320747, 4.631114),
+                            LineTo(-6.7006187, 4.631114),
+                            Close,
+                        ],
+                        fill: Solid("#9a958c"),
+                        stroke: (
+                            paint: Solid("#6f6a62"),
+                            width: 0.8,
+                        ),
+                        material: "mat_0000002xg0w05",
+                    ),
+                ],
+                relief: [
+                    Soft(
+                        path: [
+                            MoveTo(-6.7006187, -4.5550294),
+                            LineTo(8.169167, -4.7071996),
+                            LineTo(5.2320747, 4.631114),
+                            LineTo(-6.7006187, 4.631114),
+                            Close,
+                        ],
+                        lift: 2.5,
+                        width: 2.0,
+                    ),
+                ],
+            ),
+            rest: (
+                transform: (
+                    position: (-18.299381, 4.368886),
+                ),
+            ),
+        ),
+        "node_0000002xge415": (
+            name: "shard 5",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(-5.2112575, -4.217241),
+                            LineTo(7.506725, -6.024905),
+                            LineTo(5.8528814, 5.121073),
+                            LineTo(-8.14835, 5.121073),
+                            Close,
+                        ],
+                        fill: Solid("#9a958c"),
+                        stroke: (
+                            paint: Solid("#6f6a62"),
+                            width: 0.8,
+                        ),
+                        material: "mat_0000002xg0w05",
+                    ),
+                ],
+                relief: [
+                    Soft(
+                        path: [
+                            MoveTo(-5.2112575, -4.217241),
+                            LineTo(7.506725, -6.024905),
+                            LineTo(5.8528814, 5.121073),
+                            LineTo(-8.14835, 5.121073),
+                            Close,
+                        ],
+                        lift: 2.5,
+                        width: 2.0,
+                    ),
+                ],
+            ),
+            rest: (
+                transform: (
+                    position: (-4.918957, 3.878927),
+                ),
+            ),
+        ),
+        "node_0000002xge416": (
+            name: "shard 6",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(-4.7920585, -6.1536436),
+                            LineTo(3.2943091, -3.8310258),
+                            LineTo(7.9436526, 4.9923344),
+                            LineTo(-6.445902, 4.9923344),
+                            Close,
+                        ],
+                        fill: Solid("#9a958c"),
+                        stroke: (
+                            paint: Solid("#6f6a62"),
+                            width: 0.8,
+                        ),
+                        material: "mat_0000002xg0w05",
+                    ),
+                ],
+                relief: [
+                    Soft(
+                        path: [
+                            MoveTo(-4.7920585, -6.1536436),
+                            LineTo(3.2943091, -3.8310258),
+                            LineTo(7.9436526, 4.9923344),
+                            LineTo(-6.445902, 4.9923344),
+                            Close,
+                        ],
+                        lift: 2.5,
+                        width: 2.0,
+                    ),
+                ],
+            ),
+            rest: (
+                transform: (
+                    position: (7.379826, 4.0076656),
+                ),
+            ),
+        ),
+        "node_0000002xge417": (
+            name: "shard 7",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(-8.325268, -3.9761617),
+                            LineTo(6.000597, -5.7182364),
+                            LineTo(6.000597, 4.8471985),
+                            LineTo(-3.6759243, 4.8471985),
+                            Close,
+                        ],
+                        fill: Solid("#9a958c"),
+                        stroke: (
+                            paint: Solid("#6f6a62"),
+                            width: 0.8,
+                        ),
+                        material: "mat_0000002xg0w05",
+                    ),
+                ],
+                relief: [
+                    Soft(
+                        path: [
+                            MoveTo(-8.325268, -3.9761617),
+                            LineTo(6.000597, -5.7182364),
+                            LineTo(6.000597, 4.8471985),
+                            LineTo(-3.6759243, 4.8471985),
+                            Close,
+                        ],
+                        lift: 2.5,
+                        width: 2.0,
+                    ),
+                ],
+            ),
+            rest: (
+                transform: (
+                    position: (18.999403, 4.1528015),
+                ),
+            ),
+        ),
+    },
+    animations: {
+        "anim_0000002xge800": (
+            name: "break",
+            duration: "0.5s",
+            tracks: [
+                (
+                    node: "node_0000002xge410",
+                    property: X,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(-18.119114),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(-17.257948),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xge410",
+                    property: Y,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(-4.6311145),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(-0.078794),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xge410",
+                    property: ScaleX,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.5),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xge410",
+                    property: ScaleY,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.5),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xge410",
+                    property: Rotation,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(0.0),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(-7.896507),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xge411",
+                    property: X,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(-4.928144),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(-5.486152),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xge411",
+                    property: Y,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(-5.1210732),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.17239809),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xge411",
+                    property: ScaleX,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.5),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xge411",
+                    property: ScaleY,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.5),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xge411",
+                    property: Rotation,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(0.0),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(-12.130653),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xge412",
+                    property: X,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(6.158696),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(4.8255663),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xge412",
+                    property: Y,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(-4.992335),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.1897955),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xge412",
+                    property: ScaleX,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.5),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xge412",
+                    property: ScaleY,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.5),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xge412",
+                    property: Rotation,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(0.0),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(-19.0584),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xge413",
+                    property: X,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(17.967726),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(19.333464),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xge413",
+                    property: Y,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(-4.847199),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(-0.24168062),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xge413",
+                    property: ScaleX,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.5),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xge413",
+                    property: ScaleY,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.5),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xge413",
+                    property: Rotation,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(0.0),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(-4.890317),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xge414",
+                    property: X,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(-18.299381),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(-18.28966),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xge414",
+                    property: Y,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(4.368886),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(5.9560146),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xge414",
+                    property: ScaleX,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.5),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xge414",
+                    property: ScaleY,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.5),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xge414",
+                    property: Rotation,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(0.0),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(5.220583),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xge415",
+                    property: X,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(-4.918957),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(-4.610536),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xge415",
+                    property: Y,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(3.878927),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(5.706012),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xge415",
+                    property: ScaleX,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.5),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xge415",
+                    property: ScaleY,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.5),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xge415",
+                    property: Rotation,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(0.0),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(-3.3463802),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xge416",
+                    property: X,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(7.379826),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(7.6964626),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xge416",
+                    property: Y,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(4.0076656),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(5.715749),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xge416",
+                    property: ScaleX,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.5),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xge416",
+                    property: ScaleY,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.5),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xge416",
+                    property: Rotation,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(0.0),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(-5.3202066),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xge417",
+                    property: X,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(18.999403),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(19.105839),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xge417",
+                    property: Y,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(4.1528015),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(5.9474673),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xge417",
+                    property: ScaleX,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.5),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xge417",
+                    property: ScaleY,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.5),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xge417",
+                    property: Rotation,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(0.0),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(2.5073211),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xge404",
+                    property: Visible,
+                    keys: [
+                        (
+                            at: "0s",
+                            value: Bool(true),
+                            ease: Hold,
+                        ),
+                        (
+                            at: "2/30s",
+                            value: Bool(false),
+                            ease: Hold,
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xge404",
+                    property: ColorMultiply,
+                    keys: [
+                        (
+                            at: "0s",
+                            value: Rgba(2.6, 2.6, 2.6, 1.0),
+                            ease: Hold,
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xge405",
+                    property: Visible,
+                    keys: [
+                        (
+                            at: "0s",
+                            value: Bool(false),
+                            ease: Hold,
+                        ),
+                        (
+                            at: "2/30s",
+                            value: Bool(true),
+                            ease: Hold,
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xge405",
+                    property: ColorMultiply,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Rgba(2.0, 2.0, 2.0, 1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "7/30s",
+                            value: Rgba(1.0, 1.0, 1.0, 1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xge405",
+                    property: Opacity,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                            ease: Preset(EaseIn),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.0),
+                        ),
+                    ],
+                ),
+            ],
         ),
     },
 )

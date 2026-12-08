@@ -10,9 +10,12 @@
 //! bounces off the walls, the paddle (which aims it: the further from the
 //! middle, the steeper), and the bricks. Each brick has a kind
 //! ([`project::Kind`]): glass and tech break at a touch, stone takes two
-//! hits and bronze three, showing a crack for each hit survived. Breaking a
-//! tech brick sets off a surge (counted in [`BrickBreaker::surges`]): the
-//! backdrop ([`project::backdrop`]) plays its `surge` clip, its fibres
+//! hits and bronze three, showing a crack for each hit survived. A broken
+//! brick stops colliding at once and plays its `break` clip (a flash, then
+//! shards that splinter, crumble, crumple, or spark by kind, inside its own
+//! footprint), and is hidden when the clip has played. Breaking a tech
+//! brick puts out its light at once and sets off a surge (counted in
+//! [`BrickBreaker::surges`]): the backdrop ([`project::backdrop`]) plays its `surge` clip, its fibres
 //! flaring, then fades back to `idle`. Collision is
 //! `backstage_core::collide`'s swept queries, so a fast ball can't pass
 //! through anything. A ball past the bottom costs a life, and after the last
@@ -71,6 +74,8 @@ pub struct BrickBreaker {
     /// How much of the backdrop's surge is left to play, before it fades
     /// back to idle.
     pub surge_left: Option<Time>,
+    /// Bricks playing their `break` clip, hidden when it ends.
+    pub breaking: Vec<Breaking>,
     pub handles: Handles,
     /// The theme, started once and kept playing.
     pub music: Option<MusicId>,
@@ -84,6 +89,15 @@ pub struct Brick {
     /// Hits still to take before it breaks.
     pub hits_left: u32,
     pub handle: Handle,
+}
+
+/// A broken brick playing its `break` clip: the ball already passes
+/// through it.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Breaking {
+    pub handle: Handle,
+    /// How much of the clip is left before the brick is hidden.
+    pub left: Time,
 }
 
 /// What the ball can hit; a brick by its place in `standing`.
@@ -114,6 +128,7 @@ impl Game for BrickBreaker {
         if cx.scene() != Some("Play") {
             self.handles = Handles::default();
             self.standing.clear();
+            self.breaking.clear();
             if cx.scene() == Some("Over")
                 && let Some(root) = cx.root()
             {
@@ -124,6 +139,7 @@ impl Game for BrickBreaker {
         }
         let mut bricks = Vec::new();
         self.standing.clear();
+        self.breaking.clear();
         for (row, column, kind) in project::level_kinds() {
             if let Some(handle) = cx.find(&format!("brick {row}-{column}")) {
                 bricks.push(handle);
@@ -155,6 +171,7 @@ impl Game for BrickBreaker {
             return;
         }
         self.settle_backdrop(cx);
+        self.settle_breaks(cx);
         if self.cleared {
             return;
         }
@@ -272,11 +289,15 @@ impl BrickBreaker {
             return;
         }
         cx.play_sound("brick");
+        // The ball passes through it from now; it's hidden once its
+        // `break` clip has played.
         self.standing.remove(i);
-        cx.set(brick.handle, Property::Visible, Value::Bool(false));
+        cx.play(brick.handle, "break");
+        self.breaking.push(Breaking { handle: brick.handle, left: project::bricks::BREAK_LENGTH });
         self.score += brick.kind.points();
         self.show_score(cx);
         if brick.kind == Kind::Tech {
+            cx.set_node(brick.handle, "light", Property::Visible, Value::Bool(false));
             self.surges += 1;
             cx.play_sound("surge");
             if let Some(backdrop) = self.handles.backdrop {
@@ -303,6 +324,21 @@ impl BrickBreaker {
         if let Some(backdrop) = self.handles.backdrop {
             cx.crossfade(backdrop, "idle", Time::from_ratio(3, 10));
         }
+    }
+
+    /// Counts down the bricks breaking, and hides each whose clip has
+    /// played.
+    fn settle_breaks(&mut self, cx: &mut Cx) {
+        let dt = cx.dt();
+        for b in self.breaking.iter_mut() {
+            if b.left > dt {
+                b.left -= dt;
+            } else {
+                b.left = Time::ZERO;
+                cx.set(b.handle, Property::Visible, Value::Bool(false));
+            }
+        }
+        self.breaking.retain(|b| b.left > Time::ZERO);
     }
 
     fn show_score(&self, cx: &mut Cx) {

@@ -9,7 +9,8 @@
             name: "glass brick",
             kind: Group,
             children: [
-                "node_0000002xga401",
+                "node_0000002xga404",
+                "node_0000002xga405",
             ],
         ),
         "node_0000002xga401": (
@@ -119,6 +120,1183 @@
                     ),
                 ],
             ),
+        ),
+        "node_0000002xga404": (
+            name: "whole",
+            kind: Group,
+            children: [
+                "node_0000002xga401",
+            ],
+        ),
+        "node_0000002xga405": (
+            name: "shards",
+            kind: Group,
+            rest: (
+                visible: false,
+            ),
+            children: [
+                "node_0000002xga410",
+                "node_0000002xga411",
+                "node_0000002xga412",
+                "node_0000002xga413",
+                "node_0000002xga414",
+                "node_0000002xga415",
+                "node_0000002xga416",
+                "node_0000002xga417",
+                "node_0000002xga418",
+            ],
+        ),
+        "node_0000002xga410": (
+            name: "shard 0",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(5.4048615, 6.0512524),
+                            LineTo(-8.160746, -3.0256257),
+                            LineTo(2.7558827, -3.0256257),
+                            Close,
+                        ],
+                        fill: Solid("#e4f2f8"),
+                        stroke: (
+                            paint: Solid("#f4fbff"),
+                            width: 0.7,
+                        ),
+                        material: "mat_0000002xg0w04",
+                    ),
+                ],
+                relief: [
+                    Soft(
+                        path: [
+                            MoveTo(5.4048615, 6.0512524),
+                            LineTo(-8.160746, -3.0256257),
+                            LineTo(2.7558827, -3.0256257),
+                            Close,
+                        ],
+                        lift: 3.0,
+                        width: 3.0,
+                    ),
+                ],
+            ),
+            rest: (
+                transform: (
+                    position: (-5.7026906, -5.9743743),
+                ),
+            ),
+        ),
+        "node_0000002xga411": (
+            name: "shard 1",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(-3.1897893, 6.0512524),
+                            LineTo(-5.838768, -3.0256257),
+                            LineTo(9.028557, -3.0256257),
+                            Close,
+                        ],
+                        fill: Solid("#e4f2f8"),
+                        stroke: (
+                            paint: Solid("#f4fbff"),
+                            width: 0.7,
+                        ),
+                        material: "mat_0000002xg0w04",
+                    ),
+                ],
+                relief: [
+                    Soft(
+                        path: [
+                            MoveTo(-3.1897893, 6.0512524),
+                            LineTo(-5.838768, -3.0256257),
+                            LineTo(9.028557, -3.0256257),
+                            Close,
+                        ],
+                        lift: 3.0,
+                        width: 3.0,
+                    ),
+                ],
+            ),
+            rest: (
+                transform: (
+                    position: (2.8919601, -5.9743743),
+                ),
+            ),
+        ),
+        "node_0000002xga412": (
+            name: "shard 2",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(-15.703501, 6.018904),
+                            LineTo(-3.485155, -3.0579739),
+                            LineTo(9.594328, -3.0579739),
+                            LineTo(9.594328, 0.09704399),
+                            Close,
+                        ],
+                        fill: Solid("#e4f2f8"),
+                        stroke: (
+                            paint: Solid("#f4fbff"),
+                            width: 0.7,
+                        ),
+                        material: "mat_0000002xg0w04",
+                    ),
+                ],
+                relief: [
+                    Soft(
+                        path: [
+                            MoveTo(-15.703501, 6.018904),
+                            LineTo(-3.485155, -3.0579739),
+                            LineTo(9.594328, -3.0579739),
+                            LineTo(9.594328, 0.09704399),
+                            Close,
+                        ],
+                        lift: 3.0,
+                        width: 3.0,
+                    ),
+                ],
+            ),
+            rest: (
+                transform: (
+                    position: (15.405672, -5.942026),
+                ),
+            ),
+        ),
+        "node_0000002xga413": (
+            name: "shard 3",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(-17.995771, -2.9810958),
+                            LineTo(7.3020573, -8.902956),
+                            LineTo(7.3020573, 5.942026),
+                            LineTo(3.3916569, 5.942026),
+                            Close,
+                        ],
+                        fill: Solid("#e4f2f8"),
+                        stroke: (
+                            paint: Solid("#f4fbff"),
+                            width: 0.7,
+                        ),
+                        material: "mat_0000002xg0w04",
+                    ),
+                ],
+                relief: [
+                    Soft(
+                        path: [
+                            MoveTo(-17.995771, -2.9810958),
+                            LineTo(7.3020573, -8.902956),
+                            LineTo(7.3020573, 5.942026),
+                            LineTo(3.3916569, 5.942026),
+                            Close,
+                        ],
+                        lift: 3.0,
+                        width: 3.0,
+                    ),
+                ],
+            ),
+            rest: (
+                transform: (
+                    position: (17.697943, 3.0579739),
+                ),
+            ),
+        ),
+        "node_0000002xga414": (
+            name: "shard 4",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(-11.821842, -5.9487476),
+                            LineTo(9.565587, 2.9743743),
+                            LineTo(2.2562532, 2.9743743),
+                            Close,
+                        ],
+                        fill: Solid("#e4f2f8"),
+                        stroke: (
+                            paint: Solid("#f4fbff"),
+                            width: 0.7,
+                        ),
+                        material: "mat_0000002xg0w04",
+                    ),
+                ],
+                relief: [
+                    Soft(
+                        path: [
+                            MoveTo(-11.821842, -5.9487476),
+                            LineTo(9.565587, 2.9743743),
+                            LineTo(2.2562532, 2.9743743),
+                            Close,
+                        ],
+                        lift: 3.0,
+                        width: 3.0,
+                    ),
+                ],
+            ),
+            rest: (
+                transform: (
+                    position: (11.524013, 6.0256257),
+                ),
+            ),
+        ),
+        "node_0000002xga415": (
+            name: "shard 5",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(-2.5808136, -5.9487476),
+                            LineTo(11.497281, 2.9743743),
+                            LineTo(-8.916469, 2.9743743),
+                            Close,
+                        ],
+                        fill: Solid("#e4f2f8"),
+                        stroke: (
+                            paint: Solid("#f4fbff"),
+                            width: 0.7,
+                        ),
+                        material: "mat_0000002xg0w04",
+                    ),
+                ],
+                relief: [
+                    Soft(
+                        path: [
+                            MoveTo(-2.5808136, -5.9487476),
+                            LineTo(11.497281, 2.9743743),
+                            LineTo(-8.916469, 2.9743743),
+                            Close,
+                        ],
+                        lift: 3.0,
+                        width: 3.0,
+                    ),
+                ],
+            ),
+            rest: (
+                transform: (
+                    position: (2.2829845, 6.0256257),
+                ),
+            ),
+        ),
+        "node_0000002xga416": (
+            name: "shard 6",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(8.133938, -5.9487476),
+                            LineTo(1.7982836, 2.9743743),
+                            LineTo(-9.932223, 2.9743743),
+                            Close,
+                        ],
+                        fill: Solid("#e4f2f8"),
+                        stroke: (
+                            paint: Solid("#f4fbff"),
+                            width: 0.7,
+                        ),
+                        material: "mat_0000002xg0w04",
+                    ),
+                ],
+                relief: [
+                    Soft(
+                        path: [
+                            MoveTo(8.133938, -5.9487476),
+                            LineTo(1.7982836, 2.9743743),
+                            LineTo(-9.932223, 2.9743743),
+                            Close,
+                        ],
+                        lift: 3.0,
+                        width: 3.0,
+                    ),
+                ],
+            ),
+            rest: (
+                transform: (
+                    position: (-8.431767, 6.0256257),
+                ),
+            ),
+        ),
+        "node_0000002xga417": (
+            name: "shard 7",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(16.867626, -4.7710023),
+                            LineTo(-1.1985359, 4.1521196),
+                            LineTo(-7.834545, 4.1521196),
+                            LineTo(-7.834545, -3.5332365),
+                            Close,
+                        ],
+                        fill: Solid("#e4f2f8"),
+                        stroke: (
+                            paint: Solid("#f4fbff"),
+                            width: 0.7,
+                        ),
+                        material: "mat_0000002xg0w04",
+                    ),
+                ],
+                relief: [
+                    Soft(
+                        path: [
+                            MoveTo(16.867626, -4.7710023),
+                            LineTo(-1.1985359, 4.1521196),
+                            LineTo(-7.834545, 4.1521196),
+                            LineTo(-7.834545, -3.5332365),
+                            Close,
+                        ],
+                        lift: 3.0,
+                        width: 3.0,
+                    ),
+                ],
+            ),
+            rest: (
+                transform: (
+                    position: (-17.165455, 4.8478804),
+                ),
+            ),
+        ),
+        "node_0000002xga418": (
+            name: "shard 8",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(15.742487, 4.2289977),
+                            LineTo(-8.959684, 5.4667635),
+                            LineTo(-8.959684, -4.8478804),
+                            LineTo(2.1768818, -4.8478804),
+                            Close,
+                        ],
+                        fill: Solid("#e4f2f8"),
+                        stroke: (
+                            paint: Solid("#f4fbff"),
+                            width: 0.7,
+                        ),
+                        material: "mat_0000002xg0w04",
+                    ),
+                ],
+                relief: [
+                    Soft(
+                        path: [
+                            MoveTo(15.742487, 4.2289977),
+                            LineTo(-8.959684, 5.4667635),
+                            LineTo(-8.959684, -4.8478804),
+                            LineTo(2.1768818, -4.8478804),
+                            Close,
+                        ],
+                        lift: 3.0,
+                        width: 3.0,
+                    ),
+                ],
+            ),
+            rest: (
+                transform: (
+                    position: (-16.040316, -4.1521196),
+                ),
+            ),
+        ),
+    },
+    animations: {
+        "anim_0000002xga800": (
+            name: "break",
+            duration: "0.5s",
+            tracks: [
+                (
+                    node: "node_0000002xga410",
+                    property: X,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(-5.7026906),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(-6.320414),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga410",
+                    property: Y,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(-5.9743743),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(-6.665974),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga410",
+                    property: ScaleX,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.6),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga410",
+                    property: ScaleY,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.6),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga410",
+                    property: Rotation,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(0.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.21839851),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga411",
+                    property: X,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(2.8919601),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(3.2001646),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga411",
+                    property: Y,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(-5.9743743),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(-6.5590596),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga411",
+                    property: ScaleX,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.6),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga411",
+                    property: ScaleY,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.6),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga411",
+                    property: Rotation,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(0.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(2.0735128),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga412",
+                    property: X,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(15.405672),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(16.598814),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga412",
+                    property: Y,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(-5.942026),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(-6.3993382),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga412",
+                    property: ScaleX,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.6),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga412",
+                    property: ScaleY,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.6),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga412",
+                    property: Rotation,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(0.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(-2.6670413),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga413",
+                    property: X,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(17.697943),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(19.757282),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga413",
+                    property: Y,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(3.0579739),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(3.3991146),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga413",
+                    property: ScaleX,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.6),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga413",
+                    property: ScaleY,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.6),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga413",
+                    property: Rotation,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(0.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(3.9946709),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga414",
+                    property: X,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(11.524013),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(13.015007),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga414",
+                    property: Y,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(6.0256257),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(6.7758937),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga414",
+                    property: ScaleX,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.6),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga414",
+                    property: ScaleY,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.6),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga414",
+                    property: Rotation,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(0.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(-2.4907713),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga415",
+                    property: X,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(2.2829845),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(2.546958),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga415",
+                    property: Y,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(6.0256257),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(6.6340814),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga415",
+                    property: ScaleX,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.6),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga415",
+                    property: ScaleY,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.6),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga415",
+                    property: Rotation,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(0.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(-0.8728928),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga416",
+                    property: X,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(-8.431767),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(-9.206222),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga416",
+                    property: Y,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(6.0256257),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(6.592022),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga416",
+                    property: ScaleX,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.6),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga416",
+                    property: ScaleY,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.6),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga416",
+                    property: Rotation,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(0.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(-1.1897609),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga417",
+                    property: X,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(-17.165455),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(-19.692337),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga417",
+                    property: Y,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(4.8478804),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(5.5626082),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga417",
+                    property: ScaleX,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.6),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga417",
+                    property: ScaleY,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.6),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga417",
+                    property: Rotation,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(0.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(2.568873),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga418",
+                    property: X,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(-16.040316),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(-18.854061),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga418",
+                    property: Y,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(-4.1521196),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(-4.907993),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga418",
+                    property: ScaleX,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.6),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga418",
+                    property: ScaleY,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.6),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga418",
+                    property: Rotation,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(0.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(-5.890454),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga404",
+                    property: Visible,
+                    keys: [
+                        (
+                            at: "0s",
+                            value: Bool(true),
+                            ease: Hold,
+                        ),
+                        (
+                            at: "2/30s",
+                            value: Bool(false),
+                            ease: Hold,
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga404",
+                    property: ColorMultiply,
+                    keys: [
+                        (
+                            at: "0s",
+                            value: Rgba(2.6, 2.6, 2.6, 1.0),
+                            ease: Hold,
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga405",
+                    property: Visible,
+                    keys: [
+                        (
+                            at: "0s",
+                            value: Bool(false),
+                            ease: Hold,
+                        ),
+                        (
+                            at: "2/30s",
+                            value: Bool(true),
+                            ease: Hold,
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga405",
+                    property: ColorMultiply,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Rgba(2.0, 2.0, 2.0, 1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "7/30s",
+                            value: Rgba(1.0, 1.0, 1.0, 1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xga405",
+                    property: Opacity,
+                    keys: [
+                        (
+                            at: "2/30s",
+                            value: Number(1.0),
+                            ease: Preset(EaseIn),
+                        ),
+                        (
+                            at: "0.5s",
+                            value: Number(0.0),
+                        ),
+                    ],
+                ),
+            ],
         ),
     },
 )

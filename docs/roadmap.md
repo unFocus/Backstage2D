@@ -284,9 +284,16 @@ frames). The steps inside each milestone get planned when it starts.
       seed; dark tech panels inscribed in ogham ("SOLAS", light) with a
       self-lit inlay and a small light each, which goes out with the brick.
       A lacquered paddle with a self-lit strip; glossy slate walls.
-    - [ ] Break clips per material, with shards kept inside the brick's own
-      footprint. Shards flying over other bricks wait for a layering answer
-      (render layers or a draw-order override).
+    - [x] Break clips per material (`project::bricks`): each brick's
+      `break` clip flashes it past white, then swaps it for shards cut by a
+      seed when the project is built and hidden at rest (nothing spawns at
+      the break): glass splinters, stone crumbles, bronze crumples and
+      drops, tech throws sparks as its panel goes dark. Every shard stays
+      inside the brick's own footprint (a test plays each clip through).
+      The game stops colliding with a broken brick at once, puts a tech
+      brick's light out at once, and hides the brick once the clip has
+      played (`BrickBreaker::breaking`). Shards flying over other bricks
+      wait for a layering answer (render layers or a draw-order override).
     - [ ] Three levels, three colour stories: per-scene lighting settings
       (ambient, exposure, bloom), with light colours and tints.
     Goldens re-blessed after review.
