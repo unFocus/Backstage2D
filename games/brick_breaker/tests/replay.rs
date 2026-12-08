@@ -145,10 +145,12 @@ fn every_checked_in_replay_has_a_test() {
 }
 
 /// The autopilot clears the board: its frames show the title, the field
-/// ten bricks in, and the Over scene.
+/// ten bricks in, the backdrop flaring at the first surge, and the Over
+/// scene.
 #[test]
 fn the_clear_replay_clears_the_board() {
     let mut shot_mid_play = false;
+    let mut first_surge = None;
     let mut shots = Vec::new();
     check_replay("clear", |r| {
         let ticks = r.world.ticks();
@@ -160,12 +162,19 @@ fn the_clear_replay_clears_the_board() {
             shot_mid_play = true;
             shots.push(("clear_mid_play", r.frame()));
         }
+        // Four ticks after the first tech brick breaks: near the flare's peak.
+        if first_surge.is_none() && r.game.surges == 1 {
+            first_surge = Some(ticks);
+        }
+        if first_surge.is_some_and(|at| ticks == at + 4) {
+            shots.push(("clear_surge", r.frame()));
+        }
         if r.scenes.last().is_some_and(|(at, scene)| scene == "Over" && ticks == at + 30) {
             shots.push(("clear_over", r.frame()));
         }
     });
     let names: Vec<_> = shots.iter().map(|(name, _)| *name).collect();
-    assert_eq!(names, ["clear_title", "clear_mid_play", "clear_over"]);
+    assert_eq!(names, ["clear_title", "clear_mid_play", "clear_surge", "clear_over"]);
     for (name, image) in &shots {
         golden::check(&dir("golden"), name, image);
     }

@@ -561,3 +561,61 @@ fn the_theme_is_a_song_that_bakes() {
     assert_eq!(song.length, 32.0, "eight bars of four");
     assert_eq!((song.clips.len(), song.onsets.len()), (32, 184), "distinct notes baked, and notes");
 }
+
+/// What the backdrop plays on top: the last layer of its mixer, else its
+/// default.
+fn backdrop_playing(s: &Session) -> Option<backstage_core::AnimId> {
+    let backdrop = s.game.handles.backdrop.expect("the play scene has a backdrop");
+    let instance = s.world.get(backdrop).unwrap();
+    match instance.mixer.as_ref().and_then(|m| m.layers.last()) {
+        Some(layer) => Some(layer.animation),
+        None => s.world.default_animation(&s.project, backdrop),
+    }
+}
+
+/// How bright the backdrop's cyan fibres are drawn now: their colour
+/// multiply, which times their emission past 1 glows.
+fn fibre_brightness(s: &Session) -> f32 {
+    let backdrop = &s.project.compositions[&project::ids::BACKDROP];
+    let group = backdrop.node_named("fibres cyan").unwrap();
+    let fibre = backdrop.nodes[&group].children[0];
+    let shown = s.world.looking_ahead(&s.project, backstage_core::Time::ZERO);
+    let now = backstage_core::Time::from_flicks(s.project.tick().flicks() * s.world.ticks() as i64);
+    let scene = backstage_core::evaluate(&s.project, &shown, now);
+    let item = scene.items.iter().find(|i| i.node == fibre).expect("the fibre is drawn");
+    item.color.multiply[0]
+}
+
+#[test]
+fn breaking_a_tech_brick_flares_the_backdrop_then_it_settles() {
+    use project::ids::{BACKDROP_IDLE, BACKDROP_SURGE};
+    let (row, column) = (2, 2);
+    let mut s = column_open_to(row, column);
+    assert_eq!(backdrop_playing(&s), Some(BACKDROP_IDLE));
+    let resting = fibre_brightness(&s);
+    assert!(resting < 1.0, "at rest the fibres don't glow: {resting}");
+    shoot_up_at(&mut s, row, column);
+    assert_eq!(s.game.surges, 1);
+    assert_eq!(backdrop_playing(&s), Some(BACKDROP_SURGE));
+    s.ticks(4);
+    let flare = fibre_brightness(&s);
+    assert!(flare > 2.0, "they flare past white: {flare}");
+    // The surge plays out, then the backdrop fades back to idle.
+    s.ticks(70);
+    assert_eq!(backdrop_playing(&s), Some(BACKDROP_IDLE));
+    assert_eq!(s.game.surge_left, None);
+    s.ticks(30);
+    let settled = fibre_brightness(&s);
+    assert!(settled < 1.0, "and they rest again: {settled}");
+}
+
+#[test]
+fn other_bricks_dont_flare_the_backdrop() {
+    let (row, column) = (3, 2);
+    let mut s = column_open_to(row, column);
+    shoot_up_at(&mut s, row, column);
+    shoot_up_at(&mut s, row, column);
+    assert_eq!(brick_at(&s, row, column), None, "the stone broke");
+    assert_eq!(s.game.surges, 0);
+    assert_eq!(backdrop_playing(&s), Some(project::ids::BACKDROP_IDLE));
+}

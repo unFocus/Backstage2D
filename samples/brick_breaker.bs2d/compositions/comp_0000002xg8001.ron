@@ -25,13 +25,26 @@
                             CubicTo((3.8659935, -7.0), (7.0, -3.8659935), (7.0, 0.0)),
                             Close,
                         ],
-                        fill: Solid("#fafafa"),
+                        fill: Solid("#fff4e0"),
                         stroke: (
                             paint: Solid("#1d2433"),
                             width: 2.0,
                         ),
+                        material: "mat_0000002xg0w03",
                     ),
                 ],
+            ),
+            children: [
+                "node_0000002xg8402",
+            ],
+        ),
+        "node_0000002xg8402": (
+            name: "lamp",
+            kind: Light(
+                color: "#ffc888",
+                intensity: 2.5,
+                radius: 110.0,
+                height: 22.0,
             ),
         ),
     },

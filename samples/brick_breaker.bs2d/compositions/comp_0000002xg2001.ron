@@ -9,6 +9,7 @@
             name: "title",
             kind: Group,
             children: [
+                "node_0000002xg2405",
                 "node_0000002xg2482",
                 "node_0000002xg2483",
                 "node_0000002xg2484",
@@ -68,8 +69,9 @@
                 font: "asset_0000002xg0g01",
                 size: 40.0,
                 weight: 800.0,
-                color: "#1d2433",
+                color: "#e8e2d0",
                 align: Center,
+                material: "mat_0000002xg0w01",
             ),
             rest: (
                 transform: (
@@ -83,13 +85,21 @@
                 text: "Press Enter",
                 font: "asset_0000002xg0g01",
                 size: 22.0,
-                color: "#1d2433",
+                color: "#e8e2d0",
                 align: Center,
+                material: "mat_0000002xg0w01",
             ),
             rest: (
                 transform: (
                     position: (275.0, 362.0),
                 ),
+            ),
+        ),
+        "node_0000002xg2405": (
+            name: "backdrop",
+            kind: Instance(
+                comp: "comp_0000002xgp001",
+                time: Free(),
             ),
         ),
         "node_0000002xg2482": (

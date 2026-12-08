@@ -22,15 +22,18 @@
 use backstage_core::Figures;
 use backstage_core::input::Key;
 use backstage_core::{
-    Align, AnimId, Animation, Asset, AssetFiles, AssetId, AssetKind, Beats, Binding, ClockDef, ClockId,
-    Color, CompId, Composition, Ease, EasePreset, Envelope, Graph, Instance, Instrument, Key as Keyframe,
-    LoopMode, Node, NodeId, NodeKind, Note, Paint, Part, PathCmd, Pattern, Pitch, PointerButton, Project,
-    Property, Props, Shape, Song, SongNote, Sound, SoundId, StateId, Stroke, Synth, Text, TimeMode, Track,
-    Transition, Trigger, Value, Vec2, Vibrato, Voice, Wave,
+    Align, AnimId, Animation, Asset, AssetFiles, AssetId, AssetKind, Beats, Binding, Bloom, ClockDef,
+    ClockId, Color, CompId, Composition, Ease, EasePreset, Envelope, Graph, Instance, Instrument,
+    Key as Keyframe, Light, Lighting, LoopMode, Material, MaterialId, Node, NodeId, NodeKind, Note, Paint,
+    Part, PathCmd, Pattern, Pitch, PointerButton, Project, Property, Props, ReliefLayer, Shape, Song,
+    SongNote, Sound, SoundId, StateId, Stroke, StyledPath, Synth, Text, TimeMode, Track, Transition, Trigger,
+    Value, Vec2, Vibrato, Voice, Wave,
 };
 use backstage_core::{EditorPrefs, ProjectSettings, PublishSettings, Time};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+pub mod backdrop;
 
 /// Where things are, shared with the game code.
 pub mod layout {
@@ -65,8 +68,20 @@ pub mod ids {
     pub const BRONZE: CompId = CompId::from_raw(0xbb08_0001);
     pub const TECH: CompId = CompId::from_raw(0xbb09_0001);
     pub const OVER: CompId = CompId::from_raw(0xbb06_0001);
+    pub const WEAVE_TILE: CompId = CompId::from_raw(0xbb0a_0001);
+    pub const BACKDROP: CompId = CompId::from_raw(0xbb0b_0001);
+    pub const LIFE: CompId = CompId::from_raw(0xbb0c_0001);
 
     pub const BALL_HOP: AnimId = AnimId::from_raw(0xbb04_2000);
+    pub const BACKDROP_IDLE: AnimId = AnimId::from_raw(0xbb0b_2000);
+    pub const BACKDROP_SURGE: AnimId = AnimId::from_raw(0xbb0b_2001);
+
+    /// Text shows its own colour, unlit.
+    pub const INK_MATERIAL: MaterialId = MaterialId::from_raw(0xbb00_7001);
+    /// The backdrop's fibres: self-lit, glowing past white.
+    pub const FIBRE: MaterialId = MaterialId::from_raw(0xbb00_7002);
+    /// The ball: it shines.
+    pub const GLOW: MaterialId = MaterialId::from_raw(0xbb00_7003);
 
     pub const TITLE_SCENE: StateId = StateId::from_raw(0xbb01_3000);
     pub const PLAY_SCENE: StateId = StateId::from_raw(0xbb02_3000);
@@ -78,6 +93,9 @@ pub mod ids {
 /// The clock everything in play runs on: the game code moves the paddle
 /// and ball by its advance, so a hit-stop on it freezes the field.
 pub const PLAY_CLOCK: (&str, ClockId) = ("play", ClockId::from_raw(0xbb00_6001));
+
+/// How long the backdrop's `surge` clip lasts.
+pub const SURGE_LENGTH: Time = Time::from_flicks(backstage_core::FLICKS_PER_SECOND * 6 / 5);
 
 /// How long the Over scene stays before going back to the title.
 pub const OVER_FOR: Time = Time::from_secs(6);
@@ -401,13 +419,16 @@ fn outline(rgb: u32, width: f32) -> Option<Stroke> {
 }
 
 const INK: u32 = 0x1d2433;
+/// Text: bone white on the dark backdrop.
+const BONE: u32 = 0xe8e2d0;
 
 pub fn project() -> Project {
-    let compositions: BTreeMap<CompId, Composition> = [title(), play(), over(), paddle(), ball()]
-        .into_iter()
-        .chain([Kind::Glass, Kind::Stone, Kind::Bronze, Kind::Tech].map(brick))
-        .map(|c| (c.id, c))
-        .collect();
+    let compositions: BTreeMap<CompId, Composition> =
+        [title(), play(), over(), paddle(), ball(), life(), backdrop::tile(), backdrop::backdrop()]
+            .into_iter()
+            .chain([Kind::Glass, Kind::Stone, Kind::Bronze, Kind::Tech].map(brick))
+            .map(|c| (c.id, c))
+            .collect();
     let scene = |name: &str, comp| backstage_core::project::Scene { name: name.into(), comp };
     let director = Graph {
         start: TITLE_SCENE,
@@ -454,7 +475,12 @@ pub fn project() -> Project {
         settings: ProjectSettings {
             stage_width: STAGE_W as u32,
             stage_height: STAGE_H as u32,
-            background: Color::rgb8(0xf4, 0xf1, 0xea),
+            background: Color::rgb8(0x15, 0x17, 0x1d),
+            lighting: Some(Lighting {
+                exposure: 1.0,
+                bloom: Some(Bloom { threshold: 1.0, strength: 0.8, radius: 20.0 }),
+                ..Lighting::new(Color::rgb8(0x9a, 0x98, 0xa8))
+            }),
             ..ProjectSettings::default()
         },
         editor: EditorPrefs::default(),
@@ -465,7 +491,11 @@ pub fn project() -> Project {
         clocks: BTreeMap::from([(PLAY_CLOCK.1, ClockDef::new(PLAY_CLOCK.0))]),
         actions,
         sounds,
-        materials: BTreeMap::new(),
+        materials: BTreeMap::from([
+            (INK_MATERIAL, Material::emissive("ink", 1.0)),
+            (FIBRE, Material::emissive("fibre", 2.5)),
+            (GLOW, Material::emissive("glow", 1.6)),
+        ]),
     }
 }
 
@@ -483,10 +513,11 @@ fn composition(id: CompId, name: &str, nodes: Vec<(NodeId, Node)>, children: Vec
     }
 }
 
-/// A line of text in the project's font, in ink, at `(x, y)` on its baseline.
+/// A line of text in the project's font, in bone white (unlit), at `(x, y)` on its baseline.
 fn text(name: &str, line: &str, size: f32, weight: f32, align: Align, at: Vec2) -> Node {
-    let ink = Color::rgb8((INK >> 16) as u8, (INK >> 8) as u8, INK as u8);
+    let ink = Color::rgb8((BONE >> 16) as u8, (BONE >> 8) as u8, BONE as u8);
     let mut text = Text::new(line, FONT, size, ink);
+    text.material = Some(INK_MATERIAL);
     text.weight = weight;
     text.align = align;
     Node::new(name, NodeKind::Text(text)).with_rest(Props::at(at.x, at.y))
@@ -500,17 +531,30 @@ fn paddle() -> Composition {
     let body = Shape::rect(
         Vec2::new(-PADDLE_HALF_W, -PADDLE_HALF_H),
         Vec2::new(2.0 * PADDLE_HALF_W, 2.0 * PADDLE_HALF_H),
-        solid(0x2e3a55),
+        solid(0x8a93a8),
         outline(INK, 2.0),
     );
     let id = node(PADDLE, 1);
     composition(PADDLE, "Paddle", vec![(id, Node::new("body", NodeKind::Shape(body)))], vec![id])
 }
 
+/// The ball: it shines, and carries a warm light low over the stage, which
+/// rakes across the backdrop's weave.
 fn ball() -> Composition {
-    let body = Shape::ellipse(Vec2::ZERO, Vec2::splat(BALL_R), solid(0xfafafa), outline(INK, 2.0));
+    let mut body = Shape::ellipse(Vec2::ZERO, Vec2::splat(BALL_R), solid(0xfff4e0), outline(INK, 2.0));
+    body.paths[0].material = Some(GLOW);
     let id = node(BALL, 1);
-    let mut c = composition(BALL, "Ball", vec![(id, Node::new("body", NodeKind::Shape(body)))], vec![id]);
+    let lamp = node(BALL, 2);
+    let light = Light::new(Color::rgb8(0xff, 0xc8, 0x88), 2.5, 110.0, 22.0);
+    let mut c = composition(
+        BALL,
+        "Ball",
+        vec![
+            (id, Node::new("body", NodeKind::Shape(body)).with_children(vec![lamp])),
+            (lamp, Node::new("lamp", NodeKind::Light(light))),
+        ],
+        vec![id],
+    );
     // A hop for the title screen; in play the game moves the ball.
     let mut hop = Animation::new("hop", Time::from_ratio(4, 5), LoopMode::Loop);
     let key = |at: Time, y: f32, ease| Keyframe::new(at, Value::Number(y), ease);
@@ -525,6 +569,18 @@ fn ball() -> Composition {
     });
     c.animations.insert(BALL_HOP, hop);
     c
+}
+
+/// A life marker: the ball's look, without its light.
+fn life() -> Composition {
+    let body = Shape::ellipse(Vec2::ZERO, Vec2::splat(BALL_R), solid(0xfff4e0), outline(INK, 2.0));
+    let id = node(LIFE, 1);
+    composition(LIFE, "Life", vec![(id, Node::new("body", NodeKind::Shape(body)))], vec![id])
+}
+
+/// The backdrop, under everything in a scene.
+fn backdrop_node() -> Node {
+    instance("backdrop", BACKDROP, None, Props::default())
 }
 
 /// A brick of `kind`: its body, and hidden cracks (`crack 1`, `crack 2`)
@@ -574,9 +630,10 @@ pub fn brick_position(row: usize, column: usize) -> Vec2 {
 
 fn play() -> Composition {
     let wall = |name: &str, origin: Vec2, size: Vec2| {
-        Node::new(name, NodeKind::Shape(Shape::rect(origin, size, solid(INK), None)))
+        Node::new(name, NodeKind::Shape(Shape::rect(origin, size, solid(0x262b38), None)))
     };
     let mut nodes = vec![
+        (node(PLAY, 7), backdrop_node()),
         (node(PLAY, 1), wall("wall left", Vec2::ZERO, Vec2::new(LEFT, STAGE_H))),
         (node(PLAY, 2), wall("wall right", Vec2::new(RIGHT, 0.0), Vec2::new(STAGE_W - RIGHT, STAGE_H))),
         (node(PLAY, 3), wall("wall top", Vec2::ZERO, Vec2::new(STAGE_W, TOP))),
@@ -586,7 +643,7 @@ fn play() -> Composition {
         rest.transform.scale = Vec2::splat(0.75);
         nodes.push((
             node(PLAY, 10 + u64::from(life)),
-            instance(format!("life {}", life + 1), BALL, None, rest),
+            instance(format!("life {}", life + 1), LIFE, None, rest),
         ));
     }
     for (row, column, kind) in level_kinds() {
@@ -603,7 +660,7 @@ fn play() -> Composition {
         t.figures = Figures::Tabular;
     }
     nodes.push((node(PLAY, 6), score));
-    // Painter's order: walls, lives, bricks, then the paddle, ball, and score.
+    // Painter's order: the backdrop, walls, lives, bricks, then the paddle, ball, and score.
     let children = nodes.iter().map(|(id, _)| *id).collect();
     composition(PLAY, "Play", nodes, children)
 }
@@ -611,6 +668,7 @@ fn play() -> Composition {
 fn over() -> Composition {
     let middle = STAGE_W / 2.0;
     let nodes = vec![
+        (node(OVER, 4), backdrop_node()),
         (
             node(OVER, 1),
             text("headline", &headline_text(false), 48.0, 800.0, Align::Center, Vec2::new(middle, 170.0)),
@@ -623,7 +681,7 @@ fn over() -> Composition {
 }
 
 fn title() -> Composition {
-    let mut nodes = Vec::new();
+    let mut nodes = vec![(node(TITLE, 5), backdrop_node())];
     for (row, column, kind) in level_kinds() {
         if row < 3 && (2..8).contains(&column) {
             let n = node(TITLE, 0x100 + (row * COLUMNS + column) as u64);

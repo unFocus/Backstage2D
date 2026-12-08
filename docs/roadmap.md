@@ -271,10 +271,13 @@ frames). The steps inside each milestone get planned when it starts.
       kind; a tech brick sets off a surge (`BrickBreaker::surges`, and a
       sound) for the backdrop to answer. Flat looks for now; replays
       re-recorded.
-    - [ ] A knotwork backdrop generated from a seed: interlaced strands
-      with relief, a few emissive groups, and clips (`idle`, `wake`,
-      `surge`) that game events play. A ripple through the strands comes
-      later.
+    - [x] A knotwork backdrop (`project::backdrop`): a woven plait from
+      one 2×2-cell tile instanced in a grid and turned 45°, with relief the
+      ball's light rakes across; fibres on a few seeded strands, quiet at
+      rest (`idle`) and flaring past white when a tech brick breaks
+      (`surge`, then a fade back). Lighting is on: a dark slate field,
+      unlit bone text, a glowing ball carrying a warm light. A ripple
+      through the strands comes later.
     - [ ] Brick materials: thick reeded or pebbled glass that bends the
       backdrop, hammered bronze, carved stone, and ogham-inscribed tech
       inlay; a lit ball and paddle; glossy walls.

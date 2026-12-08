@@ -1,0 +1,265 @@
+#![enable(implicit_some)]
+#![enable(unwrap_variant_newtypes)]
+(
+    id: "comp_0000002xgm001",
+    name: "Weave tile",
+    root: "node_0000002xgm400",
+    nodes: {
+        "node_0000002xgm400": (
+            name: "weave tile",
+            kind: Group,
+            children: [
+                "node_0000002xgm401",
+            ],
+        ),
+        "node_0000002xgm401": (
+            name: "strands",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(-30.0, -15.0),
+                            LineTo(6.0, -15.0),
+                        ],
+                        stroke: (
+                            paint: Solid("#0b0c10"),
+                            width: 13.0,
+                            cap: Butt,
+                        ),
+                    ),
+                    (
+                        path: [
+                            MoveTo(24.0, -15.0),
+                            LineTo(30.0, -15.0),
+                        ],
+                        stroke: (
+                            paint: Solid("#0b0c10"),
+                            width: 13.0,
+                            cap: Butt,
+                        ),
+                    ),
+                    (
+                        path: [
+                            MoveTo(-30.0, 15.0),
+                            LineTo(-24.0, 15.0),
+                        ],
+                        stroke: (
+                            paint: Solid("#0b0c10"),
+                            width: 13.0,
+                            cap: Butt,
+                        ),
+                    ),
+                    (
+                        path: [
+                            MoveTo(-6.0, 15.0),
+                            LineTo(30.0, 15.0),
+                        ],
+                        stroke: (
+                            paint: Solid("#0b0c10"),
+                            width: 13.0,
+                            cap: Butt,
+                        ),
+                    ),
+                    (
+                        path: [
+                            MoveTo(-15.0, -30.0),
+                            LineTo(-15.0, -24.0),
+                        ],
+                        stroke: (
+                            paint: Solid("#0b0c10"),
+                            width: 13.0,
+                            cap: Butt,
+                        ),
+                    ),
+                    (
+                        path: [
+                            MoveTo(-15.0, -6.0),
+                            LineTo(-15.0, 30.0),
+                        ],
+                        stroke: (
+                            paint: Solid("#0b0c10"),
+                            width: 13.0,
+                            cap: Butt,
+                        ),
+                    ),
+                    (
+                        path: [
+                            MoveTo(15.0, -30.0),
+                            LineTo(15.0, 6.0),
+                        ],
+                        stroke: (
+                            paint: Solid("#0b0c10"),
+                            width: 13.0,
+                            cap: Butt,
+                        ),
+                    ),
+                    (
+                        path: [
+                            MoveTo(15.0, 24.0),
+                            LineTo(15.0, 30.0),
+                        ],
+                        stroke: (
+                            paint: Solid("#0b0c10"),
+                            width: 13.0,
+                            cap: Butt,
+                        ),
+                    ),
+                    (
+                        path: [
+                            MoveTo(-30.0, -15.0),
+                            LineTo(6.0, -15.0),
+                        ],
+                        stroke: (
+                            paint: Solid("#34363c"),
+                            width: 9.0,
+                            cap: Butt,
+                        ),
+                    ),
+                    (
+                        path: [
+                            MoveTo(24.0, -15.0),
+                            LineTo(30.0, -15.0),
+                        ],
+                        stroke: (
+                            paint: Solid("#34363c"),
+                            width: 9.0,
+                            cap: Butt,
+                        ),
+                    ),
+                    (
+                        path: [
+                            MoveTo(-30.0, 15.0),
+                            LineTo(-24.0, 15.0),
+                        ],
+                        stroke: (
+                            paint: Solid("#34363c"),
+                            width: 9.0,
+                            cap: Butt,
+                        ),
+                    ),
+                    (
+                        path: [
+                            MoveTo(-6.0, 15.0),
+                            LineTo(30.0, 15.0),
+                        ],
+                        stroke: (
+                            paint: Solid("#34363c"),
+                            width: 9.0,
+                            cap: Butt,
+                        ),
+                    ),
+                    (
+                        path: [
+                            MoveTo(-15.0, -30.0),
+                            LineTo(-15.0, -24.0),
+                        ],
+                        stroke: (
+                            paint: Solid("#34363c"),
+                            width: 9.0,
+                            cap: Butt,
+                        ),
+                    ),
+                    (
+                        path: [
+                            MoveTo(-15.0, -6.0),
+                            LineTo(-15.0, 30.0),
+                        ],
+                        stroke: (
+                            paint: Solid("#34363c"),
+                            width: 9.0,
+                            cap: Butt,
+                        ),
+                    ),
+                    (
+                        path: [
+                            MoveTo(15.0, -30.0),
+                            LineTo(15.0, 6.0),
+                        ],
+                        stroke: (
+                            paint: Solid("#34363c"),
+                            width: 9.0,
+                            cap: Butt,
+                        ),
+                    ),
+                    (
+                        path: [
+                            MoveTo(15.0, 24.0),
+                            LineTo(15.0, 30.0),
+                        ],
+                        stroke: (
+                            paint: Solid("#34363c"),
+                            width: 9.0,
+                            cap: Butt,
+                        ),
+                    ),
+                ],
+                relief: [
+                    Line(
+                        points: [
+                            (-30.0, -15.0),
+                            (6.0, -15.0),
+                        ],
+                        width: 5.0,
+                        amount: 3.5,
+                    ),
+                    Line(
+                        points: [
+                            (24.0, -15.0),
+                            (30.0, -15.0),
+                        ],
+                        width: 5.0,
+                        amount: 3.5,
+                    ),
+                    Line(
+                        points: [
+                            (-30.0, 15.0),
+                            (-24.0, 15.0),
+                        ],
+                        width: 5.0,
+                        amount: 3.5,
+                    ),
+                    Line(
+                        points: [
+                            (-6.0, 15.0),
+                            (30.0, 15.0),
+                        ],
+                        width: 5.0,
+                        amount: 3.5,
+                    ),
+                    Line(
+                        points: [
+                            (-15.0, -30.0),
+                            (-15.0, -24.0),
+                        ],
+                        width: 5.0,
+                        amount: 3.5,
+                    ),
+                    Line(
+                        points: [
+                            (-15.0, -6.0),
+                            (-15.0, 30.0),
+                        ],
+                        width: 5.0,
+                        amount: 3.5,
+                    ),
+                    Line(
+                        points: [
+                            (15.0, -30.0),
+                            (15.0, 6.0),
+                        ],
+                        width: 5.0,
+                        amount: 3.5,
+                    ),
+                    Line(
+                        points: [
+                            (15.0, 24.0),
+                            (15.0, 30.0),
+                        ],
+                        width: 5.0,
+                        amount: 3.5,
+                    ),
+                ],
+            ),
+        ),
+    },
+)

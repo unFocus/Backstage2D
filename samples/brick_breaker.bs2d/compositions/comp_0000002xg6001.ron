@@ -24,7 +24,7 @@
                             LineTo(-40.0, 6.0),
                             Close,
                         ],
-                        fill: Solid("#2e3a55"),
+                        fill: Solid("#8a93a8"),
                         stroke: (
                             paint: Solid("#1d2433"),
                             width: 2.0,

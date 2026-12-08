@@ -1,0 +1,38 @@
+#![enable(implicit_some)]
+#![enable(unwrap_variant_newtypes)]
+(
+    id: "comp_0000002xgr001",
+    name: "Life",
+    root: "node_0000002xgr400",
+    nodes: {
+        "node_0000002xgr400": (
+            name: "life",
+            kind: Group,
+            children: [
+                "node_0000002xgr401",
+            ],
+        ),
+        "node_0000002xgr401": (
+            name: "body",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(7.0, 0.0),
+                            CubicTo((7.0, 3.8659935), (3.8659935, 7.0), (0.0, 7.0)),
+                            CubicTo((-3.8659935, 7.0), (-7.0, 3.8659935), (-7.0, 0.0)),
+                            CubicTo((-7.0, -3.8659935), (-3.8659935, -7.0), (0.0, -7.0)),
+                            CubicTo((3.8659935, -7.0), (7.0, -3.8659935), (7.0, 0.0)),
+                            Close,
+                        ],
+                        fill: Solid("#fff4e0"),
+                        stroke: (
+                            paint: Solid("#1d2433"),
+                            width: 2.0,
+                        ),
+                    ),
+                ],
+            ),
+        ),
+    },
+)

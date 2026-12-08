@@ -11,8 +11,9 @@
 //! middle, the steeper), and the bricks. Each brick has a kind
 //! ([`project::Kind`]): glass and tech break at a touch, stone takes two
 //! hits and bronze three, showing a crack for each hit survived. Breaking a
-//! tech brick sets off a surge (counted in [`BrickBreaker::surges`]; the
-//! backdrop will answer it). Collision is
+//! tech brick sets off a surge (counted in [`BrickBreaker::surges`]): the
+//! backdrop ([`project::backdrop`]) plays its `surge` clip, its fibres
+//! flaring, then fades back to `idle`. Collision is
 //! `backstage_core::collide`'s swept queries, so a fast ball can't pass
 //! through anything. A ball past the bottom costs a life, and after the last
 //! one the game raises `lost`. A broken brick scores by its kind
@@ -67,6 +68,9 @@ pub struct BrickBreaker {
     pub standing: Vec<Brick>,
     /// How many tech bricks have broken this game.
     pub surges: u32,
+    /// How much of the backdrop's surge is left to play, before it fades
+    /// back to idle.
+    pub surge_left: Option<Time>,
     pub handles: Handles,
     /// The theme, started once and kept playing.
     pub music: Option<MusicId>,
@@ -98,6 +102,7 @@ pub struct Handles {
     pub ball: Option<Handle>,
     pub lives: Vec<Handle>,
     pub bricks: Vec<Handle>,
+    pub backdrop: Option<Handle>,
 }
 
 impl Game for BrickBreaker {
@@ -126,7 +131,14 @@ impl Game for BrickBreaker {
             }
         }
         let lives = (1..=LIVES).filter_map(|n| cx.find(&format!("life {n}"))).collect();
-        self.handles = Handles { paddle: cx.find("paddle"), ball: cx.find("ball"), lives, bricks };
+        self.handles = Handles {
+            paddle: cx.find("paddle"),
+            ball: cx.find("ball"),
+            lives,
+            bricks,
+            backdrop: cx.find("backdrop"),
+        };
+        self.surge_left = None;
         self.lives = LIVES;
         self.score = 0;
         self.surges = 0;
@@ -139,7 +151,11 @@ impl Game for BrickBreaker {
     }
 
     fn tick(&mut self, cx: &mut Cx) {
-        if cx.scene() != Some("Play") || self.cleared {
+        if cx.scene() != Some("Play") {
+            return;
+        }
+        self.settle_backdrop(cx);
+        if self.cleared {
             return;
         }
         // The play clock's last tick: zero while a hit-stop holds it, so
@@ -263,12 +279,29 @@ impl BrickBreaker {
         if brick.kind == Kind::Tech {
             self.surges += 1;
             cx.play_sound("surge");
+            if let Some(backdrop) = self.handles.backdrop {
+                cx.play(backdrop, "surge");
+                self.surge_left = Some(project::SURGE_LENGTH);
+            }
         }
         if self.standing.is_empty() {
             self.cleared = true;
             self.velocity = Vec2::ZERO;
             cx.play_sound("cleared");
             cx.raise("cleared");
+        }
+    }
+
+    /// Counts down a surge on the backdrop, then fades it back to idle.
+    fn settle_backdrop(&mut self, cx: &mut Cx) {
+        let Some(left) = self.surge_left else { return };
+        if left > cx.dt() {
+            self.surge_left = Some(left - cx.dt());
+            return;
+        }
+        self.surge_left = None;
+        if let Some(backdrop) = self.handles.backdrop {
+            cx.crossfade(backdrop, "idle", Time::from_ratio(3, 10));
         }
     }
 

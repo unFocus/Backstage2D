@@ -1,0 +1,2262 @@
+#![enable(implicit_some)]
+#![enable(unwrap_variant_newtypes)]
+(
+    id: "comp_0000002xgp001",
+    name: "Backdrop",
+    root: "node_0000002xgp400",
+    nodes: {
+        "node_0000002xgp400": (
+            name: "backdrop",
+            kind: Group,
+            children: [
+                "node_0000002xgp401",
+            ],
+        ),
+        "node_0000002xgp401": (
+            name: "weave",
+            kind: Group,
+            rest: (
+                transform: (
+                    position: (275.0, 200.0),
+                    rotation: 45.0,
+                ),
+            ),
+            children: [
+                "node_0000002xgp480",
+                "node_0000002xgp481",
+                "node_0000002xgp482",
+                "node_0000002xgp483",
+                "node_0000002xgp484",
+                "node_0000002xgp485",
+                "node_0000002xgp486",
+                "node_0000002xgp487",
+                "node_0000002xgp488",
+                "node_0000002xgp489",
+                "node_0000002xgp48a",
+                "node_0000002xgp48b",
+                "node_0000002xgp48c",
+                "node_0000002xgp48d",
+                "node_0000002xgp48e",
+                "node_0000002xgp48f",
+                "node_0000002xgp48g",
+                "node_0000002xgp48h",
+                "node_0000002xgp48j",
+                "node_0000002xgp48k",
+                "node_0000002xgp48m",
+                "node_0000002xgp48n",
+                "node_0000002xgp48p",
+                "node_0000002xgp48q",
+                "node_0000002xgp48r",
+                "node_0000002xgp48s",
+                "node_0000002xgp48t",
+                "node_0000002xgp48v",
+                "node_0000002xgp48w",
+                "node_0000002xgp48x",
+                "node_0000002xgp48y",
+                "node_0000002xgp48z",
+                "node_0000002xgp490",
+                "node_0000002xgp491",
+                "node_0000002xgp492",
+                "node_0000002xgp493",
+                "node_0000002xgp494",
+                "node_0000002xgp495",
+                "node_0000002xgp496",
+                "node_0000002xgp497",
+                "node_0000002xgp498",
+                "node_0000002xgp499",
+                "node_0000002xgp49a",
+                "node_0000002xgp49b",
+                "node_0000002xgp49c",
+                "node_0000002xgp49d",
+                "node_0000002xgp49e",
+                "node_0000002xgp49f",
+                "node_0000002xgp49g",
+                "node_0000002xgp49h",
+                "node_0000002xgp49j",
+                "node_0000002xgp49k",
+                "node_0000002xgp49m",
+                "node_0000002xgp49n",
+                "node_0000002xgp49p",
+                "node_0000002xgp49q",
+                "node_0000002xgp49r",
+                "node_0000002xgp49s",
+                "node_0000002xgp49t",
+                "node_0000002xgp49v",
+                "node_0000002xgp49w",
+                "node_0000002xgp49x",
+                "node_0000002xgp49y",
+                "node_0000002xgp49z",
+                "node_0000002xgp4a0",
+                "node_0000002xgp4a1",
+                "node_0000002xgp4a2",
+                "node_0000002xgp4a3",
+                "node_0000002xgp4a4",
+                "node_0000002xgp4a5",
+                "node_0000002xgp4a6",
+                "node_0000002xgp4a7",
+                "node_0000002xgp4a8",
+                "node_0000002xgp4a9",
+                "node_0000002xgp4aa",
+                "node_0000002xgp4ab",
+                "node_0000002xgp4ac",
+                "node_0000002xgp4ad",
+                "node_0000002xgp4ae",
+                "node_0000002xgp4af",
+                "node_0000002xgp4ag",
+                "node_0000002xgp4ah",
+                "node_0000002xgp4aj",
+                "node_0000002xgp4ak",
+                "node_0000002xgp4am",
+                "node_0000002xgp4an",
+                "node_0000002xgp4ap",
+                "node_0000002xgp4aq",
+                "node_0000002xgp4ar",
+                "node_0000002xgp4as",
+                "node_0000002xgp4at",
+                "node_0000002xgp4av",
+                "node_0000002xgp4aw",
+                "node_0000002xgp4ax",
+                "node_0000002xgp4ay",
+                "node_0000002xgp4az",
+                "node_0000002xgp4b0",
+                "node_0000002xgp4b1",
+                "node_0000002xgp4b2",
+                "node_0000002xgp4b3",
+                "node_0000002xgp4b4",
+                "node_0000002xgp4b5",
+                "node_0000002xgp4b6",
+                "node_0000002xgp4b7",
+                "node_0000002xgp4b8",
+                "node_0000002xgp4b9",
+                "node_0000002xgp4ba",
+                "node_0000002xgp4bb",
+                "node_0000002xgp4bc",
+                "node_0000002xgp4bd",
+                "node_0000002xgp4be",
+                "node_0000002xgp4bf",
+                "node_0000002xgp4bg",
+                "node_0000002xgp4bh",
+                "node_0000002xgp4bj",
+                "node_0000002xgp4bk",
+                "node_0000002xgp4bm",
+                "node_0000002xgp4bn",
+                "node_0000002xgp4bp",
+                "node_0000002xgp4bq",
+                "node_0000002xgp4br",
+                "node_0000002xgp4bs",
+                "node_0000002xgp4bt",
+                "node_0000002xgp4bv",
+                "node_0000002xgp4bw",
+                "node_0000002xgp4bx",
+                "node_0000002xgp4by",
+                "node_0000002xgp4bz",
+                "node_0000002xgp4c0",
+                "node_0000002xgp4c1",
+                "node_0000002xgp4c2",
+                "node_0000002xgp4c3",
+                "node_0000002xgp4c4",
+                "node_0000002xgp4c5",
+                "node_0000002xgp4c6",
+                "node_0000002xgp4c7",
+                "node_0000002xgp4c8",
+                "node_0000002xgp4c9",
+                "node_0000002xgp4ca",
+                "node_0000002xgp4cb",
+                "node_0000002xgp4cc",
+                "node_0000002xgp4cd",
+                "node_0000002xgp4ce",
+                "node_0000002xgp4cf",
+                "node_0000002xgp402",
+                "node_0000002xgp403",
+            ],
+        ),
+        "node_0000002xgp402": (
+            name: "fibres cyan",
+            kind: Group,
+            children: [
+                "node_0000002xgp500",
+                "node_0000002xgp501",
+                "node_0000002xgp502",
+            ],
+        ),
+        "node_0000002xgp403": (
+            name: "fibres magenta",
+            kind: Group,
+            children: [
+                "node_0000002xgp50g",
+                "node_0000002xgp50h",
+                "node_0000002xgp50j",
+            ],
+        ),
+        "node_0000002xgp480": (
+            name: "tile 0-0",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-330.0, -330.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp481": (
+            name: "tile 1-0",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-270.0, -330.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp482": (
+            name: "tile 2-0",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-210.0, -330.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp483": (
+            name: "tile 3-0",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-150.0, -330.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp484": (
+            name: "tile 4-0",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-90.0, -330.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp485": (
+            name: "tile 5-0",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-30.0, -330.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp486": (
+            name: "tile 6-0",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (30.0, -330.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp487": (
+            name: "tile 7-0",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (90.0, -330.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp488": (
+            name: "tile 8-0",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (150.0, -330.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp489": (
+            name: "tile 9-0",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (210.0, -330.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp48a": (
+            name: "tile 10-0",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (270.0, -330.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp48b": (
+            name: "tile 11-0",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (330.0, -330.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp48c": (
+            name: "tile 0-1",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-330.0, -270.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp48d": (
+            name: "tile 1-1",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-270.0, -270.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp48e": (
+            name: "tile 2-1",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-210.0, -270.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp48f": (
+            name: "tile 3-1",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-150.0, -270.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp48g": (
+            name: "tile 4-1",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-90.0, -270.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp48h": (
+            name: "tile 5-1",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-30.0, -270.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp48j": (
+            name: "tile 6-1",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (30.0, -270.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp48k": (
+            name: "tile 7-1",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (90.0, -270.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp48m": (
+            name: "tile 8-1",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (150.0, -270.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp48n": (
+            name: "tile 9-1",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (210.0, -270.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp48p": (
+            name: "tile 10-1",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (270.0, -270.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp48q": (
+            name: "tile 11-1",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (330.0, -270.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp48r": (
+            name: "tile 0-2",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-330.0, -210.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp48s": (
+            name: "tile 1-2",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-270.0, -210.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp48t": (
+            name: "tile 2-2",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-210.0, -210.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp48v": (
+            name: "tile 3-2",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-150.0, -210.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp48w": (
+            name: "tile 4-2",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-90.0, -210.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp48x": (
+            name: "tile 5-2",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-30.0, -210.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp48y": (
+            name: "tile 6-2",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (30.0, -210.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp48z": (
+            name: "tile 7-2",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (90.0, -210.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp490": (
+            name: "tile 8-2",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (150.0, -210.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp491": (
+            name: "tile 9-2",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (210.0, -210.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp492": (
+            name: "tile 10-2",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (270.0, -210.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp493": (
+            name: "tile 11-2",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (330.0, -210.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp494": (
+            name: "tile 0-3",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-330.0, -150.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp495": (
+            name: "tile 1-3",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-270.0, -150.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp496": (
+            name: "tile 2-3",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-210.0, -150.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp497": (
+            name: "tile 3-3",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-150.0, -150.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp498": (
+            name: "tile 4-3",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-90.0, -150.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp499": (
+            name: "tile 5-3",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-30.0, -150.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp49a": (
+            name: "tile 6-3",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (30.0, -150.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp49b": (
+            name: "tile 7-3",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (90.0, -150.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp49c": (
+            name: "tile 8-3",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (150.0, -150.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp49d": (
+            name: "tile 9-3",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (210.0, -150.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp49e": (
+            name: "tile 10-3",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (270.0, -150.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp49f": (
+            name: "tile 11-3",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (330.0, -150.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp49g": (
+            name: "tile 0-4",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-330.0, -90.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp49h": (
+            name: "tile 1-4",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-270.0, -90.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp49j": (
+            name: "tile 2-4",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-210.0, -90.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp49k": (
+            name: "tile 3-4",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-150.0, -90.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp49m": (
+            name: "tile 4-4",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-90.0, -90.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp49n": (
+            name: "tile 5-4",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-30.0, -90.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp49p": (
+            name: "tile 6-4",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (30.0, -90.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp49q": (
+            name: "tile 7-4",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (90.0, -90.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp49r": (
+            name: "tile 8-4",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (150.0, -90.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp49s": (
+            name: "tile 9-4",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (210.0, -90.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp49t": (
+            name: "tile 10-4",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (270.0, -90.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp49v": (
+            name: "tile 11-4",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (330.0, -90.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp49w": (
+            name: "tile 0-5",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-330.0, -30.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp49x": (
+            name: "tile 1-5",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-270.0, -30.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp49y": (
+            name: "tile 2-5",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-210.0, -30.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp49z": (
+            name: "tile 3-5",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-150.0, -30.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4a0": (
+            name: "tile 4-5",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-90.0, -30.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4a1": (
+            name: "tile 5-5",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-30.0, -30.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4a2": (
+            name: "tile 6-5",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (30.0, -30.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4a3": (
+            name: "tile 7-5",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (90.0, -30.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4a4": (
+            name: "tile 8-5",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (150.0, -30.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4a5": (
+            name: "tile 9-5",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (210.0, -30.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4a6": (
+            name: "tile 10-5",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (270.0, -30.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4a7": (
+            name: "tile 11-5",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (330.0, -30.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4a8": (
+            name: "tile 0-6",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-330.0, 30.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4a9": (
+            name: "tile 1-6",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-270.0, 30.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4aa": (
+            name: "tile 2-6",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-210.0, 30.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4ab": (
+            name: "tile 3-6",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-150.0, 30.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4ac": (
+            name: "tile 4-6",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-90.0, 30.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4ad": (
+            name: "tile 5-6",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-30.0, 30.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4ae": (
+            name: "tile 6-6",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (30.0, 30.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4af": (
+            name: "tile 7-6",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (90.0, 30.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4ag": (
+            name: "tile 8-6",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (150.0, 30.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4ah": (
+            name: "tile 9-6",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (210.0, 30.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4aj": (
+            name: "tile 10-6",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (270.0, 30.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4ak": (
+            name: "tile 11-6",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (330.0, 30.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4am": (
+            name: "tile 0-7",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-330.0, 90.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4an": (
+            name: "tile 1-7",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-270.0, 90.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4ap": (
+            name: "tile 2-7",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-210.0, 90.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4aq": (
+            name: "tile 3-7",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-150.0, 90.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4ar": (
+            name: "tile 4-7",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-90.0, 90.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4as": (
+            name: "tile 5-7",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-30.0, 90.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4at": (
+            name: "tile 6-7",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (30.0, 90.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4av": (
+            name: "tile 7-7",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (90.0, 90.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4aw": (
+            name: "tile 8-7",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (150.0, 90.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4ax": (
+            name: "tile 9-7",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (210.0, 90.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4ay": (
+            name: "tile 10-7",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (270.0, 90.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4az": (
+            name: "tile 11-7",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (330.0, 90.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4b0": (
+            name: "tile 0-8",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-330.0, 150.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4b1": (
+            name: "tile 1-8",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-270.0, 150.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4b2": (
+            name: "tile 2-8",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-210.0, 150.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4b3": (
+            name: "tile 3-8",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-150.0, 150.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4b4": (
+            name: "tile 4-8",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-90.0, 150.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4b5": (
+            name: "tile 5-8",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-30.0, 150.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4b6": (
+            name: "tile 6-8",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (30.0, 150.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4b7": (
+            name: "tile 7-8",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (90.0, 150.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4b8": (
+            name: "tile 8-8",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (150.0, 150.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4b9": (
+            name: "tile 9-8",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (210.0, 150.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4ba": (
+            name: "tile 10-8",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (270.0, 150.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4bb": (
+            name: "tile 11-8",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (330.0, 150.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4bc": (
+            name: "tile 0-9",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-330.0, 210.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4bd": (
+            name: "tile 1-9",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-270.0, 210.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4be": (
+            name: "tile 2-9",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-210.0, 210.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4bf": (
+            name: "tile 3-9",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-150.0, 210.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4bg": (
+            name: "tile 4-9",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-90.0, 210.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4bh": (
+            name: "tile 5-9",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-30.0, 210.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4bj": (
+            name: "tile 6-9",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (30.0, 210.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4bk": (
+            name: "tile 7-9",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (90.0, 210.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4bm": (
+            name: "tile 8-9",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (150.0, 210.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4bn": (
+            name: "tile 9-9",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (210.0, 210.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4bp": (
+            name: "tile 10-9",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (270.0, 210.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4bq": (
+            name: "tile 11-9",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (330.0, 210.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4br": (
+            name: "tile 0-10",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-330.0, 270.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4bs": (
+            name: "tile 1-10",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-270.0, 270.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4bt": (
+            name: "tile 2-10",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-210.0, 270.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4bv": (
+            name: "tile 3-10",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-150.0, 270.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4bw": (
+            name: "tile 4-10",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-90.0, 270.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4bx": (
+            name: "tile 5-10",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-30.0, 270.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4by": (
+            name: "tile 6-10",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (30.0, 270.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4bz": (
+            name: "tile 7-10",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (90.0, 270.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4c0": (
+            name: "tile 8-10",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (150.0, 270.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4c1": (
+            name: "tile 9-10",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (210.0, 270.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4c2": (
+            name: "tile 10-10",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (270.0, 270.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4c3": (
+            name: "tile 11-10",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (330.0, 270.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4c4": (
+            name: "tile 0-11",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-330.0, 330.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4c5": (
+            name: "tile 1-11",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-270.0, 330.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4c6": (
+            name: "tile 2-11",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-210.0, 330.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4c7": (
+            name: "tile 3-11",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-150.0, 330.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4c8": (
+            name: "tile 4-11",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-90.0, 330.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4c9": (
+            name: "tile 5-11",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (-30.0, 330.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4ca": (
+            name: "tile 6-11",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (30.0, 330.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4cb": (
+            name: "tile 7-11",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (90.0, 330.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4cc": (
+            name: "tile 8-11",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (150.0, 330.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4cd": (
+            name: "tile 9-11",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (210.0, 330.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4ce": (
+            name: "tile 10-11",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (270.0, 330.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp4cf": (
+            name: "tile 11-11",
+            kind: Instance(
+                comp: "comp_0000002xgm001",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (330.0, 330.0),
+                ),
+            ),
+        ),
+        "node_0000002xgp500": (
+            name: "fibre column 16",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(135.0, -358.0),
+                            LineTo(135.0, -356.0),
+                            MoveTo(135.0, -334.0),
+                            LineTo(135.0, -296.0),
+                            MoveTo(135.0, -274.0),
+                            LineTo(135.0, -236.0),
+                            MoveTo(135.0, -214.0),
+                            LineTo(135.0, -176.0),
+                            MoveTo(135.0, -154.0),
+                            LineTo(135.0, -116.0),
+                            MoveTo(135.0, -94.0),
+                            LineTo(135.0, -56.0),
+                            MoveTo(135.0, -34.0),
+                            LineTo(135.0, 4.0),
+                            MoveTo(135.0, 26.0),
+                            LineTo(135.0, 64.0),
+                            MoveTo(135.0, 86.0),
+                            LineTo(135.0, 124.0),
+                            MoveTo(135.0, 146.0),
+                            LineTo(135.0, 184.0),
+                            MoveTo(135.0, 206.0),
+                            LineTo(135.0, 244.0),
+                            MoveTo(135.0, 266.0),
+                            LineTo(135.0, 304.0),
+                            MoveTo(135.0, 326.0),
+                            LineTo(135.0, 358.0),
+                        ],
+                        stroke: (
+                            paint: Solid("#40f0ff"),
+                            width: 2.5,
+                        ),
+                        material: "mat_0000002xg0w02",
+                    ),
+                ],
+            ),
+        ),
+        "node_0000002xgp501": (
+            name: "fibre row 5",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(-358.0, -195.0),
+                            LineTo(-356.0, -195.0),
+                            MoveTo(-334.0, -195.0),
+                            LineTo(-296.0, -195.0),
+                            MoveTo(-274.0, -195.0),
+                            LineTo(-236.0, -195.0),
+                            MoveTo(-214.0, -195.0),
+                            LineTo(-176.0, -195.0),
+                            MoveTo(-154.0, -195.0),
+                            LineTo(-116.0, -195.0),
+                            MoveTo(-94.0, -195.0),
+                            LineTo(-56.0, -195.0),
+                            MoveTo(-34.0, -195.0),
+                            LineTo(4.0, -195.0),
+                            MoveTo(26.0, -195.0),
+                            LineTo(64.0, -195.0),
+                            MoveTo(86.0, -195.0),
+                            LineTo(124.0, -195.0),
+                            MoveTo(146.0, -195.0),
+                            LineTo(184.0, -195.0),
+                            MoveTo(206.0, -195.0),
+                            LineTo(244.0, -195.0),
+                            MoveTo(266.0, -195.0),
+                            LineTo(304.0, -195.0),
+                            MoveTo(326.0, -195.0),
+                            LineTo(358.0, -195.0),
+                        ],
+                        stroke: (
+                            paint: Solid("#40f0ff"),
+                            width: 2.5,
+                        ),
+                        material: "mat_0000002xg0w02",
+                    ),
+                ],
+            ),
+        ),
+        "node_0000002xgp502": (
+            name: "fibre row 8",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(-358.0, -105.0),
+                            LineTo(-326.0, -105.0),
+                            MoveTo(-304.0, -105.0),
+                            LineTo(-266.0, -105.0),
+                            MoveTo(-244.0, -105.0),
+                            LineTo(-206.0, -105.0),
+                            MoveTo(-184.0, -105.0),
+                            LineTo(-146.0, -105.0),
+                            MoveTo(-124.0, -105.0),
+                            LineTo(-86.0, -105.0),
+                            MoveTo(-64.0, -105.0),
+                            LineTo(-26.0, -105.0),
+                            MoveTo(-4.0, -105.0),
+                            LineTo(34.0, -105.0),
+                            MoveTo(56.0, -105.0),
+                            LineTo(94.0, -105.0),
+                            MoveTo(116.0, -105.0),
+                            LineTo(154.0, -105.0),
+                            MoveTo(176.0, -105.0),
+                            LineTo(214.0, -105.0),
+                            MoveTo(236.0, -105.0),
+                            LineTo(274.0, -105.0),
+                            MoveTo(296.0, -105.0),
+                            LineTo(334.0, -105.0),
+                            MoveTo(356.0, -105.0),
+                            LineTo(358.0, -105.0),
+                        ],
+                        stroke: (
+                            paint: Solid("#40f0ff"),
+                            width: 2.5,
+                        ),
+                        material: "mat_0000002xg0w02",
+                    ),
+                ],
+            ),
+        ),
+        "node_0000002xgp50g": (
+            name: "fibre row 15",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(-358.0, 105.0),
+                            LineTo(-356.0, 105.0),
+                            MoveTo(-334.0, 105.0),
+                            LineTo(-296.0, 105.0),
+                            MoveTo(-274.0, 105.0),
+                            LineTo(-236.0, 105.0),
+                            MoveTo(-214.0, 105.0),
+                            LineTo(-176.0, 105.0),
+                            MoveTo(-154.0, 105.0),
+                            LineTo(-116.0, 105.0),
+                            MoveTo(-94.0, 105.0),
+                            LineTo(-56.0, 105.0),
+                            MoveTo(-34.0, 105.0),
+                            LineTo(4.0, 105.0),
+                            MoveTo(26.0, 105.0),
+                            LineTo(64.0, 105.0),
+                            MoveTo(86.0, 105.0),
+                            LineTo(124.0, 105.0),
+                            MoveTo(146.0, 105.0),
+                            LineTo(184.0, 105.0),
+                            MoveTo(206.0, 105.0),
+                            LineTo(244.0, 105.0),
+                            MoveTo(266.0, 105.0),
+                            LineTo(304.0, 105.0),
+                            MoveTo(326.0, 105.0),
+                            LineTo(358.0, 105.0),
+                        ],
+                        stroke: (
+                            paint: Solid("#ff48c8"),
+                            width: 2.5,
+                        ),
+                        material: "mat_0000002xg0w02",
+                    ),
+                ],
+            ),
+        ),
+        "node_0000002xgp50h": (
+            name: "fibre column 15",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(105.0, -358.0),
+                            LineTo(105.0, -326.0),
+                            MoveTo(105.0, -304.0),
+                            LineTo(105.0, -266.0),
+                            MoveTo(105.0, -244.0),
+                            LineTo(105.0, -206.0),
+                            MoveTo(105.0, -184.0),
+                            LineTo(105.0, -146.0),
+                            MoveTo(105.0, -124.0),
+                            LineTo(105.0, -86.0),
+                            MoveTo(105.0, -64.0),
+                            LineTo(105.0, -26.0),
+                            MoveTo(105.0, -4.0),
+                            LineTo(105.0, 34.0),
+                            MoveTo(105.0, 56.0),
+                            LineTo(105.0, 94.0),
+                            MoveTo(105.0, 116.0),
+                            LineTo(105.0, 154.0),
+                            MoveTo(105.0, 176.0),
+                            LineTo(105.0, 214.0),
+                            MoveTo(105.0, 236.0),
+                            LineTo(105.0, 274.0),
+                            MoveTo(105.0, 296.0),
+                            LineTo(105.0, 334.0),
+                            MoveTo(105.0, 356.0),
+                            LineTo(105.0, 358.0),
+                        ],
+                        stroke: (
+                            paint: Solid("#ff48c8"),
+                            width: 2.5,
+                        ),
+                        material: "mat_0000002xg0w02",
+                    ),
+                ],
+            ),
+        ),
+        "node_0000002xgp50j": (
+            name: "fibre column 10",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(-45.0, -358.0),
+                            LineTo(-45.0, -356.0),
+                            MoveTo(-45.0, -334.0),
+                            LineTo(-45.0, -296.0),
+                            MoveTo(-45.0, -274.0),
+                            LineTo(-45.0, -236.0),
+                            MoveTo(-45.0, -214.0),
+                            LineTo(-45.0, -176.0),
+                            MoveTo(-45.0, -154.0),
+                            LineTo(-45.0, -116.0),
+                            MoveTo(-45.0, -94.0),
+                            LineTo(-45.0, -56.0),
+                            MoveTo(-45.0, -34.0),
+                            LineTo(-45.0, 4.0),
+                            MoveTo(-45.0, 26.0),
+                            LineTo(-45.0, 64.0),
+                            MoveTo(-45.0, 86.0),
+                            LineTo(-45.0, 124.0),
+                            MoveTo(-45.0, 146.0),
+                            LineTo(-45.0, 184.0),
+                            MoveTo(-45.0, 206.0),
+                            LineTo(-45.0, 244.0),
+                            MoveTo(-45.0, 266.0),
+                            LineTo(-45.0, 304.0),
+                            MoveTo(-45.0, 326.0),
+                            LineTo(-45.0, 358.0),
+                        ],
+                        stroke: (
+                            paint: Solid("#ff48c8"),
+                            width: 2.5,
+                        ),
+                        material: "mat_0000002xg0w02",
+                    ),
+                ],
+            ),
+        ),
+    },
+    animations: {
+        "anim_0000002xgp800": (
+            name: "idle",
+            duration: "4s",
+            looping: PingPong,
+            tracks: [
+                (
+                    node: "node_0000002xgp402",
+                    property: ColorMultiply,
+                    keys: [
+                        (
+                            at: "0s",
+                            value: Rgba(0.15, 0.15, 0.15, 1.0),
+                            ease: Preset(EaseInOut),
+                        ),
+                        (
+                            at: "4s",
+                            value: Rgba(0.3, 0.3, 0.3, 1.0),
+                            ease: Preset(EaseInOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgp403",
+                    property: ColorMultiply,
+                    keys: [
+                        (
+                            at: "0s",
+                            value: Rgba(0.3, 0.3, 0.3, 1.0),
+                            ease: Preset(EaseInOut),
+                        ),
+                        (
+                            at: "4s",
+                            value: Rgba(0.15, 0.15, 0.15, 1.0),
+                            ease: Preset(EaseInOut),
+                        ),
+                    ],
+                ),
+            ],
+        ),
+        "anim_0000002xgp801": (
+            name: "surge",
+            duration: "1.2s",
+            tracks: [
+                (
+                    node: "node_0000002xgp402",
+                    property: ColorMultiply,
+                    keys: [
+                        (
+                            at: "0s",
+                            value: Rgba(0.3, 0.3, 0.3, 1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.08s",
+                            value: Rgba(2.4, 2.4, 2.4, 1.0),
+                            ease: Preset(EaseInOut),
+                        ),
+                        (
+                            at: "1.2s",
+                            value: Rgba(0.15, 0.15, 0.15, 1.0),
+                            ease: Preset(EaseInOut),
+                        ),
+                    ],
+                ),
+                (
+                    node: "node_0000002xgp403",
+                    property: ColorMultiply,
+                    keys: [
+                        (
+                            at: "0s",
+                            value: Rgba(0.3, 0.3, 0.3, 1.0),
+                            ease: Preset(EaseOut),
+                        ),
+                        (
+                            at: "0.08s",
+                            value: Rgba(2.0, 2.0, 2.0, 1.0),
+                            ease: Preset(EaseInOut),
+                        ),
+                        (
+                            at: "1.2s",
+                            value: Rgba(0.3, 0.3, 0.3, 1.0),
+                            ease: Preset(EaseInOut),
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    },
+    default_animation: "anim_0000002xgp800",
+)

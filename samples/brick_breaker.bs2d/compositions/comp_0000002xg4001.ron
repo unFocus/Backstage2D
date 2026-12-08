@@ -9,6 +9,7 @@
             name: "play",
             kind: Group,
             children: [
+                "node_0000002xg4407",
                 "node_0000002xg4401",
                 "node_0000002xg4402",
                 "node_0000002xg4403",
@@ -82,7 +83,7 @@
                             LineTo(0.0, 400.0),
                             Close,
                         ],
-                        fill: Solid("#1d2433"),
+                        fill: Solid("#262b38"),
                     ),
                 ],
             ),
@@ -99,7 +100,7 @@
                             LineTo(540.0, 400.0),
                             Close,
                         ],
-                        fill: Solid("#1d2433"),
+                        fill: Solid("#262b38"),
                     ),
                 ],
             ),
@@ -116,7 +117,7 @@
                             LineTo(0.0, 10.0),
                             Close,
                         ],
-                        fill: Solid("#1d2433"),
+                        fill: Solid("#262b38"),
                     ),
                 ],
             ),
@@ -152,8 +153,9 @@
                 font: "asset_0000002xg0g01",
                 size: 20.0,
                 weight: 700.0,
-                color: "#1d2433",
+                color: "#e8e2d0",
                 figures: Tabular,
+                material: "mat_0000002xg0w01",
             ),
             rest: (
                 transform: (
@@ -161,10 +163,17 @@
                 ),
             ),
         ),
+        "node_0000002xg4407": (
+            name: "backdrop",
+            kind: Instance(
+                comp: "comp_0000002xgp001",
+                time: Free(),
+            ),
+        ),
         "node_0000002xg440a": (
             name: "life 1",
             kind: Instance(
-                comp: "comp_0000002xg8001",
+                comp: "comp_0000002xgr001",
                 time: Free(),
             ),
             rest: (
@@ -177,7 +186,7 @@
         "node_0000002xg440b": (
             name: "life 2",
             kind: Instance(
-                comp: "comp_0000002xg8001",
+                comp: "comp_0000002xgr001",
                 time: Free(),
             ),
             rest: (
@@ -190,7 +199,7 @@
         "node_0000002xg440c": (
             name: "life 3",
             kind: Instance(
-                comp: "comp_0000002xg8001",
+                comp: "comp_0000002xgr001",
                 time: Free(),
             ),
             rest: (
