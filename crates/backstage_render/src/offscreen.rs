@@ -12,16 +12,19 @@ pub const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unor
 
 /// Set to `1` to force wgpu's fallback (software) adapter, e.g. lavapipe.
 /// Tests always set it so they run without a GPU and render deterministically.
+/// Metal on macOS has no software fallback adapter, so this is ignored there.
 pub const FALLBACK_ENV: &str = "BACKSTAGE_WGPU_FALLBACK";
 
 /// Adapter selection shared by every process: the high-performance GPU, or
-/// the software fallback when `BACKSTAGE_WGPU_FALLBACK=1`.
+/// the software fallback when `BACKSTAGE_WGPU_FALLBACK=1` (ignored on macOS,
+/// where Metal has no software adapter).
 pub fn adapter_options<'a, 'w>(
     surface: Option<&'a wgpu::Surface<'w>>,
 ) -> wgpu::RequestAdapterOptions<'a, 'w> {
     wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,
-        force_fallback_adapter: std::env::var(FALLBACK_ENV).is_ok_and(|v| v == "1"),
+        force_fallback_adapter: !cfg!(target_os = "macos")
+            && std::env::var(FALLBACK_ENV).is_ok_and(|v| v == "1"),
         compatible_surface: surface,
         ..Default::default()
     }

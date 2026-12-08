@@ -120,6 +120,12 @@ fn load(name: &str) -> InputLog {
 /// Plays `name`'s log, checking it against its expectation (or blessing
 /// one). `shoot` gets each tick's replay, to take golden frames.
 fn check_replay(name: &str, mut shoot: impl FnMut(&Replay)) {
+    if blessing() && !cfg!(target_os = "linux") {
+        panic!(
+            "replays include golden frames and must be blessed on Linux (lavapipe), not {}",
+            std::env::consts::OS
+        );
+    }
     let mut replay = Replay::new();
     for frame in load(name).frames() {
         replay.step(frame);

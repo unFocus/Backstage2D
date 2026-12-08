@@ -1107,28 +1107,30 @@ mod tests {
         assert!(lit.at(68, 50)[0] > 240, "and the marker glows: {:?}", lit.at(68, 50));
     }
 
-    /// A software device with timestamp queries, which `HeadlessGpu` doesn't
-    /// request.
-    fn timed_device() -> (wgpu::Device, wgpu::Queue) {
+    /// A device with timestamp queries when the adapter supports them, which
+    /// `HeadlessGpu` doesn't request.
+    fn timed_device() -> (wgpu::Device, wgpu::Queue, wgpu::AdapterInfo) {
         // SAFETY: as in `Rig::new`.
         unsafe { std::env::set_var(FALLBACK_ENV, "1") };
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let adapter = pollster::block_on(instance.request_adapter(&backstage_render::adapter_options(None)))
-            .expect("software adapter");
-        assert!(adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY), "lavapipe has timestamps");
+            .expect("adapter");
+        let info = adapter.get_info();
         let descriptor = wgpu::DeviceDescriptor {
-            required_features: wgpu::Features::TIMESTAMP_QUERY,
+            required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
             ..Default::default()
         };
-        pollster::block_on(adapter.request_device(&descriptor)).expect("device")
+        let (device, queue) = pollster::block_on(adapter.request_device(&descriptor)).expect("device");
+        (device, queue, info)
     }
 
     #[test]
     fn timing_reports_each_pass_and_memory_counts_targets_and_maps() {
-        let (device, queue) = timed_device();
+        let (device, queue, info) = timed_device();
         let mut renderer = LitRenderer::new(&device, backstage_render::OFFSCREEN_FORMAT);
         renderer.set_shapes(&device, &queue, &[ArtShape::plain(disc(40.0, fill(200, 200, 200)))], 16.0);
-        assert!(renderer.enable_timing(&device, &queue));
+        let has_timestamps = device.features().contains(wgpu::Features::TIMESTAMP_QUERY);
+        assert_eq!(renderer.enable_timing(&device, &queue), has_timestamps);
         let items = [Item { shape: 0, transform: at(100.0, 50.0) }];
         let mut times = None;
         for _ in 0..3 {
@@ -1138,9 +1140,16 @@ mod tests {
             device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             times = renderer.pass_times(&device).or(times);
         }
-        let times = times.expect("a readback finished");
-        assert!(times.iter().all(|ms| ms.is_finite() && *ms >= 0.0), "{times:?}");
-        assert!(times[0] > 0.0, "the art pass takes time: {times:?}");
+        // On Apple Silicon Metal TBDR, wgpu's same-command-buffer `resolve_query_set`
+        // reads the final pass's `endOfFragmentSampleIndex` from the previous frame
+        // (`end < begin`), so `pass_millis` returns `None`.
+        if has_timestamps && info.backend != wgpu::Backend::Metal {
+            let times = times.expect("a readback finished");
+            assert!(times.iter().all(|ms| ms.is_finite() && *ms >= 0.0), "{times:?}");
+            assert!(times[0] > 0.0, "the art pass takes time: {times:?}");
+        } else if let Some(times) = times {
+            assert!(times.iter().all(|ms| ms.is_finite() && *ms >= 0.0), "{times:?}");
+        }
 
         let (targets, maps) = renderer.memory();
         assert_eq!(targets, target_bytes_per_pixel() * SIZE.0 as u64 * SIZE.1 as u64);
