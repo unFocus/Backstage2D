@@ -8,22 +8,33 @@ containers or `rpm-ostree` layering.
 - Rust stable through rustup. `rust-toolchain.toml` pins the channel and
   components.
 - GTK 4 dev files (headers and `.pc`), needed to build `backstage_tools`.
-  The system image ships the GTK runtime but not the dev files.
+  On Bazzite the system image ships the GTK runtime but not the dev files;
+  on macOS Homebrew provides both headers and runtime.
 - cmake and a C compiler: `backstage_audio` builds libopus (BSD) from
-  source and links it statically (ADR 0012). The system has `cc`; cmake
-  comes from brew.
-- ALSA dev files (`alsa.pc` and headers) for cpal, the player's audio
-  device layer. The system image ships `libasound.so.2` but not the dev
-  files; brew's `alsa-lib` provides them. As with GTK, the binary is built
-  against brew's headers and loads the system's library (no rpath into
-  brew); on Bazzite, ALSA reaches PipeWire through its ALSA plugin.
+  source and links it statically (ADR 0012). On Linux the system has `cc`
+  and cmake comes from brew; on macOS Xcode Command Line Tools provide `cc`.
+- **Linux only:** ALSA dev files (`alsa.pc` and headers) for cpal, the
+  player's audio device layer. The system image ships `libasound.so.2` but
+  not the dev files; brew's `alsa-lib` provides them. As with GTK, the binary
+  is built against brew's headers and loads the system's library (no rpath
+  into brew); on Bazzite, ALSA reaches PipeWire through its ALSA plugin.
   `ldd target/debug/backstage_player | grep asound` shows `/usr/lib64`.
-- A Vulkan driver. The system Mesa RADV works; wgpu picks the GPU itself.
+  On macOS cpal uses Core Audio, so no ALSA package is needed.
+- A Vulkan 1.3 driver (Linux; Mesa RADV works) or Metal (macOS); wgpu picks
+  the GPU itself.
 
 ## Install
+
+### Linux (Bazzite / Homebrew)
 ```sh
 brew install gtk4 pkgconf cmake alsa-lib
 ```
+
+### macOS (Apple Silicon or Intel)
+```sh
+brew install gtk4 pkgconf cmake
+```
+With Homebrew on `PATH` (`/opt/homebrew/bin` on Apple Silicon), `cargo build --workspace` finds `pkgconf` and GTK 4 without extra environment variables. On macOS, editor shortcuts use `⌘` (and `⌘+click` picks the deepest node, `⌘Q` or `Ctrl+Q` quits the player, and `Ctrl+⌘+F` or `F11` toggles fullscreen), runtime files fall back to `$TMPDIR/bs2d/`, and crash recovery lives under `~/Library/Application Support/Backstage2D/recovery/` (unless `XDG_RUNTIME_DIR` / `XDG_STATE_HOME` are set).
 
 The system `/usr/bin/pkg-config` comes first on `PATH` and can't see brew's
 `.pc` files, so point the build at brew's pkgconf:
@@ -89,20 +100,21 @@ A project that fails to load at startup is shown in a banner, and no stage
 is started until one opens, the same as after Close.
 
 Runtime files (the socket and frame rings) live in
-`$XDG_RUNTIME_DIR/backstage2d/`. Files left by processes that died are
+`$XDG_RUNTIME_DIR/backstage2d/` on Linux (or `$TMPDIR/bs2d/` on macOS
+when `XDG_RUNTIME_DIR` is unset). Files left by processes that died are
 cleaned up the next time the editor starts.
 
 ## Editor keys
-- **Ctrl+O / Ctrl+S / Ctrl+Shift+S:** open, save, save as (also in the
+- **Ctrl+O / Ctrl+S / Ctrl+Shift+S** (⌘ on macOS): open, save, save as (also in the
   header menu). Opening or closing with unsaved changes asks first.
-- **Ctrl+N / Ctrl+W / Ctrl+Q:** new, close, quit.
-- **Ctrl+Enter:** Play: publish the edited project (unsaved edits included)
+- **Ctrl+N / Ctrl+W / Ctrl+Q** (⌘ on macOS): new, close, quit.
+- **Ctrl+Enter** (`⌘Return` on macOS): Play: publish the edited project (unsaved edits included)
   to a temporary movie and run `backstage_player` on it, replacing a running
   one.
 - **Shift+F12:** Publish the movie, with no dialog, to `<name>.bs2m` beside
   the project (or the file set in the Properties panel's document view). An
   untitled project asks where.
-- **Ctrl+Z / Ctrl+Shift+Z:** undo and redo (or the header buttons).
+- **Ctrl+Z / Ctrl+Shift+Z** (`⌘Z` / `⇧⌘Z` on macOS): undo and redo (or the header buttons).
 - **Enter:** play or pause the timeline. Dragging on the timeline scrubs.
 - **Escape:** cancel a drag on the stage, or else clear the selection.
 - **F2** or a double-click renames a layer.
@@ -110,12 +122,12 @@ cleaned up the next time the editor starts.
   to edit that composition; the breadcrumb over the stage goes back.
 - **Arrow keys:** nudge the selection by 1 px, or 10 with Shift (animated
   properties get a key at the playhead, as stage drags do).
-- **Ctrl+':** grid snapping on or off (the grid shows while it's on; set
+- **Ctrl+'** (`⌘'` on macOS): grid snapping on or off (the grid shows while it's on; set
   the spacing in the Properties panel's document view).
 
 On the stage:
 - **Click** selects the outermost group under the pointer, **Ctrl+click**
-  the deepest node, and **Shift+click** toggles a node in or out of the
+  (`⌘+click` on macOS) the deepest node, and **Shift+click** toggles a node in or out of the
   selection. Locked nodes can't be picked.
 - **Drag from empty space** for a marquee that selects what it touches
   (Shift adds); a click there clears the selection.
@@ -130,8 +142,9 @@ changes.
 
 ## Autosave and crash recovery
 Every committed edit is autosaved to
-`$XDG_STATE_HOME/backstage2d/recovery/<pid>-<unix time>/` (usually under
-`~/.local/state`): `base.bs2d/` is the project as opened, `log.ron` holds
+`$XDG_STATE_HOME/backstage2d/recovery/<pid>-<unix time>/` (defaulting to
+`~/.local/state/backstage2d/recovery/` on Linux or
+`~/Library/Application Support/Backstage2D/recovery/` on macOS): `base.bs2d/` is the project as opened, `log.ron` holds
 one edit per line, and `meta.ron` records where the project is saved and
 how much of the log that covers. The editor prints the directory at
 startup and holds a lock on its log while it runs. A clean exit removes the
