@@ -142,6 +142,7 @@
         "comp_0000002xh2001",
         "comp_0000002xh4001",
         "comp_0000002xh6001",
+        "comp_0000002xh8001",
     ],
     assets: {
         "asset_0000002xg0g01": (
@@ -457,6 +458,34 @@
                             ),
                             high_pass: 2000.0,
                             volume: 0.15,
+                        ),
+                    ],
+                ),
+            ],
+        ),
+        "sound_0000002xg0m0a": (
+            name: "catch",
+            sources: [
+                Synth(
+                    voices: [
+                        (
+                            wave: Triangle,
+                            pitch: "E5",
+                            envelope: (
+                                attack: "0.002s",
+                                decay: "0.09s",
+                            ),
+                            volume: 0.3,
+                        ),
+                        (
+                            wave: Triangle,
+                            pitch: "B5",
+                            envelope: (
+                                attack: "0.002s",
+                                decay: "0.24s",
+                            ),
+                            volume: 0.3,
+                            delay: "0.07s",
                         ),
                     ],
                 ),

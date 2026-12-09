@@ -20,7 +20,13 @@
 //! breaking breaks the eight bricks around it outright, setting off other
 //! bombs in a chain, with a heavy hit's ceremony: the `play` clock holds
 //! ([`project::HEAVY_STOP`]) while the screen shakes on real time and a
-//! boom sounds (counted in [`BrickBreaker::blasts`]). Collision is
+//! boom sounds (counted in [`BrickBreaker::blasts`]). Some bricks carry a
+//! drop (capitals in a level's layout, [`project::level_drops`]): breaking
+//! one shows a drop from the level's pool at the brick, and it falls on the
+//! `play` clock ([`DROP_SPEED`]). Caught by the paddle, it widens the paddle
+//! ([`WIDE_HALF_W`]) for [`project::WIDE_FOR`], or that long again if it's
+//! already wide; missed, it's hidden once it falls off the bottom. Losing a
+//! ball, or a new level, narrows the paddle again. Collision is
 //! `backstage_core::collide`'s swept queries, so a fast ball can't pass
 //! through anything. A ball past the bottom costs a life, and after the last
 //! one the game raises `lost`. A broken brick scores by its kind
@@ -49,6 +55,8 @@ use serde::{Deserialize, Serialize};
 
 pub use project::{asset_files, project};
 
+/// How fast a drop falls, in px/s.
+pub const DROP_SPEED: f32 = 120.0;
 /// How fast the paddle moves on keys, in px/s.
 pub const PADDLE_SPEED: f32 = 420.0;
 /// The ball's velocity when launched, in px/s (up and to the right).
@@ -91,6 +99,10 @@ pub struct BrickBreaker {
     pub surge_left: Option<Time>,
     /// Bricks playing their `break` clip, hidden when it ends.
     pub breaking: Vec<Breaking>,
+    /// Drops falling, each one of the pool's instances.
+    pub drops: Vec<Falling>,
+    /// How long the paddle stays wide, while a caught drop widens it.
+    pub wide_left: Option<Time>,
     pub handles: Handles,
     /// The theme, started once and kept playing.
     pub music: Option<MusicId>,
@@ -103,7 +115,17 @@ pub struct Brick {
     pub kind: Kind,
     /// Hits still to take before it breaks.
     pub hits_left: u32,
+    /// It lets fall a drop when it breaks.
+    pub drop: bool,
     pub handle: Handle,
+}
+
+/// A drop falling, shown by one of the level's pooled instances.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Falling {
+    pub handle: Handle,
+    /// Its middle.
+    pub at: Vec2,
 }
 
 /// A broken brick playing its `break` clip: the ball already passes
@@ -133,6 +155,8 @@ pub struct Handles {
     pub bricks: Vec<Handle>,
     /// The backdrop's two groups of fibres.
     pub fibres: Vec<Handle>,
+    /// The pool of drops, hidden until one falls.
+    pub drops: Vec<Handle>,
 }
 
 impl Game for BrickBreaker {
@@ -145,6 +169,8 @@ impl Game for BrickBreaker {
             self.handles = Handles::default();
             self.standing.clear();
             self.breaking.clear();
+            self.drops.clear();
+            self.wide_left = None;
             if cx.scene() == Some("Over")
                 && let Some(root) = cx.root()
             {
@@ -156,10 +182,14 @@ impl Game for BrickBreaker {
         let mut bricks = Vec::new();
         self.standing.clear();
         self.breaking.clear();
+        self.drops.clear();
+        self.wide_left = None;
+        let drops = project::level_drops(level);
         for (row, column, kind) in project::level_kinds(level) {
             if let Some(handle) = cx.find(&format!("brick {row}-{column}")) {
                 bricks.push(handle);
-                self.standing.push(Brick { row, column, kind, hits_left: kind.hits(), handle });
+                let drop = drops.contains(&(row, column));
+                self.standing.push(Brick { row, column, kind, hits_left: kind.hits(), drop, handle });
             }
         }
         let lives = (1..=LIVES).filter_map(|n| cx.find(&format!("life {n}"))).collect();
@@ -169,6 +199,7 @@ impl Game for BrickBreaker {
             lives,
             bricks,
             fibres: ["fibres a", "fibres b"].iter().filter_map(|name| cx.find(name)).collect(),
+            drops: (1..=DROPS).filter_map(|n| cx.find(&format!("drop {n}"))).collect(),
         };
         self.surge_left = None;
         self.level = level;
@@ -208,8 +239,10 @@ impl Game for BrickBreaker {
         if dt == Time::ZERO {
             return;
         }
+        self.settle_wide(dt);
         let dt = dt.as_secs_f64() as f32;
         self.move_paddle(cx, dt);
+        self.move_drops(cx, dt);
         if self.serving {
             self.ball = serve_point(self.paddle_x);
             if cx.pressed("launch") && !self.just_started {
@@ -228,6 +261,17 @@ impl Game for BrickBreaker {
 }
 
 impl BrickBreaker {
+    /// The paddle's half-width now: wide while a caught drop lasts.
+    pub fn paddle_half_w(&self) -> f32 {
+        if self.wide_left.is_some() { WIDE_HALF_W } else { PADDLE_HALF_W }
+    }
+
+    /// Counts down the wide paddle on the `play` clock's `dt`.
+    fn settle_wide(&mut self, dt: Time) {
+        let Some(left) = self.wide_left else { return };
+        self.wide_left = if left > dt { Some(left - dt) } else { None };
+    }
+
     fn move_paddle(&mut self, cx: &mut Cx, dt: f32) {
         let mut x = self.paddle_x;
         let pointer = cx.input().pointer().map(|p| p.x);
@@ -239,10 +283,45 @@ impl BrickBreaker {
         self.pointer_x = pointer;
         let direction = f32::from(u8::from(cx.held("right"))) - f32::from(u8::from(cx.held("left")));
         x += direction * PADDLE_SPEED * dt;
-        self.paddle_x = x.clamp(LEFT + PADDLE_HALF_W, RIGHT - PADDLE_HALF_W);
+        let half_w = self.paddle_half_w();
+        self.paddle_x = x.clamp(LEFT + half_w, RIGHT - half_w);
         if let Some(paddle) = self.handles.paddle {
             cx.set_position(paddle, self.paddle_x, PADDLE_Y);
+            cx.set(paddle, Property::ScaleX, Value::Number(half_w / PADDLE_HALF_W));
         }
+    }
+
+    /// Moves the drops down a tick. One the paddle touches is caught: it
+    /// widens the paddle. One past the bottom is gone. Either way it's
+    /// hidden, back in the pool.
+    fn move_drops(&mut self, cx: &mut Cx, dt: f32) {
+        let paddle = paddle_box_w(self.paddle_x, self.paddle_half_w());
+        let mut falling = Vec::new();
+        for mut drop in self.drops.clone() {
+            drop.at.y += DROP_SPEED * dt;
+            let caught = drop_box(drop.at).overlaps(&paddle);
+            if caught {
+                self.wide_left = Some(project::WIDE_FOR);
+                cx.play_sound("catch");
+            }
+            if caught || drop.at.y - DROP_HALF_H > STAGE_H {
+                cx.set(drop.handle, Property::Visible, Value::Bool(false));
+            } else {
+                cx.set_position(drop.handle, drop.at.x, drop.at.y);
+                falling.push(drop);
+            }
+        }
+        self.drops = falling;
+    }
+
+    /// Shows a drop from the pool falling from `at`, if one is free.
+    fn let_fall(&mut self, cx: &mut Cx, at: Vec2) {
+        let free = self.handles.drops.iter().copied().find(|&h| self.drops.iter().all(|d| d.handle != h));
+        let Some(handle) = free else { return };
+        self.drops.push(Falling { handle, at });
+        cx.set(handle, Property::Visible, Value::Bool(true));
+        cx.set_position(handle, at.x, at.y);
+        cx.snap(handle);
     }
 
     /// Moves the ball a tick, bouncing off whatever it meets first, then
@@ -276,7 +355,7 @@ impl BrickBreaker {
             (Obstacle::Wall, Collider::aabb(Vec2::new(LEFT - far, -far), Vec2::new(LEFT, STAGE_H + far))),
             (Obstacle::Wall, Collider::aabb(Vec2::new(RIGHT, -far), Vec2::new(RIGHT + far, STAGE_H + far))),
             (Obstacle::Wall, Collider::aabb(Vec2::new(-far, -far), Vec2::new(STAGE_W + far, TOP))),
-            (Obstacle::Paddle, Collider::Aabb(paddle_box(self.paddle_x))),
+            (Obstacle::Paddle, Collider::Aabb(paddle_box_w(self.paddle_x, self.paddle_half_w()))),
         ];
         for (i, brick) in self.standing.iter().enumerate() {
             list.push((Obstacle::Brick(i), Collider::Aabb(brick_box(brick.row, brick.column))));
@@ -287,7 +366,8 @@ impl BrickBreaker {
     fn bounce(&mut self, cx: &mut Cx, what: Obstacle, hit: Hit) {
         match what {
             Obstacle::Paddle if hit.normal.y < 0.0 => {
-                self.velocity = aim(self.ball.x - self.paddle_x, self.velocity.length());
+                let offset = (self.ball.x - self.paddle_x) * PADDLE_HALF_W / self.paddle_half_w();
+                self.velocity = aim(offset, self.velocity.length());
                 cx.play_sound("paddle");
             }
             Obstacle::Paddle => {
@@ -358,6 +438,9 @@ impl BrickBreaker {
         cx.play(brick.handle, "break");
         self.breaking.push(Breaking { handle: brick.handle, left: project::bricks::BREAK_LENGTH });
         self.score += brick.kind.points();
+        if brick.drop {
+            self.let_fall(cx, project::brick_position(brick.row, brick.column));
+        }
         if brick.kind == Kind::Tech {
             cx.set_node(brick.handle, "light", Property::Visible, Value::Bool(false));
             self.surges += 1;
@@ -418,6 +501,7 @@ impl BrickBreaker {
 
     fn lose_ball(&mut self, cx: &mut Cx) {
         cx.play_sound("lost");
+        self.wide_left = None;
         self.lives = self.lives.saturating_sub(1);
         if let Some(&marker) = self.handles.lives.get(self.lives as usize) {
             cx.set(marker, Property::Visible, Value::Bool(false));
@@ -459,9 +543,19 @@ pub fn neighbours(row: usize, column: usize) -> Vec<(usize, usize)> {
     around
 }
 
-/// The paddle's box at `paddle_x`.
+/// The paddle's box at `paddle_x`, at its usual width.
 pub fn paddle_box(paddle_x: f32) -> collide::Aabb {
-    collide::Aabb::from_center(Vec2::new(paddle_x, PADDLE_Y), Vec2::new(PADDLE_HALF_W, PADDLE_HALF_H))
+    paddle_box_w(paddle_x, PADDLE_HALF_W)
+}
+
+/// The paddle's box at `paddle_x`, `half_w` either side.
+pub fn paddle_box_w(paddle_x: f32, half_w: f32) -> collide::Aabb {
+    collide::Aabb::from_center(Vec2::new(paddle_x, PADDLE_Y), Vec2::new(half_w, PADDLE_HALF_H))
+}
+
+/// A drop's box with its middle at `at`.
+pub fn drop_box(at: Vec2) -> collide::Aabb {
+    collide::Aabb::from_center(at, Vec2::new(DROP_HALF_W, DROP_HALF_H))
 }
 
 /// Brick `(row, column)`'s box, where the project puts it.

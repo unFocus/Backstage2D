@@ -68,6 +68,9 @@
                 "node_0000002xh4495",
                 "node_0000002xh4496",
                 "node_0000002xh4497",
+                "node_0000002xh441g",
+                "node_0000002xh441h",
+                "node_0000002xh441j",
                 "node_0000002xh4404",
                 "node_0000002xh4405",
                 "node_0000002xh4406",
@@ -324,6 +327,36 @@
                 transform: (
                     position: (560.0, -20.0),
                 ),
+            ),
+        ),
+        "node_0000002xh441g": (
+            name: "drop 1",
+            kind: Instance(
+                comp: "comp_0000002xh8001",
+                time: Free(),
+            ),
+            rest: (
+                visible: false,
+            ),
+        ),
+        "node_0000002xh441h": (
+            name: "drop 2",
+            kind: Instance(
+                comp: "comp_0000002xh8001",
+                time: Free(),
+            ),
+            rest: (
+                visible: false,
+            ),
+        ),
+        "node_0000002xh441j": (
+            name: "drop 3",
+            kind: Instance(
+                comp: "comp_0000002xh8001",
+                time: Free(),
+            ),
+            rest: (
+                visible: false,
             ),
         ),
         "node_0000002xh4480": (

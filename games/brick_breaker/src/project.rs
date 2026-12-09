@@ -7,8 +7,10 @@
 //!   first level.
 //! - **The levels**, [`levels`] in turn: Solas, Muir, and Tine (light, sea,
 //!   and fire). Each is a scene of its own: walls on three sides, up to
-//!   5 × 10 bricks of four kinds laid out by its [`Level::layout`] (see
-//!   [`Kind`]), the paddle, the ball, three life markers, and the score.
+//!   5 × 10 bricks of five kinds laid out by its [`Level::layout`] (see
+//!   [`Kind`]), some carrying a drop, the paddle, the ball, three life
+//!   markers, the score, and a pool of hidden drops ([`DROPS`]) for the game
+//!   to show falling.
 //!   The game raises `cleared` a moment ([`CLEAR_HOLD`]) after the last
 //!   brick breaks, which goes on to the next level, or to Over after the
 //!   last; `lost`, when the last ball falls, goes to Over. Everything in
@@ -56,6 +58,8 @@ pub mod layout {
     pub const TOP: f32 = 10.0;
     pub const PADDLE_Y: f32 = 370.0;
     pub const PADDLE_HALF_W: f32 = 40.0;
+    /// The paddle's half-width while a caught drop widens it.
+    pub const WIDE_HALF_W: f32 = 64.0;
     pub const PADDLE_HALF_H: f32 = 6.0;
     pub const BALL_R: f32 = 7.0;
     pub const BRICK_W: f32 = 50.0;
@@ -63,6 +67,11 @@ pub mod layout {
     pub const ROWS: usize = 5;
     pub const COLUMNS: usize = 10;
     pub const LIVES: u32 = 3;
+    /// A drop: a small capsule, a piece of paddle.
+    pub const DROP_HALF_W: f32 = 14.0;
+    pub const DROP_HALF_H: f32 = 5.0;
+    /// How many drops a level can show falling at once: its pool.
+    pub const DROPS: usize = 3;
 }
 
 use layout::*;
@@ -92,6 +101,8 @@ pub mod ids {
     pub const FIBRES_A: CompId = CompId::from_raw(0xbb0d_0001);
     pub const FIBRES_B: CompId = CompId::from_raw(0xbb0e_0001);
     pub const LIFE: CompId = CompId::from_raw(0xbb0c_0001);
+    /// A drop that widens the paddle, pooled in each level.
+    pub const DROP: CompId = CompId::from_raw(0xbb14_0001);
 
     pub const BALL_HOP: AnimId = AnimId::from_raw(0xbb04_2000);
     /// Each fibre group's clips.
@@ -146,7 +157,7 @@ pub const OVER_FOR: Time = Time::from_secs(6);
 
 /// The sound effects, each a sound of that name made by [`synth`], which
 /// the game code plays.
-pub const SOUNDS: [(&str, SoundId); 9] = [
+pub const SOUNDS: [(&str, SoundId); 10] = [
     ("launch", SoundId::from_raw(0xbb00_5001)),
     ("paddle", SoundId::from_raw(0xbb00_5002)),
     ("wall", SoundId::from_raw(0xbb00_5003)),
@@ -156,6 +167,7 @@ pub const SOUNDS: [(&str, SoundId); 9] = [
     ("chip", SoundId::from_raw(0xbb00_5007)),
     ("surge", SoundId::from_raw(0xbb00_5008)),
     ("boom", SoundId::from_raw(0xbb00_5009)),
+    ("catch", SoundId::from_raw(0xbb00_500a)),
 ];
 
 /// A bomb's ceremony: the field (the `play` clock) holds this long while the
@@ -167,6 +179,9 @@ pub const SHAKE: f32 = 6.0;
 pub const SHAKE_PER_CHAIN: f32 = 2.0;
 /// How long the shake takes to die away.
 pub const SHAKE_FOR: Time = Time::from_flicks(backstage_core::FLICKS_PER_SECOND * 2 / 5);
+
+/// How long a caught drop keeps the paddle wide, on the `play` clock.
+pub const WIDE_FOR: Time = Time::from_secs(12);
 
 /// What a brick is made of, which sets how many hits it takes, what it
 /// scores, and what breaking it does. Each kind is its own composition
@@ -210,9 +225,9 @@ impl Kind {
     }
 
     /// The kind a [`Level::layout`] character names: `g`, `s`, `b`, `t`,
-    /// or `x`.
+    /// or `x`, in either case (capitals carry a drop).
     pub fn from_char(c: char) -> Option<Kind> {
-        match c {
+        match c.to_ascii_lowercase() {
             'g' => Some(Kind::Glass),
             's' => Some(Kind::Stone),
             'b' => Some(Kind::Bronze),
@@ -242,7 +257,8 @@ pub struct Level {
     pub scene: StateId,
     pub comp: CompId,
     /// A row of characters a row of bricks: `g`lass, `s`tone, `b`ronze,
-    /// `t`ech, a bomb (`x`), or `.` for none. Mirrored left to right.
+    /// `t`ech, a bomb (`x`), or `.` for none. A capital letter is a brick
+    /// that lets fall a drop when it breaks. Mirrored left to right.
     pub layout: Vec<String>,
     /// What its tech bricks are inscribed with, in ogham.
     pub word: String,
@@ -302,7 +318,7 @@ pub fn levels() -> Vec<Level> {
             scene: PLAY_SCENE,
             comp: PLAY,
             // The bottom row all glass, an easy start.
-            layout: layout(["bsstbbtssb", "sbxgssgxbs", "gstgssgtsg", "ggsggggsgg", "gggggggggg"]),
+            layout: layout(["bsstbbtssb", "sbxgssgxbs", "gstgssgtsg", "gGsggggsGg", "gggggggggg"]),
             word: "SOLAS".into(),
             palette: Palette {
                 ambient: 0x9a98a8,
@@ -323,7 +339,7 @@ pub fn levels() -> Vec<Level> {
             scene: MUIR_SCENE,
             comp: MUIR,
             // A gate: an open arch, quick to clear, with gaps to get behind.
-            layout: layout(["tbsbbbbsbt", "s.gg..gg.s", "s.tx..xt.s", "b.gg..gg.b", "g.gg..gg.g"]),
+            layout: layout(["tbsbbbbsbt", "s.gg..gg.s", "s.tx..xt.s", "b.Gg..gG.b", "g.gg..gg.g"]),
             word: "MUIR".into(),
             palette: Palette {
                 ambient: 0x5e8296,
@@ -344,7 +360,7 @@ pub fn levels() -> Vec<Level> {
             scene: TINE_SCENE,
             comp: TINE,
             // A crown: dense and bronze-heavy, the hardest.
-            layout: layout(["tbbsbbsbbt", "bsttssttsb", "sbgbggbgbs", "bsxsttsxsb", "gggggggggg"]),
+            layout: layout(["tbbsbbsbbt", "bsttssttsb", "sbGbggbGbs", "bsxsttsxsb", "gggggggggg"]),
             word: "TINE".into(),
             palette: Palette {
                 ambient: 0x7a5c54,
@@ -401,6 +417,20 @@ pub fn level_kinds(level: usize) -> Vec<(usize, usize, Kind)> {
         }
     }
     bricks
+}
+
+/// The bricks in level `level` that let fall a drop when they break,
+/// `(row, column)`, top row first: its layout's capitals.
+pub fn level_drops(level: usize) -> Vec<(usize, usize)> {
+    let mut drops = Vec::new();
+    for (row, line) in level_info(level).layout.iter().enumerate() {
+        for (column, c) in line.chars().enumerate() {
+            if c.is_ascii_uppercase() && Kind::from_char(c).is_some() {
+                drops.push((row, column));
+            }
+        }
+    }
+    drops
 }
 
 /// The music: [`theme`], looping on the music bus.
@@ -610,6 +640,18 @@ pub fn synth(name: &str) -> Synth {
                 click(0.15, 5000.0, 25),
             ],
         },
+        // Two quick rising chimes, E5 then B5: a drop caught.
+        "catch" => Synth {
+            voices: ["E5", "B5"]
+                .iter()
+                .enumerate()
+                .map(|(i, &n)| Voice {
+                    volume: 0.3,
+                    delay: ms(70 * i as i64),
+                    ..Voice::new(Wave::Triangle, note(n), decay(if i == 1 { 240 } else { 90 }))
+                })
+                .collect(),
+        },
         // A rising, warbling buzz, A3 to A5: a tech brick going up.
         "surge" => Synth::voice(Voice {
             sweep: Some(note("A5")),
@@ -668,6 +710,7 @@ pub fn project() -> Project {
         title(),
         over(),
         paddle(),
+        drop(),
         ball(),
         life(),
         backdrop::tile(),
@@ -803,6 +846,50 @@ fn paddle() -> Composition {
     body.paths.push(StyledPath::new(rect, None, outline(INK, 2.0)));
     let id = node(PADDLE, 1);
     composition(PADDLE, "Paddle", vec![(id, Node::new("body", NodeKind::Shape(body)))], vec![id])
+}
+
+/// A drop: a little capsule of the paddle's lacquer with its self-lit
+/// strip, carrying a small light of the strip's colour, so it shows as it
+/// falls past the bricks.
+fn drop() -> Composition {
+    let (w, h) = (DROP_HALF_W, DROP_HALF_H);
+    let pill = capsule_path(w, h);
+    let mut body = Shape::single(pill.clone(), solid(0x8a93a8), None);
+    body.paths[0].material = Some(LACQUER);
+    body.relief.push(ReliefLayer::Soft { path: pill.clone(), lift: 3.0, width: 3.0 });
+    let strip = capsule_path(w - 5.0, 1.5);
+    body.paths.push(StyledPath::new(strip, solid(0x5ee6e0), None).with_material(INLAY_MATERIAL));
+    body.paths.push(StyledPath::new(pill, None, outline(INK, 1.5)));
+    let id = node(DROP, 1);
+    let lamp = node(DROP, 2);
+    let light = Light::new(rgb(0x5ee6e0), 1.2, 50.0, 16.0);
+    composition(
+        DROP,
+        "Drop",
+        vec![
+            (id, Node::new("body", NodeKind::Shape(body)).with_children(vec![lamp])),
+            (lamp, Node::new("lamp", NodeKind::Light(light))),
+        ],
+        vec![id],
+    )
+}
+
+/// A capsule `2w` across and `2h` high about the origin: a box with round
+/// ends.
+fn capsule_path(w: f32, h: f32) -> Vec<PathCmd> {
+    let k = h * 0.552_284_8;
+    let (x0, x1) = (-w + h, w - h);
+    let p = Vec2::new;
+    vec![
+        PathCmd::MoveTo(p(x0, -h)),
+        PathCmd::LineTo(p(x1, -h)),
+        PathCmd::CubicTo(p(x1 + k, -h), p(w, -k), p(w, 0.0)),
+        PathCmd::CubicTo(p(w, k), p(x1 + k, h), p(x1, h)),
+        PathCmd::LineTo(p(x0, h)),
+        PathCmd::CubicTo(p(x0 - k, h), p(-w, k), p(-w, 0.0)),
+        PathCmd::CubicTo(p(-w, -k), p(x0 - k, -h), p(x0, -h)),
+        PathCmd::Close,
+    ]
 }
 
 /// The ball: it shines, and carries a light low over the stage, which
@@ -943,6 +1030,12 @@ fn level(n: usize) -> Composition {
         let id = node(comp, 0x100 + (row * COLUMNS + column) as u64);
         nodes.push((id, brick_node(format!("brick {row}-{column}"), kind, n, brick_position(row, column))));
     }
+    // The pool of drops, hidden until the game lets one fall.
+    for k in 0..DROPS {
+        let mut rest = Props::at(0.0, 0.0);
+        rest.visible = false;
+        nodes.push((node(comp, 0x30 + k as u64), instance(format!("drop {}", k + 1), DROP, None, rest)));
+    }
     let serve_y = PADDLE_Y - PADDLE_HALF_H - BALL_R;
     nodes.push((node(comp, 4), instance("paddle", PADDLE, None, Props::at(STAGE_W / 2.0, PADDLE_Y))));
     nodes.push((node(comp, 5), ball_node(None, Props::at(STAGE_W / 2.0, serve_y), &palette)));
@@ -961,7 +1054,7 @@ fn level(n: usize) -> Composition {
             Node::new(l.name.as_str(), NodeKind::Light(light)).with_rest(at),
         ));
     }
-    // Painter's order: the backdrop, walls, lives, bricks, then the paddle, ball, and score.
+    // Painter's order: the backdrop, walls, lives, bricks, drops, then the paddle, ball, and score.
     let children = nodes.iter().map(|(id, _)| *id).collect();
     composition(comp, &name, nodes, children)
 }
@@ -1047,6 +1140,7 @@ mod tests {
                 assert!(line.chars().eq(line.chars().rev()), "mirrored: {line}");
                 assert!(line.chars().all(|c| c == '.' || Kind::from_char(c).is_some()), "{line}");
             }
+            assert_eq!(level_drops(n).len(), 2, "{}: two drops", level.name);
             let kinds: Vec<Kind> = level_kinds(n).into_iter().map(|(_, _, k)| k).collect();
             for kind in Kind::ALL {
                 assert!(kinds.contains(&kind), "{} {kind:?}", level.name);

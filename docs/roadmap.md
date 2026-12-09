@@ -324,7 +324,17 @@ frames). The steps inside each milestone get planned when it starts.
       clock holds 0.1 s while the screen shakes on real time (harder for
       each bomb in the chain) and a `boom` synth sounds. Its `break` clip
       flares a `blast` light wide over the neighbours. Replays re-recorded.
-    - [ ] Drops and the wide paddle.
+    - [x] Drops and the wide paddle. A capital in a level's layout is a
+      brick carrying a drop (two a level, `project::level_drops`). Breaking
+      it shows one of the level's three pooled `drop` instances (a lacquer
+      capsule with a self-lit strip and a small light) falling from the
+      brick on the `play` clock. The paddle catches it by touch: a `catch`
+      synth, and the paddle widens (half-width 40 to 64, drawn by scaling
+      it in x) for 12 s of `play` time, renewed by another catch. A missed
+      drop is hidden past the bottom; losing a ball or starting a level
+      narrows the paddle. The autopilot chases drops while the ball is far
+      off; replays re-recorded, with two new golden frames (`clear_drop`,
+      `clear_wide`).
     - [ ] Multi-ball, a light per ball.
 
 ### M7: dynamic content → the falling-block template

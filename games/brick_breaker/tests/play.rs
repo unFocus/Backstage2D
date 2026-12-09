@@ -872,3 +872,144 @@ fn a_broken_brick_plays_its_break_then_hides() {
     assert!(hidden(&s, gone), "hidden {length} ticks after it broke");
     assert!(s.game.breaking.is_empty());
 }
+
+/// Solas's left drop brick, `(row, column)`, with the column under it
+/// cleared.
+fn under_a_drop() -> (Session, Brick) {
+    let (row, column) = project::level_drops(0)[0];
+    let s = column_open_to(row, column);
+    let brick = brick_at(&s, row, column).unwrap();
+    assert!(brick.drop);
+    (s, brick)
+}
+
+/// Breaks the drop brick from below, then parks the ball on the paddle so
+/// it stays out of the way.
+fn break_for_a_drop(s: &mut Session, brick: Brick) {
+    shoot_up_at(s, brick.row, brick.column);
+    assert_eq!(brick_at(s, brick.row, brick.column), None);
+    s.game.serving = true;
+}
+
+fn shown(s: &Session, handle: Handle) -> bool {
+    s.world.placement_override(handle, Property::Visible) == Some(Value::Bool(true))
+}
+
+fn paddle_scale(s: &Session) -> Option<Value> {
+    s.world.placement_override(s.game.handles.paddle.unwrap(), Property::ScaleX)
+}
+
+#[test]
+fn each_level_has_a_pool_of_drops_and_two_bricks_carrying_one() {
+    let mut s = started();
+    assert_eq!(s.game.handles.drops.len(), DROPS);
+    assert_eq!(s.game.standing.iter().filter(|b| b.drop).count(), 2);
+    let marked: Vec<_> = s.game.standing.iter().filter(|b| b.drop).map(|b| (b.row, b.column)).collect();
+    assert_eq!(marked, project::level_drops(0));
+    // The next level finds its own.
+    break_the_last_brick(&mut s);
+    s.ticks(hold_ticks(&s) + 1);
+    assert_eq!(s.scene(), "Muir");
+    assert_eq!(s.game.handles.drops.len(), DROPS);
+    assert_eq!(s.game.standing.iter().filter(|b| b.drop).count(), 2);
+}
+
+#[test]
+fn breaking_a_brick_with_a_drop_lets_it_fall() {
+    let (mut s, brick) = under_a_drop();
+    break_for_a_drop(&mut s, brick);
+    assert_eq!(s.game.drops.len(), 1);
+    let drop = s.game.drops[0];
+    assert!(shown(&s, drop.handle), "shown from the pool");
+    let from = project::brick_position(brick.row, brick.column);
+    assert_eq!(drop.at.x, from.x, "falls straight down from the brick");
+    assert!(drop.at.y >= from.y);
+    s.ticks(30);
+    let fallen = s.game.drops[0].at.y - drop.at.y;
+    assert!((fallen - DROP_SPEED / 2.0).abs() < 1e-2, "half a second's fall: {fallen}");
+    assert_eq!(s.placed_x(Some(drop.handle)), from.x, "the instance follows");
+}
+
+#[test]
+fn a_caught_drop_widens_the_paddle_for_a_while() {
+    let (mut s, brick) = under_a_drop();
+    s.game.paddle_x = project::brick_position(brick.row, brick.column).x;
+    s.heard.clear();
+    break_for_a_drop(&mut s, brick);
+    let drop = s.game.drops[0].handle;
+    for _ in 0..300 {
+        if s.game.drops.is_empty() {
+            break;
+        }
+        s.ticks(1);
+    }
+    assert!(s.game.drops.is_empty(), "caught");
+    assert!(hidden(&s, drop), "back in the pool");
+    assert!(names(&s.heard).contains(&"catch"), "{:?}", s.heard);
+    assert_eq!(s.game.paddle_half_w(), WIDE_HALF_W);
+    s.ticks(1);
+    assert_eq!(paddle_scale(&s), Some(Value::Number(WIDE_HALF_W / PADDLE_HALF_W)), "drawn wide");
+    // It stops at the wall at its new width.
+    s.tick_with(&[InputEvent::KeyDown(Key::ArrowRight)]);
+    s.ticks(90);
+    assert_eq!(s.game.paddle_x, RIGHT - WIDE_HALF_W);
+    s.tick_with(&[InputEvent::KeyUp(Key::ArrowRight)]);
+    // Until it wears off.
+    let ticks = project::WIDE_FOR.flicks() / s.project.tick().flicks();
+    s.ticks(ticks as u32);
+    assert_eq!(s.game.paddle_half_w(), PADDLE_HALF_W, "narrow again");
+    s.ticks(1);
+    assert_eq!(paddle_scale(&s), Some(Value::Number(1.0)));
+    assert_eq!(s.game.paddle_x, RIGHT - WIDE_HALF_W, "where it was, shrunk about its middle");
+}
+
+#[test]
+fn a_missed_drop_falls_away_hidden() {
+    let (mut s, brick) = under_a_drop();
+    s.game.paddle_x = RIGHT - PADDLE_HALF_W;
+    break_for_a_drop(&mut s, brick);
+    let drop = s.game.drops[0].handle;
+    for _ in 0..300 {
+        if s.game.drops.is_empty() {
+            break;
+        }
+        s.ticks(1);
+    }
+    assert!(s.game.drops.is_empty(), "gone off the bottom");
+    assert!(hidden(&s, drop));
+    assert_eq!(s.game.wide_left, None, "not caught");
+}
+
+#[test]
+fn the_wide_paddle_reaches_further_and_aims_from_its_own_ends() {
+    let mid = STAGE_W / 2.0;
+    // Past where the narrow paddle ends, but on the wide one's end.
+    let mut s = in_flight(Vec2::new(mid + WIDE_HALF_W, PADDLE_Y - 60.0), Vec2::new(0.0, 300.0));
+    s.game.wide_left = Some(project::WIDE_FOR);
+    until(&mut s, 60, |g| g.velocity.y < 0.0);
+    let v = s.game.velocity;
+    assert!((v.x / -v.y - PADDLE_SLOPE).abs() < 1e-3, "the end: the steepest: {v}");
+}
+
+#[test]
+fn losing_a_ball_narrows_the_paddle() {
+    let x = STAGE_W / 2.0 + WIDE_HALF_W + BALL_R + 1.0;
+    let mut s = in_flight(Vec2::new(x, PADDLE_Y - 60.0), Vec2::new(0.0, 300.0));
+    s.game.wide_left = Some(project::WIDE_FOR);
+    s.until_served(120);
+    assert_eq!(s.game.lives, 2);
+    assert_eq!(s.game.paddle_half_w(), PADDLE_HALF_W);
+}
+
+#[test]
+fn a_blast_lets_fall_no_more_drops_than_the_pool_holds() {
+    let (mut s, bomb) = under_the_bomb();
+    for b in s.game.standing.iter_mut() {
+        b.drop = true;
+    }
+    shoot_up_at(&mut s, bomb.row, bomb.column);
+    assert_eq!(s.game.drops.len(), DROPS);
+    let mut handles: Vec<_> = s.game.drops.iter().map(|d| d.handle).collect();
+    handles.dedup();
+    assert_eq!(handles.len(), DROPS, "each its own instance");
+}
