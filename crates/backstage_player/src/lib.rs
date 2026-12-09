@@ -429,7 +429,8 @@ enum SoundState {
     Off,
     #[cfg(target_arch = "wasm32")]
     Pending(Arc<Bank>),
-    Open(Sound),
+    // Boxed: cpal's WASAPI stream makes Sound large on Windows.
+    Open(Box<Sound>),
 }
 
 impl SoundState {
@@ -459,7 +460,7 @@ impl SoundState {
         match Output::open(bank, project.tick()) {
             Ok(output) => {
                 log_info!("backstage_player: sound at {}", output.description);
-                Self::Open(Sound { output, feed: Feed::new(world) })
+                Self::Open(Box::new(Sound { output, feed: Feed::new(world) }))
             }
             Err(OutputError::Off) => Self::Off,
             Err(e) => {

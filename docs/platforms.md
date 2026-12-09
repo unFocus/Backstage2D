@@ -7,7 +7,7 @@ the editor.
 |---|---|---|---|
 | Linux, **Wayland** (KDE Plasma 6, GNOME 46+) | **Primary, first** | Yes | No X11 support. XWayland isn't a goal. |
 | macOS (current and previous major version) | Yes | Yes | Metal through wgpu; GTK 4 native macOS backend. Headless `cage` smoke tests and lavapipe golden pixel diffs remain Linux-only. |
-| Windows 11 | Later | Yes | DX12 through wgpu. Vulkan as an option. |
+| Windows 11 | Later | Yes | Player, runtime crates, and games build natively with MSVC ([dev setup](dev-setup.md#windows-11-player-and-games)); wgpu picks Vulkan or DX12. The editor is deferred: the stage link uses Unix sockets and the editor needs GTK 4 on Windows. |
 | Web (WebGPU) | No | Yes | Player and compiled Rust games (`wasm32-unknown-unknown`, WebGPU only — no WebGL2 fallback). WAV, Ogg Opus (pure-Rust `opus-rs`), synths, and songs all play over Web Audio (ADR 0012). |
 | X11, Windows 10, older macOS | No | Not planned | |
 

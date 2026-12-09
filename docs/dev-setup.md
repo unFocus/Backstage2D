@@ -78,9 +78,9 @@ Then, from a new terminal:
 cargo run -p backstage_player -- samples/bounce.bs2m
 cargo run --release -p brick_breaker
 ```
-The editor doesn't build on Windows yet: `backstage_stage` and
-`backstage_tools` use Unix domain sockets and `std::os::unix`, and the editor
-also needs GTK 4. `scripts/check.sh` is a Bash script and isn't set up for
+The editor isn't supported on Windows for now (it stays Linux-first; see
+[platforms.md](platforms.md)): `backstage_stage` and `backstage_tools` use
+Unix domain sockets and `std::os::unix`, and the editor also needs GTK 4. `scripts/check.sh` is a Bash script and isn't set up for
 Windows either. Build the player side with `cargo build -p backstage_player
 -p brick_breaker` (or `cargo build --workspace --exclude backstage_tools
 --exclude backstage_stage`) rather than `--workspace`.
