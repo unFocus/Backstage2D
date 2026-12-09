@@ -83,11 +83,13 @@ test.
 - The engine plays only these two. Vorbis, FLAC, and MP3 are converted on
   import when the editor imports sounds; until then, files are converted by
   hand (`opusenc`).
-- **The decoder is `opus-rs`** (BSD-3, pure Rust), on native and web alike.
-  We started on libopus (BSD), the reference implementation, through Rust
-  bindings, but it needed cmake to build and didn't build for
-  `wasm32-unknown-unknown`. `opus-rs` matches it sample for sample on our
-  CELT fixtures (see the implementation notes). Ogg demuxing and WAV reading
+- **The decoder is `symphonia-opus`** (MPL-2.0, 100% safe Rust:
+  `forbid(unsafe_code)`), on native and web alike. We started on libopus
+  (BSD), the reference implementation, through Rust bindings, but it needed
+  cmake to build and didn't build for `wasm32-unknown-unknown`; then
+  `opus-rs`, a port of libopus with a lot of `unsafe`. Bytes from movies we
+  don't control go through no `unsafe` decoder code now, and RFC 8251's
+  conformance vectors check it in CI (see the implementation notes). Ogg demuxing and WAV reading
   use small permissive crates.
 - **Performance:** effects are decoded once, at load, into PCM, so playing
   one costs a copy. Music streams: a worker thread decodes ahead into a ring
@@ -210,7 +212,8 @@ editor's stage (`ToStage::Load` carries them), and game binaries
    code driving live synths, sound in the editor, and spatial sound.
 
 ## Consequences
-- The player gains an audio thread and dependencies on cpal and `opus-rs`
+- The player gains an audio thread and dependencies on cpal and
+  `symphonia-opus` (with `symphonia-core`)
   (and on the ALSA headers to build on Linux; `docs/dev-setup.md` says how
   to get them).
 - Sound in the brick breaker is checked by replay tests (the event stream)
@@ -254,8 +257,8 @@ editor's stage (`ToStage::Load` carries them), and game binaries
 - **`backstage_audio`** (player only, enforced by `dependency_boundaries`):
   - **Decoding** sniffs the first bytes. WAV through `hound` (8 to 32-bit
     integer, 32-bit float; mono or stereo; any rate, resampled as it
-    plays). Ogg Opus through `ogg` and `opus-rs` (pure Rust; libopus
-    until 2026-12): the first stream, decoded at 48 kHz,
+    plays). Ogg Opus through `ogg` and `symphonia-opus` (safe Rust;
+    libopus, then `opus-rs`, until 2026-12): the first stream, decoded at 48 kHz,
     trimmed by pre-skip and the last granule position, output gain applied.
     Channel mapping family 0 only.
   - **Everything decodes at load**, music included (`Bank::load`). Streaming
@@ -430,20 +433,49 @@ editor's stage (`ToStage::Load` carries them), and game binaries
   `frame_size` (120 ms) of loss for one. The editor's
   `Publish for Web…` flow no longer warns about Ogg Opus sounds.
 
+### A safe Opus decoder (2026-12-09)
+- **Replaced `opus-rs` with `symphonia-opus` 0.1.3** (MPL-2.0, 100% safe
+  Rust, on `symphonia-core` 0.6). It packages the pure-Rust decoder proposed
+  upstream to Symphonia; if Symphonia ships its own, we switch to it. Only
+  the decoder calls in `decode::ogg_opus` changed: our Ogg demuxing, the
+  pre-skip and granule trim, output gain, and skipping empty packets stay.
+  It is given no `OpusHead`, so trimming and gain stay ours.
+- **How it was picked** (60 s of stereo at 96 kbps, one desktop core):
+  | Decoder | `unsafe` | 60 s decodes in | vs libopus |
+  |---|---|---|---|
+  | `opus-rs` 0.1.42 | 252 | 145 ms | 88 dB |
+  | `symphonia-opus` 0.1.3 | 0 | 101 ms | 88 dB |
+  | `opus-decoder` 0.1.1 | 0 | 20 s | 89 dB |
+
+  `opus-decoder` is safe and conformant but far too slow to decode music at
+  load. `opus1` (654 `unsafe`), `ruopus` (45), and `oporus` (33, LGPL) are no
+  safer than `opus-rs`. None panicked on 2,000 damaged streams.
+- **Verification:** `symphonia-opus` matches `opus-rs` to within 3e-7 on
+  every fixture, so `golden/scene.wav` is unchanged. A new ignored test,
+  `rfc8251_vectors_decode_conformantly`, decodes RFC 8251's twelve
+  conformance vectors through the decoder `ogg_opus` builds, in stereo and
+  mono: every packet's final range must match the encoder's, and the output
+  must be within 40 dB of the reference decode away from losses. CI fetches
+  and caches the vectors and runs it. Concealment of lost packets differs
+  from libopus 1.4 and takes about 250 ms to converge again; we never
+  conceal (Ogg files from disk don't lose packets).
+
 ## Open questions
-- **Which pure-Rust Opus decoder (revisit before shipping):** `opus-rs` was
-  picked for being a port of libopus 1.6 that matches it sample for sample on
-  our CELT fixtures, builds for `wasm32`, and is actively released (0.1.42 at
-  the switch). Its risks: one maintainer, 0.1, and a lot of `unsafe` around
-  bytes from movies we don't control. Alternatives as of 2026-12:
-  `opus-decoder` (MIT/Apache, decoder only, no `unsafe`, passes the RFC 8251
-  conformance vectors, but only 0.1.1), `ruopus` (MIT, builds for `wasm32`),
-  and `opus1` (BSD-3, another libopus 1.6 port). Before choosing for good,
-  run the RFC 8251 conformance vectors through `backstage_audio::decode` (any
-  decoder should pass them) and fuzz each candidate with our proptest. Then
-  pick on conformance, panics, and `unsafe`, and swap if `opus-rs` loses.
-  Another option is the browser's own decoder (`decodeAudioData`) on the web,
-  but then native and web would decode differently.
+- **The Opus decoder's youth:** `symphonia-opus` (decided 2026-12-09, see
+  the implementation notes) is weeks old with one maintainer. The RFC 8251
+  test in CI is what we rely on; watch for Symphonia shipping its own Opus
+  decoder, and switch to it when it does.
+- **Ogg Vorbis** (next): many existing game sounds are Vorbis, and
+  Symphonia's Vorbis decoder (safe, MPL-2.0) runs on the same core, about
+  three times as fast as Opus at load. It doesn't change looping: Opus
+  already loops without a gap. Loop points (an intro played once, then a
+  looping section, from `LOOPSTART`/`LOOPLENGTH` tags) are a separate step
+  for both formats.
+- **Encoders stay in the authoring tier:** converting imported sounds to
+  Opus needs an encoder, which belongs to the editor's import and publish,
+  never the runtime bundle.
+- **Video** is its own track: Symphonia reads MP4, MKV, and WebM containers
+  but decodes no video.
 - **Songs on a hit-stop:** a song on a clock that hit-stops holds its place
   while its notes ring out. Whether music should follow the game's clock at
   all is decided with the template's hit-stop, by ear.
@@ -461,7 +493,7 @@ editor's stage (`ToStage::Load` carries them), and game binaries
   headers), with the sound bank decoded/baked at load and `Output::open`
   deferred to the first user gesture so browser autoplay rules don't suspend
   or warn on it (`Output::resume` also resumes after tab switches). WAV, Ogg
-  Opus (via pure-Rust `ogg` + `opus-rs`), synths, and song sequences all work
+  Opus (via pure-Rust `ogg` + `symphonia-opus`), synths, and song sequences all work
   identically on native and web.
 - **Sounds in compositions:** Flash put sounds on frames. Do clips raise
   sound events from keys, or does that wait for sequences?

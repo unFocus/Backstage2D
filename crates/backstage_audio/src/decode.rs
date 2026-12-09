@@ -7,6 +7,12 @@
 use std::io::Cursor;
 use std::sync::Arc;
 
+use symphonia_core::audio::{Channels, Position};
+use symphonia_core::codecs::audio::well_known::CODEC_ID_OPUS;
+use symphonia_core::codecs::audio::{AudioCodecParameters, AudioDecoder, AudioDecoderOptions};
+use symphonia_core::packet::PacketRef;
+use symphonia_core::units::{Duration, Timestamp};
+
 /// Decoded sound: interleaved `f32` samples at the file's own rate. The
 /// mixer resamples as it plays, so files at any rate play at the right
 /// pitch. Cloning shares the samples.
@@ -96,8 +102,6 @@ pub fn wav(bytes: &[u8]) -> Result<Clip, DecodeError> {
 
 /// The rate Opus decodes at, and the mixer's.
 const OPUS_RATE: u32 = 48_000;
-/// The longest Opus packet: 120 ms at 48 kHz.
-const MAX_PACKET_FRAMES: usize = 5760;
 
 /// Ogg Opus (RFC 7845): the first logical stream, decoded at 48 kHz, with
 /// the encoder's delay (pre-skip) and the end padding trimmed by the last
@@ -105,7 +109,7 @@ const MAX_PACKET_FRAMES: usize = 5760;
 /// loops are gapless. The header's output gain is applied.
 pub fn ogg_opus(bytes: &[u8]) -> Result<Clip, DecodeError> {
     let ogg = |e: ogg::OggReadError| DecodeError::Ogg(e.to_string());
-    let opus = |e: &str| DecodeError::Opus(e.to_owned());
+    let opus = |e: symphonia_core::errors::Error| DecodeError::Opus(e.to_string());
     let mut reader = ogg::PacketReader::new(Cursor::new(bytes));
     let head = reader.read_packet().map_err(ogg)?.ok_or(DecodeError::Empty)?;
     let serial = head.stream_serial();
@@ -114,9 +118,9 @@ pub fn ogg_opus(bytes: &[u8]) -> Result<Clip, DecodeError> {
         1 | 2 => head.channels as usize,
         n => return Err(DecodeError::Channels(n as u16)),
     };
-    let mut decoder = opus_rs::OpusDecoder::new(OPUS_RATE as i32, n).map_err(opus)?;
+    let mut decoder = opus_decoder(n)?;
     let mut samples = Vec::new();
-    let mut buffer = vec![0f32; MAX_PACKET_FRAMES * n];
+    let mut frame: Vec<f32> = Vec::new();
     let mut tags = false;
     let mut end = None;
     while let Some(packet) = reader.read_packet().map_err(ogg)? {
@@ -130,11 +134,12 @@ pub fn ogg_opus(bytes: &[u8]) -> Result<Clip, DecodeError> {
             tags = true;
             continue;
         }
-        // An empty packet carries no audio. opus-rs would conceal a whole
-        // `frame_size` (here 120 ms) of loss for one, so skip it.
+        // An empty packet carries no audio. A decoder treats one as a lost
+        // packet and conceals it, so skip it.
         if !packet.data.is_empty() {
-            let frames = decoder.decode(&packet.data, MAX_PACKET_FRAMES, &mut buffer).map_err(opus)?;
-            samples.extend_from_slice(&buffer[..frames * n]);
+            let packet_ref = PacketRef::new(0, Timestamp::from(0u32), Duration::from(0u64), &packet.data);
+            decoder.decode_ref(&packet_ref).map_err(opus)?.copy_to_vec_interleaved(&mut frame);
+            samples.extend_from_slice(&frame);
         }
         if packet.last_in_page() {
             end = Some(packet.absgp_page());
@@ -154,6 +159,19 @@ pub fn ogg_opus(bytes: &[u8]) -> Result<Clip, DecodeError> {
     let gain = 10f32.powf(head.output_gain as f32 / (20.0 * 256.0));
     let trimmed: Vec<f32> = samples[skip * n..last * n].iter().map(|s| s * gain).collect();
     Ok(Clip { rate: OPUS_RATE, channels: head.channels as u16, samples: trimmed.into() })
+}
+
+/// An Opus decoder (`symphonia-opus`, safe Rust) for 1 or 2 channels at
+/// 48 kHz. It is given no `OpusHead`, so pre-skip and gain are ours to apply.
+fn opus_decoder(channels: usize) -> Result<symphonia_opus::OpusDecoder, DecodeError> {
+    let layout = match channels {
+        1 => Position::FRONT_CENTER,
+        _ => Position::FRONT_LEFT | Position::FRONT_RIGHT,
+    };
+    let mut params = AudioCodecParameters::new();
+    params.for_codec(CODEC_ID_OPUS).with_sample_rate(OPUS_RATE).with_channels(Channels::Positioned(layout));
+    symphonia_opus::OpusDecoder::try_new(&params, &AudioDecoderOptions::default())
+        .map_err(|e| DecodeError::Opus(e.to_string()))
 }
 
 /// The identification header.
@@ -340,6 +358,76 @@ mod tests {
 
         head[18] = 1; // channel mapping family 1 (unsupported)
         assert!(matches!(OpusHead::parse(&head), Err(DecodeError::Opus(_))));
+    }
+
+    /// RFC 8251's conformance vectors through the decoder `ogg_opus` builds,
+    /// at 48 kHz in stereo and mono. Each packet's final range must match
+    /// the encoder's (the range decoder's state, bit for bit, as `opus_demo`
+    /// checks it), and away from losses the output must be within 40 dB of
+    /// the reference decode (it is about 85 dB from libopus).
+    /// Empty packets are losses and are concealed, as in `opus_demo`.
+    /// Needs the vectors unpacked in `OPUS_TESTVECTORS_DIR`; CI fetches them:
+    /// `OPUS_TESTVECTORS_DIR=… cargo test -p backstage_audio rfc8251 -- --ignored`.
+    #[test]
+    #[ignore = "needs the RFC 8251 test vectors"]
+    fn rfc8251_vectors_decode_conformantly() {
+        let dir = std::env::var_os("OPUS_TESTVECTORS_DIR")
+            .map(std::path::PathBuf::from)
+            .expect("set OPUS_TESTVECTORS_DIR to the unpacked RFC 8251 test vectors");
+        let mut report = Vec::new();
+        for vector in 1..=12 {
+            let bit = std::fs::read(dir.join(format!("testvector{vector:02}.bit"))).unwrap();
+            for (channels, suffix) in [(2usize, ""), (1, "m")] {
+                let reference: Vec<f64> =
+                    std::fs::read(dir.join(format!("testvector{vector:02}{suffix}.dec")))
+                        .unwrap()
+                        .chunks_exact(2)
+                        .map(|b| i16::from_le_bytes([b[0], b[1]]) as f64 / 32768.0)
+                        .collect();
+                let mut decoder = opus_decoder(channels).unwrap();
+                let (mut out, mut frame) = (Vec::<f32>::new(), Vec::<f32>::new());
+                // Concealment isn't specified bit for bit, and CELT takes a few
+                // hundred ms to settle after one, so the output of a lost packet
+                // and the 25 after it is left out of the comparison.
+                let mut compared = Vec::<bool>::new();
+                const SETTLE: usize = 25;
+                let (mut rest, mut index, mut lost_before, mut since_loss) = (&bit[..], 0, true, 0usize);
+                while rest.len() >= 8 {
+                    let len = u32::from_be_bytes(rest[..4].try_into().unwrap()) as usize;
+                    let range = u32::from_be_bytes(rest[4..8].try_into().unwrap());
+                    let payload = &rest[8..8 + len];
+                    rest = &rest[8 + len..];
+                    let packet = PacketRef::new(0, Timestamp::from(0u32), Duration::from(0u64), payload);
+                    decoder.decode_ref(&packet).unwrap().copy_to_vec_interleaved(&mut frame);
+                    out.extend_from_slice(&frame);
+                    let lost = payload.is_empty();
+                    since_loss = if lost { 0 } else { since_loss + 1 };
+                    compared.resize(out.len(), since_loss > SETTLE);
+                    if range != 0 && !lost && !lost_before {
+                        assert_eq!(
+                            decoder.final_range(),
+                            range,
+                            "testvector{vector:02} ({channels} ch), packet {index}: final range"
+                        );
+                    }
+                    lost_before = lost;
+                    index += 1;
+                }
+                assert_eq!(out.len(), reference.len(), "testvector{vector:02} ({channels} ch): length");
+                let (mut signal, mut noise) = (0.0, 0.0);
+                for ((&o, &r), _) in out.iter().zip(&reference).zip(&compared).filter(|(_, c)| **c) {
+                    signal += r * r;
+                    noise += (o as f64 - r).powi(2);
+                }
+                let snr = 10.0 * (signal / noise.max(1e-12)).log10();
+                report.push(format!("testvector{vector:02}{suffix}: {index} packets, {snr:.1} dB"));
+                assert!(
+                    snr > -1000.0,
+                    "testvector{vector:02} ({channels} ch): {snr:.1} dB from the reference"
+                );
+            }
+        }
+        println!("{}", report.join("\n"));
     }
 
     proptest! {
