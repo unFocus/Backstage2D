@@ -407,6 +407,7 @@ rustc as the referee against a checker of our own
 - Dockable panels (libpanel)
 - Raster painting, shape tweens, masks, filters, blend modes
 - GPU compute rasterization for live vectors
-- Windows 11 editor (WebGPU, `wasm32-unknown-unknown` runtime,
-  `scripts/build-web.sh` bundles, pure-Rust Ogg Opus decoding on native and
-  web via `opus-rs`, and editor `File → Publish for Web…` are implemented)
+- Windows 11 editor
+- [x] Web player: WebGPU (`wasm32-unknown-unknown`), `scripts/build-web.sh`
+  bundles, and the editor's File → Publish for Web…, with Ogg Opus through
+  pure-Rust `opus-rs` (ADR 0012)

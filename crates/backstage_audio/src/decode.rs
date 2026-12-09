@@ -130,6 +130,8 @@ pub fn ogg_opus(bytes: &[u8]) -> Result<Clip, DecodeError> {
             tags = true;
             continue;
         }
+        // An empty packet carries no audio. opus-rs would conceal a whole
+        // `frame_size` (here 120 ms) of loss for one, so skip it.
         if !packet.data.is_empty() {
             let frames = decoder.decode(&packet.data, MAX_PACKET_FRAMES, &mut buffer).map_err(opus)?;
             samples.extend_from_slice(&buffer[..frames * n]);

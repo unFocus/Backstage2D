@@ -83,12 +83,12 @@ test.
 - The engine plays only these two. Vorbis, FLAC, and MP3 are converted on
   import when the editor imports sounds; until then, files are converted by
   hand (`opusenc`).
-- **The decoder is libopus** (BSD), the reference implementation that
-  browsers, Discord, and most of the industry ship, with SIMD paths, through
-  Rust bindings. Pure Rust ports appeared in 2026 but are at 0.1 or 0.2; one
-  may replace libopus for the web build if compiling libopus to
-  `wasm32-unknown-unknown` is awkward. Ogg demuxing and WAV reading use small
-  permissive crates.
+- **The decoder is `opus-rs`** (BSD-3, pure Rust), on native and web alike.
+  We started on libopus (BSD), the reference implementation, through Rust
+  bindings, but it needed cmake to build and didn't build for
+  `wasm32-unknown-unknown`. `opus-rs` matches it sample for sample on our
+  CELT fixtures (see the implementation notes). Ogg demuxing and WAV reading
+  use small permissive crates.
 - **Performance:** effects are decoded once, at load, into PCM, so playing
   one costs a copy. Music streams: a worker thread decodes ahead into a ring
   buffer, never the audio callback. (A minute of 48 kHz stereo float PCM is
@@ -210,9 +210,9 @@ editor's stage (`ToStage::Load` carries them), and game binaries
    code driving live synths, sound in the editor, and spatial sound.
 
 ## Consequences
-- The player gains an audio thread and dependencies on cpal and libopus
-  (and on the ALSA or PipeWire headers and a C compiler to build on Linux;
-  `docs/dev-setup.md` says how to get them).
+- The player gains an audio thread and dependencies on cpal and `opus-rs`
+  (and on the ALSA headers to build on Linux; `docs/dev-setup.md` says how
+  to get them).
 - Sound in the brick breaker is checked by replay tests (the event stream)
   and by offline golden renders, not by listening in CI.
 - Sounds and songs are text in the project, so they diff, and game code
@@ -254,8 +254,8 @@ editor's stage (`ToStage::Load` carries them), and game binaries
 - **`backstage_audio`** (player only, enforced by `dependency_boundaries`):
   - **Decoding** sniffs the first bytes. WAV through `hound` (8 to 32-bit
     integer, 32-bit float; mono or stereo; any rate, resampled as it
-    plays). Ogg Opus through `ogg` and `opus` (libopus, built from source
-    with cmake and linked statically): the first stream, decoded at 48 kHz,
+    plays). Ogg Opus through `ogg` and `opus-rs` (pure Rust; libopus
+    until 2026-12): the first stream, decoded at 48 kHz,
     trimmed by pre-skip and the last granule position, output gain applied.
     Channel mapping family 0 only.
   - **Everything decodes at load**, music included (`Bank::load`). Streaming
@@ -426,7 +426,8 @@ editor's stage (`ToStage::Load` carries them), and game binaries
   stereo CELT fixtures (so `tests/golden/scene.wav` passes unchanged),
   decodes SILK and Hybrid fixtures cleanly, and survived 2,000-case proptest
   fuzzing across all fixtures without panicking. Empty Ogg packets are
-  skipped per RFC 7845 §4 rather than triggering PLC. The editor's
+  skipped: they carry no audio, and `opus-rs` would conceal a whole
+  `frame_size` (120 ms) of loss for one. The editor's
   `Publish for Web…` flow no longer warns about Ogg Opus sounds.
 
 ## Open questions
