@@ -156,7 +156,7 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   screenshot tool. Tests start it as a binary.
 - The renderer draws `evaluate`'s `Scene`. It never samples animations
   itself.
-- Platforms are Wayland, macOS, Windows 11, and WebGPU (`wasm32-unknown-unknown`,
+- Platforms are Wayland, macOS, Windows 11 (player only for now), and WebGPU (`wasm32-unknown-unknown`,
   player/runtime only — no WebGL2 fallback). No X11 (winit is built
   Wayland-only). No GPL dependencies. LGPL and MPL are fine (statically
   linked LGPL code must stay relinkable by users).
