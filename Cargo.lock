@@ -184,7 +184,12 @@ dependencies = [
  "backstage_audio",
  "backstage_core",
  "backstage_render",
+ "js-sys",
  "pollster",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "web-time",
  "wgpu",
  "winit",
 ]

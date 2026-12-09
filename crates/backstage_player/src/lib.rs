@@ -25,7 +25,9 @@
 //! Space (pause), F (fullscreen), and Escape (quit), which otherwise pass
 //! through to the game (`backstage_core::input`).
 
-use anyhow::{Context, Result, bail};
+#[cfg(not(target_arch = "wasm32"))]
+use anyhow::bail;
+use anyhow::{Context, Result};
 use backstage_audio::{Bank, Feed, Message, Output, OutputError};
 use backstage_core::input::Key as GameKey;
 use backstage_core::replay::{InputLog, Playback};
@@ -36,13 +38,47 @@ use backstage_core::{
 use backstage_render::{Frame, Presentation, Renderer, adapter_options, frame_stage};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::{Duration, Instant};
+#[cfg(target_arch = "wasm32")]
+use web_time::{Duration, Instant};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
-use winit::event::{ElementState, KeyEvent, MouseButton, WindowEvent};
+use winit::event::{ElementState, KeyEvent, MouseButton, Touch, TouchPhase, WindowEvent};
+#[cfg(target_arch = "wasm32")]
+use winit::event_loop::EventLoopProxy;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
 use winit::window::{Fullscreen, Window, WindowId};
+
+#[cfg(not(target_arch = "wasm32"))]
+macro_rules! log_info {
+    ($($arg:tt)*) => { eprintln!($($arg)*) };
+}
+#[cfg(target_arch = "wasm32")]
+macro_rules! log_info {
+    ($($arg:tt)*) => { web_sys::console::log_1(&format!($($arg)*).into()) };
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+macro_rules! log_err {
+    ($($arg:tt)*) => { eprintln!($($arg)*) };
+}
+#[cfg(target_arch = "wasm32")]
+macro_rules! log_err {
+    ($($arg:tt)*) => { web_sys::console::error_1(&format!($($arg)*).into()) };
+}
+
+/// Default `<canvas>` id looked up on the web when no canvas is passed in
+/// [`WebOptions`].
+#[cfg(target_arch = "wasm32")]
+pub const DEFAULT_CANVAS_ID: &str = "backstage-stage";
+
+/// Internal event sent from async WebGPU setup back to the winit event loop.
+enum PlayerEvent {
+    #[cfg(target_arch = "wasm32")]
+    GpuReady(Result<Gpu>),
+}
 
 #[derive(Debug, Default, PartialEq)]
 struct Args {
@@ -62,6 +98,7 @@ struct Args {
     replay: Option<PathBuf>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args> {
     let usage = "usage: backstage_player [movie.bs2m | project.bs2d] [--max-fps N] [--frames N] [--input-log] \
                  [--dev-keys] [--record FILE] [--replay FILE]";
@@ -95,6 +132,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args> {
 /// Opens a published movie (a file) or a project folder (a directory),
 /// with its asset files. Any other file gets the movie reader's "not a
 /// Backstage2D movie".
+#[cfg(not(target_arch = "wasm32"))]
 fn open(path: &Path) -> Result<Movie> {
     let opened = if path.is_dir() {
         backstage_core::load(path).map_err(anyhow::Error::from).and_then(|project| {
@@ -126,17 +164,104 @@ fn title(path: Option<&Path>, project: &Project) -> String {
 
 /// Plays the movie or project named on the command line (or the built-in
 /// sample) with `game` as its code, until the window closes.
-pub fn run<G: Game>(game: G) -> Result<()> {
-    play(game, None)
+///
+/// On the web (`wasm32`), plays the built-in sample with `game` on the page's
+/// `#backstage-stage` canvas (or appends a new canvas).
+pub fn run<G: Game + 'static>(game: G) -> Result<()> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        play(game, None)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let movie = Movie { project: backstage_core::sample::bounce(), files: AssetFiles::new() };
+        run_web(game, movie, WebOptions::default())
+    }
 }
 
 /// Plays `project` with `game` as its code: a game binary with its project
-/// (and its asset `files`) built in. A movie or project named on the command
-/// line still wins, so an edited copy can be tried with the same code.
-pub fn run_project<G: Game>(game: G, project: Project, files: AssetFiles) -> Result<()> {
-    play(game, Some(Movie { project, files }))
+/// (and its asset `files`) built in. On desktop, a movie or project named on
+/// the command line still wins, so an edited copy can be tried with the same
+/// code.
+pub fn run_project<G: Game + 'static>(game: G, project: Project, files: AssetFiles) -> Result<()> {
+    let movie = Movie { project, files };
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        play(game, Some(movie))
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        run_web(game, movie, WebOptions::default())
+    }
 }
 
+/// Options for starting the player in a web page (`wasm32`).
+#[cfg(target_arch = "wasm32")]
+#[derive(Default)]
+pub struct WebOptions {
+    /// Canvas element to draw into. When `None`, the player looks for
+    /// `<canvas id="backstage-stage">` and otherwise appends a new canvas to
+    /// `document.body`.
+    pub canvas: Option<web_sys::HtmlCanvasElement>,
+    /// Optional document title override; otherwise the movie's publish title
+    /// (or root composition name) is used.
+    pub title: Option<String>,
+    /// Called if WebGPU initialization or the surface fails.
+    pub on_error: Option<Box<dyn FnOnce(String)>>,
+}
+
+/// Decodes a published `.bs2m` movie from `bytes` and starts the web player
+/// with no game code (`NoGame`).
+#[cfg(target_arch = "wasm32")]
+pub fn run_movie_bytes(bytes: &[u8], options: WebOptions) -> Result<()> {
+    let movie = backstage_core::read_movie(bytes).map_err(anyhow::Error::from)?;
+    run_web(backstage_core::NoGame, movie, options)
+}
+
+/// Starts `game` with `movie` in a browser canvas via WebGPU and Web Audio.
+/// Returns immediately once the winit web event loop is spawned.
+#[cfg(target_arch = "wasm32")]
+pub fn run_web<G: Game + 'static>(game: G, movie: Movie, options: WebOptions) -> Result<()> {
+    use winit::platform::web::EventLoopExtWebSys;
+    install_web_panic_hook();
+    let Movie { project, files } = movie;
+    let title = options.title.unwrap_or_else(|| title(None, &project));
+    if let Some(doc) = web_sys::window().and_then(|w| w.document())
+        && !title.is_empty()
+    {
+        doc.set_title(&title);
+    }
+    let event_loop =
+        EventLoop::<PlayerEvent>::with_user_event().build().context("creating browser event loop")?;
+    let proxy = event_loop.create_proxy();
+    let app = App::new(
+        project,
+        files,
+        game,
+        title,
+        &Args::default(),
+        Inputs::default(),
+        &event_loop,
+        proxy,
+        options.canvas,
+        options.on_error,
+    );
+    event_loop.spawn_app(app);
+    Ok(())
+}
+
+#[cfg(target_arch = "wasm32")]
+fn install_web_panic_hook() {
+    use std::sync::Once;
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        std::panic::set_hook(Box::new(|info| {
+            web_sys::console::error_1(&format!("backstage_player panic: {info}").into());
+        }));
+    });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn play<G: Game>(game: G, built_in: Option<Movie>) -> Result<()> {
     let args = parse_args(std::env::args().skip(1))?;
     let Movie { project, files } = match (&args.path, built_in) {
@@ -148,13 +273,14 @@ fn play<G: Game>(game: G, built_in: Option<Movie>) -> Result<()> {
     let mut inputs = Inputs::default();
     if let Some(path) = &args.replay {
         let log = InputLog::load(path).with_context(|| format!("replaying {}", path.display()))?;
-        eprintln!("backstage_player: replaying {} ticks from {}", log.ticks(), path.display());
+        log_info!("backstage_player: replaying {} ticks from {}", log.ticks(), path.display());
         inputs.replay = Some(Playback::new(log));
     }
     if args.record.is_some() {
         inputs.record = Some(InputLog::default());
     }
-    let event_loop = EventLoop::new().context("creating window event loop")?;
+    let event_loop =
+        EventLoop::<PlayerEvent>::with_user_event().build().context("creating window event loop")?;
     let mut app = App::new(project, files, game, title, &args, inputs, &event_loop);
     event_loop.run_app(&mut app)?;
     // `exiting` already saves on normal exit and macOS AppKit `Cmd+Q`; call
@@ -168,12 +294,13 @@ fn play<G: Game>(game: G, built_in: Option<Movie>) -> Result<()> {
 
 /// Saves `log` to `record_path` once (clearing both so repeated calls at
 /// shutdown are idempotent).
+#[cfg(not(target_arch = "wasm32"))]
 fn save_recorded_log(record_path: &mut Option<PathBuf>, log: &mut Option<InputLog>) -> Result<()> {
     let (Some(path), Some(log)) = (record_path.take(), log.take()) else {
         return Ok(());
     };
     log.save(&path).with_context(|| format!("saving the input log to {}", path.display()))?;
-    eprintln!("backstage_player: recorded {} ticks to {}", log.ticks(), path.display());
+    log_info!("backstage_player: recorded {} ticks to {}", log.ticks(), path.display());
     Ok(())
 }
 
@@ -197,7 +324,7 @@ impl Inputs {
         let live = self.live.take_frame();
         let replayed = self.replay.as_mut().and_then(Iterator::next);
         if self.replay.as_ref().is_some_and(Playback::is_done) {
-            eprintln!("backstage_player: the replay ended; live input from here");
+            log_info!("backstage_player: the replay ended; live input from here");
             self.replay = None;
         }
         let frame = replayed.unwrap_or(live);
@@ -260,17 +387,29 @@ struct App<G> {
     played: Time,
     /// Game input since the last tick (or a replay's), and any recording.
     input: Inputs,
+    #[cfg(not(target_arch = "wasm32"))]
     record_path: Option<PathBuf>,
     instance: wgpu::Instance,
     gpu: Option<Gpu>,
+    #[cfg(target_arch = "wasm32")]
+    gpu_pending: bool,
+    #[cfg(target_arch = "wasm32")]
+    proxy: EventLoopProxy<PlayerEvent>,
+    #[cfg(target_arch = "wasm32")]
+    web_canvas: Option<web_sys::HtmlCanvasElement>,
+    #[cfg(target_arch = "wasm32")]
+    web_canvas_guard: Option<WebCanvasGuard>,
+    #[cfg(target_arch = "wasm32")]
+    on_error: Option<Box<dyn FnOnce(String)>>,
     clock: Clock,
     modifiers: ModifiersState,
+    touch: TouchTracker,
     frame_interval: Option<Duration>,
     next_frame: Instant,
     frames_left: Option<u64>,
     input_log: bool,
     /// The game's sound, if it has any and a device is there.
-    sound: Option<Sound>,
+    sound: SoundState,
     dev_keys: bool,
     error: Option<anyhow::Error>,
 }
@@ -281,34 +420,78 @@ struct Sound {
     feed: Feed,
 }
 
-impl Sound {
-    /// Decodes the project's sounds and opens the device; `None` (after
-    /// saying why, unless audio is off) if there's nothing to play or
-    /// nowhere to play it. Files that don't decode are reported and play
-    /// nothing.
-    fn open(project: &Project, files: &AssetFiles, world: &World) -> Option<Sound> {
+/// Lifecycle of the player's audio device.
+///
+/// On desktop, the device opens at startup. On the web, the sound bank is
+/// decoded/baked at startup, and the Web Audio `AudioContext` opens on the
+/// first user gesture so browser autoplay rules don't suspend or warn on it.
+enum SoundState {
+    Off,
+    #[cfg(target_arch = "wasm32")]
+    Pending(Arc<Bank>),
+    Open(Sound),
+}
+
+impl SoundState {
+    /// Decodes/bakes the project's sounds and (on native) opens the device.
+    /// Files that don't decode are reported and play nothing.
+    fn prepare(project: &Project, files: &AssetFiles, world: &World) -> Self {
         if project.sounds.is_empty() {
-            return None;
+            return Self::Off;
         }
         let (bank, problems) = Bank::load(project, files);
         for problem in problems {
-            eprintln!("backstage_player: a sound file won't play: {problem}");
+            log_err!("backstage_player: a sound file won't play: {problem}");
         }
-        match Output::open(Arc::new(bank), project.tick()) {
+        let bank = Arc::new(bank);
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = world;
+            Self::Pending(bank)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            Self::open_bank(bank, project, world)
+        }
+    }
+
+    fn open_bank(bank: Arc<Bank>, project: &Project, world: &World) -> Self {
+        match Output::open(bank, project.tick()) {
             Ok(output) => {
-                eprintln!("backstage_player: sound at {}", output.description);
-                Some(Sound { output, feed: Feed::new(world) })
+                log_info!("backstage_player: sound at {}", output.description);
+                Self::Open(Sound { output, feed: Feed::new(world) })
             }
-            Err(OutputError::Off) => None,
+            Err(OutputError::Off) => Self::Off,
             Err(e) => {
-                eprintln!("backstage_player: playing without sound: {e}");
-                None
+                log_err!("backstage_player: playing without sound: {e}");
+                Self::Off
             }
+        }
+    }
+
+    /// On the web, opens (or resumes) Web Audio inside a user gesture.
+    #[cfg(target_arch = "wasm32")]
+    fn unlock(&mut self, project: &Project, world: &World) {
+        match std::mem::replace(self, Self::Off) {
+            Self::Pending(bank) => *self = Self::open_bank(bank, project, world),
+            Self::Open(sound) => {
+                sound.output.resume();
+                *self = Self::Open(sound);
+            }
+            Self::Off => {}
+        }
+    }
+
+    fn open_mut(&mut self) -> Option<&mut Sound> {
+        match self {
+            Self::Open(sound) => Some(sound),
+            _ => None,
         }
     }
 }
 
 impl<G: Game> App<G> {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         project: Project,
         assets: AssetFiles,
@@ -316,7 +499,10 @@ impl<G: Game> App<G> {
         title: String,
         args: &Args,
         input: Inputs,
-        event_loop: &EventLoop<()>,
+        event_loop: &EventLoop<PlayerEvent>,
+        #[cfg(target_arch = "wasm32")] proxy: EventLoopProxy<PlayerEvent>,
+        #[cfg(target_arch = "wasm32")] web_canvas: Option<web_sys::HtmlCanvasElement>,
+        #[cfg(target_arch = "wasm32")] on_error: Option<Box<dyn FnOnce(String)>>,
     ) -> Self {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle(Box::new(
             event_loop.owned_display_handle(),
@@ -325,7 +511,7 @@ impl<G: Game> App<G> {
         // game's start hooks.
         let world = backstage_core::game::start(&project, &mut game);
         let ticker = Ticker::new(project.tick());
-        let sound = Sound::open(&project, &assets, &world);
+        let sound = SoundState::prepare(&project, &assets, &world);
         Self {
             project,
             assets,
@@ -335,11 +521,23 @@ impl<G: Game> App<G> {
             game,
             played: Time::ZERO,
             input,
+            #[cfg(not(target_arch = "wasm32"))]
             record_path: args.record.clone(),
             instance,
             gpu: None,
+            #[cfg(target_arch = "wasm32")]
+            gpu_pending: false,
+            #[cfg(target_arch = "wasm32")]
+            proxy,
+            #[cfg(target_arch = "wasm32")]
+            web_canvas,
+            #[cfg(target_arch = "wasm32")]
+            web_canvas_guard: None,
+            #[cfg(target_arch = "wasm32")]
+            on_error,
             clock: Clock::new(),
             modifiers: ModifiersState::empty(),
+            touch: TouchTracker::default(),
             frame_interval: args.max_fps.map(|fps| Duration::from_secs_f64(1.0 / fps as f64)),
             next_frame: Instant::now(),
             frames_left: args.frames,
@@ -351,50 +549,89 @@ impl<G: Game> App<G> {
     }
 
     fn fail(&mut self, event_loop: &ActiveEventLoop, error: anyhow::Error) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let message = format!("{error:#}");
+            log_err!("backstage_player: {message}");
+            if let Some(canvas) = &self.web_canvas {
+                let _ = canvas.set_attribute("data-backstage-error", &message);
+            }
+            if let Some(cb) = self.on_error.take() {
+                cb(message);
+            }
+        }
         self.error = Some(error);
         event_loop.exit();
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn save_record(&mut self) {
         if let Err(e) = save_recorded_log(&mut self.record_path, &mut self.input.record) {
             // Print right away too: on macOS, AppKit `Cmd+Q` terminates after
             // `exiting` without returning from `run_app`.
-            eprintln!("backstage_player: {e:#}");
+            log_err!("backstage_player: {e:#}");
             if self.error.is_none() {
                 self.error = Some(e);
             }
         }
     }
 
-    fn create_gpu(&self, event_loop: &ActiveEventLoop) -> Result<Gpu> {
+    fn create_window(&mut self, event_loop: &ActiveEventLoop) -> Result<Arc<Window>> {
         let settings = &self.project.settings;
+        #[cfg(not(target_arch = "wasm32"))]
         let attributes = Window::default_attributes()
             .with_title(&self.title)
             .with_inner_size(LogicalSize::new(settings.stage_width, settings.stage_height));
+        #[cfg(target_arch = "wasm32")]
+        let attributes = {
+            use wasm_bindgen::JsCast;
+            use winit::platform::web::WindowAttributesExtWebSys;
+            let existing = self.web_canvas.clone().or_else(|| {
+                web_sys::window()
+                    .and_then(|w| w.document())
+                    .and_then(|d| d.get_element_by_id(DEFAULT_CANVAS_ID))
+                    .and_then(|e| e.dyn_into::<web_sys::HtmlCanvasElement>().ok())
+            });
+            let mut attrs = Window::default_attributes()
+                .with_title(&self.title)
+                // Let browser shortcuts (F5, F11, Ctrl+R, etc.) and Tab focus
+                // navigation pass through; `WebCanvasGuard` selectively handles
+                // scroll keys and context menus.
+                .with_prevent_default(false)
+                .with_focusable(true);
+            if let Some(canvas) = existing {
+                self.web_canvas = Some(canvas.clone());
+                attrs = attrs.with_canvas(Some(canvas));
+            } else {
+                attrs = attrs
+                    .with_append(true)
+                    .with_inner_size(LogicalSize::new(settings.stage_width, settings.stage_height));
+            }
+            attrs
+        };
         let window = Arc::new(event_loop.create_window(attributes)?);
-        let surface = self.instance.create_surface(window.clone())?;
-        let adapter = pollster::block_on(self.instance.request_adapter(&adapter_options(Some(&surface))))
-            .context("no GPU adapter can draw to this window")?;
-        let info = adapter.get_info();
-        eprintln!("backstage_player: using {} ({:?})", info.name, info.backend);
-        let (device, queue) = pollster::block_on(
-            adapter.request_device(&wgpu::DeviceDescriptor { label: Some("player"), ..Default::default() }),
-        )?;
+        #[cfg(target_arch = "wasm32")]
+        {
+            use winit::platform::web::WindowExtWebSys;
+            if let Some(canvas) = window.canvas() {
+                if self.web_canvas.is_none() {
+                    self.web_canvas = Some(canvas.clone());
+                }
+                let style = canvas.style();
+                let _ = style.set_property("touch-action", "none");
+                let _ = style.set_property("user-select", "none");
+                let _ = style.set_property("-webkit-user-select", "none");
+                self.web_canvas_guard = WebCanvasGuard::attach(&canvas);
+                let _ = canvas.focus();
+            }
+        }
+        Ok(window)
+    }
 
-        let size = window.inner_size();
-        let mut config = surface
-            .get_default_config(&adapter, size.width.max(1), size.height.max(1))
-            .context("the window surface isn't supported by this adapter")?;
-        // The renderer writes sRGB-encoded values directly, so it needs a
-        // non-sRGB view of the swapchain.
-        let caps = surface.get_capabilities(&adapter);
-        config.format = caps.formats.iter().copied().find(|f| !f.is_srgb()).unwrap_or(config.format);
-        let view_format = config.format.remove_srgb_suffix();
-        config.view_formats = if view_format != config.format { vec![view_format] } else { vec![] };
-        config.present_mode = wgpu::PresentMode::Fifo;
-        surface.configure(&device, &config);
-        let renderer = Renderer::new(&device, view_format);
-        Ok(Gpu { window, surface, device, queue, config, view_format, renderer })
+    #[cfg(not(target_arch = "wasm32"))]
+    fn create_gpu(&mut self, event_loop: &ActiveEventLoop) -> Result<Gpu> {
+        let window = self.create_window(event_loop)?;
+        pollster::block_on(init_gpu(self.instance.clone(), window))
     }
 
     fn redraw(&mut self, event_loop: &ActiveEventLoop) {
@@ -426,7 +663,7 @@ impl<G: Game> App<G> {
         let elapsed = self.ticker.elapse(now - self.played);
         self.played = now;
         if elapsed.dropped > Time::ZERO {
-            eprintln!("backstage_player: fell behind; skipped {} of play", elapsed.dropped);
+            log_info!("backstage_player: fell behind; skipped {} of play", elapsed.dropped);
         }
         let mut heard = Vec::new();
         for _ in 0..elapsed.ticks {
@@ -439,12 +676,12 @@ impl<G: Game> App<G> {
             if self.input_log && self.world.scene() != before {
                 log_scene(&self.project, self.world.ticks(), before, self.world.scene());
             }
-            if let Some(sound) = self.sound.as_mut() {
+            if let Some(sound) = self.sound.open_mut() {
                 heard.extend(sound.feed.tick(&self.project, &self.world));
             }
         }
         // The frame's sound, placed by the last tick it ran.
-        if let Some(sound) = self.sound.as_mut()
+        if let Some(sound) = self.sound.open_mut()
             && elapsed.ticks > 0
         {
             sound.output.send(Message::Frame(self.world.ticks() - 1));
@@ -489,6 +726,10 @@ impl<G: Game> App<G> {
     }
 
     fn key(&mut self, event_loop: &ActiveEventLoop, event: KeyEvent) {
+        #[cfg(target_arch = "wasm32")]
+        if event.state == ElementState::Pressed {
+            self.sound.unlock(&self.project, &self.world);
+        }
         let hit = shortcut(self.dev_keys, &event.logical_key.as_ref(), self.modifiers);
         if hit.is_none()
             && let PhysicalKey::Code(code) = event.physical_key
@@ -504,7 +745,7 @@ impl<G: Game> App<G> {
             Some(Shortcut::Quit) => event_loop.exit(),
             Some(Shortcut::Pause) => {
                 let paused = self.clock.toggle_pause();
-                if let Some(sound) = self.sound.as_mut() {
+                if let Some(sound) = self.sound.open_mut() {
                     sound.output.send(if paused { Message::Pause } else { Message::Resume });
                 }
             }
@@ -517,6 +758,144 @@ impl<G: Game> App<G> {
             None => {}
         }
     }
+
+    fn touch(&mut self, touch: Touch) {
+        #[cfg(target_arch = "wasm32")]
+        if touch.phase == TouchPhase::Started {
+            self.sound.unlock(&self.project, &self.world);
+        }
+        // Ignore touches until the GPU/viewport is ready so a press never
+        // lands without a stage position.
+        let Some(at) = self.stage_point(touch.location.x, touch.location.y) else {
+            return;
+        };
+        for event in self.touch.handle(touch.id, touch.phase, at) {
+            self.input.apply(event);
+        }
+    }
+}
+
+/// Whether a browser `keydown` on the canvas should call `preventDefault()`
+/// so playing doesn't scroll the page, while leaving browser shortcuts (`F5`,
+/// `F11`, `Ctrl+R`, `Cmd+Q`, etc.) and `Tab` focus navigation untouched.
+#[cfg(any(target_arch = "wasm32", test))]
+fn should_prevent_default_key(code: &str, ctrl: bool, alt: bool, meta: bool) -> bool {
+    if ctrl || alt || meta {
+        return false;
+    }
+    matches!(code, "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight" | "Space")
+}
+
+/// Keeps `keydown` and `contextmenu` listeners on the web canvas: prevents page
+/// scrolling on unmodified arrow/Space keys and suppresses the browser context
+/// menu on right-click, while leaving browser shortcuts and Tab navigation alone.
+#[cfg(target_arch = "wasm32")]
+struct WebCanvasGuard {
+    target: web_sys::EventTarget,
+    keydown: wasm_bindgen::closure::Closure<dyn FnMut(web_sys::KeyboardEvent)>,
+    contextmenu: wasm_bindgen::closure::Closure<dyn FnMut(web_sys::Event)>,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl WebCanvasGuard {
+    fn attach(canvas: &web_sys::HtmlCanvasElement) -> Option<Self> {
+        use wasm_bindgen::JsCast;
+        let target: web_sys::EventTarget = canvas.clone().into();
+        let keydown = wasm_bindgen::closure::Closure::wrap(Box::new(|event: web_sys::KeyboardEvent| {
+            if should_prevent_default_key(&event.code(), event.ctrl_key(), event.alt_key(), event.meta_key())
+            {
+                event.prevent_default();
+            }
+        })
+            as Box<dyn FnMut(web_sys::KeyboardEvent)>);
+        let contextmenu = wasm_bindgen::closure::Closure::wrap(Box::new(|event: web_sys::Event| {
+            event.prevent_default();
+        }) as Box<dyn FnMut(web_sys::Event)>);
+        target.add_event_listener_with_callback("keydown", keydown.as_ref().unchecked_ref()).ok()?;
+        if target
+            .add_event_listener_with_callback("contextmenu", contextmenu.as_ref().unchecked_ref())
+            .is_err()
+        {
+            let _ = target.remove_event_listener_with_callback("keydown", keydown.as_ref().unchecked_ref());
+            return None;
+        }
+        Some(Self { target, keydown, contextmenu })
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Drop for WebCanvasGuard {
+    fn drop(&mut self) {
+        use wasm_bindgen::JsCast;
+        let _ =
+            self.target.remove_event_listener_with_callback("keydown", self.keydown.as_ref().unchecked_ref());
+        let _ = self
+            .target
+            .remove_event_listener_with_callback("contextmenu", self.contextmenu.as_ref().unchecked_ref());
+    }
+}
+
+/// Maps the first active touch finger into primary pointer events so games
+/// controlled by the pointer work on touchscreens too.
+#[derive(Debug, Default)]
+struct TouchTracker {
+    active: Option<u64>,
+}
+
+impl TouchTracker {
+    fn reset(&mut self) {
+        self.active = None;
+    }
+
+    fn handle(&mut self, id: u64, phase: TouchPhase, at: Vec2) -> Vec<InputEvent> {
+        match phase {
+            TouchPhase::Started if self.active.is_none() => {
+                self.active = Some(id);
+                vec![InputEvent::PointerMoved(at), InputEvent::PointerDown(PointerButton::Primary)]
+            }
+            TouchPhase::Moved if self.active == Some(id) => vec![InputEvent::PointerMoved(at)],
+            TouchPhase::Ended if self.active == Some(id) => {
+                self.active = None;
+                vec![InputEvent::PointerMoved(at), InputEvent::PointerUp(PointerButton::Primary)]
+            }
+            TouchPhase::Cancelled if self.active == Some(id) => {
+                self.active = None;
+                vec![InputEvent::PointerCancelled(PointerButton::Primary)]
+            }
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// Initializes wgpu's surface, adapter, device, and renderer for `window`.
+/// Shared between desktop (`pollster::block_on`) and WebGPU (`spawn_local`).
+async fn init_gpu(instance: wgpu::Instance, window: Arc<Window>) -> Result<Gpu> {
+    let surface = instance.create_surface(window.clone())?;
+    let adapter = instance
+        .request_adapter(&adapter_options(Some(&surface)))
+        .await
+        .context("no GPU adapter can draw to this window (WebGPU may be unavailable in this browser)")?;
+    let info = adapter.get_info();
+    log_info!("backstage_player: using {} ({:?})", info.name, info.backend);
+    let (device, queue) = adapter
+        .request_device(&wgpu::DeviceDescriptor { label: Some("player"), ..Default::default() })
+        .await?;
+
+    let max = device.limits().max_texture_dimension_2d;
+    let size = window.inner_size();
+    let mut config = surface
+        .get_default_config(&adapter, size.width.clamp(1, max), size.height.clamp(1, max))
+        .context("the window surface isn't supported by this adapter")?;
+    // The renderer writes sRGB-encoded values directly, so it needs a
+    // non-sRGB view of the swapchain.
+    let caps = surface.get_capabilities(&adapter);
+    config.format = caps.formats.iter().copied().find(|f| !f.is_srgb()).unwrap_or(config.format);
+    let view_format = config.format.remove_srgb_suffix();
+    config.view_formats = if view_format != config.format { vec![view_format] } else { vec![] };
+    config.present_mode = wgpu::PresentMode::Fifo;
+    surface.configure(&device, &config);
+    let renderer = Renderer::new(&device, view_format);
+    Ok(Gpu { window, surface, device, queue, config, view_format, renderer })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -526,10 +905,14 @@ enum Shortcut {
     Quit,
 }
 
-/// Player shortcuts that suppress game input for the key. `F11` and `Ctrl+Q`
-/// are always reserved; on macOS, `Cmd+Q` and `Ctrl+Cmd+F` are also reserved.
+/// Player shortcuts that suppress game input for the key. On desktop, `F11`
+/// and `Ctrl+Q` are always reserved; on macOS, `Cmd+Q` and `Ctrl+Cmd+F` are
+/// also reserved. On the web, browser shortcuts are left to the browser.
 /// `Space`, `F`, and `Escape` require `--dev-keys`.
 fn shortcut(dev_keys: bool, logical: &Key<&str>, modifiers: ModifiersState) -> Option<Shortcut> {
+    if cfg!(target_arch = "wasm32") {
+        return None;
+    }
     shortcut_for(dev_keys, logical, modifiers, cfg!(target_os = "macos"))
 }
 
@@ -556,12 +939,26 @@ impl<G: Game> App<G> {
     /// A window position (physical pixels) in stage coordinates.
     fn stage_point(&self, x: f64, y: f64) -> Option<Vec2> {
         let gpu = self.gpu.as_ref()?;
-        Some(window_to_stage(
+        let win = gpu.window.inner_size();
+        Some(window_to_stage_scaled(
+            (win.width, win.height),
             (gpu.config.width, gpu.config.height),
             &self.project,
             Vec2::new(x as f32, y as f32),
         ))
     }
+}
+
+/// Maps a pointer position in `window` physical pixels into stage coordinates,
+/// scaling into `surface` pixels when the swapchain was capped at the GPU's
+/// `max_texture_dimension_2d`.
+fn window_to_stage_scaled(window: (u32, u32), surface: (u32, u32), project: &Project, px: Vec2) -> Vec2 {
+    let scaled = if window.0 > 0 && window.1 > 0 && window != surface {
+        Vec2::new(px.x * surface.0 as f32 / window.0 as f32, px.y * surface.1 as f32 / window.1 as f32)
+    } else {
+        px
+    };
+    window_to_stage(surface, project, scaled)
 }
 
 /// Where a window pixel falls on the stage, through the same framing the
@@ -588,7 +985,7 @@ fn log_scene(
     let name = |s: Option<backstage_core::StateId>| {
         s.and_then(|id| project.director.states.get(&id)).map_or("-".to_owned(), |s| s.name.clone())
     };
-    eprintln!("tick {tick}: scene {} → {}", name(from), name(to));
+    log_info!("tick {tick}: scene {} → {}", name(from), name(to));
 }
 
 /// One line for a tick where something went down or up.
@@ -602,7 +999,7 @@ fn log_input(project: &Project, tick: u64, input: &backstage_core::InputFrame) {
     let actions: Vec<&str> =
         project.actions.keys().filter(|a| input.held(project, a)).map(String::as_str).collect();
     let pointer = input.pointer().map_or("off the window".into(), |p| format!("({:.1}, {:.1})", p.x, p.y));
-    eprintln!(
+    log_info!(
         "tick {tick}: pressed [{}] released [{}] pointer {pointer}, actions held [{}]",
         names(&input.pressed),
         names(&input.released),
@@ -691,17 +1088,75 @@ fn game_key(code: KeyCode) -> Option<GameKey> {
     GAME_KEYS.iter().find(|(c, _)| *c == code).map(|&(_, k)| k)
 }
 
-impl<G: Game> ApplicationHandler for App<G> {
+impl<G: Game> ApplicationHandler<PlayerEvent> for App<G> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.gpu.is_some() {
             return;
         }
-        match self.create_gpu(event_loop) {
-            Ok(gpu) => {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            match self.create_gpu(event_loop) {
+                Ok(gpu) => {
+                    gpu.window.request_redraw();
+                    self.gpu = Some(gpu);
+                }
+                Err(e) => self.fail(event_loop, e),
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            if self.gpu_pending {
+                return;
+            }
+            let window = match self.create_window(event_loop) {
+                Ok(window) => window,
+                Err(e) => {
+                    self.fail(event_loop, e);
+                    return;
+                }
+            };
+            self.gpu_pending = true;
+            let instance = self.instance.clone();
+            let proxy = self.proxy.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                let result = init_gpu(instance, window).await;
+                let _ = proxy.send_event(PlayerEvent::GpuReady(result));
+            });
+        }
+    }
+
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: PlayerEvent) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (event_loop, event);
+        }
+        #[cfg(target_arch = "wasm32")]
+        match event {
+            PlayerEvent::GpuReady(Ok(mut gpu)) => {
+                self.gpu_pending = false;
+                let max = gpu.device.limits().max_texture_dimension_2d;
+                let size = gpu.window.inner_size();
+                if size.width > 0 && size.height > 0 {
+                    let w = size.width.min(max);
+                    let h = size.height.min(max);
+                    if w != gpu.config.width || h != gpu.config.height {
+                        gpu.config.width = w;
+                        gpu.config.height = h;
+                        gpu.surface.configure(&gpu.device, &gpu.config);
+                    }
+                }
+                // Start play time once the GPU is actually ready so async
+                // WebGPU setup isn't counted as dropped/catch-up ticks.
+                self.clock = Clock::new();
+                self.played = Time::ZERO;
+                self.next_frame = Instant::now();
                 gpu.window.request_redraw();
                 self.gpu = Some(gpu);
             }
-            Err(e) => self.fail(event_loop, e),
+            PlayerEvent::GpuReady(Err(e)) => {
+                self.gpu_pending = false;
+                self.fail(event_loop, e);
+            }
         }
     }
 
@@ -713,8 +1168,9 @@ impl<G: Game> ApplicationHandler for App<G> {
                     && size.width > 0
                     && size.height > 0
                 {
-                    gpu.config.width = size.width;
-                    gpu.config.height = size.height;
+                    let max = gpu.device.limits().max_texture_dimension_2d;
+                    gpu.config.width = size.width.min(max);
+                    gpu.config.height = size.height.min(max);
                     gpu.surface.configure(&gpu.device, &gpu.config);
                     gpu.window.request_redraw();
                 }
@@ -728,6 +1184,10 @@ impl<G: Game> ApplicationHandler for App<G> {
             }
             WindowEvent::CursorLeft { .. } => self.input.apply(InputEvent::PointerLeft),
             WindowEvent::MouseInput { state, button, .. } => {
+                #[cfg(target_arch = "wasm32")]
+                if state == ElementState::Pressed {
+                    self.sound.unlock(&self.project, &self.world);
+                }
                 if let Some(b) = pointer_button(button) {
                     let down = state == ElementState::Pressed;
                     self.input.apply(if down {
@@ -737,7 +1197,11 @@ impl<G: Game> ApplicationHandler for App<G> {
                     });
                 }
             }
-            WindowEvent::Focused(false) => self.input.apply(InputEvent::ReleaseAll),
+            WindowEvent::Touch(touch) => self.touch(touch),
+            WindowEvent::Focused(false) => {
+                self.touch.reset();
+                self.input.apply(InputEvent::ReleaseAll);
+            }
             WindowEvent::RedrawRequested => self.redraw(event_loop),
             _ => {}
         }
@@ -754,6 +1218,7 @@ impl<G: Game> ApplicationHandler for App<G> {
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
+        #[cfg(not(target_arch = "wasm32"))]
         self.save_record();
     }
 }
@@ -991,5 +1456,79 @@ mod tests {
         clock.toggle_pause();
         std::thread::sleep(Duration::from_millis(20));
         assert!(clock.now() > t);
+    }
+
+    #[test]
+    fn touch_tracker_follows_first_finger_and_ignores_second() {
+        let mut tracker = TouchTracker::default();
+        let p0 = Vec2::new(10.0, 20.0);
+        let p1 = Vec2::new(30.0, 40.0);
+        let p2 = Vec2::new(99.0, 99.0);
+
+        assert_eq!(
+            tracker.handle(1, TouchPhase::Started, p0),
+            vec![InputEvent::PointerMoved(p0), InputEvent::PointerDown(PointerButton::Primary)]
+        );
+        // A second finger is ignored while the first is down.
+        assert!(tracker.handle(2, TouchPhase::Started, p2).is_empty());
+        assert!(tracker.handle(2, TouchPhase::Moved, p2).is_empty());
+        assert!(tracker.handle(2, TouchPhase::Ended, p2).is_empty());
+        // The first finger moves and lifts cleanly.
+        assert_eq!(tracker.handle(1, TouchPhase::Moved, p1), vec![InputEvent::PointerMoved(p1)]);
+        assert_eq!(
+            tracker.handle(1, TouchPhase::Ended, p1),
+            vec![InputEvent::PointerMoved(p1), InputEvent::PointerUp(PointerButton::Primary)]
+        );
+        // A cancelled touch drops the hold without reporting a tap release.
+        assert_eq!(
+            tracker.handle(3, TouchPhase::Started, p2),
+            vec![InputEvent::PointerMoved(p2), InputEvent::PointerDown(PointerButton::Primary)]
+        );
+        assert_eq!(
+            tracker.handle(3, TouchPhase::Cancelled, p0),
+            vec![InputEvent::PointerCancelled(PointerButton::Primary)]
+        );
+        // After cancellation, a new finger can become primary; reset drops it.
+        assert_eq!(
+            tracker.handle(4, TouchPhase::Started, p0),
+            vec![InputEvent::PointerMoved(p0), InputEvent::PointerDown(PointerButton::Primary)]
+        );
+        tracker.reset();
+        assert!(tracker.handle(4, TouchPhase::Ended, p0).is_empty());
+    }
+
+    #[test]
+    fn capped_surface_scales_window_pointer_onto_stage() {
+        let project = backstage_core::sample::bounce(); // 550 × 400
+        // Window is wider than an 8192 px adapter limit: surface is capped at
+        // 8192 × 4000 while pointer events span 10000 × 4000.
+        let center =
+            window_to_stage_scaled((10_000, 4_000), (8_192, 4_000), &project, Vec2::new(5_000.0, 2_000.0));
+        assert!((center.x - 275.0).abs() < 1e-3 && (center.y - 200.0).abs() < 1e-3, "{center:?}");
+        // Left edge of the 550×400 stage (at 10× vertical scale, 5500 px wide
+        // inside the 8192 px surface -> x = 1346..6846 in surface px).
+        let stage_left_win_x = 1_346.0 * 10_000.0 / 8_192.0;
+        let left = window_to_stage_scaled(
+            (10_000, 4_000),
+            (8_192, 4_000),
+            &project,
+            Vec2::new(stage_left_win_x, 0.0),
+        );
+        assert!(left.x.abs() < 1e-3 && left.y.abs() < 1e-3, "{left:?}");
+    }
+
+    #[test]
+    fn web_key_guard_prevents_scroll_keys_but_leaves_browser_shortcuts() {
+        for code in ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"] {
+            assert!(should_prevent_default_key(code, false, false, false), "{code}");
+            assert!(!should_prevent_default_key(code, true, false, false), "Ctrl+{code}");
+            assert!(!should_prevent_default_key(code, false, false, true), "Meta+{code}");
+            assert!(!should_prevent_default_key(code, false, true, false), "Alt+{code}");
+        }
+        // Tab must remain free so embedded canvases are never a keyboard trap.
+        for code in ["Tab", "F5", "F11", "F12", "KeyR", "KeyQ", "Enter", "KeyA"] {
+            assert!(!should_prevent_default_key(code, false, false, false), "{code}");
+            assert!(!should_prevent_default_key(code, true, false, false), "Ctrl+{code}");
+        }
     }
 }
