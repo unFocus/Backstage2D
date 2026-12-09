@@ -454,8 +454,9 @@ editor's stage (`ToStage::Load` carries them), and game binaries
   every fixture, so `golden/scene.wav` is unchanged. A new ignored test,
   `rfc8251_vectors_decode_conformantly`, decodes RFC 8251's twelve
   conformance vectors through the decoder `ogg_opus` builds, in stereo and
-  mono: every packet's final range must match the encoder's, and the output
-  must be within 40 dB of the reference decode away from losses. CI fetches
+  mono: every packet's final range must match the encoder's, and away from
+  losses the stereo output must be within 40 dB of one of the two reference
+  decodes RFC 8251 allows (`.dec` and `m.dec`). CI fetches
   and caches the vectors and runs it. Concealment of lost packets differs
   from libopus 1.4 and takes about 250 ms to converge again; we never
   conceal (Ogg files from disk don't lose packets).

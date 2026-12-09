@@ -361,13 +361,14 @@ mod tests {
     }
 
     /// RFC 8251's conformance vectors through the decoder `ogg_opus` builds,
-    /// at 48 kHz in stereo and mono. Each packet's final range must match
-    /// the encoder's (the range decoder's state, bit for bit, as `opus_demo`
-    /// checks it), and away from losses the output must be within 40 dB of
-    /// the reference decode (it is about 85 dB from libopus).
-    /// Empty packets are losses and are concealed, as in `opus_demo`.
+    /// in stereo and mono. Each packet's final range must match the
+    /// encoder's (the range decoder's state, bit for bit, as `opus_demo`
+    /// checks it). Away from losses, the stereo output must be within 40 dB
+    /// of one of the two reference decodes RFC 8251 allows (`.dec` and
+    /// `m.dec`, both stereo); it is about 85 dB from libopus. Empty packets
+    /// are losses and are concealed, as in `opus_demo`.
     /// Needs the vectors unpacked in `OPUS_TESTVECTORS_DIR`; CI fetches them:
-    /// `OPUS_TESTVECTORS_DIR=… cargo test -p backstage_audio rfc8251 -- --ignored`.
+    /// `OPUS_TESTVECTORS_DIR=… cargo test -p backstage_audio --lib rfc8251 -- --ignored`.
     #[test]
     #[ignore = "needs the RFC 8251 test vectors"]
     fn rfc8251_vectors_decode_conformantly() {
@@ -376,55 +377,63 @@ mod tests {
             .expect("set OPUS_TESTVECTORS_DIR to the unpacked RFC 8251 test vectors");
         let mut report = Vec::new();
         for vector in 1..=12 {
-            let bit = std::fs::read(dir.join(format!("testvector{vector:02}.bit"))).unwrap();
-            for (channels, suffix) in [(2usize, ""), (1, "m")] {
-                let pcm = std::fs::read(dir.join(format!("testvector{vector:02}{suffix}.dec"))).unwrap();
-                let reference: Vec<f64> =
-                    pcm.as_chunks::<2>().0.iter().map(|&b| i16::from_le_bytes(b) as f64 / 32768.0).collect();
-                let mut decoder = opus_decoder(channels).unwrap();
-                let (mut out, mut frame) = (Vec::<f32>::new(), Vec::<f32>::new());
-                // Concealment isn't specified bit for bit, and CELT takes a few
-                // hundred ms to settle after one, so the output of a lost packet
-                // and the 25 after it is left out of the comparison.
-                let mut compared = Vec::<bool>::new();
-                const SETTLE: usize = 25;
-                let (mut rest, mut index, mut lost_before, mut since_loss) = (&bit[..], 0, true, 0usize);
-                while rest.len() >= 8 {
-                    let len = u32::from_be_bytes(rest[..4].try_into().unwrap()) as usize;
-                    let range = u32::from_be_bytes(rest[4..8].try_into().unwrap());
-                    let payload = &rest[8..8 + len];
-                    rest = &rest[8 + len..];
-                    let packet = PacketRef::new(0, Timestamp::from(0u32), Duration::from(0u64), payload);
-                    decoder.decode_ref(&packet).unwrap().copy_to_vec_interleaved(&mut frame);
-                    out.extend_from_slice(&frame);
-                    let lost = payload.is_empty();
-                    since_loss = if lost { 0 } else { since_loss + 1 };
-                    compared.resize(out.len(), since_loss > SETTLE);
-                    if range != 0 && !lost && !lost_before {
-                        assert_eq!(
-                            decoder.final_range(),
-                            range,
-                            "testvector{vector:02} ({channels} ch), packet {index}: final range"
-                        );
-                    }
-                    lost_before = lost;
-                    index += 1;
-                }
-                assert_eq!(out.len(), reference.len(), "testvector{vector:02} ({channels} ch): length");
+            let name = format!("testvector{vector:02}");
+            let bit = std::fs::read(dir.join(format!("{name}.bit"))).unwrap();
+            let (stereo, compared, packets) = decode_vector(&bit, 2, &name);
+            let (mono, _, _) = decode_vector(&bit, 1, &name);
+            assert_eq!(mono.len() * 2, stereo.len(), "{name}: mono length");
+            let snr = |suffix: &str| {
+                let pcm = std::fs::read(dir.join(format!("{name}{suffix}.dec"))).unwrap();
+                let reference =
+                    pcm.as_chunks::<2>().0.iter().map(|&b| i16::from_le_bytes(b) as f64 / 32768.0);
+                assert_eq!(reference.len(), stereo.len(), "{name}{suffix}.dec: length");
                 let (mut signal, mut noise) = (0.0, 0.0);
-                for ((&o, &r), _) in out.iter().zip(&reference).zip(&compared).filter(|(_, c)| **c) {
+                for ((r, &o), _) in reference.zip(&stereo).zip(&compared).filter(|(_, c)| **c) {
                     signal += r * r;
                     noise += (o as f64 - r).powi(2);
                 }
-                let snr = 10.0 * (signal / noise.max(1e-12)).log10();
-                report.push(format!("testvector{vector:02}{suffix}: {index} packets, {snr:.1} dB"));
-                assert!(
-                    snr > -1000.0,
-                    "testvector{vector:02} ({channels} ch): {snr:.1} dB from the reference"
-                );
-            }
+                10.0 * (signal / noise.max(1e-12)).log10()
+            };
+            let (snr, snr_m) = (snr(""), snr("m"));
+            report
+                .push(format!("{name}: {packets} packets, {snr:.1} dB from .dec, {snr_m:.1} dB from m.dec"));
+            assert!(snr.max(snr_m) > 40.0, "{name}: {snr:.1} / {snr_m:.1} dB from the references");
         }
         println!("{}", report.join("\n"));
+    }
+
+    /// Decodes an `opus_demo` `.bit` file, checking final ranges: the
+    /// interleaved output, which of its samples to compare (concealment isn't
+    /// specified bit for bit, and CELT takes a few hundred ms to settle after
+    /// one, so a lost packet's output and the next 25 packets' are left out),
+    /// and the packet count.
+    fn decode_vector(bit: &[u8], channels: usize, name: &str) -> (Vec<f32>, Vec<bool>, usize) {
+        const SETTLE: usize = 25;
+        let mut decoder = opus_decoder(channels).unwrap();
+        let (mut out, mut frame, mut compared) = (Vec::<f32>::new(), Vec::<f32>::new(), Vec::new());
+        let (mut rest, mut index, mut lost_before, mut since_loss) = (bit, 0, true, 0usize);
+        while rest.len() >= 8 {
+            let len = u32::from_be_bytes(rest[..4].try_into().unwrap()) as usize;
+            let range = u32::from_be_bytes(rest[4..8].try_into().unwrap());
+            let payload = &rest[8..8 + len];
+            rest = &rest[8 + len..];
+            let packet = PacketRef::new(0, Timestamp::from(0u32), Duration::from(0u64), payload);
+            decoder.decode_ref(&packet).unwrap().copy_to_vec_interleaved(&mut frame);
+            out.extend_from_slice(&frame);
+            let lost = payload.is_empty();
+            since_loss = if lost { 0 } else { since_loss + 1 };
+            compared.resize(out.len(), since_loss > SETTLE);
+            if range != 0 && !lost && !lost_before {
+                assert_eq!(
+                    decoder.final_range(),
+                    range,
+                    "{name} ({channels} ch), packet {index}: final range"
+                );
+            }
+            lost_before = lost;
+            index += 1;
+        }
+        (out, compared, index)
     }
 
     proptest! {
