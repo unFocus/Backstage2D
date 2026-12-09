@@ -98,9 +98,16 @@ BACKSTAGE_PROJECT=samples/bounce.bs2d cargo run -p backstage_tools
 ```
 The File menu has New (Ctrl+N, a blank untitled project), Open… (Ctrl+O),
 Save (Ctrl+S), Save As… (Ctrl+Shift+S), Play (Ctrl+Enter), Publish
-(Shift+F12), Close (Ctrl+W), and Quit (Ctrl+Q). New, Open, Close, and Quit
-ask to save unsaved changes first. Close leaves the window open with
-no project: the stage process stops and the panels empty until New or Open.
+(Shift+F12), Publish for Web…, Close (Ctrl+W), and Quit (Ctrl+Q). New, Open,
+Close, and Quit ask to save unsaved changes first. Close leaves the window open
+with no project: the stage process stops and the panels empty until New or Open.
+
+`File → Publish for Web…` writes a self-contained static folder (`index.html`,
+`backstage_player.js`, `backstage_player_bg.wasm`, and `movie.bs2m`) using a
+prebuilt web player runtime from `<exe-dir>/web-player/`, `target/web/player/`
+(built by `scripts/build-web.sh player`), or `BACKSTAGE_WEB_PLAYER`. Rust games
+such as `brick_breaker` can also be built into static web bundles with
+`scripts/build-web.sh game brick_breaker`.
 
 The editor sends the project to the stage every time the stage (re)starts.
 A project that fails to load at startup is shown in a banner, and no stage
