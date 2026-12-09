@@ -90,8 +90,8 @@ impl Pilot {
 /// close by (so the input log stays short), under it and offset so it
 /// leaves towards `target`, in whole pixels.
 fn steer(game: &BrickBreaker, target: Vec2) -> Option<f32> {
-    let ball = game.ball;
-    if game.serving || game.velocity.y <= 0.0 || ball.y < PADDLE_Y - 40.0 {
+    let ball = lowest_falling(game)?;
+    if ball.y < PADDLE_Y - 40.0 {
         return None;
     }
     // `aim`: across = offset / half-width * PADDLE_SLOPE per unit up.
@@ -104,9 +104,23 @@ fn steer(game: &BrickBreaker, target: Vec2) -> Option<f32> {
 /// is still far off (going up, or high): under the lowest drop, in whole
 /// pixels.
 fn catch(game: &BrickBreaker) -> Option<f32> {
-    let ball_far = game.serving || game.velocity.y < 0.0 || game.ball.y < PADDLE_Y - 160.0;
+    let ball_far = lowest_falling(game).is_none_or(|ball| ball.y < PADDLE_Y - 160.0);
     let lowest = game.drops.iter().max_by(|a, b| a.at.y.partial_cmp(&b.at.y).expect("finite"))?;
     ball_far.then(|| lowest.at.x.round())
+}
+
+/// The lowest ball in play coming down, if any (the main ball counts
+/// only off the paddle).
+fn lowest_falling(game: &BrickBreaker) -> Option<Vec2> {
+    let mut balls = game.balls();
+    if game.serving {
+        balls.remove(0);
+    }
+    balls
+        .into_iter()
+        .filter(|(_, velocity)| velocity.y > 0.0)
+        .map(|(at, _)| at)
+        .max_by(|a, b| a.y.partial_cmp(&b.y).expect("finite"))
 }
 
 /// The lowest brick still standing, the one nearest the ball first.

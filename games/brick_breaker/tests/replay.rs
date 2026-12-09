@@ -157,8 +157,9 @@ fn every_checked_in_replay_has_a_test() {
 
 /// The autopilot clears every level: its frames show the title, the first
 /// level ten bricks in, the backdrop flaring at the first surge, the first
-/// first drop falling and the paddle widened by catching it (both before the
-/// first surge), the first bomb going off (the screen shaken, its blast
+/// first drop falling, the paddle widened by catching it, and the ball
+/// split into three by a multi drop (all before the first surge), the first
+/// bomb going off (the screen shaken, its blast
 /// lighting the bricks), the second
 /// and third levels ten bricks in (each its own colour story), and the Over
 /// scene.
@@ -169,6 +170,7 @@ fn the_clear_replay_clears_every_level() {
     let mut first_blast = None;
     let mut first_drop = None;
     let mut first_catch = None;
+    let mut first_split = None;
     let mut shots = Vec::new();
     let mut shot_levels = Vec::new();
     check_replay("clear", |r| {
@@ -219,6 +221,13 @@ fn the_clear_replay_clears_every_level() {
         if first_catch.is_some_and(|at| ticks == at + 30) {
             shots.push(("clear_wide", r.frame()));
         }
+        // Half a second after the ball first splits into three.
+        if first_split.is_none() && r.game.extra.len() == EXTRA_BALLS {
+            first_split = Some(ticks);
+        }
+        if first_split.is_some_and(|at| ticks == at + 30) {
+            shots.push(("clear_multi", r.frame()));
+        }
         if r.scenes.last().is_some_and(|(at, scene)| scene == "Over" && ticks == at + 30) {
             shots.push(("clear_over", r.frame()));
         }
@@ -231,6 +240,7 @@ fn the_clear_replay_clears_every_level() {
             "clear_mid_play",
             "clear_drop",
             "clear_wide",
+            "clear_multi",
             "clear_surge",
             "clear_blast",
             "clear_muir",

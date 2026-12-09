@@ -71,8 +71,13 @@
                 "node_0000002xh441g",
                 "node_0000002xh441h",
                 "node_0000002xh441j",
+                "node_0000002xh441k",
+                "node_0000002xh441m",
+                "node_0000002xh441n",
                 "node_0000002xh4404",
                 "node_0000002xh4405",
+                "node_0000002xh4420",
+                "node_0000002xh4421",
                 "node_0000002xh4406",
                 "node_0000002xh4410",
                 "node_0000002xh4411",
@@ -356,6 +361,62 @@
                 time: Free(),
             ),
             rest: (
+                visible: false,
+            ),
+        ),
+        "node_0000002xh441k": (
+            name: "multi drop 1",
+            kind: Instance(
+                comp: "comp_0000002xha001",
+                time: Free(),
+            ),
+            rest: (
+                visible: false,
+            ),
+        ),
+        "node_0000002xh441m": (
+            name: "multi drop 2",
+            kind: Instance(
+                comp: "comp_0000002xha001",
+                time: Free(),
+            ),
+            rest: (
+                visible: false,
+            ),
+        ),
+        "node_0000002xh441n": (
+            name: "multi drop 3",
+            kind: Instance(
+                comp: "comp_0000002xha001",
+                time: Free(),
+            ),
+            rest: (
+                visible: false,
+            ),
+        ),
+        "node_0000002xh4420": (
+            name: "ball 2",
+            kind: Instance(
+                comp: "comp_0000002xg8001",
+                time: Free(),
+            ),
+            rest: (
+                color: (
+                    multiply: (1.0, 0.72156864, 0.47058824, 1.0),
+                ),
+                visible: false,
+            ),
+        ),
+        "node_0000002xh4421": (
+            name: "ball 3",
+            kind: Instance(
+                comp: "comp_0000002xg8001",
+                time: Free(),
+            ),
+            rest: (
+                color: (
+                    multiply: (1.0, 0.72156864, 0.47058824, 1.0),
+                ),
                 visible: false,
             ),
         ),

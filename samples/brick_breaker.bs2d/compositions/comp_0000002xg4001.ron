@@ -71,8 +71,13 @@
                 "node_0000002xg441g",
                 "node_0000002xg441h",
                 "node_0000002xg441j",
+                "node_0000002xg441k",
+                "node_0000002xg441m",
+                "node_0000002xg441n",
                 "node_0000002xg4404",
                 "node_0000002xg4405",
+                "node_0000002xg4420",
+                "node_0000002xg4421",
                 "node_0000002xg4406",
             ],
         ),
@@ -324,6 +329,62 @@
                 time: Free(),
             ),
             rest: (
+                visible: false,
+            ),
+        ),
+        "node_0000002xg441k": (
+            name: "multi drop 1",
+            kind: Instance(
+                comp: "comp_0000002xha001",
+                time: Free(),
+            ),
+            rest: (
+                visible: false,
+            ),
+        ),
+        "node_0000002xg441m": (
+            name: "multi drop 2",
+            kind: Instance(
+                comp: "comp_0000002xha001",
+                time: Free(),
+            ),
+            rest: (
+                visible: false,
+            ),
+        ),
+        "node_0000002xg441n": (
+            name: "multi drop 3",
+            kind: Instance(
+                comp: "comp_0000002xha001",
+                time: Free(),
+            ),
+            rest: (
+                visible: false,
+            ),
+        ),
+        "node_0000002xg4420": (
+            name: "ball 2",
+            kind: Instance(
+                comp: "comp_0000002xg8001",
+                time: Free(),
+            ),
+            rest: (
+                color: (
+                    multiply: (1.0, 0.89411765, 0.76862746, 1.0),
+                ),
+                visible: false,
+            ),
+        ),
+        "node_0000002xg4421": (
+            name: "ball 3",
+            kind: Instance(
+                comp: "comp_0000002xg8001",
+                time: Free(),
+            ),
+            rest: (
+                color: (
+                    multiply: (1.0, 0.89411765, 0.76862746, 1.0),
+                ),
                 visible: false,
             ),
         ),

@@ -239,7 +239,7 @@ frames). The steps inside each milestone get planned when it starts.
     player's `--record` and `--replay`, an autopilot that wrote the first
     two), checked by a world-state hash and golden frames
     (`games/brick_breaker/tests/replay.rs`).
-- [ ] **A look that shows off the engine.** Even this first template should
+- [x] **A look that shows off the engine.** Even this first template should
   look like nothing else, using what makes Backstage2D different rather than
   flat shapes. The direction (2026-12-03): **glass-block bricks** lit from
   behind by a **neon tapestry**, a coarse woven cloth of matte threads with a
@@ -307,7 +307,7 @@ frames). The steps inside each milestone get planned when it starts.
       with the score and lives kept; clearing Tine ends on "Cleared!". The
       clear replay re-recorded through all three levels.
     Goldens re-blessed after review.
-  - [ ] Part 4: power-ups and heavy hits. Drops caught by the paddle (a wide
+  - [x] Part 4: power-ups and heavy hits. Drops caught by the paddle (a wide
     paddle, multi-ball with a light per ball), and bomb bricks that break
     their neighbours with ceremony: a hit-stop together with a screen shake
     and a thunkier sound. A hit-stop alone reads as lag, so ordinary hits get
@@ -335,7 +335,19 @@ frames). The steps inside each milestone get planned when it starts.
       narrows the paddle. The autopilot chases drops while the ball is far
       off; replays re-recorded, with two new golden frames (`clear_drop`,
       `clear_wide`).
-    - [ ] Multi-ball, a light per ball.
+    - [x] Multi-ball, a light per ball. Each level's drops have powers
+      (`project::Power`, listed in `Level::powers` for its capitals): the
+      left one wide, the right one multi, a capsule with three glowing beads
+      and a warm light, from a pool of its own. Catching a multi drop puts
+      two pooled extra balls in play (`BrickBreaker::extra`, at most three
+      balls), each carrying the ball's light, leaving 25° either side of the
+      ball's heading, always upwards (mirrored if it's falling, so the three
+      don't land on the paddle together and leave as one), or launched from
+      the paddle while serving. Every ball bounces, breaks bricks, and sets
+      off bombs and surges the same way. A lost extra costs nothing; when the
+      main ball falls, an extra takes its place, and only the last ball
+      costs a life. A clear stops them all. Replays re-recorded, and a new
+      golden frame (`clear_multi`).
 
 ### M7: dynamic content → the falling-block template
 - [ ] Spawning and destroying instances from game code; timers.
