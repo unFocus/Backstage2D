@@ -1276,29 +1276,10 @@ impl App {
     fn publish_web_to(&mut self, runtime: &Path, output: &Path) {
         let Some(copy) = &self.copy else { return };
         match web_publish::publish_web(copy.document().project(), copy.assets(), runtime, output) {
-            Ok(report) => {
+            Ok(()) => {
                 eprintln!("published web bundle {}", output.display());
                 let name = output.file_name().unwrap_or(output.as_os_str()).to_string_lossy();
-                if report.skipped_opus_sounds.is_empty() {
-                    self.status = format!("Published web bundle {name}");
-                } else {
-                    let count = report.skipped_opus_sounds.len();
-                    let list = report.skipped_opus_sounds.join(", ");
-                    self.status = format!(
-                        "Published web bundle {name} ({count} Ogg Opus sound{} won't play on web yet)",
-                        if count == 1 { "" } else { "s" }
-                    );
-                    self.alert(
-                        "Published web bundle (Opus audio unavailable on web)",
-                        &format!(
-                            "The bundle was written to {}, but {} Ogg Opus sound{} ({list}) won't play \
-                             in the browser yet. WAV files, synths, and songs play normally.",
-                            output.display(),
-                            count,
-                            if count == 1 { "" } else { "s" }
-                        ),
-                    );
-                }
+                self.status = format!("Published web bundle {name}");
             }
             Err(e) => self.alert("Could not publish for Web", &e.to_string()),
         }

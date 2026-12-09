@@ -95,31 +95,26 @@ pub fn wav(bytes: &[u8]) -> Result<Clip, DecodeError> {
 }
 
 /// The rate Opus decodes at, and the mixer's.
-#[cfg(not(target_arch = "wasm32"))]
 const OPUS_RATE: u32 = 48_000;
 /// The longest Opus packet: 120 ms at 48 kHz.
-#[cfg(not(target_arch = "wasm32"))]
 const MAX_PACKET_FRAMES: usize = 5760;
 
 /// Ogg Opus (RFC 7845): the first logical stream, decoded at 48 kHz, with
 /// the encoder's delay (pre-skip) and the end padding trimmed by the last
 /// granule position, so the clip is exactly as long as what was encoded and
 /// loops are gapless. The header's output gain is applied.
-#[cfg(not(target_arch = "wasm32"))]
 pub fn ogg_opus(bytes: &[u8]) -> Result<Clip, DecodeError> {
     let ogg = |e: ogg::OggReadError| DecodeError::Ogg(e.to_string());
-    let opus = |e: opus::Error| DecodeError::Opus(e.to_string());
+    let opus = |e: &str| DecodeError::Opus(e.to_owned());
     let mut reader = ogg::PacketReader::new(Cursor::new(bytes));
     let head = reader.read_packet().map_err(ogg)?.ok_or(DecodeError::Empty)?;
     let serial = head.stream_serial();
     let head = OpusHead::parse(&head.data)?;
-    let channels = match head.channels {
-        1 => opus::Channels::Mono,
-        2 => opus::Channels::Stereo,
+    let n = match head.channels {
+        1 | 2 => head.channels as usize,
         n => return Err(DecodeError::Channels(n as u16)),
     };
-    let mut decoder = opus::Decoder::new(OPUS_RATE, channels).map_err(opus)?;
-    let n = head.channels as usize;
+    let mut decoder = opus_rs::OpusDecoder::new(OPUS_RATE as i32, n).map_err(opus)?;
     let mut samples = Vec::new();
     let mut buffer = vec![0f32; MAX_PACKET_FRAMES * n];
     let mut tags = false;
@@ -135,8 +130,12 @@ pub fn ogg_opus(bytes: &[u8]) -> Result<Clip, DecodeError> {
             tags = true;
             continue;
         }
-        let frames = decoder.decode_float(&packet.data, &mut buffer, false).map_err(opus)?;
-        samples.extend_from_slice(&buffer[..frames * n]);
+        // An empty packet carries no audio. opus-rs would conceal a whole
+        // `frame_size` (here 120 ms) of loss for one, so skip it.
+        if !packet.data.is_empty() {
+            let frames = decoder.decode(&packet.data, MAX_PACKET_FRAMES, &mut buffer).map_err(opus)?;
+            samples.extend_from_slice(&buffer[..frames * n]);
+        }
         if packet.last_in_page() {
             end = Some(packet.absgp_page());
         }
@@ -157,15 +156,7 @@ pub fn ogg_opus(bytes: &[u8]) -> Result<Clip, DecodeError> {
     Ok(Clip { rate: OPUS_RATE, channels: head.channels as u16, samples: trimmed.into() })
 }
 
-/// Ogg Opus decoding is native-only until a pure-Rust decoder replaces
-/// libopus (ADR 0012 follow-up).
-#[cfg(target_arch = "wasm32")]
-pub fn ogg_opus(_bytes: &[u8]) -> Result<Clip, DecodeError> {
-    Err(DecodeError::Opus("Ogg Opus decoding is not yet supported on web".into()))
-}
-
 /// The identification header.
-#[cfg(not(target_arch = "wasm32"))]
 struct OpusHead {
     channels: u8,
     pre_skip: u16,
@@ -173,7 +164,6 @@ struct OpusHead {
     output_gain: i16,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl OpusHead {
     fn parse(data: &[u8]) -> Result<Self, DecodeError> {
         if data.len() < 19 || !data.starts_with(b"OpusHead") {
@@ -266,12 +256,98 @@ mod tests {
         assert_eq!(decode(b""), Err(DecodeError::UnknownFormat));
     }
 
+    /// Stereo CELT: 0.25 s at 48 kHz, 440 Hz decaying sine on left, 660 Hz on
+    /// right. Made with:
+    /// `ffmpeg -f lavfi -i "aevalsrc=0.5*sin(2*PI*440*t)*exp(-6*t)|0.5*sin(2*PI*660*t)*exp(-6*t):s=48000:d=0.25:c=stereo" -c:a pcm_s24le stereo.wav`
+    /// and `opusenc --bitrate 96 --comp 10 --discard-comments stereo.wav stereo.opus`.
+    const STEREO_OPUS: &[u8] = include_bytes!("../tests/fixtures/stereo.opus");
+    /// Mono SILK: 0.25 s at 48 kHz, 300 Hz decaying sine at 12 kbps speech.
+    /// Made with:
+    /// `ffmpeg -f lavfi -i "aevalsrc=0.5*sin(2*PI*300*t)*exp(-4*t):s=48000:d=0.25" -c:a pcm_s24le silk.wav`
+    /// and `opusenc --bitrate 12 --speech --comp 10 --discard-comments silk.wav silk.opus`.
+    const SILK_OPUS: &[u8] = include_bytes!("../tests/fixtures/silk.opus");
+    /// Mono Hybrid: 0.25 s at 48 kHz, 300 Hz + 6000 Hz tones at 32 kbps speech.
+    /// Made with:
+    /// `ffmpeg -f lavfi -i "aevalsrc=0.3*sin(2*PI*300*t)+0.2*sin(2*PI*6000*t):s=48000:d=0.25" -c:a pcm_s24le hybrid.wav`
+    /// and `opusenc --bitrate 32 --speech --comp 10 --discard-comments hybrid.wav hybrid.opus`.
+    const HYBRID_OPUS: &[u8] = include_bytes!("../tests/fixtures/hybrid.opus");
+
+    fn correlation(samples: impl Iterator<Item = f32>, expected: impl Fn(f64) -> f64) -> f64 {
+        let (mut xy, mut xx, mut yy) = (0.0, 0.0, 0.0);
+        for (i, y) in samples.enumerate() {
+            let x = expected(i as f64 / 48_000.0);
+            xy += x * y as f64;
+            xx += x * x;
+            yy += (y as f64).powi(2);
+        }
+        xy / (xx * yy).sqrt()
+    }
+
+    #[test]
+    fn opus_stereo_celt_decodes_both_channels_accurately() {
+        let clip = decode(STEREO_OPUS).unwrap();
+        assert_eq!((clip.rate, clip.channels), (48_000, 2));
+        assert_eq!(clip.frames(), 12_000, "pre-skip and end padding trimmed");
+        let left = |t: f64| 0.5 * (std::f64::consts::TAU * 440.0 * t).sin() * (-6.0 * t).exp();
+        let right = |t: f64| 0.5 * (std::f64::consts::TAU * 660.0 * t).sin() * (-6.0 * t).exp();
+        let r_left = correlation(clip.samples.iter().step_by(2).copied(), left);
+        let r_right = correlation(clip.samples.iter().skip(1).step_by(2).copied(), right);
+        let cross = correlation(clip.samples.iter().step_by(2).copied(), right).abs();
+        assert!(r_left > 0.99, "left correlation {r_left}");
+        assert!(r_right > 0.99, "right correlation {r_right}");
+        assert!(cross < 0.05, "left/right crosstalk {cross}");
+    }
+
+    #[test]
+    fn opus_silk_and_hybrid_modes_decode_accurately() {
+        let silk = decode(SILK_OPUS).unwrap();
+        assert_eq!((silk.rate, silk.channels), (48_000, 1));
+        assert_eq!(silk.frames(), 12_000);
+        let r_silk = correlation(silk.samples.iter().copied(), |t| {
+            0.5 * (std::f64::consts::TAU * 300.0 * t).sin() * (-4.0 * t).exp()
+        });
+        assert!(r_silk > 0.99, "SILK correlation {r_silk}");
+
+        let hybrid = decode(HYBRID_OPUS).unwrap();
+        assert_eq!((hybrid.rate, hybrid.channels), (48_000, 1));
+        assert_eq!(hybrid.frames(), 12_000);
+        // Check both tones via peak correlation within ±2 samples (0.04 ms),
+        // tolerating minor group-delay differences in the SILK upsampler.
+        let expected = |t: f64| {
+            0.3 * (std::f64::consts::TAU * 300.0 * t).sin() + 0.2 * (std::f64::consts::TAU * 6000.0 * t).sin()
+        };
+        let peak = (-2isize..=2)
+            .map(|lag| {
+                let offset = lag as f64 / 48_000.0;
+                correlation(hybrid.samples.iter().copied(), |t| expected(t + offset))
+            })
+            .fold(f64::NEG_INFINITY, f64::max);
+        assert!(peak > 0.97, "Hybrid peak correlation {peak}");
+    }
+
+    #[test]
+    fn unplayable_opus_headers_are_errors() {
+        assert!(matches!(OpusHead::parse(b"not an opus head"), Err(DecodeError::Opus(_))));
+        let mut head = [0u8; 19];
+        head[..8].copy_from_slice(b"OpusHead");
+        head[8] = 1; // version 1
+        head[9] = 2; // stereo
+        assert!(OpusHead::parse(&head).is_ok());
+
+        head[8] = 0x10; // major version 1 (unsupported)
+        assert!(matches!(OpusHead::parse(&head), Err(DecodeError::Opus(_))));
+        head[8] = 1;
+
+        head[18] = 1; // channel mapping family 1 (unsupported)
+        assert!(matches!(OpusHead::parse(&head), Err(DecodeError::Opus(_))));
+    }
+
     proptest! {
         /// Damaged files are errors (or, rarely, still decode), never
         /// panics.
         #[test]
-        fn damaged_files_never_panic(cut in 0usize..4000, flips in proptest::collection::vec((0usize..4000, any::<u8>()), 0..8)) {
-            for original in [crate::tests::TONE_OPUS, &crate::tests::tone_wav()[..]] {
+        fn damaged_files_never_panic(cut in 0usize..6000, flips in proptest::collection::vec((0usize..6000, any::<u8>()), 0..8)) {
+            for original in [crate::tests::TONE_OPUS, STEREO_OPUS, SILK_OPUS, HYBRID_OPUS, &crate::tests::tone_wav()[..]] {
                 let mut bytes = original.to_vec();
                 for &(at, value) in &flips {
                     if let Some(b) = bytes.get_mut(at) {

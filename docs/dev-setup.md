@@ -10,9 +10,7 @@ containers or `rpm-ostree` layering.
 - GTK 4 dev files (headers and `.pc`), needed to build `backstage_tools`.
   On Bazzite the system image ships the GTK runtime but not the dev files;
   on macOS Homebrew provides both headers and runtime.
-- cmake and a C compiler: `backstage_audio` builds libopus (BSD) from
-  source and links it statically (ADR 0012). On Linux the system has `cc`
-  and cmake comes from brew; on macOS Xcode Command Line Tools provide `cc`.
+- A C compiler / linker (`cc` on Linux, Xcode Command Line Tools on macOS).
 - **Linux only:** ALSA dev files (`alsa.pc` and headers) for cpal, the
   player's audio device layer. The system image ships `libasound.so.2` but
   not the dev files; brew's `alsa-lib` provides them. As with GTK, the binary
@@ -34,12 +32,12 @@ containers or `rpm-ostree` layering.
 
 ### Linux (Bazzite / Homebrew)
 ```sh
-brew install gtk4 pkgconf cmake alsa-lib
+brew install gtk4 pkgconf alsa-lib
 ```
 
 ### macOS (Apple Silicon or Intel)
 ```sh
-brew install gtk4 pkgconf cmake
+brew install gtk4 pkgconf
 ```
 With Homebrew on `PATH` (`/opt/homebrew/bin` on Apple Silicon), `cargo build --workspace` finds `pkgconf` and GTK 4 without extra environment variables. On macOS, editor shortcuts use `⌘` (and `⌘+click` picks the deepest node, `⌘Q` or `Ctrl+Q` quits the player, and `Ctrl+⌘+F` or `F11` toggles fullscreen), runtime files fall back to `$TMPDIR/bs2d/`, and crash recovery lives under `~/Library/Application Support/Backstage2D/recovery/` (unless `XDG_RUNTIME_DIR` / `XDG_STATE_HOME` are set).
 

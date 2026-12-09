@@ -34,18 +34,19 @@ changing anything architectural.
 - ADR 0012 (proposed): audio. WAV and Opus files; synths (sound as math)
   baked at load; sequences whose tempo follows a clock. Sounds are named
   project data; `step` emits one-shots as events, and music is world state.
-  Our own mixer on cpal, in the player only. Building libopus needs cmake (brew).
+  Our own mixer on cpal, in the player only.
 
 ## Environment
 - **Dev host:** Bazzite (immutable Fedora 44), KDE on Wayland, AMD RX 6800.
   macOS (Apple Silicon / Metal) is also supported via Homebrew (`gtk4`,
-  `pkgconf`, `cmake`; no `alsa-lib` needed, since cpal uses Core Audio).
+  `pkgconf`; no `alsa-lib` needed, since cpal uses Core Audio).
   The runtime crates also target **WebGPU (`wasm32-unknown-unknown`)**
   (`rustup target add wasm32-unknown-unknown`; `scripts/check.sh` runs
   `cargo clippy --target wasm32-unknown-unknown` when installed, and CI always
   runs it).
-- **Audio build deps:** brew's `cmake` (libopus is built from source) and
-  `alsa-lib` (headers for cpal; the binary loads the system's libasound).
+- **Audio build deps:** `alsa-lib` on Linux (headers for cpal; the binary
+  loads the system's libasound). Opus decoding is pure Rust (`opus-rs`), so no
+  `cmake` or C `libopus` is needed.
 - **Installing system libraries:** use **Homebrew or ujust**, never
   distrobox, toolbox, or `rpm-ostree`. Check what's available with
   `brew info` / `ujust --list` rather than assuming.
@@ -208,8 +209,8 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   (`world.sounds_played()`, cleared as `step` starts; look-ahead is silent).
   `cx.play_music("theme")` returns a `MusicId`; music is world state until
   `stop_music` and its fade end. `backstage_audio` (player only) decodes WAV
-  and Ogg Opus at load (Opus is native-only on `libopus` until a pure-Rust
-  decoder replaces it on `wasm32`) and mixes offline-testably; `Feed` turns each tick
+  and Ogg Opus at load (both pure Rust via `hound`, `ogg`, and `opus-rs`,
+  working identically on native and `wasm32`) and mixes offline-testably; `Feed` turns each tick
   into mixer `Message`s, after a `Message::Frame(last_tick)` per frame. The
   mixer must never allocate (`tests/no_alloc.rs`). The player plays them
   through `backstage_audio::Output` (cpal; on `wasm32`, `cpal`'s
