@@ -431,6 +431,19 @@ editor's stage (`ToStage::Load` carries them), and game binaries
   `Publish for Web…` flow no longer warns about Ogg Opus sounds.
 
 ## Open questions
+- **Which pure-Rust Opus decoder (revisit before shipping):** `opus-rs` was
+  picked for being a port of libopus 1.6 that matches it sample for sample on
+  our CELT fixtures, builds for `wasm32`, and is actively released (0.1.42 at
+  the switch). Its risks: one maintainer, 0.1, and a lot of `unsafe` around
+  bytes from movies we don't control. Alternatives as of 2026-12:
+  `opus-decoder` (MIT/Apache, decoder only, no `unsafe`, passes the RFC 8251
+  conformance vectors, but only 0.1.1), `ruopus` (MIT, builds for `wasm32`),
+  and `opus1` (BSD-3, another libopus 1.6 port). Before choosing for good,
+  run the RFC 8251 conformance vectors through `backstage_audio::decode` (any
+  decoder should pass them) and fuzz each candidate with our proptest. Then
+  pick on conformance, panics, and `unsafe`, and swap if `opus-rs` loses.
+  Another option is the browser's own decoder (`decodeAudioData`) on the web,
+  but then native and web would decode differently.
 - **Songs on a hit-stop:** a song on a clock that hit-stops holds its place
   while its notes ring out. Whether music should follow the game's clock at
   all is decided with the template's hit-stop, by ear.
