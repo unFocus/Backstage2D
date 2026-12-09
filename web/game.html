@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Backstage2D</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #000;
+      color: #e6e8ec;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    #backstage-stage {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      outline: none;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    #status {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      text-align: center;
+      pointer-events: none;
+    }
+    #status[hidden] { display: none; }
+    #status .card {
+      max-width: 480px;
+      padding: 20px 24px;
+      border-radius: 10px;
+      background: rgba(18, 20, 26, 0.92);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      line-height: 1.5;
+      pointer-events: auto;
+    }
+    #status h1 {
+      margin: 0 0 8px;
+      font-size: 18px;
+      font-weight: 600;
+    }
+    #status p {
+      margin: 0;
+      font-size: 14px;
+      color: #b7beca;
+    }
+    #status .detail {
+      margin-top: 10px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      color: #f3a6a6;
+      word-break: break-word;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="backstage-stage"></canvas>
+  <div id="status">
+    <div class="card">
+      <h1 id="status-title">Loading…</h1>
+      <p id="status-body">Starting Backstage2D (WebGPU).</p>
+      <p id="status-detail" class="detail" hidden></p>
+    </div>
+  </div>
+  <script type="module">
+    import init from "./game.js";
+
+    const canvas = document.getElementById("backstage-stage");
+    const status = document.getElementById("status");
+    const statusTitle = document.getElementById("status-title");
+    const statusBody = document.getElementById("status-body");
+    const statusDetail = document.getElementById("status-detail");
+
+    function showError(title, body, detail) {
+      status.hidden = false;
+      statusTitle.textContent = title;
+      statusBody.textContent = body;
+      if (detail) {
+        statusDetail.hidden = false;
+        statusDetail.textContent = String(detail);
+      } else {
+        statusDetail.hidden = true;
+      }
+    }
+
+    const observer = new MutationObserver(() => {
+      const err = canvas.getAttribute("data-backstage-error");
+      if (err) {
+        showError(
+          "Could not start WebGPU",
+          "Your browser or GPU could not initialize a WebGPU context for this canvas.",
+          err,
+        );
+      }
+    });
+    observer.observe(canvas, { attributes: true, attributeFilter: ["data-backstage-error"] });
+
+    async function start() {
+      if (!("gpu" in navigator)) {
+        showError(
+          "WebGPU is not available",
+          "Backstage2D requires a browser with WebGPU enabled (recent Chrome, Edge, Firefox, or Safari).",
+        );
+        return;
+      }
+
+      try {
+        status.hidden = true;
+        await init();
+      } catch (err) {
+        showError("Could not start game", "Failed to initialize the WebAssembly runtime.", err);
+      }
+    }
+
+    start();
+  </script>
+</body>
+</html>

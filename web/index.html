@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Backstage2D</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #000;
+      color: #e6e8ec;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    #backstage-stage {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      outline: none;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    #status {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      text-align: center;
+      pointer-events: none;
+    }
+    #status[hidden] { display: none; }
+    #status .card {
+      max-width: 480px;
+      padding: 20px 24px;
+      border-radius: 10px;
+      background: rgba(18, 20, 26, 0.92);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      line-height: 1.5;
+      pointer-events: auto;
+    }
+    #status h1 {
+      margin: 0 0 8px;
+      font-size: 18px;
+      font-weight: 600;
+    }
+    #status p {
+      margin: 0;
+      font-size: 14px;
+      color: #b7beca;
+    }
+    #status .detail {
+      margin-top: 10px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      color: #f3a6a6;
+      word-break: break-word;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="backstage-stage"></canvas>
+  <div id="status">
+    <div class="card">
+      <h1 id="status-title">Loading…</h1>
+      <p id="status-body">Starting the Backstage2D WebGPU player.</p>
+      <p id="status-detail" class="detail" hidden></p>
+    </div>
+  </div>
+  <script type="module">
+    import init, { play_movie } from "./backstage_player.js";
+
+    const canvas = document.getElementById("backstage-stage");
+    const status = document.getElementById("status");
+    const statusTitle = document.getElementById("status-title");
+    const statusBody = document.getElementById("status-body");
+    const statusDetail = document.getElementById("status-detail");
+
+    function showError(title, body, detail) {
+      status.hidden = false;
+      statusTitle.textContent = title;
+      statusBody.textContent = body;
+      if (detail) {
+        statusDetail.hidden = false;
+        statusDetail.textContent = String(detail);
+      } else {
+        statusDetail.hidden = true;
+      }
+    }
+
+    function movieUrl() {
+      const param = new URLSearchParams(window.location.search).get("movie");
+      if (!param) return "./movie.bs2m";
+      // Allow only same-origin relative movie URLs.
+      const resolved = new URL(param, window.location.href);
+      if (resolved.origin !== window.location.origin) {
+        throw new Error("Cross-origin movie URLs are not allowed.");
+      }
+      return resolved.href;
+    }
+
+    async function start() {
+      if (!("gpu" in navigator)) {
+        showError(
+          "WebGPU is not available",
+          "Backstage2D's web player requires a browser with WebGPU enabled (recent Chrome, Edge, Firefox, or Safari).",
+        );
+        return;
+      }
+
+      try {
+        const url = movieUrl();
+        const [_, response] = await Promise.all([init(), fetch(url)]);
+        if (!response.ok) {
+          throw new Error(`Could not load ${url} (HTTP ${response.status}).`);
+        }
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        status.hidden = true;
+        play_movie(bytes, canvas, (msg) => {
+          showError(
+            "Could not start WebGPU",
+            "Your browser or GPU could not initialize a WebGPU context for this canvas.",
+            msg,
+          );
+        });
+      } catch (err) {
+        showError("Could not start player", "Failed to load the movie or WebAssembly runtime.", err);
+      }
+    }
+
+    start();
+  </script>
+</body>
+</html>

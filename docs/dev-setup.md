@@ -23,7 +23,10 @@ containers or `rpm-ostree` layering.
 - **Web target (optional locally, required in CI):**
   `rustup target add wasm32-unknown-unknown` lets `scripts/check.sh` verify
   the WebGPU/WASM runtime crates (`backstage_core`, `backstage_render`,
-  `backstage_audio`, `backstage_player`, `brick_breaker`).
+  `backstage_audio`, `backstage_player`, `backstage_web`, `brick_breaker`).
+  To build static web bundles with `scripts/build-web.sh`, also install
+  `wasm-bindgen-cli` matching the `wasm-bindgen` version in `Cargo.lock`
+  (e.g. `cargo install --locked wasm-bindgen-cli@0.2.128`).
 - A Vulkan 1.3 driver (Linux; Mesa RADV works) or Metal (macOS); wgpu picks
   the GPU itself.
 

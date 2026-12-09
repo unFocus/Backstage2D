@@ -29,7 +29,7 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 if rustup target list --installed | grep -qx wasm32-unknown-unknown; then
     step "cargo clippy (wasm32-unknown-unknown)"
     cargo clippy --target wasm32-unknown-unknown --locked \
-        -p backstage_core -p backstage_render -p backstage_audio -p backstage_player -p brick_breaker \
+        -p backstage_core -p backstage_render -p backstage_audio -p backstage_player -p backstage_web -p brick_breaker \
         --bins --lib -- -D warnings
 elif [[ -n "${CI:-}" ]]; then
     echo "error: wasm32-unknown-unknown target must be installed in CI" >&2
