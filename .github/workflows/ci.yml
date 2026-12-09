@@ -65,7 +65,7 @@ jobs:
           if [ ! -f opus-testvectors/testvector01.bit ]; then
             mkdir -p opus-testvectors
             curl -sSfL -o vectors.tar.gz https://opus-codec.org/static/testvectors/opus_testvectors-rfc8251.tar.gz
-            sha256sum vectors.tar.gz
+            echo "6b26a22f9ba87b2b836906a9bb7afec5f8e54d49553b1200382520ee6fedfa55  vectors.tar.gz" | sha256sum -c
             tar xzf vectors.tar.gz -C opus-testvectors --strip-components=1
           fi
           OPUS_TESTVECTORS_DIR="$PWD/opus-testvectors" \
