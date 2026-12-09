@@ -12,8 +12,12 @@ It runs `cargo fmt --check`, clippy with `-D warnings` (native, plus
 --workspace`, and the headless smoke tests (the editor, the player, and
 `brick_breaker`).
 It takes about 1.5 minutes on the dev host with a warm build cache. On Linux, tests need **no GPU and no display**:
-- Rendering uses wgpu's software fallback adapter (Mesa **lavapipe**) through
-  `BACKSTAGE_WGPU_FALLBACK=1`.
+- Rendering uses wgpu's software fallback adapter (Mesa **lavapipe**):
+  `BACKSTAGE_WGPU_FALLBACK=1` for processes (the stage, the player), and
+  `HeadlessGpu::software` in tests. In-process GPU tests share one device a
+  process and take turns on it (`backstage_render::golden::gpu()`, a mutex):
+  each making its own device in parallel crashed lavapipe now and then in CI.
+  Tests never `set_var` the environment, which races C code reading it.
 - The UI runs inside a **headless `cage`** Wayland compositor.
 - **Real input** comes from `backstage_uidriver`, a test-only Wayland
   client. It drives cage's virtual pointer and keyboard

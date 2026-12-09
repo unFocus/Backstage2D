@@ -488,7 +488,7 @@ impl Overlay {
 mod tests {
     use super::*;
     use crate::passes::{offscreen_texture, read_texture};
-    use backstage_render::{FALLBACK_ENV, HeadlessGpu};
+    use backstage_render::golden;
     use std::collections::HashMap;
 
     #[test]
@@ -610,9 +610,7 @@ mod tests {
 
     /// Grey, then the overlay with `text` at scale 2, read back.
     fn draw(text: &str, visible: bool) -> Vec<u8> {
-        // SAFETY: as in the passes' tests.
-        unsafe { std::env::set_var(FALLBACK_ENV, "1") };
-        let gpu = pollster::block_on(HeadlessGpu::new("overlay test")).expect("software adapter");
+        let gpu = golden::gpu();
         let (device, queue) = (&gpu.device, &gpu.queue);
         let mut overlay = Overlay::new(device, queue, backstage_render::OFFSCREEN_FORMAT);
         overlay.set_text(device, queue, text, 2.0);

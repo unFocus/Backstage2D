@@ -1024,7 +1024,7 @@ impl CharacterScene {
 mod tests {
     use super::*;
     use crate::passes::{Light, LitFrame, LitRenderer, ViewMode, render_offscreen};
-    use backstage_render::{FALLBACK_ENV, HeadlessGpu, OFFSCREEN_FORMAT};
+    use backstage_render::{OFFSCREEN_FORMAT, golden};
     use std::sync::OnceLock;
 
     /// A coarser map than the real one, so that tests stay quick.
@@ -1118,10 +1118,7 @@ mod tests {
 
     /// Renders the art under two lights and averages a patch's red and blue.
     fn warmth(left_warm: bool) -> (f32, f32) {
-        // SAFETY: set before any threads of ours read the environment, and
-        // always to the same value.
-        unsafe { std::env::set_var(FALLBACK_ENV, "1") };
-        let gpu = pollster::block_on(HeadlessGpu::new("character test")).expect("software adapter");
+        let gpu = golden::gpu();
         let mut renderer = LitRenderer::new(&gpu.device, OFFSCREEN_FORMAT);
         let scene = &scene().0;
         renderer.set_shapes(&gpu.device, &gpu.queue, &scene.shapes, 0.0);

@@ -883,7 +883,9 @@ mod tests {
     use super::*;
     use crate::art::ArtShape;
     use backstage_core::{Color, GradientStop, Paint, Shape};
-    use backstage_render::{FALLBACK_ENV, HeadlessGpu};
+    use backstage_render::HeadlessGpu;
+    use backstage_render::golden;
+    use std::sync::MutexGuard;
 
     const SIZE: (u32, u32) = (200, 100);
 
@@ -902,16 +904,13 @@ mod tests {
     }
 
     struct Rig {
-        gpu: HeadlessGpu,
+        gpu: MutexGuard<'static, HeadlessGpu>,
         renderer: LitRenderer,
     }
 
     impl Rig {
         fn new(shapes: &[ArtShape]) -> Self {
-            // SAFETY: set before any threads of ours read the environment,
-            // and always to the same value.
-            unsafe { std::env::set_var(FALLBACK_ENV, "1") };
-            let gpu = pollster::block_on(HeadlessGpu::new("lit test")).expect("software adapter");
+            let gpu = golden::gpu();
             let mut renderer = LitRenderer::new(&gpu.device, backstage_render::OFFSCREEN_FORMAT);
             renderer.set_shapes(&gpu.device, &gpu.queue, shapes, 16.0);
             Self { gpu, renderer }
@@ -1108,13 +1107,15 @@ mod tests {
     }
 
     /// A device with timestamp queries when the adapter supports them, which
-    /// `HeadlessGpu` doesn't request.
+    /// `HeadlessGpu` doesn't request. Software, like the shared test GPU,
+    /// which the caller holds while using this one.
     fn timed_device() -> (wgpu::Device, wgpu::Queue, wgpu::AdapterInfo) {
-        // SAFETY: as in `Rig::new`.
-        unsafe { std::env::set_var(FALLBACK_ENV, "1") };
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let adapter = pollster::block_on(instance.request_adapter(&backstage_render::adapter_options(None)))
-            .expect("adapter");
+        let options = wgpu::RequestAdapterOptions {
+            force_fallback_adapter: !cfg!(target_os = "macos"),
+            ..backstage_render::adapter_options(None)
+        };
+        let adapter = pollster::block_on(instance.request_adapter(&options)).expect("adapter");
         let info = adapter.get_info();
         let descriptor = wgpu::DeviceDescriptor {
             required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
@@ -1126,6 +1127,7 @@ mod tests {
 
     #[test]
     fn timing_reports_each_pass_and_memory_counts_targets_and_maps() {
+        let _turn = golden::gpu();
         let (device, queue, info) = timed_device();
         let mut renderer = LitRenderer::new(&device, backstage_render::OFFSCREEN_FORMAT);
         renderer.set_shapes(&device, &queue, &[ArtShape::plain(disc(40.0, fill(200, 200, 200)))], 16.0);

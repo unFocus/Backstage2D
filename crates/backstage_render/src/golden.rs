@@ -6,10 +6,11 @@
 //! rest dimmed) go to `target/golden-failures/`. The renderer's own goldens
 //! and the template games' replay goldens use this.
 
-use crate::{FALLBACK_ENV, Frame, HeadlessGpu, OFFSCREEN_FORMAT, OffscreenTarget, Renderer};
+use crate::{Frame, HeadlessGpu, OFFSCREEN_FORMAT, OffscreenTarget, Renderer};
 pub use image;
 use image::{Rgba, RgbaImage};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 /// A channel may differ by this much (rasterizer rounding)…
 pub const CHANNEL_TOLERANCE: u8 = 2;
@@ -19,12 +20,25 @@ pub const CHANNEL_TOLERANCE: u8 = 2;
 /// and re-bless.
 pub const MAX_BAD_PIXELS: usize = 16;
 
+/// The software adapter (lavapipe) that every GPU test in this process
+/// shares, one at a time: hold the guard while using the GPU. Tests that each
+/// made their own device, in parallel, crashed lavapipe now and then in CI
+/// (a SIGSEGV in about one run in twelve). A test that needs a device of its
+/// own (other features) still holds this while it uses it.
+pub fn gpu() -> MutexGuard<'static, HeadlessGpu> {
+    static GPU: OnceLock<Mutex<HeadlessGpu>> = OnceLock::new();
+    GPU.get_or_init(|| {
+        let gpu = pollster::block_on(HeadlessGpu::software("test GPU")).expect("software adapter (lavapipe)");
+        Mutex::new(gpu)
+    })
+    .lock()
+    // A test that failed holding it leaves the GPU as good as before.
+    .unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Renders `frame` into a `size` image on the software adapter.
 pub fn render(frame: &Frame, size: (u32, u32)) -> RgbaImage {
-    // SAFETY: tests set it before any threads of theirs read the
-    // environment, and only ever to this value.
-    unsafe { std::env::set_var(FALLBACK_ENV, "1") };
-    let gpu = pollster::block_on(HeadlessGpu::new("golden test")).expect("software adapter (lavapipe)");
+    let gpu = gpu();
     let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
     let mut target = OffscreenTarget::new(&gpu.device, size);
     let stride = target.stride() as usize;
