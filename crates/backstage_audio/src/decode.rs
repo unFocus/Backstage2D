@@ -378,12 +378,9 @@ mod tests {
         for vector in 1..=12 {
             let bit = std::fs::read(dir.join(format!("testvector{vector:02}.bit"))).unwrap();
             for (channels, suffix) in [(2usize, ""), (1, "m")] {
+                let pcm = std::fs::read(dir.join(format!("testvector{vector:02}{suffix}.dec"))).unwrap();
                 let reference: Vec<f64> =
-                    std::fs::read(dir.join(format!("testvector{vector:02}{suffix}.dec")))
-                        .unwrap()
-                        .chunks_exact(2)
-                        .map(|b| i16::from_le_bytes([b[0], b[1]]) as f64 / 32768.0)
-                        .collect();
+                    pcm.as_chunks::<2>().0.iter().map(|&b| i16::from_le_bytes(b) as f64 / 32768.0).collect();
                 let mut decoder = opus_decoder(channels).unwrap();
                 let (mut out, mut frame) = (Vec::<f32>::new(), Vec::<f32>::new());
                 // Concealment isn't specified bit for bit, and CELT takes a few
