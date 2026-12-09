@@ -40,6 +40,10 @@ changing anything architectural.
 - **Dev host:** Bazzite (immutable Fedora 44), KDE on Wayland, AMD RX 6800.
   macOS (Apple Silicon / Metal) is also supported via Homebrew (`gtk4`,
   `pkgconf`, `cmake`; no `alsa-lib` needed, since cpal uses Core Audio).
+  The runtime crates also target **WebGPU (`wasm32-unknown-unknown`)**
+  (`rustup target add wasm32-unknown-unknown`; `scripts/check.sh` runs
+  `cargo clippy --target wasm32-unknown-unknown` when installed, and CI always
+  runs it).
 - **Audio build deps:** brew's `cmake` (libopus is built from source) and
   `alsa-lib` (headers for cpal; the binary loads the system's libasound).
 - **Installing system libraries:** use **Homebrew or ujust**, never
@@ -141,7 +145,8 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   screenshot tool. Tests start it as a binary.
 - The renderer draws `evaluate`'s `Scene`. It never samples animations
   itself.
-- Platforms are Wayland, macOS, and Windows 11. No X11 (winit is built
+- Platforms are Wayland, macOS, Windows 11, and WebGPU (`wasm32-unknown-unknown`,
+  player/runtime only — no WebGL2 fallback). No X11 (winit is built
   Wayland-only). No GPL dependencies. LGPL and MPL are fine (statically
   linked LGPL code must stay relinkable by users).
 - **Licensing is undecided:** `LICENSE` says all rights reserved, and every
@@ -184,7 +189,9 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   `step(project, world, game, input)` runs it after the director;
   `game::start` starts one. `Cx` is the engine API: names in (nodes, clips,
   clocks, scenes, actions), handles out. Movies without code run `NoGame`.
-  A game binary calls `backstage_player::run(game)`.
+  A game binary calls `backstage_player::run(game)` (or `run_project`; on
+  `wasm32`, `backstage_player::run_web` / `run_movie_bytes` also accept
+  `WebOptions` for canvas mounting and error reporting).
 - **Text:** a `NodeKind::Text` node (one line in a `Font` asset; origin on
   the baseline). Game code shows another string with
   `cx.set_text(handle, "node", &string)`, an override that beats the node's
@@ -195,10 +202,12 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   (`world.sounds_played()`, cleared as `step` starts; look-ahead is silent).
   `cx.play_music("theme")` returns a `MusicId`; music is world state until
   `stop_music` and its fade end. `backstage_audio` (player only) decodes WAV
-  and Ogg Opus at load and mixes offline-testably; `Feed` turns each tick
+  and Ogg Opus at load (Opus is native-only on `libopus` until a pure-Rust
+  decoder replaces it on `wasm32`) and mixes offline-testably; `Feed` turns each tick
   into mixer `Message`s, after a `Message::Frame(last_tick)` per frame. The
   mixer must never allocate (`tests/no_alloc.rs`). The player plays them
-  through `backstage_audio::Output` (cpal). A sound's sources are files or
+  through `backstage_audio::Output` (cpal; on `wasm32`, `cpal`'s
+  `wasm-bindgen` Web Audio backend opens lazily on the first user gesture). A sound's sources are files or
   synths (`backstage_core::synth`: voices with a wave, an envelope, a sweep,
   vibrato, and filters), baked at load by `backstage_audio::synth`; the
   brick breaker's effects are synths (`project::synth`). A source can also

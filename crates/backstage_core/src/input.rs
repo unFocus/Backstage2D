@@ -105,6 +105,9 @@ pub enum InputEvent {
     PointerLeft,
     PointerDown(PointerButton),
     PointerUp(PointerButton),
+    /// A pointer press was cancelled by the OS or browser (e.g. palm rejection
+    /// or an edge swipe): drops the held state without reporting a release.
+    PointerCancelled(PointerButton),
     /// The window lost focus: everything held is let go.
     ReleaseAll,
 }
@@ -173,6 +176,13 @@ impl InputState {
             InputEvent::KeyUp(k) => (false, Binding::Key(k)),
             InputEvent::PointerDown(b) => (true, Binding::Pointer(b)),
             InputEvent::PointerUp(b) => (false, Binding::Pointer(b)),
+            InputEvent::PointerCancelled(b) => {
+                let binding = Binding::Pointer(b);
+                self.held.remove(&binding);
+                self.pressed.remove(&binding);
+                self.pointer = None;
+                return;
+            }
             InputEvent::PointerMoved(at) => return self.pointer = Some(at),
             InputEvent::PointerLeft => return self.pointer = None,
             InputEvent::ReleaseAll => {
@@ -268,6 +278,31 @@ mod tests {
         let f = frame(&[KeyUp(Key::KeyA)], &mut s);
         assert!(f.released(&p, "left") && !f.held(&p, "left"));
         assert!(f.key_held(Key::KeyA) == f.held.contains(&Binding::Key(Key::KeyA)));
+    }
+
+    #[test]
+    fn cancelled_pointer_clears_hold_without_reporting_release() {
+        let mut s = InputState::default();
+        let down = frame(&[PointerMoved(Vec2::new(10.0, 20.0)), PointerDown(PointerButton::Primary)], &mut s);
+        assert!(down.held.contains(&Binding::Pointer(PointerButton::Primary)));
+        let cancelled = frame(&[PointerCancelled(PointerButton::Primary)], &mut s);
+        assert!(cancelled.held.is_empty());
+        assert!(cancelled.released.is_empty(), "cancellation is not a tap release");
+        assert_eq!(cancelled.pointer(), None);
+
+        // Started and cancelled within the same tick leaves no press either.
+        let same_tick = frame(
+            &[
+                PointerMoved(Vec2::new(5.0, 5.0)),
+                PointerDown(PointerButton::Primary),
+                PointerCancelled(PointerButton::Primary),
+            ],
+            &mut s,
+        );
+        assert!(same_tick.held.is_empty());
+        assert!(same_tick.pressed.is_empty());
+        assert!(same_tick.released.is_empty());
+        assert_eq!(same_tick.pointer(), None);
     }
 
     #[test]

@@ -56,6 +56,13 @@ rtrb = "0.4.1"
 # POSIX signal numbers and process checks (used by backstage_tools).
 libc = "0.2"
 
+# Web runtime (wasm32-unknown-unknown), player only.
+js-sys = "0.3.105"
+wasm-bindgen = "0.2.128"
+wasm-bindgen-futures = "0.4.78"
+web-sys = "0.3.105"
+web-time = "1.1.0"
+
 # Test-only.
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 # The UI test driver (backstage_uidriver): virtual input and screenshots.

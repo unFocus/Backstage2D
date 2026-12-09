@@ -20,6 +20,10 @@ containers or `rpm-ostree` layering.
   into brew); on Bazzite, ALSA reaches PipeWire through its ALSA plugin.
   `ldd target/debug/backstage_player | grep asound` shows `/usr/lib64`.
   On macOS cpal uses Core Audio, so no ALSA package is needed.
+- **Web target (optional locally, required in CI):**
+  `rustup target add wasm32-unknown-unknown` lets `scripts/check.sh` verify
+  the WebGPU/WASM runtime crates (`backstage_core`, `backstage_render`,
+  `backstage_audio`, `backstage_player`, `brick_breaker`).
 - A Vulkan 1.3 driver (Linux; Mesa RADV works) or Metal (macOS); wgpu picks
   the GPU itself.
 
@@ -154,8 +158,10 @@ restore the newest directory a crashed editor left with unsaved changes
 See [ADR 0004](adr/0004-commands-and-document-authority.md) §5.
 
 ## Checks
-`scripts/check.sh` runs formatting, clippy, all tests, and the headless
-smoke tests for the editor and the player. See [testing.md](testing.md).
+`scripts/check.sh` runs formatting, clippy (native, plus `wasm32-unknown-unknown`
+for the runtime crates when that rustup target is installed; always on in CI),
+all tests, and the headless smoke tests for the editor and the player. See
+[testing.md](testing.md).
 
 ## Manual crash-recovery checks
 - **Kill Stage** button, or `pkill -9 -x backstage_stage`: the restart
