@@ -10,6 +10,11 @@
 //!   which goes out with it. Each level has its own, inscribed with its
 //!   word ([`Level::word`]); the inlay and light are white, coloured by the
 //!   level's tint on the brick.
+//! - **Bomb**: a riveted casket of dark iron with an ember triskele (the
+//!   old triple spiral) burning in it and a warm light. Breaking, it bursts
+//!   into iron splinters and ember sparks, and a `blast` light flares wide
+//!   and fades: light isn't bound by painter's order, so the blast reaches
+//!   the bricks around it where shards can't.
 //!
 //! Each has hidden cracks (`crack 1`, `crack 2`) for the hits it survives,
 //! which the game shows, and a `break` clip that breaks it its own way
@@ -29,6 +34,12 @@ pub const DENTS: usize = 14;
 
 /// The inlay and sparks: white, for each level's tint to colour.
 const INLAY: u32 = 0xffffff;
+/// The bomb's ember, the same in every level.
+const EMBER_COLOR: u32 = 0xff8a3c;
+/// How far the blast light reaches at its widest, as a multiple of its
+/// own radius, and how long it takes to fade.
+pub const BLAST_SCALE: f32 = 4.0;
+pub const BLAST_FADE: Time = Time::from_flicks(backstage_core::FLICKS_PER_SECOND * 2 / 5);
 
 /// An ogham letter's family (aicme): where its strokes go on the stem.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -293,6 +304,23 @@ pub fn crumple() -> Shard {
     Shard::cut(plate).moving(Vec2::new(0.0, 4.0), 3.0, Vec2::new(0.85, 0.45))
 }
 
+/// The triskele: three arms spiralling out from the middle, a third of a
+/// turn apart, each a polyline, inside a circle of radius 7.
+pub fn triskele() -> Vec<Vec<Vec2>> {
+    let steps = 14;
+    (0..3)
+        .map(|arm| {
+            let base = arm as f32 * std::f32::consts::TAU / 3.0;
+            (0..=steps)
+                .map(|i| {
+                    let t = i as f32 / steps as f32;
+                    Vec2::from_angle(base + t * 1.4 * std::f32::consts::PI) * (1.0 + 6.0 * t)
+                })
+                .collect()
+        })
+        .collect()
+}
+
 /// Tech sparks: short lines that shoot out from near the middle to the
 /// rim, shrinking.
 pub fn sparks(seed: u64) -> Vec<Shard> {
@@ -356,6 +384,7 @@ pub fn brick(kind: Kind, level: usize) -> Composition {
         Kind::Stone => ("Stone brick", 0x9a958c, STONE_MATERIAL),
         Kind::Bronze => ("Bronze brick", 0xb07c38, BRONZE_MATERIAL),
         Kind::Tech => (["Tech brick", "Tech brick Muir", "Tech brick Tine"][level], 0x262a36, PANEL_MATERIAL),
+        Kind::Bomb => ("Bomb brick", 0x3a3430, IRON),
     };
     let mut body = Shape::single(rect.clone(), solid(fill), None);
     body.paths[0].material = Some(material);
@@ -417,6 +446,42 @@ pub fn brick(kind: Kind, level: usize) -> Composition {
             let light = Light::new(rgb(INLAY), 0.9, 34.0, 12.0);
             nodes.push((node(comp, 3), Node::new("light", NodeKind::Light(light))));
             top.push(node(comp, 3));
+        }
+        Kind::Bomb => {
+            // A bevelled casket, a rivet at each corner, and the triskele
+            // cut in and burning, with its own warm light, all of which
+            // goes with the whole brick.
+            body.relief.push(ReliefLayer::Soft { path: rect.clone(), lift: 3.5, width: 3.0 });
+            for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                let at = Vec2::new(x * (w - 4.0), y * (h - 4.0));
+                body.relief.push(ReliefLayer::Over {
+                    path: ellipse_path(at, Vec2::splat(1.8)),
+                    lift: 1.2,
+                    dome: 1.8,
+                });
+            }
+            let mut path = Vec::new();
+            for arm in triskele() {
+                body.relief.push(ReliefLayer::Line { points: arm.clone(), width: 1.4, amount: -1.5 });
+                path.push(PathCmd::MoveTo(arm[0]));
+                path.extend(arm[1..].iter().map(|&p| PathCmd::LineTo(p)));
+            }
+            let mut stroke = Stroke::solid(rgb(EMBER_COLOR), 1.2);
+            stroke.cap = backstage_core::LineCap::Round;
+            let rune = Shape {
+                paths: vec![StyledPath::new(path, None, Some(stroke)).with_material(EMBER)],
+                relief: Vec::new(),
+            };
+            nodes.push((node(comp, 2), Node::new("rune", NodeKind::Shape(rune))));
+            whole.push(node(comp, 2));
+            let light = Light::new(rgb(EMBER_COLOR), 0.8, 30.0, 12.0);
+            nodes.push((node(comp, 3), Node::new("light", NodeKind::Light(light))));
+            whole.push(node(comp, 3));
+            // The blast: hidden until the break, then flaring out.
+            let blast = Light::new(rgb(0xffb060), 2.0, 40.0, 24.0);
+            let hidden = Props { visible: false, ..Props::default() };
+            nodes.push((node(comp, 6), Node::new("blast", NodeKind::Light(blast)).with_rest(hidden)));
+            top.push(node(comp, 6));
         }
     }
     let plate = body.clone();
@@ -491,6 +556,28 @@ pub fn brick(kind: Kind, level: usize) -> Composition {
             }
             pieces
         }
+        Kind::Bomb => {
+            // Iron splinters, cut on another seed than glass's, and embers.
+            let mut pieces: Vec<(Shard, Shape, Ease)> = splinters(SHARD_SEED ^ 0xb0b)
+                .into_iter()
+                .map(|s| {
+                    let mut shape = Shape::single(polygon(&s.points), solid(fill), outline(INK, 0.8));
+                    shape.paths[0].material = Some(material);
+                    (s, shape, Ease::Preset(EasePreset::EaseOut))
+                })
+                .collect();
+            for s in sparks(SHARD_SEED ^ 0xb0b) {
+                let mut stroke = Stroke::solid(rgb(EMBER_COLOR), 1.4);
+                stroke.cap = backstage_core::LineCap::Round;
+                let line = vec![PathCmd::MoveTo(s.points[0]), PathCmd::LineTo(s.points[1])];
+                let shape = Shape {
+                    paths: vec![StyledPath::new(line, None, Some(stroke)).with_material(EMBER)],
+                    relief: Vec::new(),
+                };
+                pieces.push((s, shape, Ease::Preset(EasePreset::EaseOut)));
+            }
+            pieces
+        }
     };
     let shards_id = node(comp, 5);
     let mut clip = Animation::new("break", BREAK_LENGTH, LoopMode::Once);
@@ -501,8 +588,12 @@ pub fn brick(kind: Kind, level: usize) -> Composition {
     let mut shard_ids = Vec::new();
     for (n, (shard, shape, ease)) in pieces.into_iter().enumerate() {
         let id = node(comp, 0x20 + n as u64);
-        let label =
-            if kind == Kind::Tech && n >= 2 { format!("spark {}", n - 2) } else { format!("shard {n}") };
+        let splinters = if kind == Kind::Bomb { 9 } else { 2 };
+        let label = if matches!(kind, Kind::Tech | Kind::Bomb) && n >= splinters {
+            format!("spark {}", n - splinters)
+        } else {
+            format!("shard {n}")
+        };
         nodes.push((
             id,
             Node::new(label, NodeKind::Shape(shape)).with_rest(Props::at(shard.at.x, shard.at.y)),
@@ -567,6 +658,30 @@ pub fn brick(kind: Kind, level: usize) -> Composition {
         ],
     ));
 
+    if let Some(blast) = nodes.iter().find(|(_, n)| n.name == "blast").map(|(id, _)| *id) {
+        let number = |v: f32| Value::Number(v);
+        clip.tracks.push(track(
+            blast,
+            Property::Visible,
+            vec![key(Time::ZERO, Value::Bool(true), hold), key(BLAST_FADE, Value::Bool(false), hold)],
+        ));
+        for scale in [Property::ScaleX, Property::ScaleY] {
+            clip.tracks.push(track(
+                blast,
+                scale,
+                vec![key(Time::ZERO, number(1.0), out), key(BLAST_FADE, number(BLAST_SCALE), out)],
+            ));
+        }
+        clip.tracks.push(track(
+            blast,
+            Property::Opacity,
+            vec![
+                key(Time::ZERO, number(1.0), Ease::Preset(EasePreset::EaseIn)),
+                key(BLAST_FADE, number(0.0), Ease::Linear),
+            ],
+        ));
+    }
+
     let mut c = composition(comp, name, nodes, top);
     c.animations.insert(break_clip(comp), clip);
     c
@@ -630,7 +745,7 @@ mod tests {
         }
     }
 
-    const KINDS: [Kind; 4] = [Kind::Glass, Kind::Stone, Kind::Bronze, Kind::Tech];
+    const KINDS: [Kind; 5] = Kind::ALL;
 
     #[test]
     fn the_shards_are_cut_by_the_seed_the_same_every_time() {
@@ -717,16 +832,46 @@ mod tests {
     }
 
     #[test]
-    fn each_kind_has_its_material_and_relief_and_tech_carries_a_light() {
-        for kind in [Kind::Glass, Kind::Stone, Kind::Bronze, Kind::Tech] {
+    fn each_kind_has_its_material_and_relief_and_tech_and_bombs_carry_lights() {
+        for kind in KINDS {
             let c = brick(kind, 0);
             let body = &c.nodes[&c.node_named("body").unwrap()];
             let NodeKind::Shape(shape) = &body.kind else { panic!("{kind:?}") };
             assert!(shape.paths[0].material.is_some(), "{kind:?}");
             assert!(!shape.relief.is_empty(), "{kind:?}");
             let lights = c.nodes.values().filter(|n| matches!(n.kind, NodeKind::Light(_))).count();
-            assert_eq!(lights, usize::from(kind == Kind::Tech), "{kind:?}");
+            let expected = match kind {
+                Kind::Tech => 1,
+                Kind::Bomb => 2,
+                _ => 0,
+            };
+            assert_eq!(lights, expected, "{kind:?}");
         }
+    }
+
+    /// A bomb's own light goes with the brick; its blast waits hidden, then
+    /// flares wide and fades within the clip.
+    #[test]
+    fn a_bombs_blast_flares_wide_then_goes() {
+        let project = super::super::project();
+        let comp = Kind::Bomb.comp(0);
+        let c = &project.compositions[&comp];
+        let whole = &c.nodes[&c.node_named("whole").unwrap()];
+        assert!(whole.children.contains(&c.node_named("light").unwrap()), "it goes with the brick");
+        let blast = c.node_named("blast").unwrap();
+        assert!(!c.nodes[&blast].rest.visible);
+        let blast_at = |t: Time| {
+            let at = backstage_core::edit::At { anim: Some(break_clip(comp)), clock: t };
+            let scene = backstage_core::evaluate_from(&project, &at.state(comp), comp, t);
+            scene.lights.iter().find(|l| l.node == blast).map(|l| (l.radius, l.intensity))
+        };
+        let rest =
+            backstage_core::evaluate_from(&project, &backstage_core::World::default(), comp, Time::ZERO);
+        assert!(!rest.lights.iter().any(|l| l.node == blast), "hidden at rest");
+        let (r0, i0) = blast_at(Time::ZERO).expect("lit at once");
+        let (r1, i1) = blast_at(Time::from_flicks(BLAST_FADE.flicks() / 2)).expect("still lit");
+        assert!(r1 > r0 * 2.0 && i1 < i0, "{r0} {i0} → {r1} {i1}");
+        assert_eq!(blast_at(BLAST_FADE), None, "gone");
     }
 
     /// Each level's tech brick is its own composition, inscribed with its

@@ -316,8 +316,13 @@ frames). The steps inside each milestone get planned when it starts.
       screen shake (`Cx::set_camera`, `Cx::shake`, `shake_on` a clock),
       applied by `evaluate` and interpolated between ticks (see ADR 0008's
       implementation notes).
-    - [ ] Bomb bricks and the heavy hit: a bomb breaks its neighbours (and
-      sets off other bombs), with a hit-stop, a shake, and a boom.
+    - [x] Bomb bricks and the heavy hit (`project::Kind::Bomb`, `x` in a
+      layout, two a level): an iron casket with a burning triskele and a
+      warm light. Breaking it breaks the eight bricks around it outright and
+      sets off bombs among them, in one tick, with one ceremony: the `play`
+      clock holds 0.1 s while the screen shakes on real time (harder for
+      each bomb in the chain) and a `boom` synth sounds. Its `break` clip
+      flares a `blast` light wide over the neighbours. Replays re-recorded.
     - [ ] Drops and the wide paddle.
     - [ ] Multi-ball, a light per ball.
 

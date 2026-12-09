@@ -22,8 +22,6 @@
                 "node_0000002xh248d",
                 "node_0000002xh248g",
                 "node_0000002xh248h",
-                "node_0000002xh248q",
-                "node_0000002xh248t",
                 "node_0000002xh2490",
                 "node_0000002xh2491",
                 "node_0000002xh2494",
@@ -48,6 +46,8 @@
                 "node_0000002xh248k",
                 "node_0000002xh248m",
                 "node_0000002xh248p",
+                "node_0000002xh248q",
+                "node_0000002xh248t",
                 "node_0000002xh248v",
                 "node_0000002xh248x",
                 "node_0000002xh248y",
@@ -536,30 +536,24 @@
         "node_0000002xh248q": (
             name: "brick 2-3",
             kind: Instance(
-                comp: "comp_0000002xga001",
+                comp: "comp_0000002xh6001",
                 time: Free(),
             ),
             rest: (
                 transform: (
                     position: (197.0, 104.0),
                 ),
-                color: (
-                    multiply: (0.78431374, 0.95686275, 0.9254902, 1.0),
-                ),
             ),
         ),
         "node_0000002xh248t": (
             name: "brick 2-6",
             kind: Instance(
-                comp: "comp_0000002xga001",
+                comp: "comp_0000002xh6001",
                 time: Free(),
             ),
             rest: (
                 transform: (
                     position: (353.0, 104.0),
-                ),
-                color: (
-                    multiply: (0.78431374, 0.95686275, 0.9254902, 1.0),
                 ),
             ),
         ),

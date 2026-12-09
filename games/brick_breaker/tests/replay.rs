@@ -156,13 +156,15 @@ fn every_checked_in_replay_has_a_test() {
 }
 
 /// The autopilot clears every level: its frames show the title, the first
-/// level ten bricks in, the backdrop flaring at the first surge, the second
+/// level ten bricks in, the backdrop flaring at the first surge, the first
+/// bomb going off (the screen shaken, its blast lighting the bricks), the second
 /// and third levels ten bricks in (each its own colour story), and the Over
 /// scene.
 #[test]
 fn the_clear_replay_clears_every_level() {
     let mut shot_mid_play = false;
     let mut first_surge = None;
+    let mut first_blast = None;
     let mut shots = Vec::new();
     let mut shot_levels = Vec::new();
     check_replay("clear", |r| {
@@ -190,6 +192,14 @@ fn the_clear_replay_clears_every_level() {
         if first_surge.is_some_and(|at| ticks == at + 4) {
             shots.push(("clear_surge", r.frame()));
         }
+        // Three ticks after the first bomb: shaking, the blast flaring.
+        if first_blast.is_none() && r.game.blasts > 0 {
+            first_blast = Some(ticks);
+        }
+        if first_blast.is_some_and(|at| ticks == at + 3) {
+            assert!(r.world.camera().view() != backstage_core::Vec2::ZERO, "it shakes");
+            shots.push(("clear_blast", r.frame()));
+        }
         if r.scenes.last().is_some_and(|(at, scene)| scene == "Over" && ticks == at + 30) {
             shots.push(("clear_over", r.frame()));
         }
@@ -197,7 +207,15 @@ fn the_clear_replay_clears_every_level() {
     let names: Vec<_> = shots.iter().map(|(name, _)| *name).collect();
     assert_eq!(
         names,
-        ["clear_title", "clear_mid_play", "clear_surge", "clear_muir", "clear_tine", "clear_over"]
+        [
+            "clear_title",
+            "clear_mid_play",
+            "clear_surge",
+            "clear_blast",
+            "clear_muir",
+            "clear_tine",
+            "clear_over"
+        ]
     );
     for (name, image) in &shots {
         golden::check(&dir("golden"), name, image);
@@ -285,8 +303,10 @@ fn the_bricks_up_close() {
 }
 
 /// One brick of each kind mid-break, at 2×, a fifth of a second in: glass
-/// splintering, stone crumbling, bronze crumpling, and tech sparking as its
-/// panel goes dark, its light already out. Each stays in its own place.
+/// splintering, stone crumbling, bronze crumpling, tech sparking as its
+/// panel goes dark, its light already out, and a bomb bursting into iron
+/// and embers, its blast lighting the bricks around it. Each stays in its
+/// own place.
 #[test]
 fn the_bricks_breaking_up_close() {
     use backstage_core::{InputFrame, Property, Value, Vec2};
@@ -294,7 +314,13 @@ fn the_bricks_breaking_up_close() {
     use brick_breaker::project::{Kind, brick_position};
     let mut replay = in_play();
     let project = replay.project.clone();
-    let broken = [(1, 1, Kind::Bronze), (2, 0, Kind::Glass), (2, 1, Kind::Stone), (2, 2, Kind::Tech)];
+    let broken = [
+        (1, 1, Kind::Bronze),
+        (1, 2, Kind::Bomb),
+        (2, 0, Kind::Glass),
+        (2, 1, Kind::Stone),
+        (2, 2, Kind::Tech),
+    ];
     for (row, column, kind) in broken {
         let handle = replay.game.handles.bricks[row * COLUMNS + column];
         assert!(replay.world.play(handle, break_clip(kind.comp(0))), "{kind:?}");

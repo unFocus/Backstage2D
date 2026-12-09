@@ -12,10 +12,8 @@
                 "node_0000002xg2405",
                 "node_0000002xg2406",
                 "node_0000002xg2407",
-                "node_0000002xg248c",
                 "node_0000002xg248d",
                 "node_0000002xg248g",
-                "node_0000002xg248h",
                 "node_0000002xg248q",
                 "node_0000002xg248t",
                 "node_0000002xg2482",
@@ -24,8 +22,10 @@
                 "node_0000002xg2485",
                 "node_0000002xg2486",
                 "node_0000002xg2487",
+                "node_0000002xg248c",
                 "node_0000002xg248e",
                 "node_0000002xg248f",
+                "node_0000002xg248h",
                 "node_0000002xg248p",
                 "node_0000002xg248r",
                 "node_0000002xg248s",
@@ -226,7 +226,7 @@
         "node_0000002xg248c": (
             name: "brick 1-2",
             kind: Instance(
-                comp: "comp_0000002xga001",
+                comp: "comp_0000002xh6001",
                 time: Free(),
             ),
             rest: (
@@ -286,7 +286,7 @@
         "node_0000002xg248h": (
             name: "brick 1-7",
             kind: Instance(
-                comp: "comp_0000002xga001",
+                comp: "comp_0000002xh6001",
                 time: Free(),
             ),
             rest: (

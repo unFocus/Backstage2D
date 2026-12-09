@@ -328,9 +328,10 @@ fn a_brick_hit_doesnt_pause_the_ball() {
     let ball = s.game.ball;
     s.ticks(1);
     assert!(s.game.ball.y > ball.y, "it moves on at once: {}", s.game.ball);
+    assert_eq!(s.world.camera().shake, None, "and nothing shakes");
 }
 
-/// What a heavy hit will use: a hit-stop on the `play` clock freezes the
+/// What a heavy hit uses: a hit-stop on the `play` clock freezes the
 /// ball, the paddle, and input, while the music plays on.
 #[test]
 fn a_hit_stop_on_the_play_clock_freezes_the_field() {
@@ -534,13 +535,74 @@ fn a_tech_brick_breaks_at_a_touch_and_sets_off_a_surge() {
     assert_eq!(names(&s.heard), ["brick", "surge"]);
 }
 
+/// Solas's left bomb, with the column under it cleared.
+fn under_the_bomb() -> (Session, Brick) {
+    let (row, column) = (1, 2);
+    let s = column_open_to(row, column);
+    let bomb = brick_at(&s, row, column).unwrap();
+    assert_eq!(bomb.kind, project::Kind::Bomb);
+    (s, bomb)
+}
+
+#[test]
+fn a_bomb_breaks_the_bricks_around_it_with_ceremony() {
+    let (mut s, bomb) = under_the_bomb();
+    let around: Vec<Brick> = neighbours(1, 2).into_iter().filter_map(|(r, c)| brick_at(&s, r, c)).collect();
+    assert_eq!(around.len(), 7, "the brick under it was cleared to reach it");
+    assert!(around.iter().any(|b| b.kind == project::Kind::Bronze), "three-hit bricks go too");
+    s.heard.clear();
+    shoot_up_at(&mut s, 1, 2);
+    for b in around.iter().chain([&bomb]) {
+        assert_eq!(brick_at(&s, b.row, b.column), None, "{b:?}");
+        assert!(breaking(&s, b.handle), "{b:?} plays its break");
+    }
+    let points: u32 = around.iter().chain([&bomb]).map(|b| b.kind.points()).sum();
+    assert_eq!(
+        (s.game.score, s.game.blasts, s.game.surges),
+        (points, 1, 1),
+        "the tech brick beside it surges"
+    );
+    assert_eq!(score_shown(&s), project::score_text(points));
+    assert_eq!(names(&s.heard), ["boom", "surge"]);
+    // The screen shakes on real time while the field holds.
+    let shake = s.world.camera().shake.expect("shaking");
+    assert_eq!(shake.amplitude, project::SHAKE);
+    assert_eq!(shake.clock, None);
+    assert!(s.world.camera().offset != Vec2::ZERO);
+    let ball = s.game.ball;
+    let held = project::HEAVY_STOP.flicks() / s.project.tick().flicks();
+    s.ticks(held as u32);
+    assert_eq!(s.game.ball, ball, "held {held} ticks");
+    s.ticks(1);
+    assert!(s.game.ball.y > ball.y, "then on: {}", s.game.ball);
+    let shake_ticks = project::SHAKE_FOR.flicks() / s.project.tick().flicks();
+    s.ticks(shake_ticks as u32);
+    assert_eq!(s.world.camera().view(), Vec2::ZERO, "the shake dies away");
+}
+
+#[test]
+fn a_bomb_sets_off_a_bomb_beside_it() {
+    let (mut s, _) = under_the_bomb();
+    // Make the glass brick to its right a bomb too (only the rules see it).
+    let i = s.game.standing.iter().position(|b| (b.row, b.column) == (1, 3)).unwrap();
+    s.game.standing[i].kind = project::Kind::Bomb;
+    shoot_up_at(&mut s, 1, 2);
+    assert_eq!(s.game.blasts, 2);
+    for (r, c) in neighbours(1, 3) {
+        assert_eq!(brick_at(&s, r, c), None, "({r}, {c}): the second bomb's neighbours go too");
+    }
+    assert!(brick_at(&s, 0, 5).is_some(), "but no further");
+    assert_eq!(s.world.camera().shake.unwrap().amplitude, project::SHAKE + project::SHAKE_PER_CHAIN);
+    assert_eq!(names(&s.heard).iter().filter(|&&n| n == "boom").count(), 1, "one boom for the chain");
+}
+
 #[test]
 fn every_brick_scores_by_its_kind() {
     use project::Kind::*;
-    let scored: Vec<u32> = [Glass, Stone, Bronze, Tech].iter().map(|k| k.points()).collect();
-    assert_eq!(scored, [1, 3, 5, 7]);
-    let hits: Vec<u32> = [Glass, Stone, Bronze, Tech].iter().map(|k| k.hits()).collect();
-    assert_eq!(hits, [1, 2, 3, 1]);
+    let scored: Vec<u32> = [Glass, Stone, Bronze, Tech, Bomb].iter().map(|k| k.points()).collect();
+    assert_eq!(scored, [1, 3, 5, 7, 5]);
+    let hits: Vec<u32> = [Glass, Stone, Bronze, Tech, Bomb].iter().map(|k| k.hits()).collect();
+    assert_eq!(hits, [1, 2, 3, 1, 1]);
     // A glass brick on the bottom row breaks at once and scores 1.
     let mut s = started();
     shoot_up_at(&mut s, ROWS - 1, 8);
@@ -732,17 +794,20 @@ fn each_tech_brick_is_a_light_that_goes_out_when_it_breaks() {
     let mut s = column_open_to(row, column);
     let tech: Vec<Handle> =
         s.game.standing.iter().filter(|b| b.kind == project::Kind::Tech).map(|b| b.handle).collect();
+    let bombs: Vec<Handle> =
+        s.game.standing.iter().filter(|b| b.kind == project::Kind::Bomb).map(|b| b.handle).collect();
     let ball = s.game.handles.ball.unwrap();
     let lit = lit_by(&s);
     assert!(lit.contains(&ball), "the ball carries a light");
     assert!(tech.iter().all(|h| lit.contains(h)), "every tech brick shines");
-    assert_eq!(lit.len(), tech.len() + 1, "and nothing else");
+    assert!(bombs.iter().all(|h| lit.contains(h)), "and every bomb smoulders");
+    assert_eq!(lit.len(), tech.len() + bombs.len() + 1, "and nothing else");
     let gone = brick_at(&s, row, column).unwrap().handle;
     shoot_up_at(&mut s, row, column);
     assert!(breaking(&s, gone) && !hidden(&s, gone), "it's still showing its break");
     let lit = lit_by(&s);
     assert!(!lit.contains(&gone), "but its light went out at once");
-    assert_eq!(lit.len(), tech.len(), "the others shine on");
+    assert_eq!(lit.len(), tech.len() + bombs.len(), "the others shine on");
 }
 
 /// What brick `handle` draws now, by node name: its colour multiply and

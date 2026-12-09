@@ -559,6 +559,9 @@ Game code runs in `step` and can move things.
 - **Frames between ticks interpolate the view** from where it stood when
   the tick's game code began, like overrides; `snap_camera` cuts. The
   jitter is per tick, so between ticks it moves in straight lines.
+- **First use:** the brick breaker's bombs. A bomb holds the `play` clock
+  for 0.1 s and shakes on real time for 0.4 s, so the freeze is felt as
+  impact rather than lag; it's the only hit-stop the game uses.
 - **Later, with M8:** following a target, bounds, zoom, and per-scene
   cameras.
 

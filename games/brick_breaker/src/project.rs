@@ -82,6 +82,7 @@ pub mod ids {
     pub const TECH_MUIR: CompId = CompId::from_raw(0xbb0f_0001);
     pub const TECH_TINE: CompId = CompId::from_raw(0xbb10_0001);
     /// The second and third levels (the first is `PLAY`).
+    pub const BOMB: CompId = CompId::from_raw(0xbb13_0001);
     pub const MUIR: CompId = CompId::from_raw(0xbb11_0001);
     pub const TINE: CompId = CompId::from_raw(0xbb12_0001);
     pub const OVER: CompId = CompId::from_raw(0xbb06_0001);
@@ -115,6 +116,9 @@ pub mod ids {
     /// The paddle's lacquer and the walls' polished slate.
     pub const LACQUER: MaterialId = MaterialId::from_raw(0xbb00_7009);
     pub const SLATE: MaterialId = MaterialId::from_raw(0xbb00_700a);
+    /// The bomb's dark iron, and its ember rune.
+    pub const IRON: MaterialId = MaterialId::from_raw(0xbb00_700b);
+    pub const EMBER: MaterialId = MaterialId::from_raw(0xbb00_700c);
 
     pub const TITLE_SCENE: StateId = StateId::from_raw(0xbb01_3000);
     /// The levels' scenes.
@@ -142,7 +146,7 @@ pub const OVER_FOR: Time = Time::from_secs(6);
 
 /// The sound effects, each a sound of that name made by [`synth`], which
 /// the game code plays.
-pub const SOUNDS: [(&str, SoundId); 8] = [
+pub const SOUNDS: [(&str, SoundId); 9] = [
     ("launch", SoundId::from_raw(0xbb00_5001)),
     ("paddle", SoundId::from_raw(0xbb00_5002)),
     ("wall", SoundId::from_raw(0xbb00_5003)),
@@ -151,7 +155,18 @@ pub const SOUNDS: [(&str, SoundId); 8] = [
     ("cleared", SoundId::from_raw(0xbb00_5006)),
     ("chip", SoundId::from_raw(0xbb00_5007)),
     ("surge", SoundId::from_raw(0xbb00_5008)),
+    ("boom", SoundId::from_raw(0xbb00_5009)),
 ];
+
+/// A bomb's ceremony: the field (the `play` clock) holds this long while the
+/// screen shakes on real time, so the shake carries the freeze.
+pub const HEAVY_STOP: Time = Time::from_flicks(backstage_core::FLICKS_PER_SECOND / 10);
+/// How far the screen shakes for one bomb, in px, and how much more for
+/// each further bomb it sets off.
+pub const SHAKE: f32 = 6.0;
+pub const SHAKE_PER_CHAIN: f32 = 2.0;
+/// How long the shake takes to die away.
+pub const SHAKE_FOR: Time = Time::from_flicks(backstage_core::FLICKS_PER_SECOND * 2 / 5);
 
 /// What a brick is made of, which sets how many hits it takes, what it
 /// scores, and what breaking it does. Each kind is its own composition
@@ -166,13 +181,18 @@ pub enum Kind {
     Bronze,
     /// Breaks at a touch, scores the most, and sets off a surge.
     Tech,
+    /// Breaks at a touch and blows up, breaking the bricks around it
+    /// outright, and setting off any bombs among them.
+    Bomb,
 }
 
 impl Kind {
+    pub const ALL: [Kind; 5] = [Kind::Glass, Kind::Stone, Kind::Bronze, Kind::Tech, Kind::Bomb];
+
     /// How many hits it takes to break.
     pub fn hits(self) -> u32 {
         match self {
-            Kind::Glass | Kind::Tech => 1,
+            Kind::Glass | Kind::Tech | Kind::Bomb => 1,
             Kind::Stone => 2,
             Kind::Bronze => 3,
         }
@@ -185,16 +205,19 @@ impl Kind {
             Kind::Stone => 3,
             Kind::Bronze => 5,
             Kind::Tech => 7,
+            Kind::Bomb => 5,
         }
     }
 
-    /// The kind a [`Level::layout`] character names: `g`, `s`, `b`, or `t`.
+    /// The kind a [`Level::layout`] character names: `g`, `s`, `b`, `t`,
+    /// or `x`.
     pub fn from_char(c: char) -> Option<Kind> {
         match c {
             'g' => Some(Kind::Glass),
             's' => Some(Kind::Stone),
             'b' => Some(Kind::Bronze),
             't' => Some(Kind::Tech),
+            'x' => Some(Kind::Bomb),
             _ => None,
         }
     }
@@ -206,6 +229,7 @@ impl Kind {
             Kind::Stone => STONE,
             Kind::Bronze => BRONZE,
             Kind::Tech => [TECH, TECH_MUIR, TECH_TINE][level],
+            Kind::Bomb => BOMB,
         }
     }
 }
@@ -218,7 +242,7 @@ pub struct Level {
     pub scene: StateId,
     pub comp: CompId,
     /// A row of characters a row of bricks: `g`lass, `s`tone, `b`ronze,
-    /// `t`ech, or `.` for none. Mirrored left to right.
+    /// `t`ech, a bomb (`x`), or `.` for none. Mirrored left to right.
     pub layout: Vec<String>,
     /// What its tech bricks are inscribed with, in ogham.
     pub word: String,
@@ -278,7 +302,7 @@ pub fn levels() -> Vec<Level> {
             scene: PLAY_SCENE,
             comp: PLAY,
             // The bottom row all glass, an easy start.
-            layout: layout(["bsstbbtssb", "sbggssggbs", "gstgssgtsg", "ggsggggsgg", "gggggggggg"]),
+            layout: layout(["bsstbbtssb", "sbxgssgxbs", "gstgssgtsg", "ggsggggsgg", "gggggggggg"]),
             word: "SOLAS".into(),
             palette: Palette {
                 ambient: 0x9a98a8,
@@ -299,7 +323,7 @@ pub fn levels() -> Vec<Level> {
             scene: MUIR_SCENE,
             comp: MUIR,
             // A gate: an open arch, quick to clear, with gaps to get behind.
-            layout: layout(["tbsbbbbsbt", "s.gg..gg.s", "s.tg..gt.s", "b.gg..gg.b", "g.gg..gg.g"]),
+            layout: layout(["tbsbbbbsbt", "s.gg..gg.s", "s.tx..xt.s", "b.gg..gg.b", "g.gg..gg.g"]),
             word: "MUIR".into(),
             palette: Palette {
                 ambient: 0x5e8296,
@@ -320,7 +344,7 @@ pub fn levels() -> Vec<Level> {
             scene: TINE_SCENE,
             comp: TINE,
             // A crown: dense and bronze-heavy, the hardest.
-            layout: layout(["tbbsbbsbbt", "bsttssttsb", "sbgbggbgbs", "bsgsttsgsb", "gggggggggg"]),
+            layout: layout(["tbbsbbsbbt", "bsttssttsb", "sbgbggbgbs", "bsxsttsxsb", "gggggggggg"]),
             word: "TINE".into(),
             palette: Palette {
                 ambient: 0x7a5c54,
@@ -561,6 +585,31 @@ pub fn synth(name: &str) -> Synth {
                 click(0.15, 9000.0, 12),
             ],
         },
+        // A heavy thump: a sine falling two octaves under a rumble of
+        // low noise, and a crack on top. A bomb going off.
+        "boom" => Synth {
+            voices: vec![
+                Voice {
+                    sweep: Some(note("A0")),
+                    volume: 0.42,
+                    ..Voice::new(
+                        Wave::Sine,
+                        note("A2"),
+                        Envelope { attack: ms(2), hold: ms(40), decay: ms(420) },
+                    )
+                },
+                Voice {
+                    low_pass: Some(700.0),
+                    volume: 0.3,
+                    ..Voice::new(
+                        Wave::Noise,
+                        Pitch::Hz(400.0),
+                        Envelope { attack: ms(4), hold: ms(30), decay: ms(360) },
+                    )
+                },
+                click(0.15, 5000.0, 25),
+            ],
+        },
         // A rising, warbling buzz, A3 to A5: a tech brick going up.
         "surge" => Synth::voice(Voice {
             sweep: Some(note("A5")),
@@ -628,7 +677,7 @@ pub fn project() -> Project {
     ]
     .into_iter()
     .chain((0..LEVEL_COUNT).map(level))
-    .chain([Kind::Glass, Kind::Stone, Kind::Bronze].map(|kind| bricks::brick(kind, 0)))
+    .chain([Kind::Glass, Kind::Stone, Kind::Bronze, Kind::Bomb].map(|kind| bricks::brick(kind, 0)))
     .chain((0..LEVEL_COUNT).map(|level| bricks::brick(Kind::Tech, level)))
     .map(|c| (c.id, c))
     .collect();
@@ -706,6 +755,8 @@ pub fn project() -> Project {
             (INLAY_MATERIAL, Material::emissive("inlay", 2.2)),
             (LACQUER, Material::glossy("lacquer", 1.0, 40.0)),
             (SLATE, Material::glossy("slate", 0.6, 24.0)),
+            (IRON, Material::glossy("iron", 0.45, 18.0)),
+            (EMBER, Material::emissive("ember", 2.6)),
         ]),
     }
 }
@@ -820,7 +871,7 @@ fn brick_node(name: String, kind: Kind, level: usize, at: Vec2) -> Node {
     rest.color = match kind {
         Kind::Glass => tint(palette.glass),
         Kind::Tech => tint(palette.inlay),
-        Kind::Stone | Kind::Bronze => backstage_core::ColorTransform::default(),
+        Kind::Stone | Kind::Bronze | Kind::Bomb => backstage_core::ColorTransform::default(),
     };
     instance(name, kind.comp(level), None, rest)
 }
@@ -997,7 +1048,7 @@ mod tests {
                 assert!(line.chars().all(|c| c == '.' || Kind::from_char(c).is_some()), "{line}");
             }
             let kinds: Vec<Kind> = level_kinds(n).into_iter().map(|(_, _, k)| k).collect();
-            for kind in [Kind::Glass, Kind::Stone, Kind::Bronze, Kind::Tech] {
+            for kind in Kind::ALL {
                 assert!(kinds.contains(&kind), "{} {kind:?}", level.name);
             }
             assert_eq!(level_named(&level.name), Some(n));
@@ -1035,7 +1086,7 @@ mod tests {
     #[test]
     fn each_brick_has_a_crack_for_each_hit_it_survives() {
         let project = project();
-        for kind in [Kind::Glass, Kind::Stone, Kind::Bronze, Kind::Tech] {
+        for kind in Kind::ALL {
             let comp = &project.compositions[&kind.comp(0)];
             for n in 1..=3 {
                 let crack = comp.node_named(&format!("crack {n}"));

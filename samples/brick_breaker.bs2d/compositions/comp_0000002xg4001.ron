@@ -18,10 +18,8 @@
                 "node_0000002xg440a",
                 "node_0000002xg440b",
                 "node_0000002xg440c",
-                "node_0000002xg448c",
                 "node_0000002xg448d",
                 "node_0000002xg448g",
-                "node_0000002xg448h",
                 "node_0000002xg448m",
                 "node_0000002xg448q",
                 "node_0000002xg448t",
@@ -56,8 +54,10 @@
                 "node_0000002xg4489",
                 "node_0000002xg448a",
                 "node_0000002xg448b",
+                "node_0000002xg448c",
                 "node_0000002xg448e",
                 "node_0000002xg448f",
+                "node_0000002xg448h",
                 "node_0000002xg448j",
                 "node_0000002xg448k",
                 "node_0000002xg448n",
@@ -447,7 +447,7 @@
         "node_0000002xg448c": (
             name: "brick 1-2",
             kind: Instance(
-                comp: "comp_0000002xga001",
+                comp: "comp_0000002xh6001",
                 time: Free(),
             ),
             rest: (
@@ -507,7 +507,7 @@
         "node_0000002xg448h": (
             name: "brick 1-7",
             kind: Instance(
-                comp: "comp_0000002xga001",
+                comp: "comp_0000002xh6001",
                 time: Free(),
             ),
             rest: (

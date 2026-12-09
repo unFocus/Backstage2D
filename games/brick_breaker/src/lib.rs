@@ -16,15 +16,18 @@
 //! footprint), and is hidden when the clip has played. Breaking a tech
 //! brick puts out its light at once and sets off a surge (counted in
 //! [`BrickBreaker::surges`]): the backdrop's fibres ([`project::backdrop`])
-//! play their `surge` clips, flaring, then fade back to `idle`. Collision is
+//! play their `surge` clips, flaring, then fade back to `idle`. A bomb
+//! breaking breaks the eight bricks around it outright, setting off other
+//! bombs in a chain, with a heavy hit's ceremony: the `play` clock holds
+//! ([`project::HEAVY_STOP`]) while the screen shakes on real time and a
+//! boom sounds (counted in [`BrickBreaker::blasts`]). Collision is
 //! `backstage_core::collide`'s swept queries, so a fast ball can't pass
 //! through anything. A ball past the bottom costs a life, and after the last
 //! one the game raises `lost`. A broken brick scores by its kind
 //! ([`project::Kind::points`]), shown by the play scene's `score` text. The paddle and
 //! ball move by the `play` clock ([`project::PLAY_CLOCK`]), so a hit-stop on
-//! it freezes the field; none is used yet. A bare freeze on every brick
-//! read as lag, so hit-stops wait for heavy hits (drops, exploding
-//! bricks) with ceremony to go with them.
+//! it freezes the field. A bare freeze on every brick read as lag, so only
+//! heavy hits (bombs) get one, with a shake and a boom to go with it.
 //!
 //! There are three levels ([`project::levels`]), each a scene. Breaking a
 //! level's last brick stops the ball; a moment later
@@ -33,7 +36,7 @@
 //! the last to the Over scene. `lost` goes to Over from any level. Over
 //! shows how it went and the final score.
 //! Launching, every bounce (paddle, wall, a brick chipped or broken), a
-//! surge, a lost ball, and a cleared board play their sounds ([`project::SOUNDS`], synths), and the theme
+//! surge, a bomb, a lost ball, and a cleared board play their sounds ([`project::SOUNDS`], synths), and the theme
 //! ([`project::THEME`], a song) plays from the start, across scenes.
 
 pub mod project;
@@ -81,6 +84,8 @@ pub struct BrickBreaker {
     pub standing: Vec<Brick>,
     /// How many tech bricks have broken this game.
     pub surges: u32,
+    /// How many bombs have gone off this game.
+    pub blasts: u32,
     /// How much of the fibres' surge is left to play, before they fade
     /// back to idle.
     pub surge_left: Option<Time>,
@@ -174,6 +179,7 @@ impl Game for BrickBreaker {
             self.lives = LIVES;
             self.score = 0;
             self.surges = 0;
+            self.blasts = 0;
         }
         // Later levels carry the lives on: the spent markers go.
         for &marker in self.handles.lives.iter().skip(self.lives as usize) {
@@ -299,7 +305,11 @@ impl BrickBreaker {
         }
     }
 
-    /// Brick `i` of `standing` takes a hit: it cracks, or it breaks.
+    /// Brick `i` of `standing` takes a hit: it cracks, or it breaks. A
+    /// bomb breaking breaks the bricks around it outright (the eight
+    /// neighbours, whatever hits they had left), setting off any bombs
+    /// among them in turn, all in this tick, with one ceremony: the field
+    /// holds, the screen shakes (harder for each further bomb), and a boom.
     fn hit_brick(&mut self, cx: &mut Cx, i: usize) {
         self.standing[i].hits_left = self.standing[i].hits_left.saturating_sub(1);
         let brick = self.standing[i];
@@ -309,14 +319,45 @@ impl BrickBreaker {
             cx.play_sound("chip");
             return;
         }
-        cx.play_sound("brick");
-        // The ball passes through it from now; it's hidden once its
-        // `break` clip has played.
-        self.standing.remove(i);
+        // Only a bomb sets off a chain, so the first brick says which sound.
+        cx.play_sound(if brick.kind == Kind::Bomb { "boom" } else { "brick" });
+        let mut to_break = vec![(brick.row, brick.column)];
+        let mut bombs = 0;
+        while let Some((row, column)) = to_break.pop() {
+            if self.break_brick(cx, row, column) != Some(Kind::Bomb) {
+                continue;
+            }
+            bombs += 1;
+            for (r, c) in neighbours(row, column) {
+                if self.standing.iter().any(|b| (b.row, b.column) == (r, c)) {
+                    to_break.push((r, c));
+                }
+            }
+        }
+        self.show_score(cx);
+        if bombs > 0 {
+            self.blasts += bombs;
+            cx.hit_stop(project::PLAY_CLOCK.0, project::HEAVY_STOP);
+            cx.shake(project::SHAKE + project::SHAKE_PER_CHAIN * (bombs - 1) as f32, project::SHAKE_FOR);
+        }
+        if self.standing.is_empty() {
+            self.cleared = true;
+            self.clear_left = Some(project::CLEAR_HOLD);
+            self.velocity = Vec2::ZERO;
+            cx.play_sound("cleared");
+        }
+    }
+
+    /// Breaks the standing brick at `(row, column)`, if there is one, and
+    /// says what it was. The ball passes through it from now; it's hidden
+    /// once its `break` clip has played. A tech brick's light goes out at
+    /// once, and it sets off a surge.
+    fn break_brick(&mut self, cx: &mut Cx, row: usize, column: usize) -> Option<Kind> {
+        let i = self.standing.iter().position(|b| (b.row, b.column) == (row, column))?;
+        let brick = self.standing.remove(i);
         cx.play(brick.handle, "break");
         self.breaking.push(Breaking { handle: brick.handle, left: project::bricks::BREAK_LENGTH });
         self.score += brick.kind.points();
-        self.show_score(cx);
         if brick.kind == Kind::Tech {
             cx.set_node(brick.handle, "light", Property::Visible, Value::Bool(false));
             self.surges += 1;
@@ -326,12 +367,7 @@ impl BrickBreaker {
                 self.surge_left = Some(project::SURGE_LENGTH);
             }
         }
-        if self.standing.is_empty() {
-            self.cleared = true;
-            self.clear_left = Some(project::CLEAR_HOLD);
-            self.velocity = Vec2::ZERO;
-            cx.play_sound("cleared");
-        }
+        Some(brick.kind)
     }
 
     /// Counts down a cleared level's moment on screen, then raises
@@ -408,6 +444,19 @@ impl BrickBreaker {
 /// Where the ball rests on a paddle at `paddle_x`.
 pub fn serve_point(paddle_x: f32) -> Vec2 {
     Vec2::new(paddle_x, PADDLE_Y - PADDLE_HALF_H - BALL_R)
+}
+
+/// The places around `(row, column)` on the grid: up to eight.
+pub fn neighbours(row: usize, column: usize) -> Vec<(usize, usize)> {
+    let mut around = Vec::new();
+    for r in row.saturating_sub(1)..=(row + 1).min(ROWS - 1) {
+        for c in column.saturating_sub(1)..=(column + 1).min(COLUMNS - 1) {
+            if (r, c) != (row, column) {
+                around.push((r, c));
+            }
+        }
+    }
+    around
 }
 
 /// The paddle's box at `paddle_x`.

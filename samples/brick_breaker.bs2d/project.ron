@@ -141,6 +141,7 @@
         "comp_0000002xh0001",
         "comp_0000002xh2001",
         "comp_0000002xh4001",
+        "comp_0000002xh6001",
     ],
     assets: {
         "asset_0000002xg0g01": (
@@ -416,6 +417,46 @@
                             ),
                             low_pass: 2600.0,
                             volume: 0.3,
+                        ),
+                    ],
+                ),
+            ],
+        ),
+        "sound_0000002xg0m09": (
+            name: "boom",
+            sources: [
+                Synth(
+                    voices: [
+                        (
+                            wave: Sine,
+                            pitch: "A2",
+                            sweep: "A0",
+                            envelope: (
+                                attack: "0.002s",
+                                hold: "0.04s",
+                                decay: "0.42s",
+                            ),
+                            volume: 0.42,
+                        ),
+                        (
+                            wave: Noise,
+                            pitch: 400.0,
+                            envelope: (
+                                attack: "0.004s",
+                                hold: "0.03s",
+                                decay: "0.36s",
+                            ),
+                            low_pass: 700.0,
+                            volume: 0.3,
+                        ),
+                        (
+                            wave: Noise,
+                            pitch: 5000.0,
+                            envelope: (
+                                decay: "0.025s",
+                            ),
+                            high_pass: 2000.0,
+                            volume: 0.15,
                         ),
                     ],
                 ),
@@ -1086,6 +1127,15 @@
             name: "slate",
             gloss: 0.6,
             shininess: 24.0,
+        ),
+        "mat_0000002xg0w0b": (
+            name: "iron",
+            gloss: 0.45,
+            shininess: 18.0,
+        ),
+        "mat_0000002xg0w0c": (
+            name: "ember",
+            emission: 2.6,
         ),
     },
 )
