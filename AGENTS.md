@@ -63,6 +63,8 @@ cargo run -p backstage_tools [-- project.bs2d]     # editor (starts backstage_st
 cargo run -p backstage_player -- samples/bounce.bs2m      # a movie, or a project folder
 cargo run -p backstage_player -- samples/scenes.bs2d --input-log   # the director: Enter or click starts; back after 10 s
 cargo run -p backstage_player -- samples/lit.bs2d          # lighting: glowing balls, relief, bloom, glass panes (also opens in the editor)
+scripts/build-web.sh player [out-dir] [--movie samples/bounce.bs2m]  # generic .bs2m WebGPU web player bundle
+scripts/build-web.sh game brick_breaker [out-dir]                    # static WebGPU web bundle for a Rust game crate
 cargo run -p brick_breaker                                # the M6 template game (arrows or pointer; Enter/Up launches)
 BACKSTAGE_BLESS=1 cargo test -p brick_breaker checked_in  # rewrite samples/brick_breaker.bs2d from its code
 cargo run -p brick_breaker -- --record out.ron             # record play as an input log (also --replay in.ron)

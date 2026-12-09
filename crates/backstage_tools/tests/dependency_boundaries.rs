@@ -75,6 +75,7 @@ fn runtime_crates_never_link_the_gui() {
         "backstage_script",
         "backstage_stage",
         "backstage_player",
+        "backstage_web",
         "backstage_audio",
     ] {
         assert_excludes(&graph, root, &["gtk4", "relm4", "backstage_tools"]);
@@ -101,6 +102,7 @@ fn nothing_ships_the_ui_test_driver() {
         "backstage_script",
         "backstage_stage",
         "backstage_player",
+        "backstage_web",
         "backstage_tools",
     ] {
         assert_excludes(&graph, root, &["backstage_uidriver", "wayland-protocols-misc"]);
@@ -142,6 +144,7 @@ fn nothing_depends_on_a_game() {
         "backstage_script",
         "backstage_stage",
         "backstage_player",
+        "backstage_web",
         "backstage_tools",
         "backstage_uidriver",
         "backstage_audio",

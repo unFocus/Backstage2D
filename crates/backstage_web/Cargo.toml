@@ -1,0 +1,17 @@
+[package]
+name = "backstage_web"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+repository.workspace = true
+description = "WebAssembly (WebGPU) entrypoint for playing published .bs2m movies in the browser."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+backstage_player.workspace = true
+js-sys.workspace = true
+wasm-bindgen.workspace = true
+web-sys = { workspace = true, features = ["HtmlCanvasElement"] }

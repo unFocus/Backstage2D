@@ -272,6 +272,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "backstage_web"
+version = "0.1.0"
+dependencies = [
+ "backstage_player",
+ "js-sys",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "bit-set"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
