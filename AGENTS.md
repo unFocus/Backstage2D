@@ -95,7 +95,11 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   `backstage_player` on it (`play.rs`), replacing a running one; it
   needs no stage. Publish (Shift+F12) writes the movie with no dialog: to
   `movie_path` (`<name>.bs2m` beside the project, or the publish settings'
-  file); an untitled project asks where. Close (Ctrl+W) leaves no project (`App::copy` is `None`):
+  file); an untitled project asks where. Publish for Web… (`web_publish.rs`)
+  writes a static WebGPU/WASM folder (`index.html`, `backstage_player.js`,
+  `backstage_player_bg.wasm`, `movie.bs2m`) using the prebuilt `backstage_web`
+  runtime (`scripts/build-web.sh player` or `BACKSTAGE_WEB_PLAYER`). Close
+  (Ctrl+W) leaves no project (`App::copy` is `None`):
   the stage is stopped, and stage events are ignored until New or Open
   starts one. Enter plays or pauses the
   timeline. Escape cancels a drag on the stage, or else clears the

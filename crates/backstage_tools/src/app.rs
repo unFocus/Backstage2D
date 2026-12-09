@@ -14,6 +14,7 @@ use crate::supervisor::{StageEvent, Supervisor};
 use crate::timeline::{Playhead, Timeline, TimelineModel, TimelineMsg, TimelineOutput, pick_animation};
 use crate::tree;
 use crate::ui_driver::UiDriver;
+use crate::web_publish;
 use crate::working_copy::{self, CommitError, SaveToError, WorkingCopy};
 use backstage_core::edit::{self, At};
 use backstage_core::{
@@ -129,6 +130,7 @@ relm4::new_stateless_action!(SaveAction, WinActions, "save");
 relm4::new_stateless_action!(SaveAsAction, WinActions, "save-as");
 relm4::new_stateless_action!(PlayAction, WinActions, "play");
 relm4::new_stateless_action!(PublishAction, WinActions, "publish");
+relm4::new_stateless_action!(PublishWebAction, WinActions, "publish-web");
 relm4::new_stateless_action!(CloseAction, WinActions, "close");
 relm4::new_stateless_action!(QuitAction, WinActions, "quit");
 
@@ -257,6 +259,13 @@ pub enum AppMsg {
     Publish,
     /// The user picked where to publish an untitled project.
     PublishTo(PathBuf),
+    /// File → Publish for Web…: write a static WebGPU/WASM folder.
+    PublishWeb,
+    /// The user picked the output folder for Publish for Web.
+    PublishWebTo {
+        runtime: PathBuf,
+        output: PathBuf,
+    },
     /// The user picked where to Save As; then carry on with `Then`.
     SaveTo(PathBuf, Option<Then>),
     /// The user picked a project to open. `discard` drops the current
@@ -625,6 +634,8 @@ impl SimpleComponent for App {
                 Ok(path) => self.publish_to(&path),
                 Err(e) => self.alert("Could not publish", &e),
             },
+            AppMsg::PublishWeb => self.publish_web(&sender),
+            AppMsg::PublishWebTo { runtime, output } => self.publish_web_to(&runtime, &output),
             AppMsg::OpenPath { path, discard } => self.open_path(&path, discard, &sender),
             AppMsg::CloseRequested => self.check_unsaved(Then::Quit, &sender),
             AppMsg::UnsavedAnswer(_, None) => {}
@@ -1234,6 +1245,65 @@ impl App {
         }
     }
 
+    /// File → Publish for Web…: verifies the prebuilt web player runtime exists,
+    /// then asks where to write the static WebGPU/WASM bundle folder.
+    fn publish_web(&mut self, sender: &ComponentSender<Self>) {
+        let Some(copy) = &self.copy else { return };
+        let exe = std::env::current_exe().unwrap_or_default();
+        let env_dir = std::env::var_os(web_publish::RUNTIME_ENV).map(PathBuf::from);
+        let runtime = match web_publish::find_runtime_dir(&exe, env_dir.as_deref()) {
+            Ok(dir) => dir,
+            Err(e) => return self.alert("Could not publish for Web", &e.to_string()),
+        };
+        let mut builder = gtk::FileDialog::builder()
+            .title("Publish for Web")
+            .initial_name(web_publish::default_folder_name(&copy.display_name()))
+            .modal(true);
+        if let Some(parent) = copy.path().and_then(Path::parent) {
+            builder = builder.initial_folder(&gio::File::for_path(parent));
+        }
+        let dialog = builder.build();
+        let s = sender.clone();
+        dialog.save(Some(&self.window), None::<&gio::Cancellable>, move |picked| {
+            if let Some(output) = picked.ok().and_then(|f| f.path()) {
+                s.input(AppMsg::PublishWebTo { runtime: runtime.clone(), output });
+            }
+        });
+    }
+
+    /// Writes a self-contained WebGPU/WASM bundle (runtime + `movie.bs2m`)
+    /// into `output`.
+    fn publish_web_to(&mut self, runtime: &Path, output: &Path) {
+        let Some(copy) = &self.copy else { return };
+        match web_publish::publish_web(copy.document().project(), copy.assets(), runtime, output) {
+            Ok(report) => {
+                eprintln!("published web bundle {}", output.display());
+                let name = output.file_name().unwrap_or(output.as_os_str()).to_string_lossy();
+                if report.skipped_opus_sounds.is_empty() {
+                    self.status = format!("Published web bundle {name}");
+                } else {
+                    let count = report.skipped_opus_sounds.len();
+                    let list = report.skipped_opus_sounds.join(", ");
+                    self.status = format!(
+                        "Published web bundle {name} ({count} Ogg Opus sound{} won't play on web yet)",
+                        if count == 1 { "" } else { "s" }
+                    );
+                    self.alert(
+                        "Published web bundle (Opus audio unavailable on web)",
+                        &format!(
+                            "The bundle was written to {}, but {} Ogg Opus sound{} ({list}) won't play \
+                             in the browser yet. WAV files, synths, and songs play normally.",
+                            output.display(),
+                            count,
+                            if count == 1 { "" } else { "s" }
+                        ),
+                    );
+                }
+            }
+            Err(e) => self.alert("Could not publish for Web", &e.to_string()),
+        }
+    }
+
     /// Whether an edit can be sent now, and `f` allows it.
     fn can_edit(&self, f: impl Fn(&WorkingCopy) -> bool) -> bool {
         self.stage_ready && self.copy.as_ref().is_some_and(f)
@@ -1681,7 +1751,7 @@ fn file_menu() -> gio::Menu {
     };
     section(&[("New", "win.new"), ("Open…", "win.open")]);
     section(&[("Save", "win.save"), ("Save As…", "win.save-as")]);
-    section(&[("Play", "win.play"), ("Publish", "win.publish")]);
+    section(&[("Play", "win.play"), ("Publish", "win.publish"), ("Publish for Web…", "win.publish-web")]);
     section(&[("Close", "win.close"), ("Quit", "win.quit")]);
     menu
 }
@@ -1701,6 +1771,8 @@ fn register_file_actions(window: &gtk::ApplicationWindow, sender: &ComponentSend
     group.add_action(RelmAction::<PlayAction>::new_stateless(move |_| s.input(AppMsg::Play)));
     let s = sender.clone();
     group.add_action(RelmAction::<PublishAction>::new_stateless(move |_| s.input(AppMsg::Publish)));
+    let s = sender.clone();
+    group.add_action(RelmAction::<PublishWebAction>::new_stateless(move |_| s.input(AppMsg::PublishWeb)));
     let s = sender.clone();
     group.add_action(RelmAction::<CloseAction>::new_stateless(move |_| s.input(AppMsg::Close)));
     let s = sender.clone();
