@@ -157,7 +157,9 @@ fn every_checked_in_replay_has_a_test() {
 
 /// The autopilot clears every level: its frames show the title, the first
 /// level ten bricks in, the backdrop flaring at the first surge, the first
-/// bomb going off (the screen shaken, its blast lighting the bricks), the second
+/// first drop falling and the paddle widened by catching it (both before the
+/// first surge), the first bomb going off (the screen shaken, its blast
+/// lighting the bricks), the second
 /// and third levels ten bricks in (each its own colour story), and the Over
 /// scene.
 #[test]
@@ -165,6 +167,8 @@ fn the_clear_replay_clears_every_level() {
     let mut shot_mid_play = false;
     let mut first_surge = None;
     let mut first_blast = None;
+    let mut first_drop = None;
+    let mut first_catch = None;
     let mut shots = Vec::new();
     let mut shot_levels = Vec::new();
     check_replay("clear", |r| {
@@ -200,6 +204,21 @@ fn the_clear_replay_clears_every_level() {
             assert!(r.world.camera().view() != backstage_core::Vec2::ZERO, "it shakes");
             shots.push(("clear_blast", r.frame()));
         }
+        // Half a second after the first drop starts to fall.
+        if first_drop.is_none() && !r.game.drops.is_empty() {
+            first_drop = Some(ticks);
+        }
+        if first_drop.is_some_and(|at| ticks == at + 30) {
+            assert!(!r.game.drops.is_empty(), "still falling");
+            shots.push(("clear_drop", r.frame()));
+        }
+        // Half a second after the paddle first widens.
+        if first_catch.is_none() && r.game.wide_left.is_some() {
+            first_catch = Some(ticks);
+        }
+        if first_catch.is_some_and(|at| ticks == at + 30) {
+            shots.push(("clear_wide", r.frame()));
+        }
         if r.scenes.last().is_some_and(|(at, scene)| scene == "Over" && ticks == at + 30) {
             shots.push(("clear_over", r.frame()));
         }
@@ -210,6 +229,8 @@ fn the_clear_replay_clears_every_level() {
         [
             "clear_title",
             "clear_mid_play",
+            "clear_drop",
+            "clear_wide",
             "clear_surge",
             "clear_blast",
             "clear_muir",

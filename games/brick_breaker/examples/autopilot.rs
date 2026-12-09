@@ -5,7 +5,8 @@
 //! `cargo run -p brick_breaker --example autopilot -- <clear | lose> <out.ron>`
 //!
 //! - `clear` steers with the pointer under the ball, offset so the paddle
-//!   aims it at the lowest brick still standing, through every level until
+//!   aims it at the lowest brick still standing (and while the ball is far
+//!   off, under any drop falling), through every level until
 //!   the last is clear, then presses Enter on the Over scene to go back to
 //!   the title.
 //! - `lose` launches and moves the paddle away from the ball, three times,
@@ -93,10 +94,19 @@ fn steer(game: &BrickBreaker, target: Vec2) -> Option<f32> {
     if game.serving || game.velocity.y <= 0.0 || ball.y < PADDLE_Y - 40.0 {
         return None;
     }
-    // `aim`: across = offset / PADDLE_HALF_W * PADDLE_SLOPE per unit up.
+    // `aim`: across = offset / half-width * PADDLE_SLOPE per unit up.
     let across = (target.x - ball.x) / (PADDLE_Y - target.y);
-    let offset = (across / PADDLE_SLOPE).clamp(-0.9, 0.9) * PADDLE_HALF_W;
+    let offset = (across / PADDLE_SLOPE).clamp(-0.9, 0.9) * game.paddle_half_w();
     Some((ball.x - offset).round())
+}
+
+/// Where to put the paddle to catch a drop, if one is falling and the ball
+/// is still far off (going up, or high): under the lowest drop, in whole
+/// pixels.
+fn catch(game: &BrickBreaker) -> Option<f32> {
+    let ball_far = game.serving || game.velocity.y < 0.0 || game.ball.y < PADDLE_Y - 160.0;
+    let lowest = game.drops.iter().max_by(|a, b| a.at.y.partial_cmp(&b.at.y).expect("finite"))?;
+    ball_far.then(|| lowest.at.x.round())
 }
 
 /// The lowest brick still standing, the one nearest the ball first.
@@ -113,6 +123,7 @@ fn clear(pilot: &mut Pilot) -> Result<()> {
     pilot.tap(Key::ArrowUp)?;
     pilot.until_scene("Over", |p| {
         let mut events: Vec<_> = steer(&p.game, target(&p.game))
+            .or_else(|| catch(&p.game))
             .map(|x| InputEvent::PointerMoved(Vec2::new(x, 300.0)))
             .into_iter()
             .collect();
