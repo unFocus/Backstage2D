@@ -387,8 +387,10 @@ mod tests {
 
         files.retain(|(p, _)| !p.starts_with(COMPOSITIONS_DIR));
         let err = from_files(&files).unwrap_err();
-        assert!(matches!(err, LoadError::Io { .. }), "{err}");
-        assert!(err.to_string().starts_with("compositions/"), "{err}");
+        assert!(
+            matches!(&err, LoadError::Io { path, .. } if path.starts_with(COMPOSITIONS_DIR)),
+            "{err}"
+        );
     }
 
     #[test]

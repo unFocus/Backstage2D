@@ -26,7 +26,7 @@ containers or `rpm-ostree` layering.
   `wasm-bindgen-cli` matching the `wasm-bindgen` version in `Cargo.lock`
   (e.g. `cargo install --locked wasm-bindgen-cli@0.2.128`).
 - A Vulkan 1.3 driver (Linux; Mesa RADV works) or Metal (macOS); wgpu picks
-  the GPU itself.
+  the GPU itself. On Windows wgpu uses Vulkan or DX12.
 
 ## Install
 
@@ -62,6 +62,28 @@ brew link gtk4
 cargo clean -p gtk4-sys -p gdk4-sys -p gsk4-sys -p glib-sys -p gobject-sys \
   -p gio-sys -p pango-sys -p cairo-sys-rs -p gdk-pixbuf-sys -p graphene-sys
 ```
+
+### Windows 11 (player and games)
+The player, the runtime crates, and `brick_breaker` build natively with the
+MSVC toolchain and need no other system libraries: cpal uses WASAPI, and Opus
+decoding is pure Rust. Install Git, rustup, and the Visual Studio 2022 Build
+Tools with the C++ workload (MSVC plus the Windows 11 SDK):
+```powershell
+winget install --id Git.Git -e
+winget install --id Rustlang.Rustup -e
+winget install --id Microsoft.VisualStudio.2022.BuildTools -e --override "--quiet --wait --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+```
+Then, from a new terminal:
+```powershell
+cargo run -p backstage_player -- samples/bounce.bs2m
+cargo run --release -p brick_breaker
+```
+The editor doesn't build on Windows yet: `backstage_stage` and
+`backstage_tools` use Unix domain sockets and `std::os::unix`, and the editor
+also needs GTK 4. `scripts/check.sh` is a Bash script and isn't set up for
+Windows either. Build the player side with `cargo build -p backstage_player
+-p brick_breaker` (or `cargo build --workspace --exclude backstage_tools
+--exclude backstage_stage`) rather than `--workspace`.
 
 ## Build time vs run time
 - **Build time:** brew's GTK (4.24 when this was written) provides the
