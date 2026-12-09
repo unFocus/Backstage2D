@@ -39,7 +39,7 @@ pub enum OutputError {
 /// The device, playing a mixer.
 pub struct Output {
     queue: rtrb::Producer<Message>,
-    _stream: cpal::Stream,
+    stream: cpal::Stream,
     /// The clips voices play; the audio thread must never be the one to
     /// free them.
     _bank: Arc<Bank>,
@@ -75,7 +75,13 @@ impl Output {
             config.channels,
             LATENCY * 1000 / RATE
         );
-        Ok(Output { queue: producer, _stream: stream, _bank: bank, description })
+        Ok(Output { queue: producer, stream, _bank: bank, description })
+    }
+
+    /// Resumes the output stream if the platform suspended it (for example,
+    /// a browser `AudioContext` waiting for the first user gesture).
+    pub fn resume(&self) {
+        let _ = self.stream.play();
     }
 
     /// Queues a message for the mixer. False if the queue was full and it

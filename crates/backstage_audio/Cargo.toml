@@ -10,10 +10,15 @@ repository.workspace = true
 backstage_core.workspace = true
 cpal.workspace = true
 hound.workspace = true
-ogg.workspace = true
-opus.workspace = true
 rtrb.workspace = true
 thiserror.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+ogg.workspace = true
+opus.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+cpal = { workspace = true, features = ["wasm-bindgen"] }
 
 [dev-dependencies]
 proptest.workspace = true
