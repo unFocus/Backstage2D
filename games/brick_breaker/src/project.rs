@@ -8,9 +8,9 @@
 //! - **The levels**, [`levels`] in turn: Solas, Muir, and Tine (light, sea,
 //!   and fire). Each is a scene of its own: walls on three sides, up to
 //!   5 × 10 bricks of five kinds laid out by its [`Level::layout`] (see
-//!   [`Kind`]), some carrying a drop, the paddle, the ball, three life
-//!   markers, the score, and a pool of hidden drops ([`DROPS`]) for the game
-//!   to show falling.
+//!   [`Kind`]), some carrying a drop ([`Power`]), the paddle, the ball,
+//!   three life markers, the score, and hidden pools for the game to show:
+//!   drops of each power ([`DROPS`]) and extra balls ([`EXTRA_BALLS`]).
 //!   The game raises `cleared` a moment ([`CLEAR_HOLD`]) after the last
 //!   brick breaks, which goes on to the next level, or to Over after the
 //!   last; `lost`, when the last ball falls, goes to Over. Everything in
@@ -70,8 +70,12 @@ pub mod layout {
     /// A drop: a small capsule, a piece of paddle.
     pub const DROP_HALF_W: f32 = 14.0;
     pub const DROP_HALF_H: f32 = 5.0;
-    /// How many drops a level can show falling at once: its pool.
+    /// How many drops of each power a level can show falling at once: its
+    /// pools.
     pub const DROPS: usize = 3;
+    /// How many balls a level can have in play besides its own: a multi
+    /// drop's pool. At most `1 + EXTRA_BALLS` balls are in play.
+    pub const EXTRA_BALLS: usize = 2;
 }
 
 use layout::*;
@@ -101,8 +105,10 @@ pub mod ids {
     pub const FIBRES_A: CompId = CompId::from_raw(0xbb0d_0001);
     pub const FIBRES_B: CompId = CompId::from_raw(0xbb0e_0001);
     pub const LIFE: CompId = CompId::from_raw(0xbb0c_0001);
-    /// A drop that widens the paddle, pooled in each level.
+    /// A drop that widens the paddle, and one that splits the ball, pooled
+    /// in each level.
     pub const DROP: CompId = CompId::from_raw(0xbb14_0001);
+    pub const MULTI_DROP: CompId = CompId::from_raw(0xbb15_0001);
 
     pub const BALL_HOP: AnimId = AnimId::from_raw(0xbb04_2000);
     /// Each fibre group's clips.
@@ -249,6 +255,33 @@ impl Kind {
     }
 }
 
+/// What a drop does when the paddle catches it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Power {
+    /// Widens the paddle for a while ([`WIDE_FOR`]).
+    Wide,
+    /// Splits the ball into three.
+    Multi,
+}
+
+impl Power {
+    /// Its drop's composition.
+    pub fn comp(self) -> CompId {
+        match self {
+            Power::Wide => DROP,
+            Power::Multi => MULTI_DROP,
+        }
+    }
+
+    /// The name its pool's instances share, before their number.
+    pub fn pool(self) -> String {
+        match self {
+            Power::Wide => "drop".into(),
+            Power::Multi => "multi drop".into(),
+        }
+    }
+}
+
 /// A level: its scene, its bricks, and its colour story.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Level {
@@ -260,6 +293,9 @@ pub struct Level {
     /// `t`ech, a bomb (`x`), or `.` for none. A capital letter is a brick
     /// that lets fall a drop when it breaks. Mirrored left to right.
     pub layout: Vec<String>,
+    /// What each drop does, in the layout's reading order (top row first,
+    /// left to right): one for each capital.
+    pub powers: Vec<Power>,
     /// What its tech bricks are inscribed with, in ogham.
     pub word: String,
     pub palette: Palette,
@@ -320,6 +356,7 @@ pub fn levels() -> Vec<Level> {
             // The bottom row all glass, an easy start.
             layout: layout(["bsstbbtssb", "sbxgssgxbs", "gstgssgtsg", "gGsggggsGg", "gggggggggg"]),
             word: "SOLAS".into(),
+            powers: vec![Power::Wide, Power::Multi],
             palette: Palette {
                 ambient: 0x9a98a8,
                 exposure: 1.0,
@@ -341,6 +378,7 @@ pub fn levels() -> Vec<Level> {
             // A gate: an open arch, quick to clear, with gaps to get behind.
             layout: layout(["tbsbbbbsbt", "s.gg..gg.s", "s.tx..xt.s", "b.Gg..gG.b", "g.gg..gg.g"]),
             word: "MUIR".into(),
+            powers: vec![Power::Wide, Power::Multi],
             palette: Palette {
                 ambient: 0x5e8296,
                 exposure: 1.05,
@@ -362,6 +400,7 @@ pub fn levels() -> Vec<Level> {
             // A crown: dense and bronze-heavy, the hardest.
             layout: layout(["tbbsbbsbbt", "bsttssttsb", "sbGbggbGbs", "bsxsttsxsb", "gggggggggg"]),
             word: "TINE".into(),
+            powers: vec![Power::Wide, Power::Multi],
             palette: Palette {
                 ambient: 0x7a5c54,
                 exposure: 1.1,
@@ -419,14 +458,16 @@ pub fn level_kinds(level: usize) -> Vec<(usize, usize, Kind)> {
     bricks
 }
 
-/// The bricks in level `level` that let fall a drop when they break,
-/// `(row, column)`, top row first: its layout's capitals.
-pub fn level_drops(level: usize) -> Vec<(usize, usize)> {
+/// The bricks in level `level` that let fall a drop when they break, and
+/// what each drop does, `(row, column, power)`, top row first: its layout's
+/// capitals, with its [`Level::powers`] in turn.
+pub fn level_drops(level: usize) -> Vec<(usize, usize, Power)> {
+    let info = level_info(level);
     let mut drops = Vec::new();
-    for (row, line) in level_info(level).layout.iter().enumerate() {
+    for (row, line) in info.layout.iter().enumerate() {
         for (column, c) in line.chars().enumerate() {
             if c.is_ascii_uppercase() && Kind::from_char(c).is_some() {
-                drops.push((row, column));
+                drops.push((row, column, info.powers[drops.len()]));
             }
         }
     }
@@ -711,6 +752,7 @@ pub fn project() -> Project {
         over(),
         paddle(),
         drop(),
+        multi_drop(),
         ball(),
         life(),
         backdrop::tile(),
@@ -874,6 +916,33 @@ fn drop() -> Composition {
     )
 }
 
+/// A multi drop: the same capsule, with three glowing beads for three
+/// balls in place of the strip, carrying a warm light like the ball's.
+fn multi_drop() -> Composition {
+    let (w, h) = (DROP_HALF_W, DROP_HALF_H);
+    let pill = capsule_path(w, h);
+    let mut body = Shape::single(pill.clone(), solid(0x8a93a8), None);
+    body.paths[0].material = Some(LACQUER);
+    body.relief.push(ReliefLayer::Soft { path: pill.clone(), lift: 3.0, width: 3.0 });
+    for x in [-7.0, 0.0, 7.0] {
+        let bead = backstage_core::shape::ellipse_path(Vec2::new(x, 0.0), Vec2::splat(2.4));
+        body.paths.push(StyledPath::new(bead, solid(0xfff4e0), None).with_material(GLOW));
+    }
+    body.paths.push(StyledPath::new(pill, None, outline(INK, 1.5)));
+    let id = node(MULTI_DROP, 1);
+    let lamp = node(MULTI_DROP, 2);
+    let light = Light::new(rgb(0xffd8a8), 1.2, 50.0, 16.0);
+    composition(
+        MULTI_DROP,
+        "Multi drop",
+        vec![
+            (id, Node::new("body", NodeKind::Shape(body)).with_children(vec![lamp])),
+            (lamp, Node::new("lamp", NodeKind::Light(light))),
+        ],
+        vec![id],
+    )
+}
+
 /// A capsule `2w` across and `2h` high about the origin: a box with round
 /// ends.
 fn capsule_path(w: f32, h: f32) -> Vec<PathCmd> {
@@ -964,9 +1033,14 @@ fn brick_node(name: String, kind: Kind, level: usize, at: Vec2) -> Node {
 }
 
 /// The ball at `rest`, tinted by `palette` (its light too).
-fn ball_node(animation: Option<AnimId>, mut rest: Props, palette: &Palette) -> Node {
+fn ball_node(animation: Option<AnimId>, rest: Props, palette: &Palette) -> Node {
+    named_ball("ball", animation, rest, palette)
+}
+
+/// A ball named `name` at `rest`, tinted by `palette` (its light too).
+fn named_ball(name: &str, animation: Option<AnimId>, mut rest: Props, palette: &Palette) -> Node {
     rest.color = tint(palette.ball);
-    instance("ball", BALL, animation, rest)
+    instance(name, BALL, animation, rest)
 }
 
 /// The bricks with the glass ones first, in painter's order: glass shows
@@ -1030,15 +1104,26 @@ fn level(n: usize) -> Composition {
         let id = node(comp, 0x100 + (row * COLUMNS + column) as u64);
         nodes.push((id, brick_node(format!("brick {row}-{column}"), kind, n, brick_position(row, column))));
     }
-    // The pool of drops, hidden until the game lets one fall.
-    for k in 0..DROPS {
+    // The pools of drops, hidden until the game lets one fall.
+    let hidden = || {
         let mut rest = Props::at(0.0, 0.0);
         rest.visible = false;
-        nodes.push((node(comp, 0x30 + k as u64), instance(format!("drop {}", k + 1), DROP, None, rest)));
+        rest
+    };
+    for (p, power) in [Power::Wide, Power::Multi].into_iter().enumerate() {
+        for k in 0..DROPS {
+            let id = node(comp, 0x30 + (p * DROPS + k) as u64);
+            nodes.push((id, instance(format!("{} {}", power.pool(), k + 1), power.comp(), None, hidden())));
+        }
     }
     let serve_y = PADDLE_Y - PADDLE_HALF_H - BALL_R;
     nodes.push((node(comp, 4), instance("paddle", PADDLE, None, Props::at(STAGE_W / 2.0, PADDLE_Y))));
     nodes.push((node(comp, 5), ball_node(None, Props::at(STAGE_W / 2.0, serve_y), &palette)));
+    // The extra balls a multi drop puts in play, hidden until then.
+    for k in 0..EXTRA_BALLS {
+        let name = format!("ball {}", k + 2);
+        nodes.push((node(comp, 0x40 + k as u64), named_ball(&name, None, hidden(), &palette)));
+    }
     // Tabular figures, so the score doesn't shift as its digits change.
     let mut score = text("score", &score_text(0), 20.0, 700.0, Align::Start, Vec2::new(LEFT + 10.0, 36.0));
     if let NodeKind::Text(t) = &mut score.kind {
@@ -1140,7 +1225,9 @@ mod tests {
                 assert!(line.chars().eq(line.chars().rev()), "mirrored: {line}");
                 assert!(line.chars().all(|c| c == '.' || Kind::from_char(c).is_some()), "{line}");
             }
-            assert_eq!(level_drops(n).len(), 2, "{}: two drops", level.name);
+            let powers: Vec<Power> = level_drops(n).into_iter().map(|(_, _, p)| p).collect();
+            assert_eq!(powers, [Power::Wide, Power::Multi], "{}: a drop of each", level.name);
+            assert_eq!(level.powers.len(), powers.len(), "{}: a power for each capital", level.name);
             let kinds: Vec<Kind> = level_kinds(n).into_iter().map(|(_, _, k)| k).collect();
             for kind in Kind::ALL {
                 assert!(kinds.contains(&kind), "{} {kind:?}", level.name);

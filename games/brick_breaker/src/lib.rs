@@ -23,13 +23,20 @@
 //! boom sounds (counted in [`BrickBreaker::blasts`]). Some bricks carry a
 //! drop (capitals in a level's layout, [`project::level_drops`]): breaking
 //! one shows a drop from the level's pool at the brick, and it falls on the
-//! `play` clock ([`DROP_SPEED`]). Caught by the paddle, it widens the paddle
-//! ([`WIDE_HALF_W`]) for [`project::WIDE_FOR`], or that long again if it's
-//! already wide; missed, it's hidden once it falls off the bottom. Losing a
-//! ball, or a new level, narrows the paddle again. Collision is
-//! `backstage_core::collide`'s swept queries, so a fast ball can't pass
-//! through anything. A ball past the bottom costs a life, and after the last
-//! one the game raises `lost`. A broken brick scores by its kind
+//! `play` clock ([`DROP_SPEED`]). What a caught drop does is its
+//! [`project::Power`]. A wide drop widens the paddle ([`WIDE_HALF_W`]) for
+//! [`project::WIDE_FOR`], or that long again if it's already wide. A multi
+//! drop splits the ball: two more ([`BrickBreaker::extra`], from the level's
+//! pool, each carrying its own light) leave [`SPLIT_TURN`] either side of
+//! its heading, always upwards, or launch from the paddle while it's
+//! serving, up to
+//! [`EXTRA_BALLS`] of them. A missed drop is hidden once it falls off the
+//! bottom. Losing a ball, or a new level, narrows the paddle again.
+//! Collision is `backstage_core::collide`'s swept queries, so a fast ball
+//! can't pass through anything; every ball bounces the same way. An extra
+//! ball past the bottom is just gone; when the main ball falls with extras
+//! still in play, one of them takes its place. Only the last ball in play
+//! falling costs a life, and after the last life the game raises `lost`. A broken brick scores by its kind
 //! ([`project::Kind::points`]), shown by the play scene's `score` text. The paddle and
 //! ball move by the `play` clock ([`project::PLAY_CLOCK`]), so a hit-stop on
 //! it freezes the field. A bare freeze on every brick read as lag, so only
@@ -49,12 +56,16 @@ pub mod project;
 
 use backstage_core::collide::{self, Circle, Collider, Hit};
 use backstage_core::{Cx, Game, Handle, MusicId, Property, Time, Value, Vec2};
-use project::Kind;
 use project::layout::*;
+use project::{Kind, Power};
 use serde::{Deserialize, Serialize};
 
 pub use project::{asset_files, project};
 
+/// How far a split sends the two new balls either side of the ball's
+/// heading: 25°, as its cosine and sine (game code keeps to plain
+/// arithmetic).
+pub const SPLIT_TURN: (f32, f32) = (0.906_307_8, 0.422_618_26);
 /// How fast a drop falls, in px/s.
 pub const DROP_SPEED: f32 = 120.0;
 /// How fast the paddle moves on keys, in px/s.
@@ -99,8 +110,10 @@ pub struct BrickBreaker {
     pub surge_left: Option<Time>,
     /// Bricks playing their `break` clip, hidden when it ends.
     pub breaking: Vec<Breaking>,
-    /// Drops falling, each one of the pool's instances.
+    /// Drops falling, each one of its power's pool's instances.
     pub drops: Vec<Falling>,
+    /// The balls in play besides `ball`, each one of the pool's instances.
+    pub extra: Vec<Ball>,
     /// How long the paddle stays wide, while a caught drop widens it.
     pub wide_left: Option<Time>,
     pub handles: Handles,
@@ -115,8 +128,8 @@ pub struct Brick {
     pub kind: Kind,
     /// Hits still to take before it breaks.
     pub hits_left: u32,
-    /// It lets fall a drop when it breaks.
-    pub drop: bool,
+    /// The drop it lets fall when it breaks, if any.
+    pub drop: Option<Power>,
     pub handle: Handle,
 }
 
@@ -126,6 +139,15 @@ pub struct Falling {
     pub handle: Handle,
     /// Its middle.
     pub at: Vec2,
+    pub power: Power,
+}
+
+/// An extra ball in play, shown by one of the level's pooled instances.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Ball {
+    pub handle: Handle,
+    pub at: Vec2,
+    pub velocity: Vec2,
 }
 
 /// A broken brick playing its `break` clip: the ball already passes
@@ -155,8 +177,11 @@ pub struct Handles {
     pub bricks: Vec<Handle>,
     /// The backdrop's two groups of fibres.
     pub fibres: Vec<Handle>,
-    /// The pool of drops, hidden until one falls.
+    /// The pools of drops, hidden until one falls: wide, then multi.
     pub drops: Vec<Handle>,
+    pub multi_drops: Vec<Handle>,
+    /// The pool of extra balls, hidden until a split.
+    pub extra_balls: Vec<Handle>,
 }
 
 impl Game for BrickBreaker {
@@ -170,6 +195,7 @@ impl Game for BrickBreaker {
             self.standing.clear();
             self.breaking.clear();
             self.drops.clear();
+            self.extra.clear();
             self.wide_left = None;
             if cx.scene() == Some("Over")
                 && let Some(root) = cx.root()
@@ -183,12 +209,13 @@ impl Game for BrickBreaker {
         self.standing.clear();
         self.breaking.clear();
         self.drops.clear();
+        self.extra.clear();
         self.wide_left = None;
         let drops = project::level_drops(level);
         for (row, column, kind) in project::level_kinds(level) {
             if let Some(handle) = cx.find(&format!("brick {row}-{column}")) {
                 bricks.push(handle);
-                let drop = drops.contains(&(row, column));
+                let drop = drops.iter().find(|d| (d.0, d.1) == (row, column)).map(|d| d.2);
                 self.standing.push(Brick { row, column, kind, hits_left: kind.hits(), drop, handle });
             }
         }
@@ -199,7 +226,9 @@ impl Game for BrickBreaker {
             lives,
             bricks,
             fibres: ["fibres a", "fibres b"].iter().filter_map(|name| cx.find(name)).collect(),
-            drops: (1..=DROPS).filter_map(|n| cx.find(&format!("drop {n}"))).collect(),
+            drops: pool(cx, &Power::Wide.pool(), DROPS),
+            multi_drops: pool(cx, &Power::Multi.pool(), DROPS),
+            extra_balls: (2..=EXTRA_BALLS + 1).filter_map(|n| cx.find(&format!("ball {n}"))).collect(),
         };
         self.surge_left = None;
         self.level = level;
@@ -243,6 +272,8 @@ impl Game for BrickBreaker {
         let dt = dt.as_secs_f64() as f32;
         self.move_paddle(cx, dt);
         self.move_drops(cx, dt);
+        // The ball launched this tick sets off next tick.
+        let flying = !self.serving;
         if self.serving {
             self.ball = serve_point(self.paddle_x);
             if cx.pressed("launch") && !self.just_started {
@@ -250,9 +281,8 @@ impl Game for BrickBreaker {
                 self.velocity = LAUNCH_VELOCITY;
                 cx.play_sound("launch");
             }
-        } else {
-            self.move_ball(cx, dt);
         }
+        self.move_balls(cx, dt, flying);
         if let Some(ball) = self.handles.ball {
             cx.set_position(ball, self.ball.x, self.ball.y);
         }
@@ -301,8 +331,11 @@ impl BrickBreaker {
             drop.at.y += DROP_SPEED * dt;
             let caught = drop_box(drop.at).overlaps(&paddle);
             if caught {
-                self.wide_left = Some(project::WIDE_FOR);
                 cx.play_sound("catch");
+                match drop.power {
+                    Power::Wide => self.wide_left = Some(project::WIDE_FOR),
+                    Power::Multi => self.split(cx),
+                }
             }
             if caught || drop.at.y - DROP_HALF_H > STAGE_H {
                 cx.set(drop.handle, Property::Visible, Value::Bool(false));
@@ -314,37 +347,132 @@ impl BrickBreaker {
         self.drops = falling;
     }
 
-    /// Shows a drop from the pool falling from `at`, if one is free.
-    fn let_fall(&mut self, cx: &mut Cx, at: Vec2) {
-        let free = self.handles.drops.iter().copied().find(|&h| self.drops.iter().all(|d| d.handle != h));
+    /// Shows a drop of `power` from its pool falling from `at`, if one is
+    /// free.
+    fn let_fall(&mut self, cx: &mut Cx, at: Vec2, power: Power) {
+        let pool = match power {
+            Power::Wide => self.handles.drops.clone(),
+            Power::Multi => self.handles.multi_drops.clone(),
+        };
+        let free = pool.into_iter().find(|&h| self.drops.iter().all(|d| d.handle != h));
         let Some(handle) = free else { return };
-        self.drops.push(Falling { handle, at });
+        self.drops.push(Falling { handle, at, power });
         cx.set(handle, Property::Visible, Value::Bool(true));
         cx.set_position(handle, at.x, at.y);
         cx.snap(handle);
     }
 
-    /// Moves the ball a tick, bouncing off whatever it meets first, then
-    /// moving on with the time left.
-    fn move_ball(&mut self, cx: &mut Cx, dt: f32) {
-        let mut left = 1.0;
-        for _ in 0..MAX_BOUNCES {
-            let motion = self.velocity * (dt * left);
-            let ball = Circle::new(self.ball, BALL_R);
-            let Some((what, hit)) = collide::first_hit(ball, motion, self.obstacles()) else {
-                self.ball += motion;
-                break;
-            };
-            self.ball += motion * hit.t;
-            left *= 1.0 - hit.t;
-            self.bounce(cx, what, hit);
-            if self.cleared {
-                return;
+    /// Moves every ball in play a tick: the main ball if it's `flying` (not
+    /// on the paddle), then the extras. An extra past the bottom is gone;
+    /// the main ball past it is replaced by an extra, or else costs a life.
+    /// A clear stops them all.
+    fn move_balls(&mut self, cx: &mut Cx, dt: f32, flying: bool) {
+        if flying {
+            let (at, velocity) = self.fly(cx, dt, self.ball, self.velocity);
+            self.ball = at;
+            self.velocity = velocity;
+        }
+        let mut kept = Vec::new();
+        for mut ball in self.extra.clone() {
+            if !self.cleared {
+                let (at, velocity) = self.fly(cx, dt, ball.at, ball.velocity);
+                ball.at = at;
+                ball.velocity = velocity;
+            }
+            if ball.at.y - BALL_R > STAGE_H {
+                cx.set(ball.handle, Property::Visible, Value::Bool(false));
+            } else {
+                cx.set_position(ball.handle, ball.at.x, ball.at.y);
+                kept.push(ball);
             }
         }
-        if self.ball.y - BALL_R > STAGE_H {
-            self.lose_ball(cx);
+        self.extra = kept;
+        if self.cleared {
+            self.velocity = Vec2::ZERO;
+            for ball in self.extra.iter_mut() {
+                ball.velocity = Vec2::ZERO;
+            }
+            return;
         }
+        if flying && self.ball.y - BALL_R > STAGE_H {
+            if self.extra.is_empty() {
+                self.lose_ball(cx);
+            } else {
+                self.promote(cx);
+            }
+        }
+    }
+
+    /// Moves a ball at `at` going at `velocity` a tick, bouncing off
+    /// whatever it meets first, then moving on with the time left, and says
+    /// where it ends up and how fast it's going. It stops where it is if
+    /// the level is cleared.
+    fn fly(&mut self, cx: &mut Cx, dt: f32, at: Vec2, velocity: Vec2) -> (Vec2, Vec2) {
+        let (mut at, mut velocity) = (at, velocity);
+        let mut left = 1.0;
+        for _ in 0..MAX_BOUNCES {
+            let motion = velocity * (dt * left);
+            let ball = Circle::new(at, BALL_R);
+            let Some((what, hit)) = collide::first_hit(ball, motion, self.obstacles()) else {
+                at += motion;
+                break;
+            };
+            at += motion * hit.t;
+            left *= 1.0 - hit.t;
+            velocity = self.bounce(cx, what, hit, at, velocity);
+            if self.cleared {
+                break;
+            }
+        }
+        (at, velocity)
+    }
+
+    /// The main ball is gone but extras are in play: the first extra
+    /// becomes the main ball, and its instance goes back to the pool.
+    fn promote(&mut self, cx: &mut Cx) {
+        let next = self.extra.remove(0);
+        cx.set(next.handle, Property::Visible, Value::Bool(false));
+        self.ball = next.at;
+        self.velocity = next.velocity;
+        if let Some(ball) = self.handles.ball {
+            cx.set_position(ball, self.ball.x, self.ball.y);
+            cx.snap(ball);
+        }
+    }
+
+    /// A multi drop is caught: up to two more balls from the pool, leaving
+    /// the main ball [`SPLIT_TURN`] either side of its heading, always
+    /// upwards (mirrored if it's coming down, so the three don't land on
+    /// the paddle together and leave it as one), or launched from the
+    /// paddle, either side of straight up, while it's serving.
+    fn split(&mut self, cx: &mut Cx) {
+        let (from, heading) = if self.serving {
+            (serve_point(self.paddle_x), Vec2::new(0.0, -LAUNCH_VELOCITY.length()))
+        } else {
+            (self.ball, Vec2::new(self.velocity.x, -self.velocity.y.abs()))
+        };
+        let (cos, sin) = SPLIT_TURN;
+        let turns = [
+            Vec2::new(heading.x * cos - heading.y * sin, heading.x * sin + heading.y * cos),
+            Vec2::new(heading.x * cos + heading.y * sin, heading.y * cos - heading.x * sin),
+        ];
+        for velocity in turns {
+            let free =
+                self.handles.extra_balls.iter().copied().find(|&h| self.extra.iter().all(|b| b.handle != h));
+            let Some(handle) = free else { return };
+            self.extra.push(Ball { handle, at: from, velocity });
+            cx.set(handle, Property::Visible, Value::Bool(true));
+            cx.set_position(handle, from.x, from.y);
+            cx.snap(handle);
+        }
+    }
+
+    /// Every ball in play, `(at, velocity)`: the main ball, then the
+    /// extras. The main ball rides the paddle while serving.
+    pub fn balls(&self) -> Vec<(Vec2, Vec2)> {
+        let mut all = vec![(self.ball, self.velocity)];
+        all.extend(self.extra.iter().map(|b| (b.at, b.velocity)));
+        all
     }
 
     /// The walls (as boxes outside the field), the paddle, and the bricks
@@ -363,24 +491,26 @@ impl BrickBreaker {
         list
     }
 
-    fn bounce(&mut self, cx: &mut Cx, what: Obstacle, hit: Hit) {
+    /// A ball at `at` going at `velocity` meets `what`: what it does, and
+    /// the ball's velocity after.
+    fn bounce(&mut self, cx: &mut Cx, what: Obstacle, hit: Hit, at: Vec2, velocity: Vec2) -> Vec2 {
         match what {
             Obstacle::Paddle if hit.normal.y < 0.0 => {
-                let offset = (self.ball.x - self.paddle_x) * PADDLE_HALF_W / self.paddle_half_w();
-                self.velocity = aim(offset, self.velocity.length());
                 cx.play_sound("paddle");
+                let offset = (at.x - self.paddle_x) * PADDLE_HALF_W / self.paddle_half_w();
+                aim(offset, velocity.length())
             }
             Obstacle::Paddle => {
-                self.velocity = collide::reflect(self.velocity, hit.normal);
                 cx.play_sound("paddle");
+                collide::reflect(velocity, hit.normal)
             }
             Obstacle::Wall => {
-                self.velocity = collide::reflect(self.velocity, hit.normal);
                 cx.play_sound("wall");
+                collide::reflect(velocity, hit.normal)
             }
             Obstacle::Brick(i) => {
-                self.velocity = collide::reflect(self.velocity, hit.normal);
                 self.hit_brick(cx, i);
+                collide::reflect(velocity, hit.normal)
             }
         }
     }
@@ -438,8 +568,8 @@ impl BrickBreaker {
         cx.play(brick.handle, "break");
         self.breaking.push(Breaking { handle: brick.handle, left: project::bricks::BREAK_LENGTH });
         self.score += brick.kind.points();
-        if brick.drop {
-            self.let_fall(cx, project::brick_position(brick.row, brick.column));
+        if let Some(power) = brick.drop {
+            self.let_fall(cx, project::brick_position(brick.row, brick.column), power);
         }
         if brick.kind == Kind::Tech {
             cx.set_node(brick.handle, "light", Property::Visible, Value::Bool(false));
@@ -523,6 +653,11 @@ impl BrickBreaker {
             cx.snap(ball);
         }
     }
+}
+
+/// The instances `name 1`, `name 2`, … up to `count`: a pool.
+fn pool(cx: &Cx, name: &str, count: usize) -> Vec<Handle> {
+    (1..=count).filter_map(|n| cx.find(&format!("{name} {n}"))).collect()
 }
 
 /// Where the ball rests on a paddle at `paddle_x`.

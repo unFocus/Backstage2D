@@ -5,6 +5,7 @@ use backstage_core::input::Key;
 use backstage_core::{
     Handle, InputEvent, InputFrame, InputState, Project, Property, Value, Vec2, World, game, step,
 };
+use brick_breaker::project::Power;
 use brick_breaker::project::layout::*;
 use brick_breaker::*;
 
@@ -876,10 +877,11 @@ fn a_broken_brick_plays_its_break_then_hides() {
 /// Solas's left drop brick, `(row, column)`, with the column under it
 /// cleared.
 fn under_a_drop() -> (Session, Brick) {
-    let (row, column) = project::level_drops(0)[0];
+    let (row, column, power) = project::level_drops(0)[0];
+    assert_eq!(power, Power::Wide);
     let s = column_open_to(row, column);
     let brick = brick_at(&s, row, column).unwrap();
-    assert!(brick.drop);
+    assert_eq!(brick.drop, Some(Power::Wide));
     (s, brick)
 }
 
@@ -902,16 +904,18 @@ fn paddle_scale(s: &Session) -> Option<Value> {
 #[test]
 fn each_level_has_a_pool_of_drops_and_two_bricks_carrying_one() {
     let mut s = started();
-    assert_eq!(s.game.handles.drops.len(), DROPS);
-    assert_eq!(s.game.standing.iter().filter(|b| b.drop).count(), 2);
-    let marked: Vec<_> = s.game.standing.iter().filter(|b| b.drop).map(|b| (b.row, b.column)).collect();
+    assert_eq!((s.game.handles.drops.len(), s.game.handles.multi_drops.len()), (DROPS, DROPS));
+    assert_eq!(s.game.handles.extra_balls.len(), EXTRA_BALLS);
+    let marked: Vec<_> =
+        s.game.standing.iter().filter_map(|b| b.drop.map(|p| (b.row, b.column, p))).collect();
     assert_eq!(marked, project::level_drops(0));
     // The next level finds its own.
     break_the_last_brick(&mut s);
     s.ticks(hold_ticks(&s) + 1);
     assert_eq!(s.scene(), "Muir");
     assert_eq!(s.game.handles.drops.len(), DROPS);
-    assert_eq!(s.game.standing.iter().filter(|b| b.drop).count(), 2);
+    assert_eq!(s.game.handles.extra_balls.len(), EXTRA_BALLS);
+    assert_eq!(s.game.standing.iter().filter(|b| b.drop.is_some()).count(), 2);
 }
 
 #[test]
@@ -1005,11 +1009,184 @@ fn losing_a_ball_narrows_the_paddle() {
 fn a_blast_lets_fall_no_more_drops_than_the_pool_holds() {
     let (mut s, bomb) = under_the_bomb();
     for b in s.game.standing.iter_mut() {
-        b.drop = true;
+        b.drop = Some(Power::Wide);
     }
     shoot_up_at(&mut s, bomb.row, bomb.column);
     assert_eq!(s.game.drops.len(), DROPS);
     let mut handles: Vec<_> = s.game.drops.iter().map(|d| d.handle).collect();
     handles.dedup();
     assert_eq!(handles.len(), DROPS, "each its own instance");
+}
+
+/// A multi drop just over the paddle, about to be caught.
+fn multi_drop_caught(s: &mut Session) {
+    let handle = s.game.handles.multi_drops[0];
+    let at = Vec2::new(s.game.paddle_x, PADDLE_Y - PADDLE_HALF_H - DROP_HALF_H - 1.0);
+    s.game.drops.push(Falling { handle, at, power: Power::Multi });
+    s.ticks(1);
+    assert!(s.game.drops.is_empty(), "caught");
+}
+
+/// How many lights the scene shows.
+fn lights(s: &Session) -> usize {
+    backstage_core::evaluate(&s.project, &s.world, backstage_core::Time::ZERO).lights.len()
+}
+
+/// The cosine of the angle between `a` and `b`.
+fn cos_between(a: Vec2, b: Vec2) -> f32 {
+    (a.x * b.x + a.y * b.y) / (a.length() * b.length())
+}
+
+#[test]
+fn each_level_has_a_wide_drop_and_a_multi_drop() {
+    for level in 0..project::LEVEL_COUNT {
+        let powers: Vec<_> = project::level_drops(level).into_iter().map(|(_, _, p)| p).collect();
+        assert_eq!(powers, [Power::Wide, Power::Multi]);
+    }
+    let s = started();
+    let (row, column, _) = project::level_drops(0)[1];
+    assert_eq!(brick_at(&s, row, column).unwrap().drop, Some(Power::Multi));
+}
+
+#[test]
+fn breaking_a_multi_brick_lets_fall_a_multi_drop() {
+    let (row, column, _) = project::level_drops(0)[1];
+    let mut s = column_open_to(row, column);
+    let brick = brick_at(&s, row, column).unwrap();
+    break_for_a_drop(&mut s, brick);
+    let drop = s.game.drops[0];
+    assert_eq!(drop.power, Power::Multi);
+    assert!(s.game.handles.multi_drops.contains(&drop.handle), "from its own pool");
+    assert!(shown(&s, drop.handle));
+}
+
+#[test]
+fn a_caught_multi_drop_splits_the_ball_into_three_each_with_a_light() {
+    let mut s = in_flight(Vec2::new(200.0, 200.0), Vec2::new(100.0, -250.0));
+    let before = lights(&s);
+    s.heard.clear();
+    multi_drop_caught(&mut s);
+    assert_eq!(s.game.extra.len(), EXTRA_BALLS);
+    assert_eq!(names(&s.heard), ["catch"]);
+    let heading = s.game.velocity;
+    let (cos, _) = SPLIT_TURN;
+    for ball in &s.game.extra {
+        assert!(shown(&s, ball.handle), "from the pool");
+        assert!((ball.velocity.length() - heading.length()).abs() < 1e-2, "at the same speed");
+        assert!((cos_between(ball.velocity, heading) - cos).abs() < 1e-4, "25° off: {}", ball.velocity);
+    }
+    let (a, b) = (s.game.extra[0].velocity, s.game.extra[1].velocity);
+    assert!(a.x * heading.y - a.y * heading.x != b.x * heading.y - b.y * heading.x, "either side");
+    assert_eq!(lights(&s), before + EXTRA_BALLS, "a light per ball");
+    // They fly.
+    let at = s.game.extra[0].at;
+    s.ticks(5);
+    assert!(s.game.extra[0].at != at);
+    assert_eq!(s.placed_x(Some(s.game.extra[0].handle)), s.game.extra[0].at.x, "the instance follows");
+}
+
+#[test]
+fn a_multi_drop_caught_while_serving_launches_from_the_paddle() {
+    let mut s = started();
+    multi_drop_caught(&mut s);
+    assert!(s.game.serving, "the main ball stays on the paddle");
+    assert_eq!(s.game.extra.len(), EXTRA_BALLS);
+    for ball in &s.game.extra {
+        assert!(ball.velocity.y < 0.0, "up: {}", ball.velocity);
+    }
+    assert_eq!(s.game.extra[0].velocity.x, -s.game.extra[1].velocity.x, "either side of straight up");
+    s.ticks(10);
+    assert!(s.game.extra.iter().all(|b| b.at.y < serve_point(s.game.paddle_x).y), "flying");
+    assert_eq!(s.game.ball, serve_point(s.game.paddle_x));
+}
+
+#[test]
+fn a_split_from_a_falling_ball_sends_the_new_ones_up() {
+    let mut s = in_flight(Vec2::new(200.0, 200.0), Vec2::new(100.0, 250.0));
+    multi_drop_caught(&mut s);
+    let up = Vec2::new(s.game.velocity.x, -s.game.velocity.y);
+    assert!(s.game.velocity.y > 0.0, "the main ball keeps falling");
+    for ball in &s.game.extra {
+        assert!(ball.velocity.y < 0.0, "up: {}", ball.velocity);
+        assert!((cos_between(ball.velocity, up) - SPLIT_TURN.0).abs() < 1e-4, "25° off its mirror");
+    }
+}
+
+#[test]
+fn there_are_never_more_than_three_balls() {
+    let mut s = in_flight(Vec2::new(200.0, 200.0), Vec2::new(100.0, -250.0));
+    multi_drop_caught(&mut s);
+    multi_drop_caught(&mut s);
+    assert_eq!(s.game.extra.len(), EXTRA_BALLS);
+    assert_eq!(s.game.balls().len(), 1 + EXTRA_BALLS);
+}
+
+#[test]
+fn an_extra_ball_breaks_bricks_too() {
+    let (row, column) = (4, 0);
+    let mut s = started();
+    let brick = brick_at(&s, row, column).unwrap();
+    let under = brick_box(row, column);
+    let handle = s.game.handles.extra_balls[0];
+    s.game.extra.push(Ball {
+        handle,
+        at: Vec2::new(under.center().x, under.max.y + 40.0),
+        velocity: Vec2::new(0.0, -300.0),
+    });
+    until(&mut s, 60, |g| g.extra.first().is_some_and(|b| b.velocity.y > 0.0));
+    assert_eq!(brick_at(&s, row, column), None);
+    assert!(breaking(&s, brick.handle));
+    assert_eq!(s.game.score, 1);
+    assert!(s.game.serving, "the main ball never left the paddle");
+}
+
+#[test]
+fn losing_an_extra_ball_costs_no_life() {
+    let mut s = in_flight(Vec2::new(200.0, 200.0), Vec2::new(100.0, -250.0));
+    multi_drop_caught(&mut s);
+    let gone = s.game.extra[0].handle;
+    s.game.extra[0].at = Vec2::new(300.0, STAGE_H + BALL_R - 1.0);
+    s.game.extra[0].velocity = Vec2::new(0.0, 300.0);
+    s.heard.clear();
+    s.ticks(1);
+    assert_eq!(s.game.extra.len(), EXTRA_BALLS - 1);
+    assert!(hidden(&s, gone), "back in the pool");
+    assert_eq!(s.game.lives, 3);
+    assert!(!names(&s.heard).contains(&"lost"));
+}
+
+#[test]
+fn when_the_main_ball_falls_an_extra_takes_its_place() {
+    let mut s = in_flight(Vec2::new(200.0, 200.0), Vec2::new(100.0, -250.0));
+    multi_drop_caught(&mut s);
+    s.game.ball = Vec2::new(300.0, STAGE_H + BALL_R - 1.0);
+    s.game.velocity = Vec2::new(0.0, 300.0);
+    let next = s.game.extra[0];
+    s.ticks(1);
+    assert_eq!(s.game.lives, 3, "no life lost");
+    assert!(!s.game.serving);
+    assert_eq!(s.game.extra.len(), EXTRA_BALLS - 1);
+    assert!(hidden(&s, next.handle), "its instance goes back to the pool");
+    assert!((s.game.ball - next.at).length() < 10.0, "the main ball is where it was: {}", s.game.ball);
+    assert_eq!(s.placed_x(s.game.handles.ball), s.game.ball.x);
+    // The last ball falling still costs a life.
+    s.game.extra.clear();
+    s.game.ball = Vec2::new(300.0, STAGE_H + BALL_R - 1.0);
+    s.game.velocity = Vec2::new(0.0, 300.0);
+    s.ticks(1);
+    assert_eq!(s.game.lives, 2);
+    assert!(s.game.serving);
+}
+
+#[test]
+fn a_clear_stops_every_ball_and_the_next_level_starts_with_one() {
+    let mut s = started();
+    let handle = s.game.handles.extra_balls[0];
+    s.game.extra.push(Ball { handle, at: Vec2::new(100.0, 300.0), velocity: Vec2::new(50.0, -200.0) });
+    break_the_last_brick(&mut s);
+    assert!(s.game.extra.iter().all(|b| b.velocity == Vec2::ZERO), "{:?}", s.game.extra);
+    s.ticks(hold_ticks(&s) + 1);
+    assert_eq!(s.scene(), "Muir");
+    assert!(s.game.extra.is_empty());
+    assert_eq!(s.game.balls().len(), 1);
 }
