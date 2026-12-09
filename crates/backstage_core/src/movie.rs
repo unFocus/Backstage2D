@@ -484,16 +484,18 @@ mod tests {
     fn movie_paths() {
         let publish =
             |output: Option<&str>| PublishSettings { title: String::new(), output: output.map(Into::into) };
+        // A rooted path without a drive isn't absolute on Windows.
+        let abs = if cfg!(windows) { r"C:\srv\b.bs2m" } else { "/srv/b.bs2m" };
         let dir = Path::new("/work/films/bounce.bs2d");
         assert_eq!(movie_path(Some(dir), &publish(None)), Some("/work/films/bounce.bs2m".into()));
         assert_eq!(
             movie_path(Some(dir), &publish(Some("out/b.bs2m"))),
             Some("/work/films/out/b.bs2m".into())
         );
-        assert_eq!(movie_path(Some(dir), &publish(Some("/srv/b.bs2m"))), Some("/srv/b.bs2m".into()));
+        assert_eq!(movie_path(Some(dir), &publish(Some(abs))), Some(abs.into()));
         assert_eq!(movie_path(None, &publish(None)), None, "untitled");
         assert_eq!(movie_path(None, &publish(Some("b.bs2m"))), None, "untitled, relative");
-        assert_eq!(movie_path(None, &publish(Some("/srv/b.bs2m"))), Some("/srv/b.bs2m".into()));
+        assert_eq!(movie_path(None, &publish(Some(abs))), Some(abs.into()));
     }
 
     #[test]

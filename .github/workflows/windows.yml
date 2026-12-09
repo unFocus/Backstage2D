@@ -1,0 +1,55 @@
+name: Windows
+
+# Hosted Windows minutes count 2x against the free 2,000 a month, so, like the
+# macOS job, this runs only on pull requests that touch Cargo files or the
+# platform-sensitive runtime crates, or by hand (Actions -> Windows -> Run
+# workflow). Only the player side builds on Windows so far: backstage_stage
+# and backstage_tools need Unix sockets and GTK (docs/dev-setup.md). Hosted
+# VMs have no GPU, so GPU and golden tests run locally.
+on:
+  pull_request:
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - "**/Cargo.toml"
+      - ".gitattributes"
+      - "crates/backstage_player/**"
+      - "crates/backstage_render/**"
+      - "crates/backstage_audio/**"
+      - ".github/workflows/windows.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows (player side, build + non-GPU tests)
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      BACKSTAGE_AUDIO: off
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust (toolchain from rust-toolchain.toml)
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup component add rustfmt clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Clippy and build the player side
+        run: |
+          cargo clippy --locked --all-targets -p backstage_core -p backstage_script -p backstage_render -p backstage_audio -p backstage_player -p brick_breaker -- -D warnings
+          cargo build --locked -p backstage_player -p brick_breaker
+
+      - name: Run non-GPU tests
+        run: |
+          cargo test --locked -p backstage_core -p backstage_script -p backstage_audio -p backstage_player
+          cargo test --locked -p backstage_render --lib
+          cargo test --locked -p brick_breaker --lib --test play --test subset

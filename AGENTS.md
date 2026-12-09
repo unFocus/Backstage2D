@@ -44,6 +44,10 @@ changing anything architectural.
   (`rustup target add wasm32-unknown-unknown`; `scripts/check.sh` runs
   `cargo clippy --target wasm32-unknown-unknown` when installed, and CI always
   runs it).
+  **Windows 11** builds the player, runtime crates, and `brick_breaker`
+  natively with MSVC (VS 2022 Build Tools, C++ workload; no other system
+  libraries). `backstage_stage` and `backstage_tools` don't build there yet
+  (Unix sockets, `std::os::unix`, GTK), and `scripts/check.sh` is Bash-only.
 - **Audio build deps:** `alsa-lib` on Linux (headers for cpal; the binary
   loads the system's libasound). Opus decoding is pure Rust (`opus-rs`), so no
   `cmake` or C `libopus` is needed.

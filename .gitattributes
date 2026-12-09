@@ -1,0 +1,9 @@
+# Check text out with LF everywhere. Sample projects, snapshots, and golden
+# files are compared byte for byte, and Git for Windows' default
+# core.autocrlf=true would otherwise turn them into CRLF.
+* text=auto eol=lf
+*.png binary
+*.wav binary
+*.opus binary
+*.ttf binary
+*.bs2m binary

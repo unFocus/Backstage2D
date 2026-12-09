@@ -44,7 +44,10 @@ the [`archive`](https://github.com/unFocus/Backstage2D/tree/archive) branch.
 
 ## Building
 
-See [docs/dev-setup.md](docs/dev-setup.md) for the GTK 4 dev files.
+See [docs/dev-setup.md](docs/dev-setup.md) for the GTK 4 dev files. On
+Windows 11 the player and `brick_breaker` build natively with the MSVC
+toolchain (no GTK needed); the editor and stage are Linux and macOS only for
+now. See [Windows 11](docs/dev-setup.md#windows-11-player-and-games).
 
 ```sh
 export PKG_CONFIG=/home/linuxbrew/.linuxbrew/bin/pkgconf   # Homebrew GTK on Bazzite
