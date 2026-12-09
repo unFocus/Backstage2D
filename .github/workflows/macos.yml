@@ -40,7 +40,7 @@ jobs:
       BACKSTAGE_AUDIO: off
     steps:
       - name: Install system packages
-        run: brew install gtk4 pkgconf cmake
+        run: brew install gtk4 pkgconf
 
       - uses: actions/checkout@v7
 
@@ -55,7 +55,6 @@ jobs:
         run: |
           rustc --version
           pkgconf --modversion gtk4
-          cmake --version | head -1
 
       - name: Clippy and build workspace
         run: |

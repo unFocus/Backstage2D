@@ -122,7 +122,7 @@ fn only_the_player_links_audio() {
         "backstage_stage",
         "backstage_tools",
     ] {
-        assert_excludes(&graph, root, &["backstage_audio", "opus", "ogg", "hound"]);
+        assert_excludes(&graph, root, &["backstage_audio", "opus-rs", "ogg", "hound"]);
     }
 }
 

@@ -416,6 +416,19 @@ editor's stage (`ToStage::Load` carries them), and game binaries
   decides whether it follows a clock. The game starts it in `start`, so it
   plays across scenes.
 
+### Pure-Rust Opus decoding (2026-12-08)
+- **Replaced C `libopus` (`opus` / `opusic-sys`) with `opus-rs` (BSD-3-Clause,
+  pure Rust, zero transitive dependencies).** Both native and
+  `wasm32-unknown-unknown` now share the exact same Ogg Opus (`ogg` +
+  `opus-rs`) decoding path in `backstage_audio::decode::ogg_opus` with no
+  `wasm32` stub and no `cmake` build dependency on Linux, macOS, or CI.
+- **Verification:** `opus-rs` matches `libopus` bit-for-bit on the mono and
+  stereo CELT fixtures (so `tests/golden/scene.wav` passes unchanged),
+  decodes SILK and Hybrid fixtures cleanly, and survived 2,000-case proptest
+  fuzzing across all fixtures without panicking. Empty Ogg packets are
+  skipped per RFC 7845 §4 rather than triggering PLC. The editor's
+  `Publish for Web…` flow no longer warns about Ogg Opus sounds.
+
 ## Open questions
 - **Songs on a hit-stop:** a song on a clock that hit-stops holds its place
   while its notes ring out. Whether music should follow the game's clock at
@@ -433,10 +446,9 @@ editor's stage (`ToStage::Load` carries them), and game binaries
   `wasm-bindgen` Web Audio backend (stable Rust, no `SharedArrayBuffer`/COOP
   headers), with the sound bank decoded/baked at load and `Output::open`
   deferred to the first user gesture so browser autoplay rules don't suspend
-  or warn on it (`Output::resume` also resumes after tab switches). WAV,
-  synths, and song sequences work on web; C `libopus` (`opus` / `ogg`) is
-  gated to native (returning `DecodeError::Opus` on web) until a dedicated
-  follow-up PR replaces `libopus` with a pure-Rust Opus decoder.
+  or warn on it (`Output::resume` also resumes after tab switches). WAV, Ogg
+  Opus (via pure-Rust `ogg` + `opus-rs`), synths, and song sequences all work
+  identically on native and web.
 - **Sounds in compositions:** Flash put sounds on frames. Do clips raise
   sound events from keys, or does that wait for sequences?
 - **Synth design:** how far the sfxr-sized voice goes before it needs a

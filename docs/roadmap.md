@@ -211,7 +211,8 @@ frames). The steps inside each milestone get planned when it starts.
     - [x] Part 1: sounds in the project (`project.sounds`), one-shots as each
       tick's events and music as world state (`Cx::play_sound`,
       `play_music`, `stop_music`), and `backstage_audio`: WAV and Ogg Opus
-      decoding (libopus), and the mixer, tested offline (clocks followed by
+      decoding (originally libopus; replaced by pure-Rust `opus-rs` for
+      native + web), and the mixer, tested offline (clocks followed by
       resampling, a golden render). Our own mixer, not Firewheel (see ADR
       0012's implementation notes).
     - [x] Part 2: device output (cpal, behind `Output`), the player plays
@@ -406,7 +407,6 @@ rustc as the referee against a checker of our own
 - Dockable panels (libpanel)
 - Raster painting, shape tweens, masks, filters, blend modes
 - GPU compute rasterization for live vectors
-- Windows 11 editor; pure-Rust Opus decoding on the web player (WebGPU,
-  `wasm32-unknown-unknown` runtime, `scripts/build-web.sh` bundles, and editor
-  `File → Publish for Web…` are implemented; Ogg Opus files stay native-only
-  until a follow-up PR replaces C `libopus` per [ADR 0012](adr/0012-audio.md))
+- Windows 11 editor (WebGPU, `wasm32-unknown-unknown` runtime,
+  `scripts/build-web.sh` bundles, pure-Rust Ogg Opus decoding on native and
+  web via `opus-rs`, and editor `File → Publish for Web…` are implemented)

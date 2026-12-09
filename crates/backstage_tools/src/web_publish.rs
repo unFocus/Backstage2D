@@ -3,7 +3,7 @@
 //! `movie.bs2m`) using a prebuilt web player runtime (`scripts/build-web.sh
 //! player`). Pure filesystem logic, unit-tested without GTK.
 
-use backstage_core::{AssetFiles, FORMAT_VERSION, MOVIE_VERSION, Project, PublishError, SoundSource};
+use backstage_core::{AssetFiles, FORMAT_VERSION, MOVIE_VERSION, Project, PublishError};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -21,14 +21,6 @@ pub const RUNTIME_STAMP: &str = "runtime.txt";
 
 /// The published movie file loaded by `index.html`.
 pub const MOVIE_FILE: &str = "movie.bs2m";
-
-/// Summary of a completed web publish.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct WebPublishReport {
-    /// Named sounds that use Ogg Opus files, which cannot play on the web
-    /// build until a pure-Rust Opus decoder replaces C `libopus` (ADR 0012).
-    pub skipped_opus_sounds: Vec<String>,
-}
 
 #[derive(Debug, thiserror::Error)]
 pub enum WebPublishError {
@@ -130,23 +122,6 @@ pub fn find_runtime_dir(exe: &Path, env: Option<&Path>) -> Result<PathBuf, WebPu
     Err(stale.unwrap_or(WebPublishError::MissingRuntime { searched }))
 }
 
-/// Names of sounds in `project` that reference Ogg Opus files (`OggS` magic),
-/// which currently play silently on the web build (ADR 0012 follow-up).
-pub fn opus_sound_names(project: &Project, assets: &AssetFiles) -> Vec<String> {
-    let mut names = Vec::new();
-    for sound in project.sounds.values() {
-        let has_opus = sound.sources.iter().any(|src| match src {
-            SoundSource::File(id) => assets.get(*id).is_some_and(|b| b.starts_with(b"OggS")),
-            SoundSource::Synth(_) | SoundSource::Song(_) => false,
-        });
-        if has_opus {
-            names.push(sound.name.clone());
-        }
-    }
-    names.sort();
-    names
-}
-
 /// Suggested output folder name for Publish for Web (e.g. `bounce-web`).
 pub fn default_folder_name(display_name: &str) -> String {
     format!("{display_name}-web")
@@ -163,7 +138,7 @@ pub fn publish_web(
     assets: &AssetFiles,
     runtime_dir: &Path,
     output_dir: &Path,
-) -> Result<WebPublishReport, WebPublishError> {
+) -> Result<(), WebPublishError> {
     let missing = missing_runtime_files(runtime_dir);
     if !missing.is_empty() {
         return Err(WebPublishError::IncompleteRuntime { dir: runtime_dir.to_owned(), missing });
@@ -178,7 +153,6 @@ pub fn publish_web(
 
     // Validate and encode the movie before touching output_dir.
     let movie_bytes = backstage_core::publish(project, assets)?;
-    let skipped_opus_sounds = opus_sound_names(project, assets);
 
     let index_src = runtime_dir.join("index.html");
     let index_html = fs::read_to_string(&index_src)
@@ -194,7 +168,7 @@ pub fn publish_web(
     for name in ["backstage_player.js", "backstage_player_bg.wasm"] {
         copy_atomic(&runtime_dir.join(name), &output_dir.join(name))?;
     }
-    Ok(WebPublishReport { skipped_opus_sounds })
+    Ok(())
 }
 
 fn page_title(project: &Project) -> String {
@@ -265,7 +239,9 @@ fn copy_atomic(src: &Path, dst: &Path) -> Result<(), WebPublishError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use backstage_core::{Asset, AssetId, AssetKind, Bus, PublishSettings, Sound, SoundId, sample};
+    use backstage_core::{
+        Asset, AssetId, AssetKind, Bus, PublishSettings, Sound, SoundId, SoundSource, sample,
+    };
     use std::sync::atomic::{AtomicU32, Ordering};
 
     fn tempdir(tag: &str) -> PathBuf {
@@ -344,8 +320,7 @@ mod tests {
         let assets = AssetFiles::new();
         let out = root.join("bounce-web");
 
-        let report = publish_web(&project, &assets, &runtime, &out).unwrap();
-        assert!(report.skipped_opus_sounds.is_empty());
+        publish_web(&project, &assets, &runtime, &out).unwrap();
 
         for name in RUNTIME_FILES {
             assert!(out.join(name).is_file(), "missing {name}");
@@ -374,7 +349,7 @@ mod tests {
     }
 
     #[test]
-    fn reports_ogg_opus_sounds_that_cannot_play_on_web_yet() {
+    fn publishes_movies_with_wav_and_ogg_opus_sounds() {
         let root = tempdir("opus");
         let runtime = root.join("runtime");
         write_fake_runtime(&runtime);
@@ -421,8 +396,10 @@ mod tests {
         assets.insert(opus_id, b"OggS\x00\x02OpusHead".to_vec());
 
         let out = root.join("opus-web");
-        let report = publish_web(&project, &assets, &runtime, &out).unwrap();
-        assert_eq!(report.skipped_opus_sounds, vec!["theme"]);
+        publish_web(&project, &assets, &runtime, &out).unwrap();
+        let movie = backstage_core::read_movie(&fs::read(out.join(MOVIE_FILE)).unwrap()).unwrap();
+        assert_eq!(movie.files.get(wav_id), Some(&b"RIFF....WAVE"[..]));
+        assert_eq!(movie.files.get(opus_id), Some(&b"OggS\x00\x02OpusHead"[..]));
 
         fs::remove_dir_all(&root).unwrap();
     }
