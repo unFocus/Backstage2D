@@ -15,7 +15,9 @@ pub mod relief;
 pub mod tessellate;
 pub mod text;
 
-pub use offscreen::{Error, FALLBACK_ENV, HeadlessGpu, OFFSCREEN_FORMAT, OffscreenTarget, adapter_options};
+#[cfg(not(target_arch = "wasm32"))]
+pub use offscreen::{Error, HeadlessGpu, OFFSCREEN_FORMAT, OffscreenTarget};
+pub use offscreen::{FALLBACK_ENV, adapter_options};
 
 use backstage_core::{AssetFiles, AssetId, Color, DrawContent, MaterialId, Project, Scene, Shape};
 use bytemuck::{Pod, Zeroable};

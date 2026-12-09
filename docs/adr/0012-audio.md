@@ -429,9 +429,14 @@ editor's stage (`ToStage::Load` carries them), and game binaries
   encoder too), or ship files as they are?
 - **Latency:** 50 ms to start (stage 1). Is it short enough, and does it
   vary by platform?
-- **The web build:** libopus compiled to `wasm32-unknown-unknown`, or a pure
-  Rust decoder by then? And cpal's AudioWorklet backend needs nightly Rust
-  (`-Zbuild-std`) for now; the plain Web Audio backend may do.
+- **The web build:** `wasm32-unknown-unknown` uses `cpal`'s plain
+  `wasm-bindgen` Web Audio backend (stable Rust, no `SharedArrayBuffer`/COOP
+  headers), with the sound bank decoded/baked at load and `Output::open`
+  deferred to the first user gesture so browser autoplay rules don't suspend
+  or warn on it (`Output::resume` also resumes after tab switches). WAV,
+  synths, and song sequences work on web; C `libopus` (`opus` / `ogg`) is
+  gated to native (returning `DecodeError::Opus` on web) until a dedicated
+  follow-up PR replaces `libopus` with a pure-Rust Opus decoder.
 - **Sounds in compositions:** Flash put sounds on frames. Do clips raise
   sound events from keys, or does that wait for sequences?
 - **Synth design:** how far the sfxr-sized voice goes before it needs a

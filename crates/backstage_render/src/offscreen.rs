@@ -1,13 +1,17 @@
 //! Headless GPU setup and offscreen rendering with CPU readback. Used by the
 //! stage process and by tests (golden images).
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::{Frame, Renderer};
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::mpsc;
 
+#[cfg(not(target_arch = "wasm32"))]
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
 /// Texture format of offscreen targets. Rows read back as tightly packed
 /// RGBA8 pixels (plus row padding up to [`OffscreenTarget::stride`]).
+#[cfg(not(target_arch = "wasm32"))]
 pub const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 /// Set to `1` to force wgpu's fallback (software) adapter, e.g. lavapipe.
@@ -30,6 +34,7 @@ pub fn adapter_options<'a, 'w>(
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub struct HeadlessGpu {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
@@ -37,6 +42,7 @@ pub struct HeadlessGpu {
     pub adapter_name: String,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl HeadlessGpu {
     pub async fn new(label: &str) -> Result<Self, Error> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
@@ -51,6 +57,7 @@ impl HeadlessGpu {
 }
 
 /// An offscreen render target plus a buffer to read it back into.
+#[cfg(not(target_arch = "wasm32"))]
 pub struct OffscreenTarget {
     size: (u32, u32),
     stride: u32,
@@ -59,6 +66,7 @@ pub struct OffscreenTarget {
     readback: wgpu::Buffer,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl OffscreenTarget {
     pub fn new(device: &wgpu::Device, size: (u32, u32)) -> Self {
         let stride = (size.0 * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
@@ -131,6 +139,7 @@ impl OffscreenTarget {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn extent(size: (u32, u32)) -> wgpu::Extent3d {
     wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 }
 }

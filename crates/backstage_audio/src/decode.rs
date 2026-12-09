@@ -95,14 +95,17 @@ pub fn wav(bytes: &[u8]) -> Result<Clip, DecodeError> {
 }
 
 /// The rate Opus decodes at, and the mixer's.
+#[cfg(not(target_arch = "wasm32"))]
 const OPUS_RATE: u32 = 48_000;
 /// The longest Opus packet: 120 ms at 48 kHz.
+#[cfg(not(target_arch = "wasm32"))]
 const MAX_PACKET_FRAMES: usize = 5760;
 
 /// Ogg Opus (RFC 7845): the first logical stream, decoded at 48 kHz, with
 /// the encoder's delay (pre-skip) and the end padding trimmed by the last
 /// granule position, so the clip is exactly as long as what was encoded and
 /// loops are gapless. The header's output gain is applied.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn ogg_opus(bytes: &[u8]) -> Result<Clip, DecodeError> {
     let ogg = |e: ogg::OggReadError| DecodeError::Ogg(e.to_string());
     let opus = |e: opus::Error| DecodeError::Opus(e.to_string());
@@ -154,7 +157,15 @@ pub fn ogg_opus(bytes: &[u8]) -> Result<Clip, DecodeError> {
     Ok(Clip { rate: OPUS_RATE, channels: head.channels as u16, samples: trimmed.into() })
 }
 
+/// Ogg Opus decoding is native-only until a pure-Rust decoder replaces
+/// libopus (ADR 0012 follow-up).
+#[cfg(target_arch = "wasm32")]
+pub fn ogg_opus(_bytes: &[u8]) -> Result<Clip, DecodeError> {
+    Err(DecodeError::Opus("Ogg Opus decoding is not yet supported on web".into()))
+}
+
 /// The identification header.
+#[cfg(not(target_arch = "wasm32"))]
 struct OpusHead {
     channels: u8,
     pre_skip: u16,
@@ -162,6 +173,7 @@ struct OpusHead {
     output_gain: i16,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl OpusHead {
     fn parse(data: &[u8]) -> Result<Self, DecodeError> {
         if data.len() < 19 || !data.starts_with(b"OpusHead") {
