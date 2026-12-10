@@ -80,11 +80,18 @@ test.
   delay and padding exactly, so loops can be gapless.
 - **WAV** (16- or 24-bit integer, or 32-bit float PCM) is the uncompressed
   format, for short effects and for authoring.
-- The engine plays only these two. Vorbis, FLAC, and MP3 are converted on
-  import when the editor imports sounds; until then, files are converted by
-  hand (`opusenc`).
+- **Ogg Vorbis** is added as a third format (decided 2026-12-09; not built
+  yet). Many existing game sounds are Vorbis, so they load as they are, and
+  Symphonia's Vorbis decoder (safe Rust, MPL-2.0) runs on the same
+  `symphonia-core` as the Opus decoder. It doesn't change looping: Opus
+  already loops without a gap. FLAC and MP3 are still converted on import
+  when the editor imports sounds; until then, files are converted by hand
+  (`opusenc`).
+- **Encoders stay in the authoring tier** (decided 2026-12-09): converting
+  imported sounds to Opus needs an encoder, which belongs to the editor's
+  import and publish, never the runtime bundle.
 - **The decoder is `symphonia-opus`** (MPL-2.0, 100% safe Rust:
-  `forbid(unsafe_code)`), on native and web alike. We started on libopus
+  `forbid(unsafe_code)`, built on `symphonia-core`), on native and web alike. We started on libopus
   (BSD), the reference implementation, through Rust bindings, but it needed
   cmake to build and didn't build for `wasm32-unknown-unknown`; then
   `opus-rs`, a port of libopus with a lot of `unsafe`. Bytes from movies we
@@ -435,12 +442,18 @@ editor's stage (`ToStage::Load` carries them), and game binaries
 
 ### A safe Opus decoder (2026-12-09)
 - **Replaced `opus-rs` with `symphonia-opus` 0.1.3** (MPL-2.0, 100% safe
-  Rust, on `symphonia-core` 0.6). It packages the pure-Rust decoder proposed
-  upstream to Symphonia; if Symphonia ships its own, we switch to it. Only
+  Rust), a decoder built on `symphonia-core` 0.6 by one author, not by
+  Symphonia's maintainer. Its README says it packages code submitted to
+  Symphonia ([pdeljanov/Symphonia#398](https://github.com/pdeljanov/Symphonia/pull/398)),
+  which was an unfinished, SILK-only draft when we last looked; Symphonia
+  itself still has no Opus decoder (`symphonia-adapter-libopus` fills the
+  gap). If Symphonia ships its own, we switch to it. Only
   the decoder calls in `decode::ogg_opus` changed: our Ogg demuxing, the
   pre-skip and granule trim, output gain, and skipping empty packets stay.
   It is given no `OpusHead`, so trimming and gain stay ours.
-- **How it was picked** (60 s of stereo at 96 kbps, one desktop core):
+- **How it was picked.** One measurement on 2026-12-09, not a reproducible
+  benchmark: 60 s of synthetic stereo at 96 kbps, release build, Rust 1.97,
+  in a 4-vCPU x86-64 cloud container, each time the mean of five decodes:
   | Decoder | `unsafe` | 60 s decodes in | vs libopus |
   |---|---|---|---|
   | `opus-rs` 0.1.42 | 252 | 145 ms | 88 dB |
@@ -462,19 +475,16 @@ editor's stage (`ToStage::Load` carries them), and game binaries
   conceal (Ogg files from disk don't lose packets).
 
 ## Open questions
-- **The Opus decoder's youth:** `symphonia-opus` (decided 2026-12-09, see
-  the implementation notes) is weeks old with one maintainer. The RFC 8251
-  test in CI is what we rely on; watch for Symphonia shipping its own Opus
+- **The Opus decoder's youth:** `symphonia-opus` (chosen 2026-12-09, see
+  the implementation notes) is one person's crate, not Symphonia's
+  maintainer's. It was first published 2026-11-12, had four releases in
+  three days (0.1.0 to 0.1.3), and none since; `opus-rs` had 42. The RFC 8251
+  test in CI is what makes that acceptable. If it's abandoned, MPL-2.0 lets
+  us fork it file by file. Watch for Symphonia shipping its own Opus
   decoder, and switch to it when it does.
-- **Ogg Vorbis** (next): many existing game sounds are Vorbis, and
-  Symphonia's Vorbis decoder (safe, MPL-2.0) runs on the same core, about
-  three times as fast as Opus at load. It doesn't change looping: Opus
-  already loops without a gap. Loop points (an intro played once, then a
-  looping section, from `LOOPSTART`/`LOOPLENGTH` tags) are a separate step
-  for both formats.
-- **Encoders stay in the authoring tier:** converting imported sounds to
-  Opus needs an encoder, which belongs to the editor's import and publish,
-  never the runtime bundle.
+- **Loop points:** an intro played once, then a looping section, read from
+  `LOOPSTART`/`LOOPLENGTH` tags, would work the same for Opus and Vorbis.
+  Whether and when to add them is open.
 - **Video** is its own track: Symphonia reads MP4, MKV, and WebM containers
   but decodes no video.
 - **Songs on a hit-stop:** a song on a clock that hit-stops holds its place

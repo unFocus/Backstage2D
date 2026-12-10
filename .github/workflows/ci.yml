@@ -55,7 +55,7 @@ jobs:
 
       # The Opus decoder against RFC 8251's conformance vectors (ADR 0012).
       - name: Cache the RFC 8251 Opus test vectors
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: opus-testvectors
           key: opus-testvectors-rfc8251
