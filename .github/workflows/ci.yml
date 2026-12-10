@@ -29,7 +29,8 @@ jobs:
         run: |
           dnf install -y --setopt=install_weak_deps=False \
             git gcc pkgconf-pkg-config gtk4-devel alsa-lib-devel \
-            mesa-vulkan-drivers vulkan-loader cage xorg-x11-server-Xwayland
+            mesa-vulkan-drivers vulkan-loader cage xorg-x11-server-Xwayland \
+            tar gzip
           mkdir -m 0700 -p "$XDG_RUNTIME_DIR"
 
       - uses: actions/checkout@v7
@@ -51,6 +52,24 @@ jobs:
 
       - name: Run all checks
         run: scripts/check.sh
+
+      # The Opus decoder against RFC 8251's conformance vectors (ADR 0012).
+      - name: Cache the RFC 8251 Opus test vectors
+        uses: actions/cache@v6
+        with:
+          path: opus-testvectors
+          key: opus-testvectors-rfc8251
+
+      - name: Opus conformance (RFC 8251 vectors)
+        run: |
+          if [ ! -f opus-testvectors/testvector01.bit ]; then
+            mkdir -p opus-testvectors
+            curl -sSfL -o vectors.tar.gz https://opus-codec.org/static/testvectors/opus_testvectors-rfc8251.tar.gz
+            echo "6b26a22f9ba87b2b836906a9bb7afec5f8e54d49553b1200382520ee6fedfa55  vectors.tar.gz" | sha256sum -c
+            tar xzf vectors.tar.gz -C opus-testvectors --strip-components=1
+          fi
+          OPUS_TESTVECTORS_DIR="$PWD/opus-testvectors" \
+            cargo test -p backstage_audio --lib --locked rfc8251 -- --ignored --nocapture
 
       - name: Upload golden-image failures
         if: failure()

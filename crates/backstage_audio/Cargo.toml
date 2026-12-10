@@ -11,8 +11,9 @@ backstage_core.workspace = true
 cpal.workspace = true
 hound.workspace = true
 ogg.workspace = true
-opus-rs.workspace = true
 rtrb.workspace = true
+symphonia-core.workspace = true
+symphonia-opus.workspace = true
 thiserror.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

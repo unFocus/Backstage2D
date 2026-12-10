@@ -49,7 +49,7 @@ changing anything architectural.
   libraries). `backstage_stage` and `backstage_tools` don't build there yet
   (Unix sockets, `std::os::unix`, GTK), and `scripts/check.sh` is Bash-only.
 - **Audio build deps:** `alsa-lib` on Linux (headers for cpal; the binary
-  loads the system's libasound). Opus decoding is pure Rust (`opus-rs`), so no
+  loads the system's libasound). Opus decoding is safe, pure Rust (`symphonia-opus`), so no
   `cmake` or C `libopus` is needed.
 - **Installing system libraries:** use **Homebrew or ujust**, never
   distrobox, toolbox, or `rpm-ostree`. Check what's available with
@@ -79,6 +79,7 @@ cargo run -p backstage_core --example scene_dump -- samples/bounce.bs2d 0.5s [--
 BACKSTAGE_BLESS=1 cargo test -p backstage_render --test golden        # re-bless golden images
 BACKSTAGE_BLESS=1 cargo test -p backstage_core sample_matches        # re-bless the sample projects and movie
 BACKSTAGE_BLESS=1 cargo test -p backstage_audio --test golden         # re-bless golden audio (listen first)
+OPUS_TESTVECTORS_DIR=<unpacked RFC 8251 vectors> cargo test -p backstage_audio --lib rfc8251 -- --ignored   # Opus conformance (CI runs it)
 cargo test -p backstage_stage --test stage_protocol -- --ignored --nocapture latency
 cargo run --release -p backstage_core --example world_bench -- 500   # evaluate over ~1,500 world instances
 cargo run --release -p backstage_render --example lit_vectors    # ADR 0010's experiment; also --shot out.png, --bench N
@@ -213,7 +214,7 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   (`world.sounds_played()`, cleared as `step` starts; look-ahead is silent).
   `cx.play_music("theme")` returns a `MusicId`; music is world state until
   `stop_music` and its fade end. `backstage_audio` (player only) decodes WAV
-  and Ogg Opus at load (both pure Rust via `hound`, `ogg`, and `opus-rs`,
+  and Ogg Opus at load (both pure Rust via `hound`, `ogg`, and `symphonia-opus`,
   working identically on native and `wasm32`) and mixes offline-testably; `Feed` turns each tick
   into mixer `Message`s, after a `Message::Frame(last_tick)` per frame. The
   mixer must never allocate (`tests/no_alloc.rs`). The player plays them
