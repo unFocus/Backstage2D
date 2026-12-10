@@ -101,10 +101,40 @@ test.
   don't control go through no `unsafe` decoder code now, and RFC 8251's
   conformance vectors check it in CI (see the implementation notes). Ogg demuxing and WAV reading
   use small permissive crates.
+- **Containers move to Symphonia, together with Vorbis** (decided
+  2026-12-10; not built yet). Symphonia is layered: container readers find
+  packets, codecs decode them, and a probe detects the format. Its 0.6 crates
+  forbid `unsafe` and are MPL-2.0. In order:
+  1. **Its Ogg reader** (`symphonia-format-ogg`) replaces the `ogg` crate and
+     our own pre-skip and end trimming, in the same change that adds Vorbis:
+     one reader serves Opus and Vorbis, so Vorbis is mostly one codec crate.
+     It doesn't apply Opus's output gain, so that stays ours. It reads the
+     tags (`LOOPSTART`/`LOOPLENGTH`, see the open questions) and can seek,
+     which streaming needs. Gapless trimming must stay exact: the exact
+     frame-count tests and the golden audio must pass unchanged.
+  2. **Its probe** then replaces our check of the first 4 bytes. Each format
+     and codec is its own crate, so the per-format Cargo features fall out of
+     it: a crate left out is a format the probe doesn't know. FLAC
+     (`symphonia-bundle-flac`) and MP3 could become cheap optional features
+     the same way. `hound` stays for WAV unless unifying the code is worth it
+     on its own.
 - **Performance:** effects are decoded once, at load, into PCM, so playing
   one costs a copy. Music streams: a worker thread decodes ahead into a ring
   buffer, never the audio callback. (A minute of 48 kHz stereo float PCM is
-  about 23 MB, too much to hold for every song.)
+  about 23 MB, too much to hold for every song.) Streaming waits for a game
+  with long recorded music and for measured load times on the web; the
+  first step is decoding music lazily, when a scene first needs it, instead
+  of all at load (decided 2026-12-10). Then:
+  - **Native:** the worker thread fills the ring buffer ahead of the mixer,
+    and the start of a loop stays decoded so looping never waits on a seek.
+    Clocks still work: the mixer pulls samples at its clock's rate, and a
+    hit-stop pulls none.
+  - **Web** has no threads (workers would need `SharedArrayBuffer` and
+    cross-origin isolation headers on every host), so it decodes a little
+    ahead on the main thread each frame. Browsers throttle that loop in
+    background tabs, so the buffer must be large enough not to run dry.
+  - Compressed files stay in memory either way (movies and asset files load
+    whole); streaming saves the decoded copy, which is the large one.
 
 ### Sounds are events
 Game code never touches samples. It plays a **sound** by name, as it finds
@@ -487,9 +517,19 @@ editor's stage (`ToStage::Load` carries them), and game binaries
   decoder, and switch to it when it does.
 - **Loop points:** an intro played once, then a looping section, read from
   `LOOPSTART`/`LOOPLENGTH` tags, would work the same for Opus and Vorbis.
+  Symphonia's Ogg reader parses the tags, so they come almost free with it.
   Whether and when to add them is open.
-- **Video** is its own track: Symphonia reads MP4, MKV, and WebM containers
-  but decodes no video.
+- **Video** is its own track and its own decision. Where it crosses audio:
+  - Symphonia's container readers (MP4, MKV, WebM) already identify video
+    tracks (VP9, AV1, H.264, HEVC), so one reader could feed a cutscene's
+    sound and picture, both timed on the same clocks.
+  - Symphonia decodes no video. On the web, WebCodecs decodes VP9 and AV1
+    from the packets we hand it. Natively, the realistic AV1 decoders are
+    `dav1d` (C, the kind of build dependency we just removed) and `rav1d`
+    (a Rust port with much `unsafe`); there's no mature safe-Rust VP9 or
+    AV1 decoder yet.
+  - Decoded frames are far too large to decode at load, so video needs the
+    decode-ahead design of streamed music; that work would be shared.
 - **Songs on a hit-stop:** a song on a clock that hit-stops holds its place
   while its notes ring out. Whether music should follow the game's clock at
   all is decided with the template's hit-stop, by ear.

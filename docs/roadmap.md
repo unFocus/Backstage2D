@@ -363,14 +363,21 @@ Templates need art, and channel layers need drawing.
   ([ADR 0010](adr/0010-render-policies.md#findings-round-2-a-character-with-a-matching-normal-map-2026-11-07)).
 - [ ] Then vector drawing tools in the editor, with sculpting relief and
   painting materials.
-- [ ] **Sound assets as they're sold:** Ogg Vorbis as a third format (decided
-  in [ADR 0012](adr/0012-audio.md)), and **format features**: each decoder
-  (Opus, Vorbis, later others) behind a Cargo feature of `backstage_audio`,
-  forwarded by `backstage_player`. A game turns off the formats it doesn't
-  use, publishing checks a project's sounds against the formats its build
-  has (an error, never silence), and the generic web runtime keeps every
-  format. Features only add up across the dependency graph, so the default
-  turns them all on. Measure each decoder's size in the wasm bundle first.
+- [ ] **Sound assets as they're sold** ([ADR 0012](adr/0012-audio.md)), in
+  order:
+  - [ ] **Ogg Vorbis on Symphonia's Ogg reader:** `symphonia-format-ogg`
+    replaces the `ogg` crate and our pre-skip and end trimming (the Opus
+    output gain stays ours), and `symphonia-codec-vorbis` decodes Vorbis
+    through the same reader. The exact frame-count tests and golden audio
+    pass unchanged; Vorbis gets the same tests.
+  - [ ] **Format features:** Symphonia's probe replaces the 4-byte check, and
+    each decoder (Opus, Vorbis, later FLAC or MP3) sits behind a Cargo
+    feature of `backstage_audio`, forwarded by `backstage_player`. A game
+    turns off the formats it doesn't use, publishing checks a project's
+    sounds against the formats its build has (an error, never silence), and
+    the generic web runtime keeps every format. Features only add up across
+    the dependency graph, so the default turns them all on. Measure each
+    decoder's size in the wasm bundle first.
 
 The direction is [ADR 0011](adr/0011-art-with-relief.md) (proposed): drawings
 with sculpted relief and painted materials. Drawing tools start by choosing a
@@ -417,6 +424,12 @@ rustc as the referee against a checker of our own
   listeners)
 - Sequences: multitrack timelines that drive instances, the camera, audio,
   and events
+- **Long recorded music** (ADR 0012), when a game has some and web load
+  times are measured: first decode music lazily when a scene needs it,
+  then stream it (a worker thread natively, decoding ahead each frame on
+  the web), with `LOOPSTART`/`LOOPLENGTH` loop points
+- Video (cutscenes): its own decision; it would reuse Symphonia's container
+  readers and the streaming design (ADR 0012's open questions)
 - Projector: the player with a game appended, as one executable (Linux
   first)
 - **Deferred from M3:**
