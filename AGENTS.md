@@ -326,6 +326,9 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   `App::edited()`), never on `project.root` directly.
 
 ## How we work
+- **Prefer adding a capability** (a format, an option) to making authors
+  convert around its absence, and put what costs a shipped game size or
+  dependencies behind a Cargo feature it can compile out (`docs/vision.md`).
 - **Plan each step first** (plan mode, where your tool has one), get
   approval, then build. Keep steps small: roughly one roadmap bullet each.
 - **Every change comes with tests in the right tier** (see

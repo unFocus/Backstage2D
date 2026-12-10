@@ -81,9 +81,12 @@ test.
 - **WAV** (16- or 24-bit integer, or 32-bit float PCM) is the uncompressed
   format, for short effects and for authoring.
 - **Ogg Vorbis** is added as a third format (decided 2026-12-09; not built
-  yet). Many existing game sounds are Vorbis, so they load as they are, and
-  Symphonia's Vorbis decoder (safe Rust, MPL-2.0) runs on the same
-  `symphonia-core` as the Opus decoder. It doesn't change looping: Opus
+  yet). Many game audio assets are sold as Vorbis, so they load as they are,
+  without a lossy re-encode to Opus, and authors keep the tools they use
+  ([vision](../vision.md): meet authors where they are). Symphonia's Vorbis
+  decoder (safe Rust, MPL-2.0) runs on the same `symphonia-core` as the Opus
+  decoder. It goes behind a Cargo feature, so a game that ships only Opus
+  can compile it out. It doesn't change looping: Opus
   already loops without a gap. FLAC and MP3 are still converted on import
   when the editor imports sounds; until then, files are converted by hand
   (`opusenc`).

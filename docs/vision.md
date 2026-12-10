@@ -52,6 +52,11 @@ point-and-click template follows when convenient.
   does.
 - **Data-oriented core.** The document is plain data in a diffable text
   format (for git), edited through an undo/redo command log.
+- **Meet authors where they are; compile out what a game doesn't use.** We'd
+  rather add a capability than make people convert around its absence:
+  assets they already own (audio packs are often sold as Ogg Vorbis), formats
+  and tools they already use. What costs a shipped game size or dependencies
+  sits behind a Cargo feature, so the game can leave it out of its build.
 
 ## Non-goals (for now)
 - Opening SWF or FLA files. Maybe later as an importer, never as a
