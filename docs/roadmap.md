@@ -363,6 +363,14 @@ Templates need art, and channel layers need drawing.
   ([ADR 0010](adr/0010-render-policies.md#findings-round-2-a-character-with-a-matching-normal-map-2026-11-07)).
 - [ ] Then vector drawing tools in the editor, with sculpting relief and
   painting materials.
+- [ ] **Sound assets as they're sold:** Ogg Vorbis as a third format (decided
+  in [ADR 0012](adr/0012-audio.md)), and **format features**: each decoder
+  (Opus, Vorbis, later others) behind a Cargo feature of `backstage_audio`,
+  forwarded by `backstage_player`. A game turns off the formats it doesn't
+  use, publishing checks a project's sounds against the formats its build
+  has (an error, never silence), and the generic web runtime keeps every
+  format. Features only add up across the dependency graph, so the default
+  turns them all on. Measure each decoder's size in the wasm bundle first.
 
 The direction is [ADR 0011](adr/0011-art-with-relief.md) (proposed): drawings
 with sculpted relief and painted materials. Drawing tools start by choosing a
