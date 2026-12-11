@@ -58,8 +58,9 @@ would reach. Everything else was just drawing.
 ### Runtime identity is opt-in
 A node is a full runtime node only when something needs to reach it or move
 it on its own:
-- game code addresses it by name (marked explicitly, like Flash's instance
-  names; see the open questions),
+- game code addresses it by name: an **exposed name**, marked explicitly on
+  the node, like Flash's instance names (see "Who decides" below for why
+  this one is the author's choice),
 - it's animated or driven by a controller (a clip, a state machine),
 - it has interaction (bounds, listeners),
 - it's an `Instance` spawned or handled by game code (ADR 0008).
@@ -77,6 +78,61 @@ Everything else is **static content** of its nearest runtime ancestor.
 - Names that code can't reach are dropped from release builds. Development
   builds keep a table from runtime items back to authoring paths, for
   debugging and for picking in the editor's stage.
+
+### What an object compiles to
+A composition placed by an `Instance` is the object (Flash's symbol). What it
+uses decides its runtime form:
+
+| The object uses | It compiles to |
+|---|---|
+| Nothing beyond static art: no exposed name, no clip, no channel layers | Folded into its parent, like Flash's Graphic symbol |
+| Channel layers (relief, normals, materials), but no identity | Its channels baked once in its own space; drawn as a plain textured item, instanced when repeated |
+| An exposed name, a clip or controller, interaction, or spawning by code | A full runtime instance with a handle, like a MovieClip |
+
+Inside a full instance, the same rules apply again to its children.
+
+### Who decides: the publisher, not the author (evaluated 2026-12-10)
+Flash made authors choose a symbol's kind (Graphic, MovieClip, Button), and
+Godot makes them choose a node type, which fixes its cost. Letting the
+publisher choose instead was checked against what could go wrong.
+
+**Why the others let authors choose:** behaviour lived on the nodes. Godot's
+nodes carry scripts, and ActionScript could reach any named child at runtime
+(`getChildByName`), so the engine couldn't know what code would touch. Here,
+behaviour lives in game code that reaches the scene only through `Cx`, by
+name and handle (ADRs 0008 and 0009), and nodes are data. What code can reach
+is knowable, as long as names are declared.
+
+**Risks, and what answers them:**
+1. **Names that code builds at runtime** (`format!("brick{i}")`) can't be
+   found by reading the code. So *identity* stays the author's choice: an
+   exposed name, set on the node. The subset lint warns about name literals
+   in `Cx` calls that no node exposes, and about exposed names nothing
+   reads. Looking up a name that isn't exposed is an error in development
+   builds, never a silent miss.
+2. **Performance cliffs:** one change (a key on one property, a new exposed
+   name) can turn a folded subtree into full instances without the author
+   noticing. The editor shows what each node compiles to (a mark in the
+   Layers panel, and a view of the compiled graph), and publishing writes a
+   report of the counts, which diffs between builds.
+3. **Authors who know better:** pins override the publisher (keep as an
+   object, bake as a bitmap). ADR 0010's render policies are already this
+   kind of pin. They're an escape hatch, not the default.
+4. **The editor and the player disagreeing:** the editor's stage draws the
+   uncompiled graph, and Play draws the compiled one, so differences show
+   while developing. A golden test compares them, and any difference is a
+   bug.
+5. **Debugging folded things:** development builds keep the table from
+   runtime items back to authoring paths.
+6. **Code spawning an object** (M7): a composition that code spawns stays a
+   template whose root is an instance; its insides fold as usual.
+
+**Verdict:** the split works, and it's better than an author-chosen type.
+The author decides *what code can reach* (exposed names), which Flash's
+instance names did too. The publisher decides *what it costs*, which Flash
+and Godot left to the author. If the marks and reports aren't enough in
+practice, the fallback is to make pins more prominent, which is Flash's
+model again, so this can't end up worse than Flash.
 
 ### No renderer APIs for games
 Performance is the engine's job. Game code works with handles, names, and
@@ -127,10 +183,12 @@ runtime graph never sees the planar map.
   algorithm is frozen per version, as file formats are.
 
 ## Open questions
-- **How is identity marked?** An explicit flag or instance name on a node
-  (Flash's way), inferred from the names game code uses (string literals in
-  `Cx` calls, which the subset lint could collect), or both: inferred, with
-  the flag as the override.
+- ~~How is identity marked?~~ Settled 2026-12-10: an exposed name on the
+  node, with the subset lint checking literals against it ("Who decides").
+- **Where exposed names live in the file:** a flag beside the node's name,
+  or a list on the composition. And whether an exposed name inside a
+  composition is reached by path from the instance (`"paddle/strip"`), as
+  `Cx` finds names today.
 - **Draw order and batching:** how far can batching reorder items without
   changing the picture? Only within runs of the same material, or across
   items that don't overlap?

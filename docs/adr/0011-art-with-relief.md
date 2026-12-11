@@ -75,7 +75,8 @@ want from it, depth that responds to light, can come from the drawing itself.
   fine detail and for imported maps (the `_n` convention).
 - **Profiles** the experiment found necessary: a dome (rounded edge, flat top),
   a soft swell (no rim at its edge), a bevel, and a crease or fold.
-- **Relief belongs to the drawing,** so it moves and deforms with the art, and
+- **Relief belongs to the drawing** (made precise by "Objects carry their
+  channels" below), so it moves and deforms with the art, and
   each keyframe drawing can have its own, as Xrd adjusted each pose.
 - **What depth unlocks later:** self-shadowing and ambient occlusion from the
   height, parts passing in front of or behind each other by depth, depth fog,
@@ -167,11 +168,12 @@ acceptance table).
   refraction (ML-24), and gloss puts highlights on it. They're features in
   ADR 0013's sense. The brick breaker's hammered bronze and reeded glass,
   written in code today, are the first to become authored.
-- **Raster channel layers are for bitmap and pixel art.** A bitmap drawing's
-  relief and materials are rasters at the bitmap's resolution: height
-  painted pixel by pixel (a pixel mode where sculpting is a one-pixel
-  pencil), or maps imported from other tools. Bitmaps sit beside vector art,
-  as they did in Flash.
+- **Raster channel layers come with bitmap and pixel art,** though any
+  layer can be either (see "Layers" below). A bitmap drawing's relief and
+  materials are usually rasters at the bitmap's resolution: height painted
+  pixel by pixel (a pixel mode where sculpting is a one-pixel pencil), or
+  maps imported from other tools. Bitmaps sit beside vector art, as they did
+  in Flash.
 - **Compatible by files with Sprite Lamp and SpriteIlluminator,** which work
   on bitmaps: their normal, height, gloss, and occlusion maps import as
   raster channel layers, and our relief bakes export to PNG maps. Normal
@@ -181,6 +183,56 @@ acceptance table).
 - **Materials: one per region or pixel,** blending only at antialiased
   edges. Mixing several per pixel waits for a need. ADR 0010's custom-shader
   materials stay the way to transparency effects past glass.
+
+### Layers: content, target, and blend (2026-12-10)
+A refinement of ADR 0010's channel layers, from the same planning.
+- **A layer is three things:** its **content** (vector paths, a planar
+  group, a bitmap, or a feature), its **target** (the channel it draws into:
+  colour, height, normals, material, emission), and its **blend** (how it
+  combines with what's beneath). Today's `ReliefLayer`s are one case:
+  vector content targeting height, with `Solid` and `Over` as blends.
+- **Content and target are independent,** so formats mix: vector relief
+  over a bitmap sprite (a bevel on pixel art's outline, creases for folds),
+  a bitmap normal map over vector art (a scanned stone or woven cloth), and
+  the classic `_n` bitmap over bitmap.
+- **The rules that make mixing work:**
+  1. **Heights, then normals.** Height layers stack among themselves; the
+     bake turns their sum into normals; normal layers then blend over that
+     as detail (a detail-normal blend). A normal layer can't sit under a
+     height layer: normals don't sum with heights, and turning them back
+     into height is lossy.
+  2. **Material layers cut;** a material is an index, so a layer replaces
+     what's beneath it inside its shape. **Emission adds.** Colour blends by
+     alpha.
+  3. **A bitmap layer stretches and deforms with the art,** like a texture,
+     and goes soft when the art is scaled far up.
+  4. **On pixel art, vector layers bake at the sprite's pixel size** with
+     nearest sampling, so a vector bevel lands on whole pixels.
+
+### Objects carry their channels (2026-12-10)
+- **The object is the composition** (Flash's symbol; a MovieClip when it
+  has a timeline). It already nests through `Instance` nodes, to any depth,
+  with its own clips. No new "sprite" kind is needed.
+- **A channel layer applies to the siblings beneath it, within its parent**
+  (a group or the composition), like a clipped layer in an image editor.
+  Inside a drawing's own group it shapes just that drawing, which keeps
+  "relief belongs to the drawing". At the top of a group it acts as an
+  adjustment layer for everything in the group: one stone normal layer over
+  a wall made of many shapes.
+- **Channel layers never leak out of their object.** One inside a
+  composition never touches what's behind the instance, so an object looks
+  the same wherever it's dropped, and it can be baked on its own.
+- **An object's channels bake in its own space.** Moving, turning, scaling,
+  and fading an instance never re-bakes them (lit normals already turn and
+  mirror with their item, ADR 0010's implementation notes); only a change to
+  the content does, such as a deformer or an edit. This is the trap Flash's
+  filters fell into: a filter forced a clip into a cached bitmap, which was
+  re-rendered whenever the clip was turned or scaled (moving it was free),
+  so animating a filtered clip was slow.
+- **Lights inside an object move with it** (built: the brick breaker's balls
+  carry their lights).
+- What an object compiles to (folded, baked, or a full instance) is
+  [ADR 0013](0013-authoring-and-runtime-graphs.md)'s job, not the author's.
 
 ### Implementation notes: the first slice (M6)
 - **Relief is shape data:** `Shape.relief`, a list of `ReliefLayer`s in the
@@ -214,6 +266,9 @@ acceptance table).
   where it starts (moved ahead of M7 on 2026-12-10).
 
 ## Open questions
+- **A channel layer's reach in the stack:** only the siblings beneath it
+  (the lean, above), or every sibling in its parent? The first is more
+  flexible; the second is simpler to explain.
 - ~~Planar map, or paths with boolean operations?~~ Settled 2026-12-10:
   planar editing, paths in groups as storage (above).
 - ~~Relief storage?~~ Settled 2026-12-10 for the direction: vector layers and
