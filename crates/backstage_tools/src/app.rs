@@ -135,6 +135,7 @@ relm4::new_stateless_action!(PlayAction, WinActions, "play");
 relm4::new_stateless_action!(PublishAction, WinActions, "publish");
 relm4::new_stateless_action!(PublishWebAction, WinActions, "publish-web");
 relm4::new_stateless_action!(CloseAction, WinActions, "close");
+relm4::new_stateless_action!(ToggleGridSnapAction, WinActions, "toggle-grid-snap");
 
 /// What to do once unsaved changes are dealt with.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1747,11 +1748,39 @@ fn file_menu_sections(macos: bool) -> Vec<Vec<(&'static str, &'static str)>> {
     sections
 }
 
-/// The File menu: New and Open, Save and Save As, Play and Publish, Close
-/// (and Quit on platforms without a native Application menu).
-fn file_menu(macos: bool) -> gio::Menu {
+/// GTK's default macOS Edit menu sections (`text.*`, `clipboard.*`,
+/// `selection.*`), preserved here because calling `set_menubar` replaces
+/// GTK's built-in `default-menu`.
+fn macos_edit_menu_sections() -> Vec<Vec<(&'static str, &'static str)>> {
+    vec![
+        vec![("Undo", "text.undo"), ("Redo", "text.redo")],
+        vec![
+            ("Cut", "clipboard.cut"),
+            ("Copy", "clipboard.copy"),
+            ("Paste", "clipboard.paste"),
+            ("Delete", "selection.delete"),
+            ("Select All", "selection.select-all"),
+        ],
+    ]
+}
+
+/// The macOS View menu sections. macOS also appends its native full-screen
+/// item automatically to a top-level View menu.
+fn macos_view_menu_sections() -> Vec<Vec<(&'static str, &'static str)>> {
+    vec![vec![("Snap to Grid", "win.toggle-grid-snap")]]
+}
+
+/// The macOS Help menu sections. `app.help` is intentionally unregistered
+/// (disabled stub) until a Help system is added; macOS still attaches its
+/// native Help search bar to a top-level Help menu.
+fn macos_help_menu_sections() -> Vec<Vec<(&'static str, &'static str)>> {
+    vec![vec![("Backstage2D Help", "app.help")]]
+}
+
+/// Builds a `gio::Menu` from `(label, action)` sections.
+fn menu_from_sections(sections: Vec<Vec<(&'static str, &'static str)>>) -> gio::Menu {
     let menu = gio::Menu::new();
-    for items in file_menu_sections(macos) {
+    for items in sections {
         let section = gio::Menu::new();
         for (label, action) in items {
             section.append(Some(label), Some(action));
@@ -1761,11 +1790,25 @@ fn file_menu(macos: bool) -> gio::Menu {
     menu
 }
 
-/// The native macOS menu bar. GTK supplies the leftmost Application menu
-/// (wired to `app.quit`) and appends these submenus beside it.
+/// The File menu: New and Open, Save and Save As, Play and Publish, Close
+/// (and Quit on platforms without a native Application menu).
+fn file_menu(macos: bool) -> gio::Menu {
+    menu_from_sections(file_menu_sections(macos))
+}
+
+/// The native macOS menu bar following Apple's Human Interface Guidelines:
+/// File, Edit, View, Window, and Help beside GTK's built-in Application menu.
+/// Calling `set_menubar` replaces GTK's `default-menu`, so we include Edit
+/// and Window (`window-submenu`) explicitly alongside File, View, and Help.
 fn macos_menubar() -> gio::Menu {
     let bar = gio::Menu::new();
     bar.append_submenu(Some("File"), &file_menu(true));
+    bar.append_submenu(Some("Edit"), &menu_from_sections(macos_edit_menu_sections()));
+    bar.append_submenu(Some("View"), &menu_from_sections(macos_view_menu_sections()));
+    let window_menu = gio::MenuItem::new_submenu(Some("Window"), &gio::Menu::new());
+    window_menu.set_attribute_value("gtk-macos-special", Some(&"window-submenu".to_variant()));
+    bar.append_item(&window_menu);
+    bar.append_submenu(Some("Help"), &menu_from_sections(macos_help_menu_sections()));
     bar
 }
 
@@ -1797,6 +1840,7 @@ fn register_file_actions(window: &gtk::ApplicationWindow, sender: &ComponentSend
     add_stateless::<PublishAction>(window, sender, || AppMsg::Publish);
     add_stateless::<PublishWebAction>(window, sender, || AppMsg::PublishWeb);
     add_stateless::<CloseAction>(window, sender, || AppMsg::Close);
+    add_stateless::<ToggleGridSnapAction>(window, sender, || AppMsg::ToggleGridSnap);
     add_stateless::<QuitAction>(&app, sender, || AppMsg::CloseRequested);
 
     let new_accel = primary_accel(false, "n");
@@ -1947,15 +1991,26 @@ mod tests {
     }
 
     #[test]
-    fn macos_menubar_puts_file_items_in_file_submenu_without_duplicate_quit() {
+    fn macos_menubar_has_apple_hig_submenus() {
         let bar: gtk::gio::MenuModel = macos_menubar().into();
-        assert_eq!(bar.n_items(), 1);
-        let title = bar.item_attribute_value(0, "label", None).and_then(|v| v.get::<String>());
-        assert_eq!(title.as_deref(), Some("File"));
-        let file = bar.item_link(0, "submenu").expect("File submenu");
-        let sections = collect_sections(&file);
+        assert_eq!(bar.n_items(), 5);
+        let titles: Vec<Option<String>> = (0..bar.n_items())
+            .map(|i| bar.item_attribute_value(i, "label", None).and_then(|v| v.get::<String>()))
+            .collect();
         assert_eq!(
-            sections,
+            titles,
+            vec![
+                Some("File".into()),
+                Some("Edit".into()),
+                Some("View".into()),
+                Some("Window".into()),
+                Some("Help".into()),
+            ]
+        );
+
+        let file = bar.item_link(0, "submenu").expect("File submenu");
+        assert_eq!(
+            collect_sections(&file),
             vec![
                 vec![("New".into(), "win.new".into()), ("Open…".into(), "win.open".into())],
                 vec![("Save".into(), "win.save".into()), ("Save As…".into(), "win.save-as".into())],
@@ -1967,5 +2022,33 @@ mod tests {
                 vec![("Close".into(), "win.close".into())],
             ]
         );
+
+        let edit = bar.item_link(1, "submenu").expect("Edit submenu");
+        assert_eq!(
+            collect_sections(&edit),
+            vec![
+                vec![("Undo".into(), "text.undo".into()), ("Redo".into(), "text.redo".into())],
+                vec![
+                    ("Cut".into(), "clipboard.cut".into()),
+                    ("Copy".into(), "clipboard.copy".into()),
+                    ("Paste".into(), "clipboard.paste".into()),
+                    ("Delete".into(), "selection.delete".into()),
+                    ("Select All".into(), "selection.select-all".into()),
+                ],
+            ]
+        );
+
+        let view = bar.item_link(2, "submenu").expect("View submenu");
+        assert_eq!(
+            collect_sections(&view),
+            vec![vec![("Snap to Grid".into(), "win.toggle-grid-snap".into())]]
+        );
+
+        assert!(bar.item_link(3, "submenu").is_some());
+        let special = bar.item_attribute_value(3, "gtk-macos-special", None).and_then(|v| v.get::<String>());
+        assert_eq!(special.as_deref(), Some("window-submenu"));
+
+        let help = bar.item_link(4, "submenu").expect("Help submenu");
+        assert_eq!(collect_sections(&help), vec![vec![("Backstage2D Help".into(), "app.help".into())]]);
     }
 }

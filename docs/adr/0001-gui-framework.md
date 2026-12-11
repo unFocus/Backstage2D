@@ -112,8 +112,14 @@ GNOME) first, then macOS and Windows 11. The criteria are now:
   the full suite, GPU included, runs with `scripts/check.sh` on Mac hardware.
 - **macOS native menu bar (2026-12-11 addendum):** On macOS, the editor
   populates the native system menu bar through `GtkApplication::set_menubar`
-  with a **File** submenu and hides the header bar's hamburger `MenuButton`
-  (keeping Undo, Redo, the title, and stage controls in the header bar).
+  with the standard Apple HIG submenus — **File**, **Edit** (preserving
+  GTK's default `text.*`, `clipboard.*`, and `selection.*` entries),
+  **View** (`Snap to Grid`, plus macOS's automatic full-screen item),
+  **Window** (`gtk-macos-special = "window-submenu"`), and **Help** (a
+  stubbed `Backstage2D Help` entry plus macOS's native Help search bar),
+  since setting a menubar replaces GTK's built-in `default-menu` — and
+  hides the header bar's hamburger `MenuButton` (keeping Undo, Redo, the
+  title, and stage controls in the header bar).
   Window-scoped actions (`win.*`) are registered directly on the
   `GtkApplicationWindow`'s `gio::ActionMap` rather than only via
   `insert_action_group`, so GTK's Quartz menubar muxer resolves them; Quit
