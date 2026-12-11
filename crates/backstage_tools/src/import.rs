@@ -1,0 +1,183 @@
+//! File → Import… (Ctrl+R): an SVG becomes a composition in the Library,
+//! and one instance of it goes on top of the edited composition, as
+//! Flash's Import to Stage did. The file itself is kept as a source asset
+//! (`AssetKind::Svg`), which publishing leaves out. Pure: the app reads the
+//! file, sends [`Import::files`] (`WorkingCopy::put_assets`), then submits
+//! [`Import::entry`].
+
+use backstage_core::{
+    Asset, AssetFiles, AssetId, AssetKind, Command, CompId, Entry, Instance, Node, NodeId, NodeKind, Project,
+    TimeMode,
+};
+use backstage_svg::Warning;
+use std::path::{Path, PathBuf};
+
+/// Where imported files are kept in a project folder.
+pub const SOURCES_DIR: &str = "sources";
+
+/// New IDs for one import. The app draws them at random; tests count.
+pub struct Ids<'a> {
+    pub asset: AssetId,
+    pub comp: CompId,
+    pub placed: NodeId,
+    pub nodes: &'a mut dyn FnMut() -> NodeId,
+}
+
+#[derive(Debug)]
+pub struct Import {
+    /// The file's bytes, to send before the entry.
+    pub files: AssetFiles,
+    /// One batch: the source asset, the composition, and the instance.
+    pub entry: Entry,
+    /// The composition made from the file.
+    pub comp: CompId,
+    /// The instance placed on the edited composition.
+    pub placed: NodeId,
+    /// What the import dropped or drew differently.
+    pub warnings: Vec<Warning>,
+}
+
+/// Imports `bytes`, the file `file_name`, into `project`, placing it on top
+/// of composition `edited`.
+pub fn import_entry(
+    project: &Project,
+    edited: CompId,
+    bytes: &[u8],
+    file_name: &str,
+    ids: Ids,
+) -> Result<Import, String> {
+    let target = project.compositions.get(&edited).ok_or("nothing is being edited")?;
+    let file = Path::new(file_name);
+    let stem = file.file_stem().and_then(|s| s.to_str()).filter(|s| !s.is_empty()).unwrap_or("Imported");
+    let extension = file.extension().and_then(|s| s.to_str()).unwrap_or("svg").to_lowercase();
+
+    let name = unique(stem, |n| project.compositions.values().any(|c| c.name == n));
+    let path_for = |n: &str| PathBuf::from(SOURCES_DIR).join(format!("{n}.{extension}"));
+    let file_stem = unique(stem, |n| project.assets.values().any(|a| a.path == path_for(n)));
+    let path = path_for(&file_stem);
+
+    let svg = backstage_svg::import(bytes, &name).map_err(|e| e.to_string())?;
+    let warnings = svg.warnings.clone();
+    let mut comp = svg.into_composition(ids.comp, (ids.nodes)(), &mut *ids.nodes);
+    comp.source = Some(ids.asset);
+
+    let asset_name =
+        path.file_name().map_or_else(|| file_name.to_owned(), |n| n.to_string_lossy().into_owned());
+    let asset = Asset { name: asset_name, path, kind: AssetKind::Svg };
+    let instance = Instance::new(ids.comp, TimeMode::Free { animation: None });
+    let placed = Node::new(name, NodeKind::Instance(instance));
+    let entry = Entry::Do(Command::Batch(vec![
+        Command::AddAsset { id: ids.asset, asset },
+        Command::AddComposition(Box::new(comp)),
+        Command::AddNode {
+            comp: edited,
+            parent: target.root,
+            index: target.nodes[&target.root].children.len(),
+            id: ids.placed,
+            node: Box::new(placed),
+        },
+    ]));
+    let mut files = AssetFiles::new();
+    files.insert(ids.asset, bytes);
+    Ok(Import { files, entry, comp: ids.comp, placed: ids.placed, warnings })
+}
+
+/// `name`, or `name 2`, `name 3`… : the first that isn't `taken`.
+fn unique(name: &str, taken: impl Fn(&str) -> bool) -> String {
+    if !taken(name) {
+        return name.to_owned();
+    }
+    (2..).map(|n| format!("{name} {n}")).find(|n| !taken(n)).expect("some number is free")
+}
+
+/// What to tell the user about an import's warnings, if anything.
+pub fn warnings_text(warnings: &[Warning]) -> Option<String> {
+    (!warnings.is_empty()).then(|| warnings.iter().map(|w| format!("• {w}")).collect::<Vec<_>>().join("\n"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use backstage_core::sample::{self, ids::*};
+    use backstage_core::{Document, NodeKind};
+
+    const ART: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20">
+        <g id="body"><rect id="slab" width="40" height="20" fill="#888"/></g>
+        <text>dropped</text>
+    </svg>"##;
+
+    fn run(project: &Project, edited: CompId, file_name: &str, seed: u64) -> Import {
+        let mut next = seed << 8;
+        let mut nodes = || {
+            next += 1;
+            NodeId::from_raw(next)
+        };
+        let ids = Ids {
+            asset: AssetId::from_raw(seed),
+            comp: CompId::from_raw(seed),
+            placed: NodeId::from_raw(seed << 4),
+            nodes: &mut nodes,
+        };
+        import_entry(project, edited, ART, file_name, ids).unwrap()
+    }
+
+    #[test]
+    fn an_import_adds_the_source_a_composition_and_an_instance_on_top() {
+        let original = sample::bounce();
+        let import = run(&original, STAGE, "Paddle.svg", 0x51);
+        let mut doc = Document::new(original.clone());
+        doc.apply(&import.entry).unwrap();
+        let p = doc.project();
+
+        let asset = &p.assets[&AssetId::from_raw(0x51)];
+        assert_eq!((asset.name.as_str(), asset.kind), ("Paddle.svg", AssetKind::Svg));
+        assert_eq!(asset.path, Path::new("sources/Paddle.svg"));
+        assert_eq!(import.files.get(AssetId::from_raw(0x51)), Some(ART));
+
+        let comp = &p.compositions[&import.comp];
+        assert_eq!(comp.name, "Paddle");
+        assert_eq!(comp.source, Some(AssetId::from_raw(0x51)));
+        assert_eq!(comp.nodes.len(), 3, "root, body, slab");
+
+        let stage = &p.compositions[&STAGE];
+        assert_eq!(stage.nodes[&STAGE_ROOT].children.last(), Some(&import.placed));
+        let NodeKind::Instance(i) = &stage.nodes[&import.placed].kind else { panic!() };
+        assert_eq!(i.comp, import.comp);
+        assert_eq!(stage.nodes[&import.placed].name, "Paddle");
+
+        assert_eq!(warnings_text(&import.warnings).unwrap(), "• 1 text element dropped (text needs a font)");
+
+        // One undo takes it all back.
+        doc.apply(&Entry::Undo).unwrap();
+        assert_eq!(doc.project(), &original);
+    }
+
+    #[test]
+    fn names_and_paths_are_made_unique() {
+        let mut doc = Document::new(sample::bounce());
+        let first = run(doc.project(), STAGE, "ball.svg", 0x61);
+        doc.apply(&first.entry).unwrap();
+        // "Ball" is the sample's; names compare exactly, so "ball" is free.
+        assert_eq!(doc.project().compositions[&first.comp].name, "ball");
+        let second = run(doc.project(), BALL, "ball.svg", 0x62);
+        doc.apply(&second.entry).unwrap();
+        let p = doc.project();
+        assert_eq!(p.compositions[&second.comp].name, "ball 2");
+        assert_eq!(p.assets[&AssetId::from_raw(0x62)].path, Path::new("sources/ball 2.svg"));
+        // Placed inside Ball this time, on top.
+        assert_eq!(p.compositions[&BALL].nodes[&BALL_ROOT].children.last(), Some(&second.placed));
+    }
+
+    #[test]
+    fn a_file_that_isnt_svg_is_refused() {
+        let mut n = || NodeId::from_raw(1);
+        let ids = Ids {
+            asset: AssetId::from_raw(1),
+            comp: CompId::from_raw(1),
+            placed: NodeId::from_raw(2),
+            nodes: &mut n,
+        };
+        let err = import_entry(&sample::bounce(), STAGE, b"hello", "x.svg", ids).unwrap_err();
+        assert!(err.contains("not a readable SVG"), "{err}");
+    }
+}

@@ -62,7 +62,9 @@ pub use project::{
     ProjectSettings, PublishSettings,
 };
 pub use rate::{Accumulator, ParseRateError, Rate};
-pub use shape::{GradientStop, LineCap, LineJoin, Paint, PathCmd, ReliefLayer, Shape, Stroke, StyledPath};
+pub use shape::{
+    FillRule, GradientStop, LineCap, LineJoin, Paint, PathCmd, ReliefLayer, Shape, Stroke, StyledPath,
+};
 pub use song::{Beats, Instrument, Part, Pattern, Song, SongNote};
 pub use sound::{Bus, Music, MusicId, Sound, SoundSource};
 pub use step::{Elapsed, MAX_TICKS_PER_FRAME, Ticker, step};

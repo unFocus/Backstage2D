@@ -89,6 +89,7 @@ cargo run -p brick_breaker --example autopilot -- clear games/brick_breaker/test
 BACKSTAGE_BLESS=1 cargo test -p brick_breaker --test replay   # re-bless replay expectations and frames (look first)
 cargo run -p backstage_core --example scene_dump -- samples/bounce.bs2d 0.5s [--crossfade squash@1s/0.2s]
 BACKSTAGE_BLESS=1 cargo test -p backstage_render --test golden        # re-bless golden images
+BACKSTAGE_BLESS=1 cargo test -p backstage_svg --test render brick_golden   # re-bless the SVG import golden (BACKSTAGE_SVG_KEEP=1 keeps ours and resvg's images)
 BACKSTAGE_BLESS=1 cargo test -p backstage_core sample_matches        # re-bless the sample projects and movie
 BACKSTAGE_BLESS=1 cargo test -p backstage_audio --test golden         # re-bless golden audio (listen first)
 OPUS_TESTVECTORS_DIR=<unpacked RFC 8251 vectors> cargo test -p backstage_audio --lib rfc8251 -- --ignored   # Opus conformance (CI runs it)
@@ -108,7 +109,10 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   shortcut below is `⌘…` on macOS), the File menu lives in the native macOS
   menu bar (`app.quit` in the Application menu) with the header bar's
   hamburger button hidden, and the player also accepts `⌘Q` and
-  `Ctrl+⌘F`. File → Open (Ctrl+O) sends another one to the
+  `Ctrl+⌘F`. File → Import… (Ctrl+R) brings in an SVG as a
+  composition plus an instance of it (`import.rs`, `backstage_svg`; the file
+  is kept as an `AssetKind::Svg` source, which publishing drops).
+  File → Open (Ctrl+O) sends another one to the
   running stage with `Load`; the stage takes no project argument. New is
   Ctrl+N (`Project::blank`, untitled), Save Ctrl+S, Save As Ctrl+Shift+S,
   Quit Ctrl+Q. Play (Ctrl+Enter) publishes to a temporary movie and runs
@@ -167,6 +171,8 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   crate. It talks to the stage only through `backstage_protocol`.
 - Runtime crates (core, protocol, render, script, stage, player) never
   depend on the tools crate, GTK, or Relm4.
+- Only the editor links `backstage_svg` (SVG import, on usvg); runtime
+  crates never do.
 - Nothing depends on `backstage_uidriver`, the test-only input and
   screenshot tool. Tests start it as a binary.
 - The renderer draws `evaluate`'s `Scene`. It never samples animations

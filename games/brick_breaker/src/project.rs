@@ -857,6 +857,7 @@ fn composition(id: CompId, name: &str, nodes: Vec<(NodeId, Node)>, children: Vec
         nodes: map,
         animations: BTreeMap::new(),
         default_animation: None,
+        source: None,
     }
 }
 

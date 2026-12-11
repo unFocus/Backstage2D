@@ -9,8 +9,8 @@ use glam::Vec2;
 use lyon::algorithms::aabb::bounding_box;
 use lyon::algorithms::hit_test::hit_test_path;
 use lyon::math::point;
+use lyon::path::PathEvent;
 use lyon::path::iterator::PathIterator;
-use lyon::path::{FillRule, PathEvent};
 
 /// An axis-aligned rectangle.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -78,7 +78,9 @@ fn hit_shape(shape: &Shape, p: Vec2, slop: f32) -> bool {
     let at = point(p.x, p.y);
     shape.paths.iter().any(|styled| {
         let path = lyon_path(&styled.path);
-        if styled.fill.is_some() && hit_test_path(&at, path.iter(), FillRule::NonZero, TOLERANCE) {
+        if styled.fill.is_some()
+            && hit_test_path(&at, path.iter(), crate::tessellate::lyon_fill_rule(styled.fill_rule), TOLERANCE)
+        {
             return true;
         }
         styled.stroke.as_ref().is_some_and(|s| distance_to(&path, p) <= s.width / 2.0 + slop)
@@ -202,6 +204,17 @@ mod tests {
         assert!(hit_item(&disc, Vec2::new(109.0, 50.0), 0.0, &none()), "just inside the edge");
         assert!(!hit_item(&disc, Vec2::new(111.0, 50.0), 0.0, &none()), "just outside");
         assert!(!hit_item(&disc, Vec2::new(108.0, 58.0), 0.0, &none()), "inside the bounding box's corner");
+    }
+
+    #[test]
+    fn fills_hit_by_their_fill_rule() {
+        use crate::tessellate::tests::framed;
+        let nonzero = framed(backstage_core::FillRule::NonZero);
+        let even_odd = framed(backstage_core::FillRule::EvenOdd);
+        let (nonzero, even_odd) = (item(&nonzero, Affine2::IDENTITY), item(&even_odd, Affine2::IDENTITY));
+        assert!(hit_item(&nonzero, Vec2::new(5.0, 5.0), 0.0, &none()), "nonzero fills the middle");
+        assert!(!hit_item(&even_odd, Vec2::new(5.0, 5.0), 0.0, &none()), "even-odd leaves a hole");
+        assert!(hit_item(&even_odd, Vec2::new(1.0, 5.0), 0.0, &none()), "but fills the frame");
     }
 
     #[test]

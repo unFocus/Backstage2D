@@ -8,6 +8,7 @@ pub mod app;
 pub mod appearance;
 pub mod cli;
 pub mod health;
+pub mod import;
 pub mod layers;
 pub mod library;
 pub mod path;

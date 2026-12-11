@@ -21,6 +21,13 @@
 //!   keyboard) replaces it. The first player's exit is not
 //!   reported as a failure, and the second one keeps running.
 //!
+//! - `BACKSTAGE_SMOKE=import` checks File → Import: once the startup
+//!   project has loaded, it imports the SVG at `BACKSTAGE_SMOKE_IMPORT`
+//!   (as picking it in the dialog does), checks the commit added the
+//!   composition and selected the placed instance, then kills the stage:
+//!   the restarted one must replay the import (its asset's bytes included)
+//!   into a matching document.
+//!
 //! The app calls the hooks below and carries out the [`SmokeStep`]s they
 //! return.
 
@@ -29,6 +36,8 @@ use backstage_core::{CompId, NodeId, Project, Time, Vec2, World, evaluate_from};
 use std::time::Duration;
 
 pub const SMOKE_ENV: &str = "BACKSTAGE_SMOKE";
+/// The file `BACKSTAGE_SMOKE=import` imports.
+pub const SMOKE_IMPORT_ENV: &str = "BACKSTAGE_SMOKE_IMPORT";
 pub const SMOKE_TIMEOUT: Duration = Duration::from_secs(20);
 /// The editor's stage starts paused and draws only when something changes,
 /// so a phase sees just a frame or two; one proves the stage draws.
@@ -121,6 +130,11 @@ pub enum SmokeStep {
     PlayAgain,
     /// Wait a moment, then check that a player still runs.
     CheckPlaying,
+    /// Import the file `BACKSTAGE_SMOKE_IMPORT` names.
+    Import,
+    /// Check what the import's commit left: the composition, and the
+    /// placed instance selected.
+    CheckImport,
     /// Wait a moment, then check that nothing is open (no stage either,
     /// nor one restarting) and open the startup project again.
     Reopen,
@@ -176,6 +190,14 @@ enum Phase {
         first: u64,
         second: u64,
     },
+    /// Import mode: waiting for the startup project to load.
+    ImportStartup,
+    /// Imported; waiting for the commit.
+    AwaitImport,
+    /// Checking the import's result.
+    AwaitImportCheck,
+    /// Killed after the import; waiting for a new stage to replay it.
+    AwaitImportReplay,
     /// Checking the second player still runs a moment later.
     AwaitStillPlaying {
         second: u64,
@@ -221,6 +243,10 @@ impl SmokeTest {
         Self { first_session: None, phase: Phase::PlayStartup, stage_clicks: false }
     }
 
+    fn import() -> Self {
+        Self { first_session: None, phase: Phase::ImportStartup, stage_clicks: false }
+    }
+
     /// The smoke test the environment asks for; `stage_clicks` when the
     /// editor runs under the UI driver.
     pub fn from_env(stage_clicks: bool) -> Option<Self> {
@@ -229,6 +255,7 @@ impl SmokeTest {
             "restore" => Some(Self::restore()),
             "files" => Some(Self::files()),
             "play" => Some(Self::play()),
+            "import" => Some(Self::import()),
             _ => None,
         }
     }
@@ -366,6 +393,11 @@ impl SmokeTest {
     /// The editor's copy applied committed entry `seq`.
     pub fn committed(&mut self, seq: u64) -> Option<SmokeStep> {
         match (&self.phase, seq) {
+            (Phase::AwaitImport, 1) => {
+                eprintln!("smoke: the import committed, checking it");
+                self.phase = Phase::AwaitImportCheck;
+                Some(SmokeStep::CheckImport)
+            }
             (Phase::AwaitNudge, 1) => {
                 eprintln!("smoke: the edit committed, killing stage");
                 self.phase = Phase::AwaitReplay;
@@ -377,6 +409,19 @@ impl SmokeTest {
                 Some(SmokeStep::Pass)
             }
             (phase, seq) => Some(SmokeStep::Fail(format!("unexpected commit {seq} in phase {phase:?}"))),
+        }
+    }
+
+    /// The import's result was checked: `Err` says what's wrong.
+    pub fn import_checked(&mut self, result: Result<(), String>) -> Option<SmokeStep> {
+        match (&self.phase, result) {
+            (Phase::AwaitImportCheck, Ok(())) => {
+                eprintln!("smoke: imported a composition and selected its instance, killing stage");
+                self.phase = Phase::AwaitImportReplay;
+                Some(SmokeStep::Kill)
+            }
+            (Phase::AwaitImportCheck, Err(why)) => Some(SmokeStep::Fail(format!("the import: {why}"))),
+            (phase, _) => Some(SmokeStep::Fail(format!("unexpected import check in phase {phase:?}"))),
         }
     }
 
@@ -460,12 +505,32 @@ impl SmokeTest {
                 self.phase = Phase::Done;
                 return Some(SmokeStep::Pass);
             }
+            Phase::ImportStartup if fresh && !untitled => {
+                eprintln!("smoke: the startup project loaded, importing");
+                self.first_session = Some(session);
+                self.phase = Phase::AwaitImport;
+                return Some(SmokeStep::Import);
+            }
+            Phase::AwaitImportReplay if Some(session) != self.first_session => {
+                if seq != 1 {
+                    return Some(SmokeStep::Fail(format!(
+                        "restarted stage replayed {seq} entries, expected 1"
+                    )));
+                }
+                eprintln!("smoke: the restarted stage replayed the import and matches the editor, passed");
+                self.phase = Phase::Done;
+                return Some(SmokeStep::Pass);
+            }
             Phase::PlayStartup if fresh && !untitled => {
                 eprintln!("smoke: the startup project loaded, Play");
                 self.phase = Phase::AwaitPlayer;
                 return Some(SmokeStep::Play);
             }
-            Phase::FilesStartup | Phase::AwaitBlank | Phase::AwaitReopen | Phase::PlayStartup => {
+            Phase::FilesStartup
+            | Phase::AwaitBlank
+            | Phase::AwaitReopen
+            | Phase::PlayStartup
+            | Phase::ImportStartup => {
                 return Some(SmokeStep::Fail(format!(
                     "unexpected load {loaded:?} in phase {:?}",
                     self.phase

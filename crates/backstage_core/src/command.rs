@@ -478,10 +478,14 @@ fn composition_user(project: &Project, comp: CompId) -> Option<String> {
     })
 }
 
-/// What refers to asset `asset`: a bitmap or text node, or a sound.
+/// What refers to asset `asset`: a composition imported from it, a bitmap
+/// or text node, or a sound.
 /// `None` if nothing does.
 fn asset_user(project: &Project, asset: AssetId) -> Option<String> {
     for c in project.compositions.values() {
+        if c.source == Some(asset) {
+            return Some(format!("{}, imported from it", c.id));
+        }
         for (&id, n) in &c.nodes {
             let uses = match &n.kind {
                 NodeKind::Bitmap(a) => *a == asset,
@@ -1159,6 +1163,13 @@ mod tests {
         p.compositions.get_mut(&BALL).unwrap().nodes.get_mut(&BALL_ROOT).unwrap().children.push(NEW);
         p.validate().unwrap();
         assert!(in_use(p, id).contains(&NEW.to_string()));
+
+        let mut p = with_assets();
+        let svg = AssetId::from_raw(0xf0_0004);
+        p.assets.insert(svg, asset("sources/art.svg", AssetKind::Svg));
+        p.compositions.get_mut(&BALL).unwrap().source = Some(svg);
+        p.validate().unwrap();
+        assert!(in_use(p, svg).contains("imported from it"));
 
         let mut p = with_assets();
         let sound = SoundId::from_raw(1);

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="160" viewBox="0 0 240 160">
+  <style>
+    .plum { fill: #803080; stroke: #200820; stroke-width: 6; stroke-linejoin: bevel; }
+  </style>
+  <rect class="plum" x="10" y="10" width="60" height="60"/>
+  <path id="ring" fill-rule="evenodd" fill="#2080c0"
+        d="M90 10 h60 v60 h-60 Z M105 25 h30 v30 h-30 Z"/>
+  <polyline id="zigzag" points="170,60 185,15 200,60 215,15 230,60"
+            fill="none" stroke="#c04020" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  <g id="faded" opacity="0.5">
+    <circle id="dot" cx="40" cy="115" r="30" fill="#30a040" fill-opacity="0.8"
+            stroke="#000" stroke-width="4" stroke-opacity="0.25"/>
+  </g>
+  <line id="butt" x1="100" y1="110" x2="220" y2="110" stroke="#404040" stroke-width="12"/>
+</svg>

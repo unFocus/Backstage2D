@@ -376,8 +376,14 @@ on its own:
     ([ADR 0004](adr/0004-commands-and-document-authority.md), section 6):
     `ToStage::PutAssets` (protocol v11), stores that only grow in the
     editor and the stage, and the bytes kept for crash recovery.
-  - [ ] **SVG import** (DE-1): File → Import… (Ctrl+R), a `backstage_svg`
-    crate on `usvg`, the source kept, Library sections.
+  - [x] **SVG import** (DE-1): File → Import… (Ctrl+R) makes a composition
+    from an SVG and places an instance of it, in one undoable entry. The
+    `backstage_svg` crate (usvg, editor only) maps groups to group nodes
+    (transforms decomposed exactly) and each path to a shape node; linear
+    gradients convert exactly; even-odd fills (`StyledPath.fill_rule`).
+    The file is kept as a source asset (`AssetKind::Svg`, never
+    published; `Composition.source`), and the Library lists compositions,
+    media, and sources. Fixtures are compared with resvg's rendering.
 - [ ] **Surface layers and shading to normals** (DE-28, DE-29): the glass
   and bronze looks become authored.
 - [ ] **Features and expand** (DE-70, DE-71): repeat, scatter, shatter;

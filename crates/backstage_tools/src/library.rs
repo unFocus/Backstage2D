@@ -1,12 +1,34 @@
-//! The Library panel: the project's compositions and assets. Double-click
-//! (or Enter on) a composition to edit it; the one being edited is
-//! highlighted. Assets are listed but can't be opened yet.
+//! The Library panel: the project's compositions and assets, in sections:
+//! compositions, media (assets that ship: bitmaps, fonts, audio), and
+//! sources (files compositions were imported from, which don't).
+//! Double-click (or Enter on) a composition to edit it; the one being
+//! edited is highlighted. Assets are listed but can't be opened yet.
 
 use backstage_core::{AssetId, AssetKind, CompId, Project};
 use gtk::prelude::*;
 use relm4::prelude::*;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+
+/// The Library's sections, in order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Section {
+    Compositions,
+    /// Assets that ship in the published game.
+    Media,
+    /// Files compositions were imported from: kept, never published.
+    Sources,
+}
+
+impl Section {
+    pub fn title(self) -> &'static str {
+        match self {
+            Section::Compositions => "Compositions",
+            Section::Media => "Media",
+            Section::Sources => "Sources",
+        }
+    }
+}
 
 /// What a library row stands for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,15 +39,17 @@ pub enum Item {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LibraryRow {
+    pub section: Section,
     pub item: Item,
     pub name: String,
-    /// "Start scene: Title", "Scene: Play", "2 animations", "Bitmap", …
+    /// "Start scene: Title", "Scene: Play", "from paddle.svg",
+    /// "2 animations", "Bitmap", …
     pub detail: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct LibraryModel {
-    /// Compositions, then assets, each sorted by name.
+    /// By section, then by name.
     pub rows: Vec<LibraryRow>,
     /// The composition being edited.
     pub editing: Option<CompId>,
@@ -50,12 +74,15 @@ impl LibraryModel {
             .compositions
             .values()
             .map(|c| LibraryRow {
+                section: Section::Compositions,
                 item: Item::Composition(c.id),
                 name: c.name.clone(),
-                detail: scene_detail(project, c.id).unwrap_or_else(|| match c.animations.len() {
-                    1 => "1 animation".to_owned(),
-                    n => format!("{n} animations"),
-                }),
+                detail: scene_detail(project, c.id)
+                    .or_else(|| Some(format!("from {}", project.assets.get(&c.source?)?.name)))
+                    .unwrap_or_else(|| match c.animations.len() {
+                        1 => "1 animation".to_owned(),
+                        n => format!("{n} animations"),
+                    }),
             })
             .collect();
         comps.sort_by(by_name);
@@ -63,17 +90,19 @@ impl LibraryModel {
             .assets
             .iter()
             .map(|(id, a)| LibraryRow {
+                section: if a.kind.ships() { Section::Media } else { Section::Sources },
                 item: Item::Asset(*id),
                 name: a.name.clone(),
                 detail: match a.kind {
                     AssetKind::Bitmap => "Bitmap",
                     AssetKind::Font => "Font",
                     AssetKind::Audio => "Audio",
+                    AssetKind::Svg => "SVG source",
                 }
                 .to_owned(),
             })
             .collect();
-        assets.sort_by(by_name);
+        assets.sort_by(|a, b| a.section.cmp(&b.section).then_with(|| by_name(a, b)));
         comps.extend(assets);
         LibraryModel { rows: comps, editing: Some(editing) }
     }
@@ -109,6 +138,8 @@ pub enum LibraryOutput {
 pub struct LibraryWidgets {
     list: gtk::ListBox,
     built: Option<Vec<LibraryRow>>,
+    /// Each row's section, for the list's headers.
+    sections: Rc<RefCell<Vec<Section>>>,
 }
 
 impl SimpleComponent for Library {
@@ -139,12 +170,31 @@ impl SimpleComponent for Library {
                 s.input(LibraryMsg::Activated(row.index() as usize));
             }
         });
+        // A heading over the first row of each section.
+        let sections: Rc<RefCell<Vec<Section>>> = Rc::default();
+        let of = sections.clone();
+        list.set_header_func(move |row, before| {
+            let sections = of.borrow();
+            let section = |r: &gtk::ListBoxRow| sections.get(r.index() as usize).copied();
+            let this = section(row);
+            if this.is_some() && this != before.and_then(section) {
+                let heading = gtk::Label::new(this.map(Section::title));
+                heading.set_xalign(0.0);
+                heading.set_margin_start(8);
+                heading.set_margin_top(6);
+                heading.add_css_class("dim-label");
+                heading.add_css_class("caption-heading");
+                row.set_header(Some(&heading));
+            } else {
+                row.set_header(None::<&gtk::Widget>);
+            }
+        });
         let scroller = gtk::ScrolledWindow::new();
         scroller.set_hscrollbar_policy(gtk::PolicyType::Never);
         scroller.set_vexpand(true);
         scroller.set_child(Some(&list));
         root.append(&scroller);
-        ComponentParts { model, widgets: LibraryWidgets { list, built: None } }
+        ComponentParts { model, widgets: LibraryWidgets { list, built: None, sections } }
     }
 
     fn update(&mut self, msg: LibraryMsg, sender: ComponentSender<Self>) {
@@ -164,6 +214,7 @@ impl SimpleComponent for Library {
             while let Some(child) = w.list.first_child() {
                 w.list.remove(&child);
             }
+            *w.sections.borrow_mut() = self.model.rows.iter().map(|r| r.section).collect();
             for row in &self.model.rows {
                 let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
                 line.set_margin_start(8);
@@ -183,6 +234,7 @@ impl SimpleComponent for Library {
                 }
                 w.list.append(&line);
             }
+            w.list.invalidate_headers();
             w.built = Some(self.model.rows.clone());
         }
         let editing = self
@@ -205,7 +257,7 @@ mod tests {
     use backstage_core::{Asset, AssetId};
 
     #[test]
-    fn compositions_then_assets_sorted_with_the_stage_marked() {
+    fn sections_sorted_with_the_stage_and_sources_marked() {
         let mut project = sample::bounce();
         project.assets.insert(
             AssetId::from_raw(2),
@@ -215,16 +267,25 @@ mod tests {
             AssetId::from_raw(1),
             Asset { name: "Logo.png".into(), path: "assets/logo.png".into(), kind: AssetKind::Bitmap },
         );
+        project.assets.insert(
+            AssetId::from_raw(3),
+            Asset { name: "blinker.svg".into(), path: "sources/blinker.svg".into(), kind: AssetKind::Svg },
+        );
+        project.compositions.get_mut(&BLINKER).unwrap().source = Some(AssetId::from_raw(3));
+        project.validate().unwrap();
         let model = LibraryModel::build(&project, BALL);
-        let rows: Vec<_> = model.rows.iter().map(|r| (r.name.as_str(), r.detail.as_str())).collect();
+        let rows: Vec<_> =
+            model.rows.iter().map(|r| (r.section, r.name.as_str(), r.detail.as_str())).collect();
+        use Section::*;
         assert_eq!(
             rows,
             [
-                ("Ball", "2 animations"),
-                ("Blinker", "1 animation"),
-                ("Stage", "Start scene: Stage"),
-                ("Logo.png", "Bitmap"),
-                ("zap.wav", "Audio")
+                (Compositions, "Ball", "2 animations"),
+                (Compositions, "Blinker", "from blinker.svg"),
+                (Compositions, "Stage", "Start scene: Stage"),
+                (Media, "Logo.png", "Bitmap"),
+                (Media, "zap.wav", "Audio"),
+                (Sources, "blinker.svg", "SVG source"),
             ]
         );
         assert_eq!(model.editing, Some(BALL));
@@ -251,8 +312,12 @@ mod tests {
         let model = LibraryModel::build(&project, STAGE);
         let comps: Vec<_> = model.rows.iter().filter_map(edit_target).collect();
         assert_eq!(comps, [BALL, BLINKER, STAGE]);
-        let asset =
-            LibraryRow { item: Item::Asset(AssetId::from_raw(1)), name: "a".into(), detail: String::new() };
+        let asset = LibraryRow {
+            section: Section::Media,
+            item: Item::Asset(AssetId::from_raw(1)),
+            name: "a".into(),
+            detail: String::new(),
+        };
         assert_eq!(edit_target(&asset), None);
     }
 }

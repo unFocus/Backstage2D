@@ -16,6 +16,7 @@ backstage_protocol = { path = "crates/backstage_protocol" }
 backstage_player = { path = "crates/backstage_player" }
 backstage_render = { path = "crates/backstage_render" }
 backstage_script = { path = "crates/backstage_script" }
+backstage_svg = { path = "crates/backstage_svg" }
 
 anyhow = "1.0.104"
 getrandom = "0.4.3"
@@ -75,6 +76,12 @@ wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
 insta = "1.48.0"
 proptest = "1.11.0"
 serde_json = "1.0.151"
+
+# SVG import (backstage_svg), the editor only: usvg resolves CSS, `use`,
+# units, and shapes into paths (Apache-2.0 OR MIT). No text: no fonts. resvg
+# renders the same files for the import's tests.
+usvg = { version = "0.51.0", default-features = false, features = ["svgz"] }
+resvg = { version = "0.51.0", default-features = false }
 
 # Tools (GUI) only. Runtime-side crates must not depend on these.
 gtk = { package = "gtk4", version = "0.11.5", features = ["v4_14"] }

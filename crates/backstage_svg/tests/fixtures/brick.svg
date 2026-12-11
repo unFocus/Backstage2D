@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- A carved stone brick, marked up the way Inkscape saves: layers as
+     groups with labels, styles inline, a transformed layer, gradients
+     linked through xlink:href. Drawn by hand for the import's tests. -->
+<svg
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:xlink="http://www.w3.org/1999/xlink"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   width="128mm" height="64mm" viewBox="0 0 128 64" version="1.1" id="svg1">
+  <sodipodi:namedview id="namedview1" pagecolor="#ffffff" inkscape:document-units="mm"/>
+  <defs id="defs1">
+    <linearGradient id="stoneStops" inkscape:collect="always">
+      <stop style="stop-color:#b9b2a3;stop-opacity:1" offset="0" id="stop1"/>
+      <stop style="stop-color:#8a8274;stop-opacity:1" offset="0.55" id="stop2"/>
+      <stop style="stop-color:#5f584d;stop-opacity:1" offset="1" id="stop3"/>
+    </linearGradient>
+    <linearGradient inkscape:collect="always" xlink:href="#stoneStops" id="stoneFace"
+       x1="8" y1="6" x2="22" y2="60" gradientUnits="userSpaceOnUse"/>
+    <radialGradient inkscape:collect="always" id="emberGlow" cx="96" cy="32" r="14"
+       gradientUnits="userSpaceOnUse">
+      <stop style="stop-color:#ffe08a;stop-opacity:1" offset="0" id="stop4"/>
+      <stop style="stop-color:#e2661a;stop-opacity:0.9" offset="0.7" id="stop5"/>
+      <stop style="stop-color:#7a2306;stop-opacity:0" offset="1" id="stop6"/>
+    </radialGradient>
+  </defs>
+  <g inkscape:label="Body" inkscape:groupmode="layer" id="body">
+    <path id="slab" style="fill:url(#stoneFace);stroke:#2e2a24;stroke-width:1.5;stroke-linejoin:round"
+       d="M 6,4 H 122 C 124.2,4 126,5.8 126,8 V 56 C 126,58.2 124.2,60 122,60 H 6 C 3.8,60 2,58.2 2,56 V 8 C 2,5.8 3.8,4 6,4 Z"/>
+    <path id="bevel" style="fill:none;stroke:#d8d1c2;stroke-width:1;stroke-opacity:0.6"
+       d="M 7,7 H 121 V 57"/>
+  </g>
+  <g inkscape:label="Carving" inkscape:groupmode="layer" id="carving" transform="translate(4,2)">
+    <path id="scroll" style="fill:none;stroke:#3b352d;stroke-width:3;stroke-linecap:round"
+       d="m 14,46 c 0,-12 10,-16 18,-12 8,4 6,14 -2,14 -6,0 -6,-8 0,-8 M 40,18 c 0,12 10,16 18,12 8,-4 6,-14 -2,-14 -6,0 -6,8 0,8"/>
+    <path id="ring" style="fill:#4a4339;fill-rule:evenodd"
+       d="m 92,30 a 13,13 0 1 1 -26,0 13,13 0 1 1 26,0 z m -5,0 a 8,8 0 1 0 -16,0 8,8 0 1 0 16,0 z"/>
+  </g>
+  <g inkscape:label="Ember" inkscape:groupmode="layer" id="ember" style="opacity:0.85">
+    <circle id="glow" cx="96" cy="32" r="14" style="fill:url(#emberGlow)"/>
+    <ellipse id="spark" cx="96" cy="32" rx="3" ry="5" transform="rotate(20 96 32)" style="fill:#fff6d8"/>
+  </g>
+</svg>

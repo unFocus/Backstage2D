@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="200" height="200">
+  <defs>
+    <filter id="blur"><feGaussianBlur stdDeviation="2"/></filter>
+    <clipPath id="clip"><rect width="50" height="50"/></clipPath>
+    <mask id="mask"><rect width="100" height="100" fill="#fff"/></mask>
+    <pattern id="dots" width="10" height="10" patternUnits="userSpaceOnUse"><circle cx="5" cy="5" r="2"/></pattern>
+    <linearGradient id="repeat" spreadMethod="repeat" x2="0.2"><stop offset="0" stop-color="#000"/><stop offset="1" stop-color="#fff"/></linearGradient>
+    <radialGradient id="focal" fx="0.2" fy="0.2"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#000"/></radialGradient>
+  </defs>
+  <text x="10" y="20">Hello <tspan>there</tspan></text>
+  <text x="10" y="40">Again</text>
+  <image x="0" y="0" width="10" height="10" xlink:href="data:image/png;base64,iVBORw0KGgo="/>
+  <g filter="url(#blur)"><rect x="10" y="50" width="20" height="20"/></g>
+  <g clip-path="url(#clip)"><rect x="40" y="50" width="20" height="20"/></g>
+  <g mask="url(#mask)"><rect x="70" y="50" width="20" height="20"/></g>
+  <rect x="100" y="50" width="20" height="20" fill="url(#dots)"/>
+  <line x1="10" y1="90" x2="100" y2="90" stroke="#000" stroke-width="2" stroke-dasharray="4 2"/>
+  <rect x="10" y="100" width="50" height="20" fill="url(#repeat)"/>
+  <rect x="70" y="100" width="50" height="20" fill="url(#focal)"/>
+  <g style="mix-blend-mode: hue"><rect x="130" y="100" width="20" height="20" fill="#f00"/></g>
+  <rect x="10" y="130" width="30" height="30" fill="#0a0" stroke="#000" stroke-width="6" paint-order="stroke"/>
+</svg>

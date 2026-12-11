@@ -54,6 +54,7 @@ impl Project {
             nodes: BTreeMap::from([(root, Node::new("stage", NodeKind::Group))]),
             animations: BTreeMap::from([(main, Animation::new("main", Time::from_secs(1), LoopMode::Loop))]),
             default_animation: Some(main),
+            source: None,
         };
         Self {
             settings: ProjectSettings::default(),
@@ -272,6 +273,10 @@ pub struct Composition {
     pub animations: BTreeMap<AnimId, Animation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_animation: Option<AnimId>,
+    /// The source asset (an SVG) it was imported from, for the editor; a
+    /// re-import can find it. Publishing clears it, as it drops the source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<AssetId>,
 }
 
 impl Composition {
@@ -285,6 +290,7 @@ impl Composition {
             name,
             animations: BTreeMap::new(),
             default_animation: None,
+            source: None,
         }
     }
 
@@ -334,6 +340,16 @@ pub enum AssetKind {
     Bitmap,
     Font,
     Audio,
+    /// An SVG a composition was imported from (`Composition::source`): kept
+    /// for the editor, never published.
+    Svg,
+}
+
+impl AssetKind {
+    /// Whether published movies carry it. Sources stay with the project.
+    pub fn ships(self) -> bool {
+        !matches!(self, AssetKind::Svg)
+    }
 }
 
 fn is_false(v: &bool) -> bool {

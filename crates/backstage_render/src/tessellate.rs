@@ -122,6 +122,14 @@ pub(crate) fn lyon_path(cmds: &[PathCmd]) -> Path {
 }
 
 /// Tessellates every styled path of `shape` (fill, then stroke) into one mesh.
+/// lyon's spelling of a path's fill rule.
+pub(crate) fn lyon_fill_rule(rule: backstage_core::FillRule) -> lyon::tessellation::FillRule {
+    match rule {
+        backstage_core::FillRule::NonZero => lyon::tessellation::FillRule::NonZero,
+        backstage_core::FillRule::EvenOdd => lyon::tessellation::FillRule::EvenOdd,
+    }
+}
+
 pub fn tessellate(shape: &Shape) -> Mesh {
     let mut buffers: VertexBuffers<Vertex, u32> = VertexBuffers::new();
     let mut paints = Vec::new();
@@ -134,8 +142,7 @@ pub fn tessellate(shape: &Shape) -> Mesh {
             let index = paints.len() as u32;
             paints.push(gpu_paint(paint));
             paint_paths.push(path_index as u32);
-            let options =
-                FillOptions::tolerance(TOLERANCE).with_fill_rule(lyon::tessellation::FillRule::NonZero);
+            let options = FillOptions::tolerance(TOLERANCE).with_fill_rule(lyon_fill_rule(styled.fill_rule));
             let result = fill.tessellate_path(
                 &path,
                 &options,
@@ -214,7 +221,7 @@ pub fn tessellate_outline(shape: &Shape, color: Color) -> Mesh {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use backstage_core::{Color, GradientStop, Stroke, Vec2};
 
@@ -244,6 +251,42 @@ mod tests {
             min >= -OUTLINE_WIDTH && max <= 10.0 + OUTLINE_WIDTH,
             "not the shape's own wide stroke: {min}..{max}"
         );
+    }
+
+    /// A 10 × 10 square with a 4 × 4 square inside it, wound the same way.
+    pub(crate) fn framed(rule: backstage_core::FillRule) -> Shape {
+        use backstage_core::{PathCmd::*, StyledPath};
+        let square = |x: f32, y: f32, s: f32| {
+            vec![
+                MoveTo(Vec2::new(x, y)),
+                LineTo(Vec2::new(x + s, y)),
+                LineTo(Vec2::new(x + s, y + s)),
+                LineTo(Vec2::new(x, y + s)),
+                Close,
+            ]
+        };
+        let mut path = square(0.0, 0.0, 10.0);
+        path.extend(square(3.0, 3.0, 4.0));
+        let styled =
+            StyledPath { fill_rule: rule, ..StyledPath::new(path, Some(Paint::Solid(Color::BLACK)), None) };
+        Shape { paths: vec![styled], relief: Vec::new() }
+    }
+
+    #[test]
+    fn even_odd_leaves_a_hole_where_nonzero_fills() {
+        let area = |mesh: Mesh| -> f32 {
+            mesh.indices
+                .chunks(3)
+                .map(|t| {
+                    let [a, b, c] = [0, 1, 2].map(|i| Vec2::from(mesh.vertices[t[i] as usize].pos));
+                    (b - a).perp_dot(c - a).abs() / 2.0
+                })
+                .sum()
+        };
+        let nonzero = area(tessellate(&framed(backstage_core::FillRule::NonZero)));
+        let even_odd = area(tessellate(&framed(backstage_core::FillRule::EvenOdd)));
+        assert!((nonzero - 100.0).abs() < 1e-3, "{nonzero}");
+        assert!((even_odd - 84.0).abs() < 1e-3, "{even_odd}");
     }
 
     #[test]

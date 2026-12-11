@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 240 240">
+  <defs>
+    <linearGradient id="user" gradientUnits="userSpaceOnUse" x1="10" y1="10" x2="110" y2="10">
+      <stop offset="0" stop-color="#ff0000"/>
+      <stop offset="1" stop-color="#0000ff" stop-opacity="0.5"/>
+    </linearGradient>
+    <linearGradient id="box" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffff00"/>
+      <stop offset="1" stop-color="#008000"/>
+    </linearGradient>
+    <linearGradient id="slanted" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="100" y2="0"
+                    gradientTransform="translate(10 130) skewX(30) scale(1 2)">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#000000"/>
+    </linearGradient>
+    <radialGradient id="round" cx="185" cy="60" r="50" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffd080"/>
+      <stop offset="1" stop-color="#e86a10"/>
+    </radialGradient>
+    <radialGradient id="squashed" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#4040a0"/>
+    </radialGradient>
+  </defs>
+  <rect x="10" y="10" width="100" height="100" fill="url(#user)"/>
+  <rect x="130" y="10" width="100" height="100" fill="url(#round)"/>
+  <rect x="10" y="130" width="100" height="100" fill="url(#slanted)"/>
+  <rect x="130" y="150" width="100" height="60" fill="url(#squashed)"/>
+  <rect x="120" y="120" width="8" height="110" fill="url(#box)"/>
+</svg>

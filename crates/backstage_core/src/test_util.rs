@@ -138,8 +138,8 @@ pub fn pick(p: &Project, seed: &Seed) -> Command {
                 // A negative radius is invalid, and must fail cleanly.
                 NodeKind::Light(crate::Light::new(crate::Color::WHITE, 2.0, x, 10.0))
             } else if n[3] % 4 == 2 && !assets.is_empty() {
-                // Whatever kind the asset is: a bitmap of a font is fine,
-                // and keeps the asset from being removed.
+                // Whatever kind the asset is: only a bitmap's will do, and
+                // the others must fail cleanly.
                 NodeKind::Bitmap(assets[nth(assets.len(), n[1])])
             } else {
                 NodeKind::Group
@@ -189,7 +189,7 @@ pub fn pick(p: &Project, seed: &Seed) -> Command {
                 0 => "../outside.png".to_owned(),
                 i => format!("assets/a{}.bin", i % 4),
             };
-            let kind = [AssetKind::Bitmap, AssetKind::Font, AssetKind::Audio][n[2] % 3];
+            let kind = [AssetKind::Bitmap, AssetKind::Font, AssetKind::Audio, AssetKind::Svg][n[2] % 4];
             AddAsset { id, asset: Asset { name: path.clone(), path: path.into(), kind } }
         }
         14 => RemoveAsset(

@@ -237,6 +237,7 @@ fn title() -> Composition {
         nodes,
         animations: BTreeMap::new(),
         default_animation: None,
+        source: None,
     }
 }
 
@@ -271,6 +272,7 @@ pub fn crowd(pairs: u32) -> Project {
         ]),
         animations: BTreeMap::new(),
         default_animation: None,
+        source: None,
     };
     let mut project = bounce();
     let stage = project.compositions.get_mut(&STAGE).expect("the sample has a stage");
@@ -367,6 +369,7 @@ fn stage() -> Composition {
         nodes,
         animations: BTreeMap::from([(STAGE_MAIN, main)]),
         default_animation: Some(STAGE_MAIN),
+        source: None,
     }
 }
 
@@ -425,6 +428,7 @@ fn ball() -> Composition {
         nodes,
         animations: BTreeMap::from([(BALL_BOUNCE, bounce), (BALL_SQUASH, squash)]),
         default_animation: Some(BALL_BOUNCE),
+        source: None,
     }
 }
 
@@ -461,6 +465,7 @@ fn blinker() -> Composition {
         nodes,
         animations: BTreeMap::from([(BLINKER_BLINK, blink)]),
         default_animation: Some(BLINKER_BLINK),
+        source: None,
     }
 }
 

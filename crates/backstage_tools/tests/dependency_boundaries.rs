@@ -110,6 +110,25 @@ fn nothing_ships_the_ui_test_driver() {
 }
 
 #[test]
+fn only_the_editor_links_svg_import() {
+    // SVG import is an editing tool: shipped games and the stage never
+    // parse SVG.
+    let graph = Graph::load();
+    for root in [
+        "backstage_core",
+        "backstage_protocol",
+        "backstage_render",
+        "backstage_script",
+        "backstage_stage",
+        "backstage_player",
+        "backstage_web",
+        "backstage_audio",
+    ] {
+        assert_excludes(&graph, root, &["backstage_svg", "usvg", "resvg"]);
+    }
+}
+
+#[test]
 fn only_the_player_links_audio() {
     // ADR 0012: decoding and the mixer are the player's; the editor's tools
     // never link audio, and the stage stays silent for now.

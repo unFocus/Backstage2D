@@ -45,6 +45,12 @@ pub enum ValidationError {
     MissingAnimation { comp: CompId, context: String, target: CompId, anim: AnimId },
     #[error("{comp}: node {node} refers to missing asset {asset}")]
     MissingAsset { comp: CompId, node: NodeId, asset: AssetId },
+    #[error("{comp}: bitmap {node} uses asset {asset}, which isn't a bitmap")]
+    NotABitmap { comp: CompId, node: NodeId, asset: AssetId },
+    #[error("{comp} was imported from missing asset {asset}")]
+    MissingSource { comp: CompId, asset: AssetId },
+    #[error("{comp} was imported from asset {asset}, which isn't a source file")]
+    NotASource { comp: CompId, asset: AssetId },
     #[error("{comp}: text {node} uses asset {asset}, which isn't a font")]
     NotAFont { comp: CompId, node: NodeId, asset: AssetId },
     #[error("{comp}: text {node} has size {size} and weight {weight} (the size must be over 0)")]
@@ -150,6 +156,7 @@ impl Project {
             check_tree(comp, &mut errors);
             check_nodes(self, comp, &mut errors);
             check_animations(comp, &mut errors);
+            check_source(self, comp, &mut errors);
         }
         check_recursion(self, &mut errors);
         check_clocks(self, &mut errors);
@@ -172,6 +179,7 @@ impl Project {
             check_tree(comp, &mut errors);
             check_nodes(self, comp, &mut errors);
             check_animations(comp, &mut errors);
+            check_source(self, comp, &mut errors);
         }
         check_recursion(self, &mut errors);
         if errors.is_empty() { Ok(()) } else { Err(errors) }
@@ -415,6 +423,18 @@ fn check_sounds(project: &Project, errors: &mut Vec<ValidationError>) {
     }
 }
 
+/// A composition's source, if it has one, is a declared source asset.
+fn check_source(project: &Project, comp: &Composition, errors: &mut Vec<ValidationError>) {
+    let Some(asset) = comp.source else { return };
+    match project.assets.get(&asset) {
+        None => errors.push(ValidationError::MissingSource { comp: comp.id, asset }),
+        Some(a) if a.kind != AssetKind::Svg => {
+            errors.push(ValidationError::NotASource { comp: comp.id, asset })
+        }
+        Some(_) => {}
+    }
+}
+
 fn check_nodes(project: &Project, comp: &Composition, errors: &mut Vec<ValidationError>) {
     let c = comp.id;
     for (&id, node) in &comp.nodes {
@@ -455,9 +475,13 @@ fn check_nodes(project: &Project, comp: &Composition, errors: &mut Vec<Validatio
                     errors.push(ValidationError::MissingClock { comp: c, node: id, clock });
                 }
             }
-            NodeKind::Bitmap(asset) if !project.assets.contains_key(asset) => {
-                errors.push(ValidationError::MissingAsset { comp: c, node: id, asset: *asset });
-            }
+            NodeKind::Bitmap(asset) => match project.assets.get(asset) {
+                None => errors.push(ValidationError::MissingAsset { comp: c, node: id, asset: *asset }),
+                Some(a) if a.kind != AssetKind::Bitmap => {
+                    errors.push(ValidationError::NotABitmap { comp: c, node: id, asset: *asset })
+                }
+                Some(_) => {}
+            },
             NodeKind::Text(text) => {
                 match project.assets.get(&text.font) {
                     None => {
@@ -845,6 +869,41 @@ mod tests {
             &e,
             |e| matches!(e, E::RecursiveComposition(cycle) if cycle.contains(&STAGE) && cycle.contains(&BALL))
         ));
+    }
+
+    #[test]
+    fn bitmaps_and_sources_need_their_kind_of_asset() {
+        let asset = AssetId::from_raw(1);
+        let declare = |p: &mut Project, kind| {
+            p.assets.insert(asset, crate::Asset { name: "a".into(), path: "assets/a".into(), kind });
+        };
+        let bitmap = |p: &mut Project| {
+            p.compositions.get_mut(&BALL).unwrap().nodes.get_mut(&BALL_BODY).unwrap().kind =
+                NodeKind::Bitmap(asset);
+        };
+        let source = |p: &mut Project| p.compositions.get_mut(&BALL).unwrap().source = Some(asset);
+
+        let mut valid = sample::bounce();
+        declare(&mut valid, crate::AssetKind::Bitmap);
+        bitmap(&mut valid);
+        valid.validate().unwrap();
+        let mut valid = sample::bounce();
+        declare(&mut valid, crate::AssetKind::Svg);
+        source(&mut valid);
+        valid.validate().unwrap();
+
+        let e = errors(|p| {
+            declare(p, crate::AssetKind::Svg);
+            bitmap(p)
+        });
+        assert!(has(&e, |e| matches!(e, E::NotABitmap { asset: a, .. } if *a == asset)));
+        let e = errors(source);
+        assert!(has(&e, |e| matches!(e, E::MissingSource { comp: BALL, .. })));
+        let e = errors(|p| {
+            declare(p, crate::AssetKind::Bitmap);
+            source(p)
+        });
+        assert!(has(&e, |e| matches!(e, E::NotASource { comp: BALL, .. })));
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! The editor window: panels around a live stage section.
 
 use crate::health::{AfterExit, StageHealth};
+use crate::import;
 use crate::layers::{self, Layers, LayersModel, LayersMsg, LayersOutput};
 use crate::library::{Library, LibraryModel, LibraryMsg, LibraryOutput};
 use crate::path;
@@ -15,11 +16,11 @@ use crate::timeline::{Playhead, Timeline, TimelineModel, TimelineMsg, TimelineOu
 use crate::tree;
 use crate::ui_driver::UiDriver;
 use crate::web_publish;
-use crate::working_copy::{self, CommitError, SaveToError, WorkingCopy};
+use crate::working_copy::{self, CommitError, PutError, SaveToError, WorkingCopy};
 use backstage_core::edit::{self, At};
 use backstage_core::{
-    Animation, AssetFiles, Command, CompId, EditorPrefs, Entry, NodeId, NodeKind, Project, Time, TimeGrid,
-    Vec2,
+    Animation, AssetFiles, AssetId, Command, CompId, EditorPrefs, Entry, NodeId, NodeKind, Project, Time,
+    TimeGrid, Vec2,
 };
 use backstage_protocol::{CursorKind, Modifiers, PointerAt, PointerEvent, ToStage};
 use gtk::{gdk, gio, glib, prelude::*};
@@ -129,6 +130,7 @@ relm4::new_stateless_action!(QuitAction, AppActions, "quit");
 relm4::new_action_group!(WinActions, "win");
 relm4::new_stateless_action!(NewAction, WinActions, "new");
 relm4::new_stateless_action!(OpenAction, WinActions, "open");
+relm4::new_stateless_action!(ImportAction, WinActions, "import");
 relm4::new_stateless_action!(SaveAction, WinActions, "save");
 relm4::new_stateless_action!(SaveAsAction, WinActions, "save-as");
 relm4::new_stateless_action!(PlayAction, WinActions, "play");
@@ -182,6 +184,9 @@ pub struct App {
     /// one primary. The editor owns it; the stage mirrors it (ADR 0005).
     selection: Vec<NodeId>,
     selection_sync: SelectionSync,
+    /// An import's request, and the instance it places in a composition:
+    /// selected when the stage commits it.
+    pending_select: Option<(u64, CompId, NodeId)>,
     layers: Controller<Layers>,
     library: Controller<Library>,
     /// Expanded tree nodes: editor session state, shared by Layers and the
@@ -262,6 +267,10 @@ pub enum AppMsg {
     Publish,
     /// The user picked where to publish an untitled project.
     PublishTo(PathBuf),
+    /// File → Import… (Ctrl+R): pick an SVG to bring in.
+    Import,
+    /// The user picked a file to import.
+    ImportPath(PathBuf),
     /// File → Publish for Web…: write a static WebGPU/WASM folder.
     PublishWeb,
     /// The user picked the output folder for Publish for Web.
@@ -478,6 +487,7 @@ impl SimpleComponent for App {
             properties: Properties::builder().launch(()).forward(sender.input_sender(), AppMsg::Properties),
             selection: Vec::new(),
             selection_sync: SelectionSync::default(),
+            pending_select: None,
             layers: Layers::builder().launch(()).forward(sender.input_sender(), AppMsg::Layers),
             library: Library::builder().launch(()).forward(sender.input_sender(), AppMsg::Library),
             expanded: BTreeSet::new(),
@@ -641,6 +651,8 @@ impl SimpleComponent for App {
                 Ok(path) => self.publish_to(&path),
                 Err(e) => self.alert("Could not publish", &e),
             },
+            AppMsg::Import => self.import(&sender),
+            AppMsg::ImportPath(path) => self.import_path(&path),
             AppMsg::PublishWeb => self.publish_web(&sender),
             AppMsg::PublishWebTo { runtime, output } => self.publish_web_to(&runtime, &output),
             AppMsg::OpenPath { path, discard } => self.open_path(&path, discard, &sender),
@@ -1146,6 +1158,73 @@ impl App {
         }
     }
 
+    /// File → Import…: picks an SVG file to import.
+    fn import(&mut self, sender: &ComponentSender<Self>) {
+        if self.copy.is_none() {
+            return;
+        }
+        let filter = gtk::FileFilter::new();
+        filter.set_name(Some("SVG images"));
+        filter.add_suffix("svg");
+        filter.add_suffix("svgz");
+        let filters = gio::ListStore::new::<gtk::FileFilter>();
+        filters.append(&filter);
+        let dialog = gtk::FileDialog::builder().title("Import").modal(true).filters(&filters).build();
+        let s = sender.clone();
+        dialog.open(Some(&self.window), None::<&gio::Cancellable>, move |picked| {
+            if let Some(path) = picked.ok().and_then(|f| f.path()) {
+                s.input(AppMsg::ImportPath(path));
+            }
+        });
+    }
+
+    /// Imports the file at `path` into the edited composition: its bytes go
+    /// to the stage first, then one entry adds the source, the composition,
+    /// and an instance on top, which is selected once it commits.
+    fn import_path(&mut self, path: &Path) {
+        let Some(edited) = self.edited() else { return };
+        if !self.stage_ready {
+            return self.alert("Could not import", "The stage isn't ready yet; try again in a moment.");
+        }
+        let bytes = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(e) => return self.alert("Could not import", &format!("{}: {e}", path.display())),
+        };
+        let Some(copy) = self.copy.as_mut() else { return };
+        let file_name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let mut nodes = NodeId::new;
+        let ids = import::Ids {
+            asset: AssetId::new(),
+            comp: CompId::new(),
+            placed: NodeId::new(),
+            nodes: &mut nodes,
+        };
+        let imported = match import::import_entry(copy.document().project(), edited, &bytes, &file_name, ids)
+        {
+            Ok(imported) => imported,
+            Err(e) => return self.alert("Could not import", &format!("{}: {e}", path.display())),
+        };
+        match copy.put_assets(&imported.files) {
+            Ok(message) => self.supervisor.send(&message),
+            Err(PutError::AutosaveFailed { message, error }) => {
+                eprintln!("autosave failed: {error}");
+                self.banner =
+                    Some(format!("Autosave failed: {error}\nEdits from now on are only in memory."));
+                self.supervisor.send(&message);
+            }
+            Err(e @ PutError::Conflict(_)) => return self.alert("Could not import", &e.to_string()),
+        }
+        let message = copy.submit(imported.entry);
+        if let ToStage::Submit { request, .. } = &message {
+            self.pending_select = Some((*request, edited, imported.placed));
+        }
+        self.supervisor.send(&message);
+        eprintln!("importing {}", path.display());
+        if let Some(text) = import::warnings_text(&imported.warnings) {
+            self.alert(&format!("Imported {file_name}, with changes"), &text);
+        }
+    }
+
     fn save_as(&mut self, then: Option<Then>, sender: &ComponentSender<Self>) {
         let Some(copy) = &self.copy else { return };
         let dialog = gtk::FileDialog::builder()
@@ -1386,6 +1465,23 @@ impl App {
                     s.input(AppMsg::SmokeReopen)
                 });
             }
+            Some(SmokeStep::Import) => match std::env::var_os(smoke::SMOKE_IMPORT_ENV) {
+                // The same path as picking the file in File → Import….
+                Some(path) => self.import_path(Path::new(&path)),
+                None => self.run_smoke_step(
+                    Some(SmokeStep::Fail(format!("{} is not set", smoke::SMOKE_IMPORT_ENV))),
+                    sender,
+                ),
+            },
+            Some(SmokeStep::CheckImport) => {
+                let result = self.check_import();
+                let step = self.smoke.as_mut().and_then(|s| s.import_checked(result));
+                // Give the stage and GTK time to show it first.
+                let input = self.input.clone();
+                glib::timeout_add_local_once(Duration::from_millis(300), move || {
+                    input.emit(AppMsg::SmokeShot("import", step));
+                });
+            }
             Some(SmokeStep::Kill) => self.supervisor.kill(),
             Some(SmokeStep::Pass) => {
                 self.player.stop();
@@ -1398,6 +1494,27 @@ impl App {
                 std::process::exit(1);
             }
         }
+    }
+
+    /// Smoke test: after an import, the edited composition's selection is
+    /// one new instance, of a composition imported from a source asset.
+    fn check_import(&self) -> Result<(), String> {
+        let copy = self.copy.as_ref().ok_or("no project")?;
+        let project = copy.document().project();
+        let edited =
+            project.compositions.get(&self.edited().ok_or("nothing edited")?).ok_or("no composition")?;
+        let [node] = self.selection[..] else { return Err(format!("selection {:?}", self.selection)) };
+        let NodeKind::Instance(instance) = &edited.nodes.get(&node).ok_or("selected node missing")?.kind
+        else {
+            return Err("the selection isn't an instance".into());
+        };
+        let comp = project.compositions.get(&instance.comp).ok_or("the instance's composition is missing")?;
+        let source = comp.source.and_then(|id| project.assets.get(&id)).ok_or("no source asset")?;
+        if !copy.assets().contains(comp.source.unwrap()) {
+            return Err(format!("no bytes for {}", source.name));
+        }
+        eprintln!("smoke: imported {} ({} nodes) from {}", comp.name, comp.nodes.len(), source.name);
+        Ok(())
     }
 
     /// Presses Ctrl+`key` through the UI driver, or without one sends `msg`,
@@ -1595,11 +1712,19 @@ impl App {
                 let step = self.smoke.as_mut().and_then(|s| s.loaded(self.supervisor.session(), loaded));
                 self.run_smoke_step(step, sender);
             }
-            StageEvent::Committed { seq, entry, .. } => {
+            StageEvent::Committed { seq, entry, request } => {
                 let Some(copy) = self.copy.as_mut() else { return };
                 match copy.committed(seq, &entry) {
                     Ok(false) => {} // for the document before an Open
                     Ok(true) => {
+                        if let Some((pending, comp, node)) = self.pending_select
+                            && request == Some(pending)
+                        {
+                            self.pending_select = None;
+                            if self.edited() == Some(comp) {
+                                self.selection = vec![node];
+                            }
+                        }
                         self.refresh_panels();
                         let step = self.smoke.as_mut().and_then(|s| s.committed(seq));
                         self.run_smoke_step(step, sender);
@@ -1617,6 +1742,9 @@ impl App {
                 }
             }
             StageEvent::Rejected { request, reason } => {
+                if self.pending_select.is_some_and(|(pending, ..)| pending == request) {
+                    self.pending_select = None;
+                }
                 eprintln!("stage rejected request {request}: {reason}");
                 self.status = format!("Edit rejected: {reason}");
             }
@@ -1736,7 +1864,7 @@ fn uses_native_menubar(macos: bool) -> bool {
 /// in GTK's built-in Application menu (`app.quit`) rather than under File.
 fn file_menu_sections(macos: bool) -> Vec<Vec<(&'static str, &'static str)>> {
     let mut sections = vec![
-        vec![("New", "win.new"), ("Open…", "win.open")],
+        vec![("New", "win.new"), ("Open…", "win.open"), ("Import…", "win.import")],
         vec![("Save", "win.save"), ("Save As…", "win.save-as")],
         vec![("Play", "win.play"), ("Publish", "win.publish"), ("Publish for Web…", "win.publish-web")],
     ];
@@ -1834,6 +1962,7 @@ fn register_file_actions(window: &gtk::ApplicationWindow, sender: &ComponentSend
     // item routes through the unsaved-changes check.
     add_stateless::<NewAction>(window, sender, || AppMsg::New);
     add_stateless::<OpenAction>(window, sender, || AppMsg::Open);
+    add_stateless::<ImportAction>(window, sender, || AppMsg::Import);
     add_stateless::<SaveAction>(window, sender, || AppMsg::Save);
     add_stateless::<SaveAsAction>(window, sender, || AppMsg::SaveAs);
     add_stateless::<PlayAction>(window, sender, || AppMsg::Play);
@@ -1845,6 +1974,7 @@ fn register_file_actions(window: &gtk::ApplicationWindow, sender: &ComponentSend
 
     let new_accel = primary_accel(false, "n");
     let open_accel = primary_accel(false, "o");
+    let import_accel = primary_accel(false, "r");
     let save_accel = primary_accel(false, "s");
     let save_as_accel = primary_accel(true, "s");
     let play_return = primary_accel(false, "Return");
@@ -1853,6 +1983,7 @@ fn register_file_actions(window: &gtk::ApplicationWindow, sender: &ComponentSend
     let quit_accel = primary_accel(false, "q");
     app.set_accelerators_for_action::<NewAction>(&[&new_accel]);
     app.set_accelerators_for_action::<OpenAction>(&[&open_accel]);
+    app.set_accelerators_for_action::<ImportAction>(&[&import_accel]);
     app.set_accelerators_for_action::<SaveAction>(&[&save_accel]);
     app.set_accelerators_for_action::<SaveAsAction>(&[&save_as_accel]);
     app.set_accelerators_for_action::<PlayAction>(&[&play_return, &play_kp_enter]);
@@ -2012,7 +2143,11 @@ mod tests {
         assert_eq!(
             collect_sections(&file),
             vec![
-                vec![("New".into(), "win.new".into()), ("Open…".into(), "win.open".into())],
+                vec![
+                    ("New".into(), "win.new".into()),
+                    ("Open…".into(), "win.open".into()),
+                    ("Import…".into(), "win.import".into())
+                ],
                 vec![("Save".into(), "win.save".into()), ("Save As…".into(), "win.save-as".into())],
                 vec![
                     ("Play".into(), "win.play".into()),

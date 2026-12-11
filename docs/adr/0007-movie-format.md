@@ -71,6 +71,9 @@ written compactly rather than pretty-printed:
   **Editor-hidden nodes still play**: the flags only ever affected the
   editor's stage (ADR 0003 addendum).
 - Names stay. Scripts will look nodes and animations up by name.
+- Source assets (`AssetKind::Svg`, the files compositions were imported
+  from) and each composition's `source` link are left out, with their
+  bytes (added 2026-12-11, with SVG import).
 
 `strip_for_publishing` is that copy. A published movie reads back as exactly
 the stripped project, and `evaluate` gives the same scenes from both, so

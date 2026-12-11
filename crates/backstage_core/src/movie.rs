@@ -19,8 +19,9 @@
 //! The payload is one RON document in the project files' dialect: the
 //! project's format version, settings, director, compositions, and assets
 //! (their declarations; the files follow the payload).
-//! Editor-only data is left out: `EditorPrefs`, the publish output path, and
-//! every node's editor flags (hidden nodes still play). The publish title
+//! Editor-only data is left out: `EditorPrefs`, the publish output path,
+//! every node's editor flags (hidden nodes still play), and source assets
+//! (`AssetKind::Svg`) with the compositions' links to them. The publish title
 //! stays: the player shows it.
 
 use crate::assets::AssetFiles;
@@ -146,7 +147,10 @@ pub fn strip_for_publishing(project: &Project) -> Project {
     let mut stripped = project.clone();
     stripped.editor = EditorPrefs::default();
     stripped.publish.output = None;
+    // Source files stay with the project.
+    stripped.assets.retain(|_, asset| asset.kind.ships());
     for comp in stripped.compositions.values_mut() {
+        comp.source = None;
         for node in comp.nodes.values_mut() {
             node.editor = NodeFlags::default();
         }
@@ -162,6 +166,7 @@ pub fn publish(project: &Project, files: &AssetFiles) -> Result<Vec<u8>, Publish
     let assets = project
         .assets
         .iter()
+        .filter(|(_, asset)| asset.kind.ships())
         .map(|(&id, asset)| {
             files
                 .get(id)
@@ -615,6 +620,27 @@ mod tests {
     }
 
     #[test]
+    fn source_files_stay_with_the_project() {
+        let (mut project, mut files) = with_assets();
+        let svg = AssetId::from_raw(20);
+        let asset =
+            Asset { name: "art.svg".into(), path: "sources/art.svg".into(), kind: crate::AssetKind::Svg };
+        project.assets.insert(svg, asset);
+        project.compositions.get_mut(&sample::ids::BALL).unwrap().source = Some(svg);
+        project.validate().unwrap();
+        // Publishing doesn't need the source's bytes, and leaves them out
+        // if it has them.
+        let without = read_movie(&publish(&project, &files).unwrap()).unwrap();
+        files.insert(svg, &b"<svg/>"[..]);
+        let with = read_movie(&publish(&project, &files).unwrap()).unwrap();
+        assert_eq!(with, without);
+        assert!(!with.project.assets.contains_key(&svg));
+        assert_eq!(with.files.len(), 2);
+        assert!(with.project.compositions.values().all(|c| c.source.is_none()));
+        assert_eq!(with.project, strip_for_publishing(&project));
+    }
+
+    #[test]
     fn asset_files_travel_in_the_movie() {
         let (project, mut files) = with_assets();
         let movie = read_movie(&publish(&project, &files).unwrap()).unwrap();
@@ -831,7 +857,13 @@ mod tests {
             let movie = publish(&project, &files).unwrap();
             let read = read_movie(&movie).unwrap();
             prop_assert_eq!(read.project, strip_for_publishing(&project));
-            prop_assert_eq!(read.files, files);
+            // Sources stay behind.
+            let shipped: AssetFiles = files
+                .iter()
+                .filter(|(id, _)| project.assets[id].kind.ships())
+                .map(|(id, bytes)| (id, bytes.to_vec()))
+                .collect();
+            prop_assert_eq!(read.files, shipped);
         }
     }
 }

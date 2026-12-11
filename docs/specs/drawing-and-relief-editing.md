@@ -114,7 +114,7 @@ cover each.
 ### Drawing
 | ID | Requirement | Verified by |
 |---|---|---|
-| DE-1 | SVG import: paths, fills, strokes, gradients, and groups become a drawing (the roadmap's first step, so real art can be tested before drawing tools exist). | Unit tests on fixtures; a golden of an imported file |
+| DE-1 | SVG import: paths, fills, strokes, gradients, and groups become a drawing (the roadmap's first step, so real art can be tested before drawing tools exist). **Built (2026-12-11):** see "SVG import" below. | Unit tests on fixtures (`crates/backstage_svg/tests/import.rs`); each fixture compared with resvg's rendering, and a golden of an artist-style file (`render.rs`, `tests/golden/brick.png`); the import smoke mode |
 | DE-2 | A pen or brush tool draws strokes and filled shapes. Pressure can set width. | Headless UI session (`backstage_uidriver`) |
 | DE-3 | Shapes on one layer **merge** where they overlap with the same fill, and **cut** where a new one is drawn over. | Core tests on the model |
 | DE-4 | **Bend an edge** by dragging it; drag a corner to move it. Neighbouring regions follow, with no gap between them. | Core tests; golden |
@@ -175,17 +175,40 @@ cover each.
 | DE-70 | **Features** ([ADR 0013](../adr/0013-authoring-and-runtime-graphs.md)): generators stored as data (repeat in a grid, scatter, shatter, surface patterns), pure functions of their parameters and seed, shown live in the editor and expanded by the runtime. Game code calls the same generators. | Core tests (the same output every time; a golden per feature) |
 | DE-71 | **Expand** bakes a feature into ordinary nodes for hand-editing, as one command with an exact inverse. | Core tests |
 
+## SVG import
+File → Import… (Ctrl+R) reads an SVG or SVGZ file. As Flash's Import to
+Stage did, it adds a composition named after the file to the Library and
+places one instance of it on top of the edited composition, at the file's
+own coordinates, selected. It's one entry, so one undo removes it all. The
+file is kept in the project as a source asset (`sources/<name>.svg`, shown
+under Sources in the Library), so it can be imported again later;
+publishing leaves it out.
+- **Kept:** groups (as group nodes, with their transforms, opacity, and the
+  blend modes the engine has); paths, each its own shape node named after
+  its SVG `id`; solid, linear, and radial paints with fill and stroke
+  opacity; nonzero and even-odd fills; stroke width, caps, joins, and miter
+  limits; CSS, `use`, units, and the viewBox (resolved by usvg).
+- **Approximated, with a warning:** radial gradients stretched into
+  ellipses are drawn as circles of the same area; focal points are ignored.
+- **Dropped, with a warning:** text (it needs fonts), images, filters, clip
+  paths, masks, patterns, dashes (drawn solid), reflected or repeated
+  gradients (drawn padded), other blend modes, and strokes painted under
+  their fills (drawn over).
+- **Group opacity** is applied to each item in the group, not to the group
+  as one layer, so overlapping items inside a faded group show through
+  each other where a browser wouldn't.
+
 ## Authoring today
 There are no drawing tools. Art comes from:
 - Rust: `sample.rs`, the brick breaker's `project.rs`, and the
   experiment's hand-written coordinates (which gave stiff art: the reason
   SVG import is first).
 - RON, by hand.
+- SVG files from other tools, through File → Import… (above).
 
 ## Review
-- **Is SVG import still first?** It tests the look with real art soon and
-  doesn't depend on the drawing model, but its result has to fit whichever
-  model is chosen (one map per path, or merged).
+- ~~Is SVG import still first?~~ Done first (2026-12-11). Its result fits
+  the drawing model as decided: paths in groups, one shape node per path.
 - ~~Relief as vector layers vs. raster height.~~ Decided 2026-12-10: vector
   for vector art, brushes included (DE-22a); raster for bitmap art (DE-80).
 

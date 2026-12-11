@@ -46,6 +46,10 @@ fn run_editor(mode: &str, state: &Path, project: &Path, shots: &Path) -> (bool, 
         .env("BACKSTAGE_SMOKE", mode)
         .env("XDG_STATE_HOME", state)
         .env("BACKSTAGE_PROJECT", project)
+        .env(
+            "BACKSTAGE_SMOKE_IMPORT",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../backstage_svg/tests/fixtures/brick.svg"),
+        )
         .output()
         .expect("running cage");
     (output.status.success(), String::from_utf8_lossy(&output.stderr).into_owned())
@@ -169,6 +173,37 @@ fn play_runs_the_edited_project_in_the_player_and_replaces_it() {
         "smoke: the replaced player stopped quietly",
         "smoke: the second player is still playing, passed",
         "player: backstage_player: using",
+    ] {
+        assert!(log.contains(step), "no {step:?}:\n{log}");
+    }
+}
+
+#[test]
+#[ignore = "needs cage; run with --ignored"]
+fn import_adds_a_composition_and_a_restarted_stage_replays_it() {
+    if Command::new("cage").arg("-v").output().is_err() {
+        eprintln!("skipping: cage is not installed");
+        return;
+    }
+    let _one = ONE_EDITOR.lock().unwrap_or_else(|e| e.into_inner());
+    common::stage_binary();
+    let state = std::env::temp_dir().join(format!("backstage-ui-import-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&state);
+    let project_dir = state.join("import.bs2d");
+    backstage_core::save(&backstage_core::sample::bounce(), &project_dir).unwrap();
+    let shots = Path::new(env!("CARGO_TARGET_TMPDIR")).join("ui-import-shots");
+    let _ = std::fs::remove_dir_all(&shots);
+    std::fs::create_dir_all(&shots).unwrap();
+    eprintln!("screenshots: {}", shots.display());
+
+    let (passed, log) = run_editor("import", &state, &project_dir, &shots);
+    let _ = std::fs::remove_dir_all(&state);
+    assert!(passed, "import smoke test failed:\n{log}");
+    for step in [
+        "smoke: the startup project loaded, importing",
+        "smoke: imported brick (12 nodes) from brick.svg",
+        "smoke: imported a composition and selected its instance, killing stage",
+        "smoke: the restarted stage replayed the import and matches the editor, passed",
     ] {
         assert!(log.contains(step), "no {step:?}:\n{log}");
     }

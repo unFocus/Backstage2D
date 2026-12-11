@@ -42,6 +42,9 @@ pub struct StyledPath {
     pub path: Vec<PathCmd>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fill: Option<Paint>,
+    /// Which parts of the path the fill covers where it crosses itself.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub fill_rule: FillRule,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stroke: Option<Stroke>,
     /// How it answers light, from the project's materials; matte without.
@@ -51,13 +54,23 @@ pub struct StyledPath {
 
 impl StyledPath {
     pub fn new(path: Vec<PathCmd>, fill: Option<Paint>, stroke: Option<Stroke>) -> Self {
-        Self { path, fill, stroke, material: None }
+        Self { path, fill, fill_rule: FillRule::default(), stroke, material: None }
     }
 
     pub fn with_material(mut self, material: MaterialId) -> Self {
         self.material = Some(material);
         self
     }
+}
+
+/// SVG's fill rules: where a path crosses itself or holds another
+/// contour, nonzero fills what any winding covers, and even-odd leaves
+/// holes where an even number of contours overlap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum FillRule {
+    #[default]
+    NonZero,
+    EvenOdd,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
