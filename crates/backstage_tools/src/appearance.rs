@@ -1,15 +1,18 @@
 //! Following the desktop's light or dark preference.
 //!
-//! Plain GTK (no libadwaita) goes dark only through
-//! `gtk-application-prefer-dark-theme` or a dark theme name. KDE sets those
-//! for GTK apps; GNOME only publishes `color-scheme` through the settings
-//! portal, so the editor reads it there itself. On macOS, it checks
-//! `AppleInterfaceStyle`. See ADR 0001.
+//! Plain GTK (no libadwaita) follows a dark preference through
+//! `gtk-interface-color-scheme` (GTK 4.20+) or the older
+//! `gtk-application-prefer-dark-theme`. KDE sets that for GTK apps; GNOME
+//! only publishes `color-scheme` through the settings portal, so the editor
+//! reads it there itself. On macOS, it checks `AppleInterfaceStyle`. See
+//! ADR 0001.
 
 #[cfg(target_os = "linux")]
+use gtk::gio;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use gtk::glib;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use gtk::prelude::*;
-#[cfg(target_os = "linux")]
-use gtk::{gio, glib};
 
 #[cfg(target_os = "linux")]
 const PORTAL_NAME: &str = "org.freedesktop.portal.Desktop";
@@ -21,11 +24,18 @@ const SETTINGS_IFACE: &str = "org.freedesktop.portal.Settings";
 const NAMESPACE: &str = "org.freedesktop.appearance";
 #[cfg(target_os = "linux")]
 const KEY: &str = "color-scheme";
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+const COLOR_SCHEME_PROP: &str = "gtk-interface-color-scheme";
 
 /// The portal's `color-scheme`: 0 no preference, 1 prefer dark, 2 prefer
 /// light. Anything else is treated as no preference.
 pub fn prefers_dark(color_scheme: u32) -> bool {
     color_scheme == 1
+}
+
+/// The `GtkInterfaceColorScheme` enum nick for a dark or default preference.
+pub fn color_scheme_nick(dark: bool) -> &'static str {
+    if dark { "dark" } else { "default" }
 }
 
 /// Whether `defaults read -g AppleInterfaceStyle` output asks for dark mode.
@@ -78,7 +88,7 @@ pub fn follow_system() {
         && is_macos_dark(&String::from_utf8_lossy(&output.stdout))
         && let Some(settings) = gtk::Settings::default()
     {
-        settings.set_gtk_application_prefer_dark_theme(true);
+        apply_dark(&settings, true);
     }
 }
 
@@ -110,13 +120,28 @@ fn read_scheme(proxy: &gio::DBusProxy) -> Option<u32> {
 #[cfg(target_os = "linux")]
 fn apply(scheme: u32) {
     if let Some(settings) = gtk::Settings::default() {
-        settings.set_gtk_application_prefer_dark_theme(prefers_dark(scheme));
+        apply_dark(&settings, prefers_dark(scheme));
+    }
+}
+
+/// Prefers GTK 4.20+'s `gtk-interface-color-scheme` property at runtime
+/// (without raising the `v4_14` Cargo feature), falling back to the
+/// deprecated `gtk-application-prefer-dark-theme` on older GTK builds.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn apply_dark(settings: &gtk::Settings, dark: bool) {
+    if let Some(pspec) = settings.find_property(COLOR_SCHEME_PROP)
+        && let Some(enum_class) = glib::EnumClass::with_type(pspec.value_type())
+        && let Some(value) = enum_class.to_value_by_nick(color_scheme_nick(dark))
+    {
+        settings.set_property_from_value(COLOR_SCHEME_PROP, &value);
+    } else {
+        settings.set_gtk_application_prefer_dark_theme(dark);
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{is_macos_dark, prefers_dark};
+    use super::{color_scheme_nick, is_macos_dark, prefers_dark};
 
     #[test]
     fn only_prefer_dark_turns_dark() {
@@ -124,6 +149,12 @@ mod tests {
         assert!(prefers_dark(1), "prefer dark");
         assert!(!prefers_dark(2), "prefer light");
         assert!(!prefers_dark(7), "unknown");
+    }
+
+    #[test]
+    fn color_scheme_nick_maps_dark_and_default() {
+        assert_eq!(color_scheme_nick(true), "dark");
+        assert_eq!(color_scheme_nick(false), "default");
     }
 
     #[test]

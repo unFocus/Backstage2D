@@ -93,13 +93,17 @@ GNOME) first, then macOS and Windows 11. The criteria are now:
   GTK 4.14 APIs, so the binary runs on the system GTK (4.22 on the dev host)
   even when it's built against newer headers.
 - **Light and dark:** without libadwaita, GTK goes dark only through
-  `gtk-application-prefer-dark-theme` or a dark theme name. KDE sets those
-  for GTK apps, but GNOME only publishes `color-scheme` through the settings
-  portal. So the editor reads the portal itself at startup, follows its
-  `SettingChanged` signal, and sets the GTK setting (`appearance.rs`;
-  added 2026-10-21). On macOS, `appearance.rs` reads `AppleInterfaceStyle`
-  at startup. Panels drawn with cairo pick a light or dark palette
-  from the widget's text colour (`timeline::palette_for`).
+  `gtk-interface-color-scheme` (GTK 4.20+), `gtk-application-prefer-dark-theme`,
+  or a dark theme name. KDE sets those for GTK apps, but GNOME only publishes
+  `color-scheme` through the settings portal. So the editor reads the portal
+  itself at startup, follows its `SettingChanged` signal, and sets the GTK
+  setting (`appearance.rs`; added 2026-10-21). On macOS, `appearance.rs` reads
+  `AppleInterfaceStyle` at startup. To avoid GTK 4.20+'s deprecation warning
+  without raising the `v4_14` Cargo feature, `appearance.rs` looks up
+  `gtk-interface-color-scheme` at runtime via GObject property introspection
+  and falls back to `gtk-application-prefer-dark-theme` on older GTK builds.
+  Panels drawn with cairo pick a light or dark palette from the widget's text
+  colour (`timeline::palette_for`).
 - **macOS editor enabled early (2026-12-07 addendum):** Originally deferred
   to "Later" in [platforms.md](../platforms.md) and [roadmap.md](../roadmap.md),
   the GTK 4 native macOS backend + Metal through wgpu + Core Audio through
