@@ -1,5 +1,6 @@
 //! A project with sounds for the mixer's tests: short WAVs whose samples
-//! say where they are, the Opus tone, and a clock.
+//! say where they are, the Opus tone, a Vorbis file at 44.1 kHz, and a
+//! clock.
 
 #![allow(dead_code)]
 
@@ -22,6 +23,7 @@ pub const TONE: SoundId = SoundId::from_raw(4);
 pub const VARIED: SoundId = SoundId::from_raw(5);
 pub const CHIRP: SoundId = SoundId::from_raw(6);
 pub const SONG: SoundId = SoundId::from_raw(7);
+pub const VORBIS: SoundId = SoundId::from_raw(8);
 pub const GAME: ClockId = ClockId::from_raw(1);
 
 /// A mono 48 kHz float WAV.
@@ -48,6 +50,7 @@ pub fn wav(samples: impl IntoIterator<Item = f32>) -> Vec<u8> {
 /// - `varied`: `dc` with random pitch and volume
 /// - `chirp`: [`chirp`], a synth
 /// - `song`: [`song`], looping music on the `game` clock
+/// - `vorbis`: 1 s of stereo Vorbis at 44.1 kHz, 440 Hz on the left
 pub fn project() -> (Project, AssetFiles) {
     let mut p = backstage_core::sample::bounce();
     let mut files = AssetFiles::new();
@@ -60,6 +63,7 @@ pub fn project() -> (Project, AssetFiles) {
     let dc = asset(1, "dc.wav", wav(std::iter::repeat_n(0.25, 1000)));
     let ramp = asset(2, "ramp.wav", wav((1..=1000).map(|i| i as f32 / 1000.0)));
     let tone = asset(3, "tone.opus", include_bytes!("../fixtures/tone.opus").to_vec());
+    let vorbis = asset(4, "stereo44.ogg", include_bytes!("../fixtures/stereo44.ogg").to_vec());
     p.clocks.insert(GAME, ClockDef::new("game"));
     p.sounds.insert(DC, Sound::file("dc", dc));
     p.sounds.insert(RAMP, Sound { clock: Some(GAME), ..Sound::file("ramp", ramp) });
@@ -69,6 +73,7 @@ pub fn project() -> (Project, AssetFiles) {
         .insert(VARIED, Sound { pitch_variation: 3.0, volume_variation: 0.5, ..Sound::file("varied", dc) });
     p.sounds.insert(CHIRP, Sound::synth("chirp", chirp()));
     p.sounds.insert(SONG, Sound { clock: Some(GAME), ..Sound::song("song", song()) });
+    p.sounds.insert(VORBIS, Sound::file("vorbis", vorbis));
     p.validate().unwrap();
     (p, files)
 }

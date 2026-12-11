@@ -73,15 +73,15 @@ itself on every platform, the web included: Safari's Web Audio has not
 reliably decoded Ogg Opus, and one decoder everywhere means one behaviour to
 test.
 
-### Sound files: WAV and Opus
+### Sound files: WAV, Opus, and Vorbis
 - **Opus in Ogg** (`.opus`, RFC 6716 and RFC 7845) is the compressed format:
   open, royalty-free, current, and better than Vorbis at every bitrate. It
   decodes at 48 kHz, the mixer's rate, and its Ogg mapping trims encoder
   delay and padding exactly, so loops can be gapless.
 - **WAV** (16- or 24-bit integer, or 32-bit float PCM) is the uncompressed
   format, for short effects and for authoring.
-- **Ogg Vorbis** is added as a third format (decided 2026-12-09; not built
-  yet). Many game audio assets are sold as Vorbis, so they load as they are,
+- **Ogg Vorbis** is added as a third format (decided 2026-12-09; built
+  2026-12-10). Many game audio assets are sold as Vorbis, so they load as they are,
   without a lossy re-encode to Opus, and authors keep the tools they use
   ([vision](../vision.md): meet authors where they are). Symphonia's Vorbis
   decoder (safe Rust, MPL-2.0) runs on the same `symphonia-core` as the Opus
@@ -99,16 +99,18 @@ test.
   cmake to build and didn't build for `wasm32-unknown-unknown`; then
   `opus-rs`, a port of libopus with a lot of `unsafe`. Bytes from movies we
   don't control go through no `unsafe` decoder code now, and RFC 8251's
-  conformance vectors check it in CI (see the implementation notes). Ogg demuxing and WAV reading
-  use small permissive crates.
+  conformance vectors check it in CI (see the implementation notes). WAV
+  reading uses a small permissive crate (`hound`); Ogg is Symphonia's.
 - **Containers move to Symphonia, together with Vorbis** (decided
-  2026-12-10; not built yet). Symphonia is layered: container readers find
+  2026-12-10; step 1 built the same day). Symphonia is layered: container readers find
   packets, codecs decode them, and a probe detects the format. Its 0.6 crates
   forbid `unsafe` and are MPL-2.0. In order:
   1. **Its Ogg reader** (`symphonia-format-ogg`) replaces the `ogg` crate and
      our own pre-skip and end trimming, in the same change that adds Vorbis:
      one reader serves Opus and Vorbis, so Vorbis is mostly one codec crate.
-     It doesn't apply Opus's output gain, so that stays ours. It reads the
+     The reader hands the decoder the `OpusHead`, and `symphonia-opus` then
+     applies the output gain itself, so our gain went too (corrected when it
+     was built: we had read that the reader leaves gain to us). It reads the
      tags (`LOOPSTART`/`LOOPLENGTH`, see the open questions) and can seek,
      which streaming needs. Gapless trimming must stay exact: the exact
      frame-count tests and the golden audio must pass unchanged.
@@ -297,10 +299,12 @@ editor's stage (`ToStage::Load` carries them), and game binaries
 - **`backstage_audio`** (player only, enforced by `dependency_boundaries`):
   - **Decoding** sniffs the first bytes. WAV through `hound` (8 to 32-bit
     integer, 32-bit float; mono or stereo; any rate, resampled as it
-    plays). Ogg Opus through `ogg` and `symphonia-opus` (safe Rust;
-    libopus, then `opus-rs`, until 2026-12): the first stream, decoded at 48 kHz,
-    trimmed by pre-skip and the last granule position, output gain applied.
-    Channel mapping family 0 only.
+    plays). Ogg through Symphonia's Ogg reader (the `ogg` crate until
+    2026-12-10): the first stream, Opus through `symphonia-opus` (safe Rust;
+    libopus, then `opus-rs`, until 2026-12) decoded at 48 kHz, or Vorbis
+    through `symphonia-codec-vorbis` at its own rate; trimmed of the
+    encoder's delay and the end padding, Opus's output gain applied by its
+    decoder. Mono or stereo only; FLAC in Ogg is refused.
   - **Everything decodes at load**, music included (`Bank::load`). Streaming
     music on a worker thread waits for a game with long recorded music;
     stage 3's music is sequences.
@@ -507,6 +511,39 @@ editor's stage (`ToStage::Load` carries them), and game binaries
   from libopus 1.4 and takes about 250 ms to converge again; we never
   conceal (Ogg files from disk don't lose packets).
 
+### Symphonia's Ogg reader, and Vorbis (2026-12-10)
+- **`symphonia-format-ogg` and `symphonia-codec-vorbis` 0.6.1** replaced the
+  `ogg` crate, and `decode::ogg` replaced `decode::ogg_opus`. The reader
+  picks the codec from the first stream's header; the decoder is chosen by
+  its codec id (anything but Opus and Vorbis is `UnknownFormat`).
+- **Who trims what.** The reader marks frames to drop, and the consumer
+  drops them. Per packet, `trim_start` (Vorbis's first lapped half) and
+  `trim_end` (the end padding from the last granule position). Symphonia's
+  Vorbis decoder applies those itself; `symphonia-opus` doesn't, so we drop
+  them only when a decoder hands back the untrimmed `block_dur` (that
+  survives `symphonia-opus` starting to trim). Opus's pre-skip is the
+  track's `delay`, not a packet trim (its granule positions count it), so
+  we drop it from the start of an Opus clip; Vorbis's delay is already its
+  first packet's trim and isn't dropped twice.
+- **The gain moved into the decoder.** `symphonia-opus` applies the
+  `OpusHead`'s output gain when it's given the header, which the reader
+  does; ours would have doubled it. A test patches a fixture's gain to
+  −6 dB (recomputing the page CRC) and checks the output is the unity
+  output × 10^(−6/20).
+- **Verification:** the four Opus fixtures decode to the same samples, bit
+  for bit, as before the swap (fingerprints locked in
+  `opus_output_is_locked`), so the golden audio passes unchanged. Vorbis
+  fixtures (`tone.ogg`, one page at 48 kHz; `stereo44.ogg`, 11 pages at
+  44.1 kHz) decode to exactly the frames encoded and match their formulas;
+  a mixer test plays the 44.1 kHz one at its pitch and length. Damaged Ogg
+  files, Vorbis included, never panic (proptest).
+- **Size on the web** (the generic `backstage_web` player, release,
+  without `wasm-opt`): 4,668,103 → 5,070,704 bytes (+403 kB, +8.6%);
+  gzipped, 1,373,505 → 1,507,244 (+134 kB, +9.7%). This is the Ogg reader
+  (with `symphonia-metadata` and `regex-lite`, which it pulls in) and the
+  Vorbis decoder together, less the `ogg` crate. The format-features step
+  should split it per crate.
+
 ## Open questions
 - **The Opus decoder's youth:** `symphonia-opus` (chosen 2026-12-09, see
   the implementation notes) is one person's crate, not Symphonia's
@@ -547,7 +584,7 @@ editor's stage (`ToStage::Load` carries them), and game binaries
   headers), with the sound bank decoded/baked at load and `Output::open`
   deferred to the first user gesture so browser autoplay rules don't suspend
   or warn on it (`Output::resume` also resumes after tab switches). WAV, Ogg
-  Opus (via pure-Rust `ogg` + `symphonia-opus`), synths, and song sequences all work
+  Opus and Vorbis (pure Rust, Symphonia's crates), synths, and song sequences all work
   identically on native and web.
 - **Sounds in compositions:** Flash put sounds on frames. Do clips raise
   sound events from keys, or does that wait for sequences?

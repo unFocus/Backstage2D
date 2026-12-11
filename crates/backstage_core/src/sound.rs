@@ -76,7 +76,7 @@ impl Sound {
 /// Where a sound's samples come from.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum SoundSource {
-    /// A WAV or Ogg Opus file: an `Audio` asset.
+    /// A WAV, Ogg Opus, or Ogg Vorbis file: an `Audio` asset.
     File(AssetId),
     /// Sound as math, baked into samples when the movie loads.
     Synth(Box<Synth>),

@@ -10,9 +10,10 @@ repository.workspace = true
 backstage_core.workspace = true
 cpal.workspace = true
 hound.workspace = true
-ogg.workspace = true
 rtrb.workspace = true
+symphonia-codec-vorbis.workspace = true
 symphonia-core.workspace = true
+symphonia-format-ogg.workspace = true
 symphonia-opus.workspace = true
 thiserror.workspace = true
 

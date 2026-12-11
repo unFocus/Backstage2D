@@ -350,7 +350,11 @@ frames). The steps inside each milestone get planned when it starts.
       golden frame (`clear_multi`).
 
 ### M7: dynamic content → the falling-block template
-- [ ] Spawning and destroying instances from game code; timers.
+- [ ] Spawning and destroying instances from game code; timers. Spawning
+  must never hitch: instances reuse preallocated slots. A reusable pool
+  that game code can use directly (for particles, say) is worth weighing
+  then, and could replace the brick breaker's pre-authored ball and drop
+  pools (noted 2026-12-10).
 - [ ] A seeded random generator in the engine (the template uses a 7-bag).
 - [ ] The template: a next-piece queue, title and end screens. Reference
   for the rules: the user's AS3 clone (`unfocus-games/trunk/Blocks`).
@@ -365,11 +369,13 @@ Templates need art, and channel layers need drawing.
   painting materials.
 - [ ] **Sound assets as they're sold** ([ADR 0012](adr/0012-audio.md)), in
   order:
-  - [ ] **Ogg Vorbis on Symphonia's Ogg reader:** `symphonia-format-ogg`
+  - [x] **Ogg Vorbis on Symphonia's Ogg reader:** `symphonia-format-ogg`
     replaces the `ogg` crate and our pre-skip and end trimming (the Opus
-    output gain stays ours), and `symphonia-codec-vorbis` decodes Vorbis
-    through the same reader. The exact frame-count tests and golden audio
-    pass unchanged; Vorbis gets the same tests.
+    output gain moved into `symphonia-opus`, which gets the header), and
+    `symphonia-codec-vorbis` decodes Vorbis through the same reader. The
+    Opus output is unchanged bit for bit, so the golden audio passes as it
+    was; Vorbis gets the same tests. The web player grew about 134 kB
+    gzipped (ADR 0012's implementation notes).
   - [ ] **Format features:** Symphonia's probe replaces the 4-byte check, and
     each decoder (Opus, Vorbis, later FLAC or MP3) sits behind a Cargo
     feature of `backstage_audio`, forwarded by `backstage_player`. A game

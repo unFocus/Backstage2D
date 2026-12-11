@@ -1,5 +1,5 @@
-//! Sound files into samples: WAV and Ogg Opus, the two formats the engine
-//! plays (ADR 0012). Everything is decoded once, at load, into a [`Clip`].
+//! Sound files into samples: WAV, Ogg Opus, and Ogg Vorbis, the formats the
+//! engine plays (ADR 0012). Everything is decoded once, at load, into a [`Clip`].
 //!
 //! Files are told apart by their first bytes, not their names. Bad files are
 //! errors, never panics: they come from users.
@@ -7,11 +7,15 @@
 use std::io::Cursor;
 use std::sync::Arc;
 
+#[cfg(test)]
 use symphonia_core::audio::{Channels, Position};
-use symphonia_core::codecs::audio::well_known::CODEC_ID_OPUS;
-use symphonia_core::codecs::audio::{AudioCodecParameters, AudioDecoder, AudioDecoderOptions};
-use symphonia_core::packet::PacketRef;
-use symphonia_core::units::{Duration, Timestamp};
+#[cfg(test)]
+use symphonia_core::codecs::audio::AudioCodecParameters;
+use symphonia_core::codecs::audio::well_known::{CODEC_ID_OPUS, CODEC_ID_VORBIS};
+use symphonia_core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
+use symphonia_core::formats::{FormatOptions, FormatReader};
+use symphonia_core::io::MediaSourceStream;
+use symphonia_format_ogg::OggReader;
 
 /// Decoded sound: interleaved `f32` samples at the file's own rate. The
 /// mixer resamples as it plays, so files at any rate play at the right
@@ -47,7 +51,7 @@ impl Clip {
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum DecodeError {
-    #[error("not a WAV or Ogg Opus file")]
+    #[error("not a WAV, Ogg Opus, or Ogg Vorbis file")]
     UnknownFormat,
     #[error("WAV: {0}")]
     Wav(String),
@@ -55,6 +59,8 @@ pub enum DecodeError {
     Ogg(String),
     #[error("Opus: {0}")]
     Opus(String),
+    #[error("Vorbis: {0}")]
+    Vorbis(String),
     #[error("{0} channels; only mono and stereo play")]
     Channels(u16),
     #[error("no audio in the file")]
@@ -63,11 +69,11 @@ pub enum DecodeError {
     Missing,
 }
 
-/// Decodes a WAV or Ogg Opus file.
+/// Decodes a WAV, Ogg Opus, or Ogg Vorbis file.
 pub fn decode(bytes: &[u8]) -> Result<Clip, DecodeError> {
     match bytes.get(..4) {
         Some(b"RIFF") => wav(bytes),
-        Some(b"OggS") => ogg_opus(bytes),
+        Some(b"OggS") => ogg(bytes),
         _ => Err(DecodeError::UnknownFormat),
     }
 }
@@ -103,66 +109,89 @@ pub fn wav(bytes: &[u8]) -> Result<Clip, DecodeError> {
 /// The rate Opus decodes at, and the mixer's.
 const OPUS_RATE: u32 = 48_000;
 
-/// Ogg Opus (RFC 7845): the first logical stream, decoded at 48 kHz, with
-/// the encoder's delay (pre-skip) and the end padding trimmed by the last
-/// granule position, so the clip is exactly as long as what was encoded and
-/// loops are gapless. The header's output gain is applied.
-pub fn ogg_opus(bytes: &[u8]) -> Result<Clip, DecodeError> {
-    let ogg = |e: ogg::OggReadError| DecodeError::Ogg(e.to_string());
-    let opus = |e: symphonia_core::errors::Error| DecodeError::Opus(e.to_string());
-    let mut reader = ogg::PacketReader::new(Cursor::new(bytes));
-    let head = reader.read_packet().map_err(ogg)?.ok_or(DecodeError::Empty)?;
-    let serial = head.stream_serial();
-    let head = OpusHead::parse(&head.data)?;
-    let n = match head.channels {
-        1 | 2 => head.channels as usize,
-        n => return Err(DecodeError::Channels(n as u16)),
+/// Ogg Opus (RFC 7845) or Ogg Vorbis, read by Symphonia's Ogg reader: the
+/// first logical stream, decoded whole. Opus decodes at 48 kHz, Vorbis at
+/// its own rate. The encoder's delay (Opus's pre-skip, Vorbis's first lapped
+/// half) and the end padding the last granule position marks are trimmed, so
+/// the clip is exactly as long as what was encoded and loops are gapless. An
+/// Opus header's output gain is applied by the decoder, which the reader
+/// hands the header.
+pub fn ogg(bytes: &[u8]) -> Result<Clip, DecodeError> {
+    let ogg = |e: symphonia_core::errors::Error| DecodeError::Ogg(e.to_string());
+    let source = MediaSourceStream::new(Box::new(Cursor::new(bytes)), Default::default());
+    let mut reader = OggReader::try_new(source, FormatOptions::default()).map_err(ogg)?;
+    let track = reader.tracks().first().ok_or(DecodeError::Empty)?;
+    let id = track.id;
+    let params = track.codec_params.as_ref().and_then(|p| p.audio()).ok_or(DecodeError::UnknownFormat)?;
+    let channels = params.channels.as_ref().map_or(0, |c| c.count());
+    if !(1..=2).contains(&channels) {
+        return Err(DecodeError::Channels(channels as u16));
+    }
+    let opus = match params.codec {
+        CODEC_ID_OPUS => true,
+        CODEC_ID_VORBIS => false,
+        _ => return Err(DecodeError::UnknownFormat),
     };
-    let mut decoder = opus_decoder(n)?;
+    let codec_error = |e: symphonia_core::errors::Error| match opus {
+        true => DecodeError::Opus(e.to_string()),
+        false => DecodeError::Vorbis(e.to_string()),
+    };
+    let options = AudioDecoderOptions::default();
+    let mut decoder: Box<dyn AudioDecoder> = match opus {
+        true => Box::new(symphonia_opus::OpusDecoder::try_new(params, &options).map_err(codec_error)?),
+        false => {
+            Box::new(symphonia_codec_vorbis::VorbisDecoder::try_new(params, &options).map_err(codec_error)?)
+        }
+    };
+    // Opus's pre-skip is the track's delay, not a packet trim: the Opus
+    // packets' timestamps count it. Vorbis's delay is already the first
+    // packet's `trim_start`, so it isn't dropped twice.
+    let delay = if opus { track.delay.unwrap_or(0) as usize } else { 0 };
+    let mut rate = params.sample_rate.unwrap_or(OPUS_RATE);
     let mut samples = Vec::new();
     let mut frame: Vec<f32> = Vec::new();
-    let mut tags = false;
-    let mut end = None;
-    while let Some(packet) = reader.read_packet().map_err(ogg)? {
-        if packet.stream_serial() != serial {
+    while let Some(packet) = reader.next_packet().map_err(ogg)? {
+        if packet.track_id != id {
             continue;
         }
-        if !tags {
-            if !packet.data.starts_with(b"OpusTags") {
-                return Err(DecodeError::Opus("no OpusTags header".into()));
-            }
-            tags = true;
+        // An empty Opus packet carries no audio. A decoder treats one as a
+        // lost packet and conceals it, so skip it.
+        if opus && packet.data.is_empty() {
             continue;
         }
-        // An empty packet carries no audio. A decoder treats one as a lost
-        // packet and conceals it, so skip it.
-        if !packet.data.is_empty() {
-            let packet_ref = PacketRef::new(0, Timestamp::from(0u32), Duration::from(0u64), &packet.data);
-            decoder.decode_ref(&packet_ref).map_err(opus)?.copy_to_vec_interleaved(&mut frame);
-            samples.extend_from_slice(&frame);
+        let decoded = decoder.decode(&packet).map_err(codec_error)?;
+        rate = decoded.spec().rate();
+        let decoded_channels = decoded.spec().channels().count();
+        if decoded_channels != channels {
+            return Err(DecodeError::Channels(decoded_channels as u16));
         }
-        if packet.last_in_page() {
-            end = Some(packet.absgp_page());
-        }
-        if packet.last_in_stream() {
-            break;
-        }
+        decoded.copy_to_vec_interleaved(&mut frame);
+        // The packet's trims are frames of its output to drop. Symphonia's
+        // Vorbis decoder drops them itself (its output is `dur` frames);
+        // symphonia-opus doesn't (its output is `block_dur`), so they're
+        // ours to drop when the output is still untrimmed.
+        let frames = frame.len() / channels;
+        let (start, end) = if frames as u64 == packet.block_dur().get() && frames as u64 != packet.dur.get() {
+            let start = (packet.trim_start.get() as usize).min(frames);
+            (start, frames.saturating_sub(packet.trim_end.get() as usize).max(start))
+        } else {
+            (0, frames)
+        };
+        samples.extend_from_slice(&frame[start * channels..end * channels]);
     }
-    // Granule positions count 48 kHz frames from the start of decoding,
-    // pre-skip included.
-    let skip = head.pre_skip as usize;
-    let decoded = samples.len() / n;
-    let last = end.map_or(decoded, |g| (g as usize).min(decoded));
-    if last <= skip {
+    if samples.len() <= delay * channels {
         return Err(DecodeError::Empty);
     }
-    let gain = 10f32.powf(head.output_gain as f32 / (20.0 * 256.0));
-    let trimmed: Vec<f32> = samples[skip * n..last * n].iter().map(|s| s * gain).collect();
-    Ok(Clip { rate: OPUS_RATE, channels: head.channels as u16, samples: trimmed.into() })
+    samples.drain(..delay * channels);
+    if rate == 0 {
+        return Err(DecodeError::Ogg("a sample rate of 0".into()));
+    }
+    Ok(Clip { rate, channels: channels as u16, samples: samples.into() })
 }
 
 /// An Opus decoder (`symphonia-opus`, safe Rust) for 1 or 2 channels at
-/// 48 kHz. It is given no `OpusHead`, so pre-skip and gain are ours to apply.
+/// 48 kHz, given no `OpusHead`, for raw packets (the RFC 8251 vectors).
+#[cfg(test)]
 fn opus_decoder(channels: usize) -> Result<symphonia_opus::OpusDecoder, DecodeError> {
     let layout = match channels {
         1 => Position::FRONT_CENTER,
@@ -174,38 +203,12 @@ fn opus_decoder(channels: usize) -> Result<symphonia_opus::OpusDecoder, DecodeEr
         .map_err(|e| DecodeError::Opus(e.to_string()))
 }
 
-/// The identification header.
-struct OpusHead {
-    channels: u8,
-    pre_skip: u16,
-    /// Q7.8 dB.
-    output_gain: i16,
-}
-
-impl OpusHead {
-    fn parse(data: &[u8]) -> Result<Self, DecodeError> {
-        if data.len() < 19 || !data.starts_with(b"OpusHead") {
-            return Err(DecodeError::Opus("no OpusHead header".into()));
-        }
-        if data[8] >> 4 != 0 {
-            return Err(DecodeError::Opus(format!("version {} isn't supported", data[8])));
-        }
-        let mapping = data[18];
-        if mapping != 0 {
-            return Err(DecodeError::Opus(format!("channel mapping family {mapping} isn't supported")));
-        }
-        Ok(OpusHead {
-            channels: data[9],
-            pre_skip: u16::from_le_bytes([data[10], data[11]]),
-            output_gain: i16::from_le_bytes([data[16], data[17]]),
-        })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use proptest::prelude::*;
+    use symphonia_core::packet::PacketRef;
+    use symphonia_core::units::{Duration, Timestamp};
 
     fn write_wav(spec: hound::WavSpec, samples: &[f64]) -> Vec<u8> {
         let mut bytes = Cursor::new(Vec::new());
@@ -343,24 +346,155 @@ mod tests {
         assert!(peak > 0.97, "Hybrid peak correlation {peak}");
     }
 
-    #[test]
-    fn unplayable_opus_headers_are_errors() {
-        assert!(matches!(OpusHead::parse(b"not an opus head"), Err(DecodeError::Opus(_))));
-        let mut head = [0u8; 19];
-        head[..8].copy_from_slice(b"OpusHead");
-        head[8] = 1; // version 1
-        head[9] = 2; // stereo
-        assert!(OpusHead::parse(&head).is_ok());
-
-        head[8] = 0x10; // major version 1 (unsupported)
-        assert!(matches!(OpusHead::parse(&head), Err(DecodeError::Opus(_))));
-        head[8] = 1;
-
-        head[18] = 1; // channel mapping family 1 (unsupported)
-        assert!(matches!(OpusHead::parse(&head), Err(DecodeError::Opus(_))));
+    /// FNV-1a over the samples' bits, with the frame count and rate.
+    fn fingerprint(clip: &Clip) -> (u32, usize, u64) {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for s in clip.samples.iter() {
+            for b in s.to_bits().to_le_bytes() {
+                h = (h ^ b as u64).wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+        (clip.rate, clip.frames(), h)
     }
 
-    /// RFC 8251's conformance vectors through the decoder `ogg_opus` builds,
+    /// The Opus fixtures decode to exactly the samples the `ogg`-crate
+    /// decoder produced before Symphonia's Ogg reader replaced it: the same
+    /// trims, the gain applied once (unity here), bit for bit.
+    #[test]
+    fn opus_output_is_locked() {
+        let got: Vec<_> = [crate::tests::TONE_OPUS, STEREO_OPUS, SILK_OPUS, HYBRID_OPUS]
+            .iter()
+            .map(|bytes| fingerprint(&decode(bytes).unwrap()))
+            .collect();
+        let expected = [
+            (48_000, 12_000, 0xf256_aaaa_ce9c_73a8),
+            (48_000, 12_000, 0xb1f7_2e1d_7622_7e3d),
+            (48_000, 12_000, 0xf812_c9a3_4bb8_20e6),
+            (48_000, 12_000, 0x54dc_46b5_6305_3c08),
+        ];
+        assert_eq!(got, expected);
+    }
+
+    /// The CRC an Ogg page carries (polynomial 0x04c11db7, unreflected),
+    /// computed with its own field zeroed.
+    fn ogg_crc(page: &[u8]) -> u32 {
+        let mut crc = 0u32;
+        for (i, &b) in page.iter().enumerate() {
+            let b = if (22..26).contains(&i) { 0 } else { b };
+            crc ^= (b as u32) << 24;
+            for _ in 0..8 {
+                crc = if crc & 0x8000_0000 != 0 { (crc << 1) ^ 0x04c1_1db7 } else { crc << 1 };
+            }
+        }
+        crc
+    }
+
+    /// A copy of an Ogg Opus file with its `OpusHead` changed by `edit`
+    /// (the header's bytes, from the magic on), its first page's CRC
+    /// recomputed.
+    fn with_opus_head(file: &[u8], edit: impl FnOnce(&mut [u8])) -> Vec<u8> {
+        let mut bytes = file.to_vec();
+        let segments = bytes[26] as usize;
+        let body = 27 + segments;
+        let len = body + bytes[27..body].iter().map(|&s| s as usize).sum::<usize>();
+        assert!(bytes[body..].starts_with(b"OpusHead"));
+        edit(&mut bytes[body..len]);
+        let crc = ogg_crc(&bytes[..len]);
+        bytes[22..26].copy_from_slice(&crc.to_le_bytes());
+        bytes
+    }
+
+    #[test]
+    fn a_recomputed_crc_leaves_the_file_as_it_was() {
+        let same = with_opus_head(crate::tests::TONE_OPUS, |_| ());
+        assert_eq!(same, crate::tests::TONE_OPUS);
+    }
+
+    /// The output gain (Q7.8 dB) is applied once: the decoder applies it
+    /// from the header the Ogg reader hands it.
+    #[test]
+    fn opus_output_gain_is_applied_once() {
+        let unity = decode(crate::tests::TONE_OPUS).unwrap();
+        let quieter = with_opus_head(crate::tests::TONE_OPUS, |head| {
+            head[16..18].copy_from_slice(&(-6i16 * 256).to_le_bytes());
+        });
+        let quieter = decode(&quieter).unwrap();
+        assert_eq!(quieter.frames(), unity.frames());
+        let gain = 10f32.powf(-6.0 / 20.0);
+        for (q, u) in quieter.samples.iter().zip(unity.samples.iter()) {
+            assert!((q - u * gain).abs() < 1e-5, "{q} vs {u} × {gain}");
+        }
+    }
+
+    #[test]
+    fn unplayable_opus_headers_are_errors() {
+        let tone = crate::tests::TONE_OPUS;
+        let major_version_1 = with_opus_head(tone, |head| head[8] = 0x10);
+        assert!(decode(&major_version_1).is_err());
+        let mapping_family_2 = with_opus_head(tone, |head| head[18] = 2);
+        assert!(decode(&mapping_family_2).is_err());
+    }
+
+    /// Mono Vorbis: the tone `tone.opus` holds, 0.25 s at 48 kHz, one audio
+    /// page. Made with
+    /// `ffmpeg -f lavfi -i "aevalsrc=0.5*sin(2*PI*440*t)*exp(-6*t):s=48000:d=0.25" -c:a libvorbis -q:a 4 -map_metadata -1 -fflags +bitexact -flags:a +bitexact tone.ogg`.
+    const TONE_VORBIS: &[u8] = include_bytes!("../tests/fixtures/tone.ogg");
+    /// Stereo Vorbis at 44.1 kHz: 1 s, 440 Hz left and 660 Hz right,
+    /// decaying, on 11 pages. Made with
+    /// `ffmpeg -f lavfi -i "aevalsrc=0.5*sin(2*PI*440*t)*exp(-2*t)|0.5*sin(2*PI*660*t)*exp(-2*t):s=44100:d=1:c=stereo" -c:a libvorbis -q:a 4 -map_metadata -1 -fflags +bitexact -flags:a +bitexact -page_duration 100000 stereo44.ogg`.
+    const STEREO44_VORBIS: &[u8] = include_bytes!("../tests/fixtures/stereo44.ogg");
+    /// Three-channel Vorbis, 0.05 s at 8 kHz. Made with
+    /// `ffmpeg -f lavfi -i "aevalsrc=0.1*sin(2*PI*440*t)|0.1*sin(2*PI*550*t)|0.1*sin(2*PI*660*t):s=8000:d=0.05" -c:a libvorbis -q:a 0 -map_metadata -1 -fflags +bitexact -flags:a +bitexact three.ogg`.
+    const THREE_VORBIS: &[u8] = include_bytes!("../tests/fixtures/three.ogg");
+    /// FLAC in Ogg, which the engine doesn't play. Made with
+    /// `ffmpeg -f lavfi -i "aevalsrc=0.3*sin(2*PI*300*t):s=48000:d=0.1" -c:a flac -map_metadata -1 -fflags +bitexact flac.ogg`.
+    const FLAC_OGG: &[u8] = include_bytes!("../tests/fixtures/flac.ogg");
+
+    /// Correlation with `expected`, sampled at `rate`.
+    fn correlation_at(rate: f64, samples: impl Iterator<Item = f32>, expected: impl Fn(f64) -> f64) -> f64 {
+        let (mut xy, mut xx, mut yy) = (0.0, 0.0, 0.0);
+        for (i, y) in samples.enumerate() {
+            let x = expected(i as f64 / rate);
+            xy += x * y as f64;
+            xx += x * x;
+            yy += (y as f64).powi(2);
+        }
+        xy / (xx * yy).sqrt()
+    }
+
+    #[test]
+    fn vorbis_decodes_to_exactly_what_was_encoded() {
+        let clip = decode(TONE_VORBIS).unwrap();
+        assert_eq!((clip.rate, clip.channels), (48_000, 1));
+        assert_eq!(clip.frames(), 12_000, "the lapped start and end padding trimmed");
+        let r = correlation_at(48_000.0, clip.samples.iter().copied(), crate::tests::tone);
+        assert!(r > 0.99, "correlation {r}");
+    }
+
+    #[test]
+    fn vorbis_stereo_at_its_own_rate_over_many_pages() {
+        let clip = decode(STEREO44_VORBIS).unwrap();
+        assert_eq!((clip.rate, clip.channels), (44_100, 2));
+        assert_eq!(clip.frames(), 44_100, "the lapped start and end padding trimmed");
+        let left = |t: f64| 0.5 * (std::f64::consts::TAU * 440.0 * t).sin() * (-2.0 * t).exp();
+        let right = |t: f64| 0.5 * (std::f64::consts::TAU * 660.0 * t).sin() * (-2.0 * t).exp();
+        let channel = |c: usize| clip.samples.iter().skip(c).step_by(2).copied();
+        let r_left = correlation_at(44_100.0, channel(0), left);
+        let r_right = correlation_at(44_100.0, channel(1), right);
+        let cross = correlation_at(44_100.0, channel(0), right).abs();
+        assert!(r_left > 0.99, "left correlation {r_left}");
+        assert!(r_right > 0.99, "right correlation {r_right}");
+        assert!(cross < 0.05, "left/right crosstalk {cross}");
+    }
+
+    #[test]
+    fn unplayable_ogg_files_are_errors() {
+        assert_eq!(decode(THREE_VORBIS), Err(DecodeError::Channels(3)));
+        assert_eq!(decode(FLAC_OGG), Err(DecodeError::UnknownFormat));
+        assert!(matches!(decode(b"OggS"), Err(DecodeError::Ogg(_))));
+    }
+
+    /// RFC 8251's conformance vectors through the Opus decoder `ogg` builds,
     /// in stereo and mono. Each packet's final range must match the
     /// encoder's (the range decoder's state, bit for bit, as `opus_demo`
     /// checks it). Away from losses, the stereo output must be within 40 dB
@@ -441,7 +575,16 @@ mod tests {
         /// panics.
         #[test]
         fn damaged_files_never_panic(cut in 0usize..6000, flips in proptest::collection::vec((0usize..6000, any::<u8>()), 0..8)) {
-            for original in [crate::tests::TONE_OPUS, STEREO_OPUS, SILK_OPUS, HYBRID_OPUS, &crate::tests::tone_wav()[..]] {
+            for original in [
+                crate::tests::TONE_OPUS,
+                STEREO_OPUS,
+                SILK_OPUS,
+                HYBRID_OPUS,
+                TONE_VORBIS,
+                STEREO44_VORBIS,
+                FLAC_OGG,
+                &crate::tests::tone_wav()[..],
+            ] {
                 let mut bytes = original.to_vec();
                 for &(at, value) in &flips {
                     if let Some(b) = bytes.get_mut(at) {

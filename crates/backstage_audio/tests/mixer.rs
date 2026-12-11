@@ -46,6 +46,19 @@ fn a_synth_plays_its_bake() {
 }
 
 #[test]
+fn a_vorbis_file_at_its_own_rate_plays_at_its_pitch_and_length() {
+    let mut m = mixer();
+    m.send(Message::Frame(0));
+    m.send(play(0, VORBIS));
+    let out = render(&mut m, tick(0) + 50_000);
+    let (start, end) = span(&out);
+    assert_eq!(start, tick(0));
+    assert!((end - start).abs_diff(48_000) <= 1, "1 s at 48 kHz, not {}", end - start);
+    let hz = hz(&out[start..end]);
+    assert!((hz - 440.0).abs() < 2.0, "{hz} Hz on the left");
+}
+
+#[test]
 fn an_unbakeable_synth_is_reported_and_silent() {
     let (mut p, files) = project();
     let mut bad = chirp();

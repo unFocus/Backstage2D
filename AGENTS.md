@@ -31,7 +31,7 @@ changing anything architectural.
 - ADR 0011 (proposed): art with relief. A drawing (vector, planar, or bitmap)
   is the unit of art; draw flat, then sculpt depth as a height field and paint
   materials; keyframe care, deformers, and what blends vs. cuts. No 3D models.
-- ADR 0012 (proposed): audio. WAV and Opus files; synths (sound as math)
+- ADR 0012 (proposed): audio. WAV, Opus, and Vorbis files; synths (sound as math)
   baked at load; sequences whose tempo follows a clock. Sounds are named
   project data; `step` emits one-shots as events, and music is world state.
   Our own mixer on cpal, in the player only.
@@ -49,8 +49,8 @@ changing anything architectural.
   libraries). `backstage_stage` and `backstage_tools` don't build there yet
   (Unix sockets, `std::os::unix`, GTK), and `scripts/check.sh` is Bash-only.
 - **Audio build deps:** `alsa-lib` on Linux (headers for cpal; the binary
-  loads the system's libasound). Opus decoding is safe, pure Rust (`symphonia-opus`), so no
-  `cmake` or C `libopus` is needed.
+  loads the system's libasound). Ogg, Opus, and Vorbis decoding is safe, pure Rust
+  (Symphonia's crates and `symphonia-opus`), so no `cmake` or C `libopus` is needed.
 - **Installing system libraries:** use **Homebrew or ujust**, never
   distrobox, toolbox, or `rpm-ostree`. Check what's available with
   `brew info` / `ujust --list` rather than assuming.
@@ -214,7 +214,8 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   (`world.sounds_played()`, cleared as `step` starts; look-ahead is silent).
   `cx.play_music("theme")` returns a `MusicId`; music is world state until
   `stop_music` and its fade end. `backstage_audio` (player only) decodes WAV
-  and Ogg Opus at load (both pure Rust via `hound`, `ogg`, and `symphonia-opus`,
+  and Ogg Opus or Vorbis at load (all pure Rust via `hound`, Symphonia's Ogg
+  reader and Vorbis decoder, and `symphonia-opus`,
   working identically on native and `wasm32`) and mixes offline-testably; `Feed` turns each tick
   into mixer `Message`s, after a `Message::Frame(last_tick)` per frame. The
   mixer must never allocate (`tests/no_alloc.rs`). The player plays them

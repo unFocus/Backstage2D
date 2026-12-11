@@ -125,7 +125,14 @@ fn only_the_player_links_audio() {
         assert_excludes(
             &graph,
             root,
-            &["backstage_audio", "symphonia-opus", "symphonia-core", "ogg", "hound"],
+            &[
+                "backstage_audio",
+                "symphonia-opus",
+                "symphonia-codec-vorbis",
+                "symphonia-format-ogg",
+                "symphonia-core",
+                "hound",
+            ],
         );
     }
 }
