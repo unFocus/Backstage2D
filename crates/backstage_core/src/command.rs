@@ -1137,7 +1137,10 @@ mod tests {
             fails_on(with_assets(), AddAsset { id: FONT, asset: asset("x.ttf", AssetKind::Font) }),
             E::AssetExists(FONT)
         );
-        for outside in ["", "../a.png", "/tmp/a.png", "assets/../../a.png"] {
+        // On Windows a `\` is a separator, so that path is inside there.
+        let backslash = if cfg!(windows) { "../a.png" } else { r"assets\a.png" };
+        for outside in ["", "../a.png", "/tmp/a.png", "assets/../../a.png", backslash, "C:/a.png", "c:a.png"]
+        {
             assert!(matches!(fails(add(outside)), E::AssetPath { .. }), "{outside:?}");
         }
         assert!(matches!(

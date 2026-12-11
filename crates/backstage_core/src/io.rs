@@ -585,6 +585,24 @@ mod tests {
         (project, id)
     }
 
+    /// Saved paths use `/` whatever the OS: on Windows `join` puts a `\`
+    /// between the parts (the Windows CI runner runs this).
+    #[test]
+    fn asset_paths_are_saved_with_slashes() {
+        let mut project = sample::bounce();
+        let path = PathBuf::from("assets").join("fonts").join("a.ttf");
+        let asset = Asset { name: "Font".into(), path: path.clone(), kind: crate::AssetKind::Font };
+        project.assets.insert(AssetId::from_raw(77), asset);
+        project.publish.output = Some(PathBuf::from("out").join("m.bs2m"));
+        let files = to_files(&project).unwrap();
+        let text: String = files.iter().map(|(_, text)| text.as_str()).collect();
+        assert!(text.contains(r#""assets/fonts/a.ttf""#), "{text}");
+        assert!(text.contains(r#""out/m.bs2m""#), "{text}");
+        let loaded = from_files(&files).unwrap();
+        assert_eq!(loaded.assets[&AssetId::from_raw(77)].path, path);
+        assert_eq!(loaded.publish.output, project.publish.output);
+    }
+
     #[test]
     fn asset_files_save_and_load_round_trip() {
         let (project, font) = with_font("assets/fonts/a.ttf");
@@ -620,7 +638,11 @@ mod tests {
         let dir = tempdir("asset_paths");
         let mut files = AssetFiles::new();
         files.insert(AssetId::from_raw(77), &b"x"[..]);
-        for path in ["../escape.ttf", "assets/../../escape.ttf", "/etc/passwd", ""] {
+        // On Windows a `\` is a separator, so that path is inside there.
+        let backslash = if cfg!(windows) { "../escape.ttf" } else { r"assets\a.ttf" };
+        for path in
+            ["../escape.ttf", "assets/../../escape.ttf", "/etc/passwd", "", backslash, "C:/a.ttf", "c:a.ttf"]
+        {
             let (project, _) = with_font(path);
             assert!(matches!(load_asset_files(&project, &dir), Err(LoadError::AssetPath { .. })), "{path}");
             assert!(

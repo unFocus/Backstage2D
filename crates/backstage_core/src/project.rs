@@ -200,7 +200,7 @@ pub struct PublishSettings {
     /// Where Publish writes the movie. A relative path is resolved against
     /// the folder that holds the project folder. `None`: `<name>.bs2m`
     /// beside the project. Editor-only: movies leave it out.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", with = "crate::portable_path::option")]
     pub output: Option<PathBuf>,
 }
 
@@ -322,17 +322,26 @@ impl Composition {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Asset {
     pub name: String,
-    /// Relative to the project directory, e.g. `assets/logo.png`.
+    /// Relative to the project directory, e.g. `assets/logo.png`. Saved with
+    /// `/` on every OS.
+    #[serde(with = "crate::portable_path")]
     pub path: PathBuf,
     pub kind: AssetKind,
 }
 
 /// Whether an asset path is relative and stays inside the project folder
-/// (no `..`, no root): where saving may write it.
+/// (no `..`, no root): where saving may write it. A name holding `\` or
+/// `:` is refused too: on Windows those are a separator and a drive, so the
+/// project would mean something else there.
 pub fn asset_path_is_inside(path: &std::path::Path) -> bool {
     use std::path::Component;
     let mut parts = path.components().peekable();
-    parts.peek().is_some() && parts.all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+    parts.peek().is_some()
+        && parts.all(|c| match c {
+            Component::Normal(name) => !name.as_encoded_bytes().iter().any(|b| matches!(b, b'\\' | b':')),
+            Component::CurDir => true,
+            _ => false,
+        })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -1,8 +1,12 @@
 //! Integration tests: Play's `Player` running stand-in player scripts (no
 //! GTK, no Wayland). The real player runs in the headless UI smoke test.
+//! Unix only: the stand-ins are shell scripts.
+#![cfg(unix)]
+
+mod common;
 
 use backstage_tools::play::{Player, PlayerEvent};
-use backstage_tools::supervisor::pid_alive;
+use common::pid_alive;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};

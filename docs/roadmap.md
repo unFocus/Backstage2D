@@ -173,8 +173,10 @@ its milestone or "Later".
   (`supervisor::tests::pid_alive_checks_process_existence` runs `true`)
   while the log was open. Until `exec`, the child holds a copy of every
   descriptor, `O_CLOEXEC` ones included, and an `flock` belongs to the
-  open file, so it outlives our `drop`. Done: the cause confirmed and the
-  test made robust to it (say, `resume` retried briefly).
+  open file, so it outlives our `drop`. That test is gone (2026-12-11, with
+  `pid_alive`), and the tools library's tests no longer start processes.
+  Done: no recurrence for a few weeks of `scripts/check.sh` runs, or, if
+  it comes back, `resume` retried briefly.
 - **Help menu is a stub** (`help_menu_sections` in
   `backstage_tools/src/app.rs`): `app.help` is unregistered, so Help →
   Backstage2D Help is always disabled, and there's no `app.about` or
@@ -527,13 +529,10 @@ rustc as the referee against a checker of our own
 - Windows 11 editor. Steps, each portable on Linux and macOS too:
   - [x] The stage link on loopback TCP with a token, not a Unix socket
     (ADR 0002's "Transport"); the stage builds on Windows, and CI builds it
-  - Asset paths saved with `/` whatever the OS (AGENTS.md: Linux and
-    macOS conventions are canonical, and Windows converts at its edges):
-    `Asset.path` is a `PathBuf`, and import builds it with `join`, so a
-    project saved on Windows would write `sources\x.svg`, which breaks it
-    everywhere else.
-    `asset_path_is_inside` should also refuse `\`, drive letters, and UNC
-    prefixes
+  - [x] Asset paths (and the publish output) saved with `/` whatever the
+    OS (`backstage_core::portable_path`; AGENTS.md: Linux and macOS
+    conventions are canonical, and Windows converts at its edges), and
+    `asset_path_is_inside` refusing a name with `\` or `:`
   - A runtime directory on Windows (`runtime_dir` falls back to the temp
     folder only on macOS), and frame rings Windows can delete: it refuses
     to delete a file another process has mapped, as the stage does to its
@@ -541,13 +540,33 @@ rustc as the referee against a checker of our own
   - A recovery folder on Windows: `recovery::root_from` falls back to
     `$HOME/.local/state` without `XDG_STATE_HOME`, and Windows usually has
     no `HOME`; use `%LOCALAPPDATA%\Backstage2D\recovery`
-  - Stale runtime files found by locks (as recovery does), not
-    `supervisor::pid_alive`'s `kill(pid, 0)`
-  - Small platform bits: Play's crash report (`play.rs` names Unix signals;
-    Windows has NTSTATUS exit codes), dark mode (`appearance.rs`), and
-    fractional scaling at 125% and 150%
+  - [x] Stale runtime files found by owner locks (`backstage_protocol::runtime`),
+    not `kill(pid, 0)`
+  - [x] `backstage_tools` free of Unix-only code outside `cfg(unix)`: the
+    UI driver, Play's crash report (NTSTATUS names on Windows), `libc`, and
+    the Unix-only player tests. Not yet compiled on Windows (CI has no GTK)
+  - Small platform bits: dark mode (`appearance.rs`), and fractional
+    scaling at 125% and 150%
   - GTK 4 on Windows: build with gvsbuild (MSVC, like the player), bundle
     its DLLs, schemas, and icons, and a CI job
+  - Bring-up on a Windows machine, in order (CI can't build the editor
+    without GTK, so this is where the work above first meets Windows):
+    1. Build GTK with gvsbuild, then `cargo build -p backstage_tools`:
+       the first compile of the `cfg(unix)` gating.
+    2. `cargo test -p backstage_tools --lib`, which includes the
+       Windows-only `play::windows_tests` (crash names from real exit
+       codes).
+    3. Fix the runtime and recovery folders (above): without
+       `XDG_RUNTIME_DIR` or `HOME`, the editor fails at startup.
+    4. Run the editor and resize the window: does the stage manage to
+       delete its old frame ring while the editor has it mapped?
+    5. `cargo test -p backstage_stage --test stage_protocol` and
+       `cargo test -p backstage_tools --test supervisor` on the real GPU.
+       The supervisor tests use `tests/common::pid_alive`, whose Windows
+       version (`tasklist`) has never run.
+    6. By hand: no Windows Firewall prompt when the editor listens on
+       loopback (it binds `127.0.0.1` only); dark mode; the stage at 125%
+       and 150% scaling.
 - [x] Web player: WebGPU (`wasm32-unknown-unknown`), `scripts/build-web.sh`
   bundles, and the editor's File → Publish for Web…, with Ogg Opus through
   safe, pure-Rust `symphonia-opus` (ADR 0012)

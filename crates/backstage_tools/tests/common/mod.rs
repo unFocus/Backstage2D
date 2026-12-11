@@ -61,3 +61,26 @@ fn finds_the_executable_in_cargos_messages() {
     assert_eq!(executable(messages, "backstage_stage"), Some(PathBuf::from("/t/debug/backstage_stage")));
     assert_eq!(executable(messages, "backstage_player"), None);
 }
+
+/// Whether `pid` is a live process: for tests that check one is gone.
+#[cfg(unix)]
+pub fn pid_alive(pid: u32) -> bool {
+    let Ok(pid) = i32::try_from(pid) else { return false };
+    if pid <= 0 {
+        return false;
+    }
+    // SAFETY: signal 0 only checks that the process exists.
+    let alive = unsafe { libc::kill(pid, 0) } == 0;
+    alive || std::io::Error::last_os_error().kind() == std::io::ErrorKind::PermissionDenied
+}
+
+/// Whether `pid` is a live process: for tests that check one is gone.
+/// (Not yet run on Windows.)
+#[cfg(windows)]
+pub fn pid_alive(pid: u32) -> bool {
+    let out = std::process::Command::new("tasklist")
+        .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+        .output()
+        .expect("running tasklist");
+    String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\""))
+}

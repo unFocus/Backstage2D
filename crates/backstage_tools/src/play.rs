@@ -8,7 +8,6 @@
 
 use std::collections::VecDeque;
 use std::io::{self, BufRead, BufReader};
-use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -132,7 +131,15 @@ fn reap(run: &Run) -> Option<io::Result<ExitStatus>> {
 /// What to tell the user about a player that exited with `status` by itself,
 /// with the end of its stderr. Nothing if it quit normally.
 pub fn exit_report(status: ExitStatus, tail: &[String]) -> Option<String> {
-    let why = match (status.code(), status.signal()) {
+    let why = why_it_stopped(status)?;
+    Some(if tail.is_empty() { why } else { format!("{why}\n\n{}", tail.join("\n")) })
+}
+
+/// On Unix a crash is a signal.
+#[cfg(unix)]
+fn why_it_stopped(status: ExitStatus) -> Option<String> {
+    use std::os::unix::process::ExitStatusExt;
+    Some(match (status.code(), status.signal()) {
         (Some(0), _) => return None,
         (Some(code), _) => format!("The player exited with code {code}."),
         (None, Some(signal)) => match signal_name(signal) {
@@ -140,10 +147,37 @@ pub fn exit_report(status: ExitStatus, tail: &[String]) -> Option<String> {
             None => format!("The player was stopped by signal {signal}."),
         },
         (None, None) => format!("The player stopped ({status})."),
-    };
-    Some(if tail.is_empty() { why } else { format!("{why}\n\n{}", tail.join("\n")) })
+    })
 }
 
+/// On Windows a crash is an exit code: the NTSTATUS of the exception.
+#[cfg(not(unix))]
+fn why_it_stopped(status: ExitStatus) -> Option<String> {
+    Some(match status.code() {
+        Some(0) => return None,
+        Some(code) => match ntstatus_name(code as u32) {
+            Some(name) => format!("The player crashed ({name}, 0x{:08X}).", code as u32),
+            None => format!("The player exited with code {code}."),
+        },
+        None => format!("The player stopped ({status})."),
+    })
+}
+
+/// The Windows crash codes worth naming. (Unix builds test it too.)
+#[cfg_attr(unix, allow(dead_code))]
+fn ntstatus_name(code: u32) -> Option<&'static str> {
+    Some(match code {
+        0xC000_0005 => "access violation",
+        0xC000_001D => "illegal instruction",
+        0xC000_0094 => "integer divide by zero",
+        0xC000_00FD => "stack overflow",
+        // __fastfail: how Rust's `abort` and a panic while panicking end.
+        0xC000_0409 => "fail-fast abort",
+        _ => return None,
+    })
+}
+
+#[cfg(unix)]
 fn signal_name(signal: i32) -> Option<&'static str> {
     Some(match signal {
         libc::SIGILL => "SIGILL",
@@ -158,9 +192,27 @@ fn signal_name(signal: i32) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{exit_report, movie_path};
-    use std::os::unix::process::ExitStatusExt;
+    use super::{movie_path, ntstatus_name};
     use std::path::Path;
+
+    #[test]
+    fn windows_crash_codes_are_named() {
+        assert_eq!(ntstatus_name(0xC000_0005), Some("access violation"));
+        assert_eq!(ntstatus_name(0xC000_00FD), Some("stack overflow"));
+        assert_eq!(ntstatus_name(101), None);
+    }
+
+    #[test]
+    fn the_movie_is_named_after_the_editor_process() {
+        assert_eq!(movie_path(Path::new("/run/b"), 42), Path::new("/run/b/play-42.bs2m"));
+    }
+}
+
+/// Exit statuses can only be made up on Unix.
+#[cfg(all(test, unix))]
+mod unix_tests {
+    use super::exit_report;
+    use std::os::unix::process::ExitStatusExt;
     use std::process::ExitStatus;
 
     fn exited(code: i32) -> ExitStatus {
@@ -197,9 +249,24 @@ mod tests {
             Some(format!("The player crashed (SIGBUS, signal {}).", libc::SIGBUS).as_str())
         );
     }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::exit_report;
+    use std::os::windows::process::ExitStatusExt;
+    use std::process::ExitStatus;
 
     #[test]
-    fn the_movie_is_named_after_the_editor_process() {
-        assert_eq!(movie_path(Path::new("/run/b"), 42), Path::new("/run/b/play-42.bs2m"));
+    fn a_crash_names_its_exception() {
+        assert_eq!(exit_report(ExitStatus::from_raw(0), &[]), None);
+        assert_eq!(
+            exit_report(ExitStatus::from_raw(0xC000_0005), &[]).as_deref(),
+            Some("The player crashed (access violation, 0xC0000005).")
+        );
+        assert_eq!(
+            exit_report(ExitStatus::from_raw(3), &[]).as_deref(),
+            Some("The player exited with code 3.")
+        );
     }
 }

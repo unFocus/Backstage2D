@@ -193,6 +193,8 @@ impl StageHarness {
             .flatten()
             .flatten()
             .map(|e| e.file_name().to_string_lossy().into_owned())
+            // The stage's `owner-<pid>.lock` stays until the next sweep.
+            .filter(|name| name.starts_with("stage-"))
             .collect();
         names.sort();
         names

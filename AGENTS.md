@@ -59,7 +59,8 @@ changing anything architectural.
   **Windows 11** builds the player, runtime crates, and `brick_breaker`
   natively with MSVC (VS 2022 Build Tools, C++ workload; no other system
   libraries). `backstage_stage` builds (the stage link is loopback TCP), but
-  `backstage_tools` doesn't yet (`std::os::unix`, GTK), and
+  `backstage_tools` doesn't yet: it needs GTK 4 there, a runtime and a
+  recovery folder for Windows (the roadmap's "Windows 11 editor"), and
   `scripts/check.sh` is Bash-only.
 - **Audio build deps:** `alsa-lib` on Linux (headers for cpal; the binary
   loads the system's libasound). Ogg, Opus, and Vorbis decoding is safe, pure Rust

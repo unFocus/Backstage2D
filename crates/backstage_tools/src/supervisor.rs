@@ -93,7 +93,7 @@ pub struct Supervisor {
 impl Supervisor {
     /// `stage_binary` is the `backstage_stage` executable to launch.
     pub fn new(stage_binary: PathBuf) -> Self {
-        remove_stale_files();
+        backstage_protocol::runtime::sweep_stale();
         Self { stage_binary, session: 0, child: None, writer: Arc::default(), latest: Arc::default() }
     }
 
@@ -265,75 +265,16 @@ fn run_session(
     }
 }
 
-/// Whether `pid` refers to a live process (using POSIX `kill(pid, 0)`).
-pub fn pid_alive(pid: u32) -> bool {
-    let Ok(pid) = i32::try_from(pid) else {
-        return false;
-    };
-    if pid <= 0 {
-        return false;
-    }
-    // SAFETY: signal 0 performs error/existence checking without sending a signal.
-    if unsafe { libc::kill(pid, 0) } == 0 {
-        return true;
-    }
-    io::Error::last_os_error().kind() == io::ErrorKind::PermissionDenied
-}
-
-/// A killed stage can't clean up its frame rings; do it for it.
+/// A killed stage can't clean up its frame rings or its owner lock; do it
+/// for it. (Anything missed here, the next editor's sweep takes.)
 fn remove_ring_files(stage_pid: u32) {
     let Ok(dir) = backstage_protocol::runtime_dir() else { return };
     let prefix = format!("stage-{stage_pid}-");
+    let lock = format!("owner-{stage_pid}.lock");
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        if entry.file_name().to_string_lossy().starts_with(&prefix) {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with(&prefix) || name == lock {
             let _ = std::fs::remove_file(entry.path());
         }
-    }
-}
-
-/// Removes frame rings and Play's movies left behind by processes that died without
-/// cleaning up (for example when the whole process group was killed).
-pub fn remove_stale_files() {
-    let Ok(dir) = backstage_protocol::runtime_dir() else { return };
-    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        let owner = owner_pid(&entry.file_name().to_string_lossy());
-        if owner.is_some_and(|pid| !pid_alive(pid)) {
-            let _ = std::fs::remove_file(entry.path());
-        }
-    }
-}
-
-/// The pid that owns a runtime file (`stage-<pid>-…`, or Play's movie,
-/// `play-<pid>.bs2m`).
-fn owner_pid(file_name: &str) -> Option<u32> {
-    file_name
-        .strip_prefix("stage-")
-        .or_else(|| file_name.strip_prefix("play-"))
-        .and_then(|rest| rest.split(['-', '.']).next())
-        .and_then(|pid| pid.parse().ok())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{owner_pid, pid_alive};
-
-    #[test]
-    fn owner_pid_parses_runtime_file_names() {
-        assert_eq!(owner_pid("stage-1234-7.frames"), Some(1234));
-        assert_eq!(owner_pid("tools-99-1.sock"), None);
-        assert_eq!(owner_pid("play-12.bs2m"), Some(12));
-        assert_eq!(owner_pid("stage-abc-1.frames"), None);
-        assert_eq!(owner_pid("other-1234-1"), None);
-        assert_eq!(owner_pid("stage-"), None);
-    }
-
-    #[test]
-    fn pid_alive_checks_process_existence() {
-        assert!(!pid_alive(0));
-        assert!(pid_alive(std::process::id()));
-        let mut child = std::process::Command::new("true").spawn().unwrap();
-        let pid = child.id();
-        child.wait().unwrap();
-        assert!(!pid_alive(pid));
     }
 }
