@@ -1,6 +1,7 @@
 # ADR 0011: Art with relief: drawings, depth, materials, and animation
 
-**Status:** Proposed (2026-11-23). A direction, recorded so that drawing tools
+**Status:** Proposed (2026-11-23); the editing decisions of 2026-12-10
+below settle several open questions. A direction, recorded so that drawing tools
 and M8's channels and lighting start from it. It builds on
 [ADR 0010](0010-render-policies.md)'s channel layers and materials, and when
 built it changes [ADR 0003](0003-document-model.md)'s node kinds. Each part gets
@@ -132,6 +133,55 @@ Each gets its own plan:
   hover, and the experiment's side-by-side and normal views.
 - **A material brush** over the same regions.
 
+### Editing decisions (2026-12-10)
+Taken while planning the editor work that comes before M7. Its guide: the
+editor must be able to make everything the brick breaker has, which is
+written in Rust today (the [drawing spec](../specs/drawing-and-relief-editing.md)'s
+acceptance table).
+- **Planar editing is a tool; paths in groups are the storage.** Entering a
+  group builds a planar map of its shapes: strokes merge and cut, and edges
+  bend. Leaving it saves paths back into the group, in an SVG-like hierarchy.
+  Groups keep shapes apart, so there's one model, without Flash's two (merge
+  drawing, then drawing objects added beside it). This answers the open
+  question of planar map or paths. See [ADR 0013](0013-authoring-and-runtime-graphs.md).
+  Two neighbouring paths that share an edge can show a hairline seam when
+  drawn (Flash's "conflation"); drawing a group as one mesh is the expected
+  fix, checked by the planar experiment.
+- **Relief stays vector for vector art, brushes included.** A brush stroke
+  is stored as data: its path, its pressure along the path, and what it does.
+  The bake replays the stack in order. Raise and lower are lines whose
+  width and height follow the pressure (a `ReliefLayer::Line` that varies).
+  Smooth and pinch act on the field beneath them, so they're operations
+  replayed at bake time. Every stroke stays editable, and the source stays
+  sharp at any scale and deforms with the art. The cost is bake time growing
+  with the strokes, so bakes are incremental (DE-26).
+- **Shading to normals, on vectors.** Sprite Lamp computes normals from a
+  sprite shaded by hand from a few light directions: left minus right gives
+  the normal's x, top minus bottom its y. Here the shading passes are drawn
+  as vector regions and gradients, and the bake computes the normals, with no
+  bitmap in the authoring.
+- **Surface layers:** a procedural pattern over a region (ripple, pits,
+  hammered, reeded, wavy, noise) with a scale, a strength, a direction, and
+  a seed, adding to the relief. Textured glass (the wavy and pitted glass of
+  bathroom glass blocks) bends what's behind it through the glass material's
+  refraction (ML-24), and gloss puts highlights on it. They're features in
+  ADR 0013's sense. The brick breaker's hammered bronze and reeded glass,
+  written in code today, are the first to become authored.
+- **Raster channel layers are for bitmap and pixel art.** A bitmap drawing's
+  relief and materials are rasters at the bitmap's resolution: height
+  painted pixel by pixel (a pixel mode where sculpting is a one-pixel
+  pencil), or maps imported from other tools. Bitmaps sit beside vector art,
+  as they did in Flash.
+- **Compatible by files with Sprite Lamp and SpriteIlluminator,** which work
+  on bitmaps: their normal, height, gloss, and occlusion maps import as
+  raster channel layers, and our relief bakes export to PNG maps. Normal
+  maps come in two conventions, green meaning up or down (named after OpenGL
+  and DirectX, but unrelated to the graphics API we draw with), so each
+  imported map has a flip setting.
+- **Materials: one per region or pixel,** blending only at antialiased
+  edges. Mixing several per pixel waits for a need. ADR 0010's custom-shader
+  materials stay the way to transparency effects past glass.
+
 ### Implementation notes: the first slice (M6)
 - **Relief is shape data:** `Shape.relief`, a list of `ReliefLayer`s in the
   shape's space, applied in painter's order: `Solid` (covers what's beneath),
@@ -160,15 +210,20 @@ Each gets its own plan:
 - It fits ADR 0010: channels, channel layers, atlases that carry every
   channel, and the lighting and final passes.
 - The editor work is large: drawing tools, sculpting, a material brush, and
-  deformers. "Before M8: getting art in" in the roadmap is where it starts.
+  deformers. "Next: the brick breaker, made in the editor" in the roadmap is
+  where it starts (moved ahead of M7 on 2026-12-10).
 
 ## Open questions
-- **Planar map, or paths with boolean operations** computed as you draw? Both
-  give Flash's feel; they differ in storage and in how morphing works.
-- **Relief storage:** vector height layers (as in the experiment), raster height
-  maps, or both, and at what resolution relative to the art?
-- **Material encoding:** an index plus weights per pixel, how many materials a
-  drawing can blend, and how that packs into channels.
+- ~~Planar map, or paths with boolean operations?~~ Settled 2026-12-10:
+  planar editing, paths in groups as storage (above).
+- ~~Relief storage?~~ Settled 2026-12-10 for the direction: vector layers and
+  brush stacks for vector art, rasters for bitmap art. The bake resolution
+  relative to the art is still open.
+- **Material encoding:** settled as one material per region or pixel for
+  now. How the index packs into channels is decided with M8's channels.
+- **Shading to normals:** how many shading passes an author draws (two or
+  four), and how it combines with height layers (added as detail, or
+  replacing them in a region).
 - **Blend shapes on vector paths:** they move path points, not triangles, so the
   path has to be re-tessellated or deformed after tessellation. Which one, and
   when?

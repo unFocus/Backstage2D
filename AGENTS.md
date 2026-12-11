@@ -31,10 +31,17 @@ changing anything architectural.
 - ADR 0011 (proposed): art with relief. A drawing (vector, planar, or bitmap)
   is the unit of art; draw flat, then sculpt depth as a height field and paint
   materials; keyframe care, deformers, and what blends vs. cuts. No 3D models.
+  Editing decisions (2026-12-10): planar editing is a tool, paths in groups the
+  storage; vector relief includes brush stacks and shading-to-normals; surface
+  layers; raster channel layers for bitmap and pixel art.
 - ADR 0012 (proposed): audio. WAV, Opus, and Vorbis files; synths (sound as math)
   baked at load; sequences whose tempo follows a clock. Sounds are named
   project data; `step` emits one-shots as events, and music is world state.
   Our own mixer on cpal, in the player only.
+- ADR 0013 (proposed): the authoring graph (the project's tree, kept exactly)
+  is compiled at publish into a runtime graph; runtime identity is opt-in, and
+  static subtrees fold. Games never get renderer APIs for performance.
+  Generators are features (data the runtime expands) or game code.
 
 ## Environment
 - **Dev host:** Bazzite (immutable Fedora 44), KDE on Wayland, AMD RX 6800.

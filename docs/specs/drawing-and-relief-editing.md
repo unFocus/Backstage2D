@@ -1,6 +1,7 @@
 # Spec: drawing and relief editing
 
-**Status:** Proposed (2026-12-04). Nothing here is built. The editor can
+**Status:** Proposed (2026-12-04; the drawing model decided 2026-12-10).
+Nothing here is built. The editor can
 select, move, scale, and rotate art, but can't draw it, sculpt relief,
 paint materials, or place lights. This is the core of the idea, and the
 drawing model (below) decides most of the rest.
@@ -24,11 +25,19 @@ art they belong to.
 it hovers, so you can sculpt against a raking light. One key switches to
 the height, normals, or materials view.
 
-## The drawing model: the decision this spec waits on
-ADR 0011 left it open: a **planar map** or **paths with boolean
+## The drawing model
+**Decided (2026-12-10):** planar editing as a tool, paths in groups as the
+storage ([ADR 0011](../adr/0011-art-with-relief.md)'s editing decisions,
+[ADR 0013](../adr/0013-authoring-and-runtime-graphs.md)). Entering a group
+builds a planar map of its shapes, so strokes merge and cut and edges bend;
+leaving it saves paths back into the group, SVG-like. Groups keep shapes
+apart, so there's no separate "drawing object" kind. The comparison below
+is kept for the reasoning; the planar experiment still has to show that it
+feels right and that shared edges draw without seams.
+
+ADR 0011 had left it open: a **planar map** or **paths with boolean
 operations**. Both can give Flash's feel. They differ in storage, in how
-relief and materials attach, and in how drawings animate. The lean is
-planar, not decided.
+relief and materials attach, and in how drawings animate.
 
 ### The two models
 **Planar map** (Flash's model, from SmartSketch). A drawing on a layer is a
@@ -58,7 +67,7 @@ they share.
 | **Storage** | A graph in RON: edges, points, faces. Less readable as a diff | Today's paths; RON diffs stay readable |
 | **Hard parts to build** | Robust curve intersection and graph updates (numerical robustness is the classic trap) | Robust booleans on curves; the same trap, a little better trodden |
 
-### A third option: both, by layer
+### A third option: both, by layer (superseded by the decision above)
 Flash had both models in one drawing: **merge drawing** on a layer, and
 **drawing objects**, self-contained shapes that don't merge with their
 neighbours. Here that could be: a drawing is a stack of planar maps, each of
@@ -79,6 +88,24 @@ editor work. It should answer, by doing it:
    (graph paths with Bézier edges, written for FlowBetween, a Rust
    animation tool) and `i_overlay` (polygon booleans). Licences need
    checking (no GPL).
+
+## Acceptance: the brick breaker, made in the editor
+The guide for the editor work (2026-12-10): everything the brick breaker
+has, written in Rust today (`games/brick_breaker/src/project.rs` and its
+`backdrop` and `bricks` modules), can be made in the editor, so
+`samples/brick_breaker.bs2d` could be authored rather than generated.
+
+| In the game today | What the editor needs | Requirements |
+|---|---|---|
+| Brick bodies, paddle, walls: paths with relief | Select a path; edit its relief layers and material | DE-1, DE-20, DE-30, DE-31 |
+| The material palette: frosted and reeded glass, stone, bronze, tech inlay | The palette panel | DE-30 |
+| A carved S-scroll, the ogham inscription ("SOLAS"), a triskele | Draw or import lines; turn a line into a groove; text or import for the ogham | DE-1, DE-2, DE-21 |
+| Hammered bronze (dents placed by a seed), reeded glass | Surface layers | DE-28 |
+| The knotwork backdrop: one tile instanced in a grid, turned 45° | A repeat feature (ADR 0013); editing the tile updates every copy | DE-70 |
+| Fibres on strands picked by a seed, two tint groups, a surge that flares them | Seeded features, tints, an emission clip on the timeline | DE-60, DE-70 |
+| Break clips: shards cut by a seed, a flash, a fall | Shatter and scatter features, the timeline, expand | DE-70, DE-71 |
+| A light per ball and per tech brick; each level's lighting | The light tool; scene lighting in Properties | DE-40, DE-42 |
+| Level layouts (character grids) | A level or tile painter (M9's, brought forward) | — |
 
 ## Requirements
 All **Proposed** until reviewed. "Verified by" says what kind of test would
@@ -102,12 +129,17 @@ cover each.
 |---|---|---|
 | DE-20 | Pick a region and pull it up or push it down. The drag (or pressure) sets the height, and a **profile** sets its shape: dome, soft swell, bevel. | Core tests; golden |
 | DE-21 | Draw a line as a **fold** or a **crease** (raised or grooved), and turn an existing edge into one. | Core tests; golden |
-| DE-22 | Brushes that raise, lower, smooth, and pinch, for detail the profiles can't give. (These may need raster height; see materials-and-lighting's review item 9.) | Golden |
+| DE-22 | Brushes that raise, lower, smooth, and pinch, for detail the profiles can't give. On vector art they stay vector (DE-22a); on bitmap art they paint the raster (DE-80). | Golden |
 | DE-23 | Relief layers stack: a strap over a torso keeps the torso's form under it. | Core tests (built for `ReliefLayer::Over`) |
 | DE-24 | A region with no authored relief is flat; a **derived base** (from distance to the edge) can be turned on per drawing, and authored relief overrides it without being lost when the art changes. | Core tests |
 | DE-25 | Relief belongs to the drawing: each keyframe drawing has its own, and it moves and deforms with the art. | Core tests |
 | DE-26 | Editing relief re-bakes only what changed, fast enough to follow the pen (target to set: under a frame for a region's change). | Benchmark |
-| DE-27 | Import a normal map, and paint normals directly for fine detail. | Golden |
+| DE-27 | Import a normal map (with a per-file flip for maps whose green means down), and paint normals directly for fine detail. | Golden |
+| DE-28 | **Surface layers:** a procedural pattern over a region (ripple, pits, hammered, reeded, wavy, noise) with scale, strength, direction, and seed, adding to the relief. Textured glass bends what's behind it, and gloss puts highlights on it. | Core tests; golden |
+| DE-29 | **Shading to normals:** draw a region's shading as lit from two or four directions, as vector regions and gradients; the bake computes its normals (Sprite Lamp's idea, without bitmaps). | Core tests; golden |
+| DE-22a | Brush strokes are stored as an operation stack (path, pressure, operation) replayed at bake, so each stays editable and the result is resolution-independent. | Core tests |
+| DE-80 | Bitmap drawings have raster channel layers at their own resolution: height painted pixel by pixel (pixel mode), and normal, height, gloss, and occlusion maps imported from tools such as Sprite Lamp and SpriteIlluminator. | Core tests; golden |
+| DE-81 | Relief exports as PNG maps (height, normals), for other tools and engines. | Core tests |
 
 ### Painting materials
 | ID | Requirement | Verified by |
@@ -137,6 +169,12 @@ cover each.
 | DE-61 | **Deformers** change a drawing without changing its structure: moving points, blend shapes, bones. They blend in state machines (ADR 0011's table). | Core tests |
 | DE-62 | A tool that builds blend shapes between two drawings, with Flash-style hints where it guesses wrong. | Core tests |
 
+### Generated art (features)
+| ID | Requirement | Verified by |
+|---|---|---|
+| DE-70 | **Features** ([ADR 0013](../adr/0013-authoring-and-runtime-graphs.md)): generators stored as data (repeat in a grid, scatter, shatter, surface patterns), pure functions of their parameters and seed, shown live in the editor and expanded by the runtime. Game code calls the same generators. | Core tests (the same output every time; a golden per feature) |
+| DE-71 | **Expand** bakes a feature into ordinary nodes for hand-editing, as one command with an exact inverse. | Core tests |
+
 ## Authoring today
 There are no drawing tools. Art comes from:
 - Rust: `sample.rs`, the brick breaker's `project.rs`, and the
@@ -148,13 +186,12 @@ There are no drawing tools. Art comes from:
 - **Is SVG import still first?** It tests the look with real art soon and
   doesn't depend on the drawing model, but its result has to fit whichever
   model is chosen (one map per path, or merged).
-- **Relief as vector layers (built) vs. raster height.** Profiles and creases
-  suit vectors; brushes (DE-22) suit a raster. Possibly both: vector layers,
-  then a raster layer of brush strokes over them.
+- ~~Relief as vector layers vs. raster height.~~ Decided 2026-12-10: vector
+  for vector art, brushes included (DE-22a); raster for bitmap art (DE-80).
 
 ## Open questions
-- **Planar, paths, or both by layer?** See the drawing model above. Decided
-  by the experiment.
+- ~~Planar, paths, or both by layer?~~ Decided 2026-12-10 (the drawing model
+  above); the experiment checks the feel and the seams.
 - **What does "light filters as vectors" mean?** Any of these, possibly
   more than one:
   1. **Channel layers drawn as shapes:** vector shapes that set emission,
@@ -176,7 +213,10 @@ There are no drawing tools. Art comes from:
 
 ## Links
 - [ADR 0011](../adr/0011-art-with-relief.md): drawings, relief, materials,
-  and animation (its "Editing direction" and open questions)
+  and animation (its "Editing direction", its editing decisions of
+  2026-12-10, and open questions)
+- [ADR 0013](../adr/0013-authoring-and-runtime-graphs.md): the authoring
+  graph and the runtime graph, features, planar editing as a tool
 - [ADR 0010](../adr/0010-render-policies.md): channel layers
 - [ADR 0006](../adr/0006-on-stage-editing.md): stage gestures commit commands
-- Roadmap: "Before M8: getting art in"
+- Roadmap: "Next: the brick breaker, made in the editor"

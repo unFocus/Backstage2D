@@ -349,6 +349,38 @@ frames). The steps inside each milestone get planned when it starts.
       costs a life. A clear stops them all. Replays re-recorded, and a new
       golden frame (`clear_multi`).
 
+### Next: the brick breaker, made in the editor
+Before M7, the editor catches up with the engine (decided 2026-12-10). The
+guide: everything the brick breaker has, written in Rust today, can be made
+in the editor ([the drawing spec's acceptance table](specs/drawing-and-relief-editing.md#acceptance-the-brick-breaker-made-in-the-editor)),
+so artists work in the editor rather than in code. The direction is
+[ADR 0011](adr/0011-art-with-relief.md)'s editing decisions and
+[ADR 0013](adr/0013-authoring-and-runtime-graphs.md). In order, each planned
+on its own:
+- [ ] **SVG import and the look editor.** Imported paths land in groups
+  (DE-1); Properties edits a path's relief layers and material; a palette
+  panel (DE-30); a preview light that follows the pointer, and the height,
+  normals, and materials views (DE-50, DE-51); scene lighting in Properties
+  (DE-42); a light tool (DE-40). Done when a brick and the paddle can be
+  remade in the editor. The lit vectors experiment's second round found
+  that hand-written coordinates give stiff art, and that a real test of the
+  style needs an artist's SVG
+  ([ADR 0010](adr/0010-render-policies.md#findings-round-2-a-character-with-a-matching-normal-map-2026-11-07)).
+- [ ] **Surface layers and shading to normals** (DE-28, DE-29): the glass
+  and bronze looks become authored.
+- [ ] **Features and expand** (DE-70, DE-71): repeat, scatter, shatter;
+  the backdrop and the break clips.
+- [ ] **The planar experiment** (pen pressure in the protocol, tried on a
+  pen laptop), then planar drawing tools and vector brush stacks (DE-2 to
+  DE-9, DE-22a).
+- [ ] **Bitmap and pixel drawings** with raster channel layers, map import
+  with the green flip, and PNG export (DE-27, DE-80, DE-81), when pixel art
+  is needed, and by M8 at the latest.
+- [ ] **Compiling the runtime graph** at publish (ADR 0013): static
+  subtrees folded, identity opt-in, the same picture compiled and
+  uncompiled. When a scene's node count starts to cost, and before M8's
+  larger scenes.
+
 ### M7: dynamic content → the falling-block template
 - [ ] Spawning and destroying instances from game code; timers. Spawning
   must never hitch: instances reuse preallocated slots. A reusable pool
@@ -359,14 +391,7 @@ frames). The steps inside each milestone get planned when it starts.
 - [ ] The template: a next-piece queue, title and end screens. Reference
   for the rules: the user's AS3 clone (`unfocus-games/trunk/Blocks`).
 
-### Before M8: getting art in
-Templates need art, and channel layers need drawing.
-- [ ] **SVG import first.** The lit vectors experiment's second round
-  found that hand-written coordinates give stiff art, and that a real test
-  of the style needs an artist's SVG
-  ([ADR 0010](adr/0010-render-policies.md#findings-round-2-a-character-with-a-matching-normal-map-2026-11-07)).
-- [ ] Then vector drawing tools in the editor, with sculpting relief and
-  painting materials.
+### Before M8: sound assets
 - [ ] **Sound assets as they're sold** ([ADR 0012](adr/0012-audio.md)), in
   order:
   - [x] **Ogg Vorbis on Symphonia's Ogg reader:** `symphonia-format-ogg`
@@ -384,11 +409,6 @@ Templates need art, and channel layers need drawing.
     the generic web runtime keeps every format. Features only add up across
     the dependency graph, so the default turns them all on. Measure each
     decoder's size in the wasm bundle first.
-
-The direction is [ADR 0011](adr/0011-art-with-relief.md) (proposed): drawings
-with sculpted relief and painted materials. Drawing tools start by choosing a
-planar map or paths with boolean operations. What they should do is the
-[drawing and relief editing spec](specs/drawing-and-relief-editing.md).
 
 ### M8: sprites and characters → the platformer template
 - [ ] Bitmaps, sprite sheets, and the cached and baked render policies;

@@ -25,3 +25,4 @@
   - [0010: Render policies, channels, materials, and text](adr/0010-render-policies.md) (proposed)
   - [0011: Art with relief: drawings, depth, materials, and animation](adr/0011-art-with-relief.md) (proposed)
   - [0012: Audio: sound files, synthesis, and sequences](adr/0012-audio.md) (proposed)
+  - [0013: The authoring graph and the runtime graph](adr/0013-authoring-and-runtime-graphs.md) (proposed)
