@@ -549,6 +549,24 @@ rustc as the referee against a checker of our own
     scaling at 125% and 150%
   - GTK 4 on Windows: build with gvsbuild (MSVC, like the player), bundle
     its DLLs, schemas, and icons, and a CI job
+  - Bring-up on a Windows machine, in order (CI can't build the editor
+    without GTK, so this is where the work above first meets Windows):
+    1. Build GTK with gvsbuild, then `cargo build -p backstage_tools`:
+       the first compile of the `cfg(unix)` gating.
+    2. `cargo test -p backstage_tools --lib`, which includes the
+       Windows-only `play::windows_tests` (crash names from real exit
+       codes).
+    3. Fix the runtime and recovery folders (above): without
+       `XDG_RUNTIME_DIR` or `HOME`, the editor fails at startup.
+    4. Run the editor and resize the window: does the stage manage to
+       delete its old frame ring while the editor has it mapped?
+    5. `cargo test -p backstage_stage --test stage_protocol` and
+       `cargo test -p backstage_tools --test supervisor` on the real GPU.
+       The supervisor tests use `tests/common::pid_alive`, whose Windows
+       version (`tasklist`) has never run.
+    6. By hand: no Windows Firewall prompt when the editor listens on
+       loopback (it binds `127.0.0.1` only); dark mode; the stage at 125%
+       and 150% scaling.
 - [x] Web player: WebGPU (`wasm32-unknown-unknown`), `scripts/build-web.sh`
   bundles, and the editor's File → Publish for Web…, with Ogg Opus through
   safe, pure-Rust `symphonia-opus` (ADR 0012)
