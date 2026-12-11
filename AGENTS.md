@@ -109,7 +109,9 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   shortcut below is `⌘…` on macOS), the File menu lives in the native macOS
   menu bar (`app.quit` in the Application menu) with the header bar's
   hamburger button hidden, and the player also accepts `⌘Q` and
-  `Ctrl+⌘F`. File → Import… (Ctrl+R) brings in an SVG as a
+  `Ctrl+⌘F`. Elsewhere the hamburger holds the same menus less Window
+  (`menubar(macos)` in `app.rs`), with View → Full Screen on F11.
+  File → Import… (Ctrl+R) brings in an SVG as a
   composition plus an instance of it (`import.rs`, `backstage_svg`; the file
   is kept as an `AssetKind::Svg` source, which publishing drops).
   File → Open (Ctrl+O) sends another one to the
@@ -369,6 +371,11 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   - Record decisions in an ADR.
   - Update `docs/testing.md` and `docs/dev-setup.md` when tests or setup
     change.
+- **Never leave a follow-up only in chat.** A gap, shortcut, or
+  "small follow-up" you notice but don't fix now goes under "Loose ends"
+  in `docs/roadmap.md` in the same commit, saying where it is and what
+  done looks like. Delete the entry in the commit that fixes it. Mention
+  it to the user too, but the roadmap is the record.
 - **Commits go to `main`** (solo project) with a descriptive message, then
   get pushed. CI (`.github/workflows/ci.yml`, Fedora 44 container) runs
   `scripts/check.sh`. Watch it with `gh run watch`. macOS CI

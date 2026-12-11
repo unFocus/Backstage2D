@@ -138,6 +138,9 @@ relm4::new_stateless_action!(PublishAction, WinActions, "publish");
 relm4::new_stateless_action!(PublishWebAction, WinActions, "publish-web");
 relm4::new_stateless_action!(CloseAction, WinActions, "close");
 relm4::new_stateless_action!(ToggleGridSnapAction, WinActions, "toggle-grid-snap");
+relm4::new_stateless_action!(UndoAction, WinActions, "undo");
+relm4::new_stateless_action!(RedoAction, WinActions, "redo");
+relm4::new_stateless_action!(FullscreenAction, WinActions, "fullscreen");
 
 /// What to do once unsaved changes are dealt with.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -222,6 +225,9 @@ pub enum AppMsg {
     AutoRestartStage,
     KillStage,
     Tick,
+    /// Keyboard focus moved: the menus' Undo and Redo may now mean a text
+    /// field's (`App::sync_edit_actions`, run after every message).
+    FocusMoved,
     Undo,
     Redo,
     /// Ctrl+': snap to the spatial grid (and show it), or stop.
@@ -334,7 +340,7 @@ impl SimpleComponent for App {
                 pack_start = &gtk::MenuButton {
                     set_icon_name: "open-menu-symbolic",
                     set_tooltip_text: Some("Menu"),
-                    set_menu_model: Some(&file_menu),
+                    set_menu_model: Some(&hamburger),
                     set_visible: !uses_native_menubar(cfg!(target_os = "macos")),
                 },
                 pack_start = &gtk::Button {
@@ -516,12 +522,12 @@ impl SimpleComponent for App {
         crumbs_widget.set_valign(gtk::Align::Start);
         crumbs_widget.set_margin_start(8);
         crumbs_widget.set_margin_top(8);
-        let file_menu = file_menu(false);
+        let hamburger = menubar(false);
         let widgets = view_output!();
         root.add_controller(shortcuts(&sender));
         register_file_actions(&root, &sender);
         if uses_native_menubar(cfg!(target_os = "macos")) {
-            relm4::main_application().set_menubar(Some(&macos_menubar()));
+            relm4::main_application().set_menubar(Some(&menubar(true)));
         }
         model.path = model.copy.as_ref().map(|c| vec![c.document().project().home()]).unwrap_or_default();
         model.expand_all();
@@ -668,6 +674,7 @@ impl SimpleComponent for App {
                     self.alert("Could not discard the unsaved changes", &format!("{}: {e}", dir.display()));
                 }
             }
+            AppMsg::FocusMoved => {}
             AppMsg::Tick => {
                 self.fps = std::mem::take(&mut self.frames_this_second);
                 if self.health.is_stalled(Instant::now()) {
@@ -677,10 +684,27 @@ impl SimpleComponent for App {
                 }
             }
         }
+        self.sync_edit_actions();
     }
 }
 
 impl App {
+    /// Enables the menus' Undo and Redo: always for a focused text field
+    /// (they act on it), else as the header bar's buttons are.
+    fn sync_edit_actions(&self) {
+        let text = focused_text(&self.window).is_some();
+        for (name, enabled) in [
+            ("undo", text || self.can_edit(|c| c.document().can_undo())),
+            ("redo", text || self.can_edit(|c| c.document().can_redo())),
+        ] {
+            if let Some(action) =
+                self.window.lookup_action(name).and_then(|a| a.downcast::<gio::SimpleAction>().ok())
+            {
+                action.set_enabled(enabled);
+            }
+        }
+    }
+
     fn title(&self) -> String {
         match &self.copy {
             None => "Backstage2D".into(),
@@ -1440,7 +1464,13 @@ impl App {
                 let step = self.smoke.as_mut().and_then(|s| s.entered(entered && back));
                 self.run_smoke_step(step, sender);
             }
-            Some(SmokeStep::Undo) => self.submit(Entry::Undo),
+            // Through the menus' action, which reaches the document when no
+            // text field has focus.
+            Some(SmokeStep::Undo) => {
+                if gtk::prelude::WidgetExt::activate_action(&self.window, "win.undo", None).is_err() {
+                    self.run_smoke_step(Some(SmokeStep::Fail("no win.undo action".into())), sender);
+                }
+            }
             // Carried out by `offer_restore`, which has the candidate.
             Some(SmokeStep::Restore) => {}
             Some(SmokeStep::Save) => match self.copy.as_ref().and_then(|c| c.path().map(Path::to_owned)) {
@@ -1843,6 +1873,36 @@ fn shortcuts(sender: &ComponentSender<App>) -> gtk::ShortcutController {
     controller
 }
 
+/// The window's focused text field, if one has focus. A spin button's or
+/// entry's focus is the `gtk::Text` inside it.
+fn focused_text(window: &gtk::ApplicationWindow) -> Option<gtk::Text> {
+    gtk::prelude::GtkWindowExt::focus(window).and_then(|w| w.downcast::<gtk::Text>().ok())
+}
+
+/// The menus' Undo or Redo: the focused text field's own (`text.undo`,
+/// `text.redo`) when one has focus, else the document's, as the keyboard
+/// shortcuts do (`keys_belong_to_focus`). On macOS the native menu bar
+/// leaves focus where it was; a popover menu has taken it, so the
+/// hamburger's always reaches the document.
+fn undo_action(
+    window: &gtk::ApplicationWindow,
+    sender: &ComponentSender<App>,
+    redo: bool,
+) -> gio::SimpleAction {
+    let (win, s) = (window.clone(), sender.clone());
+    let activate = move || match focused_text(&win) {
+        Some(text) => {
+            let _ = text.activate_action(if redo { "text.redo" } else { "text.undo" }, None);
+        }
+        None => s.input(if redo { AppMsg::Redo } else { AppMsg::Undo }),
+    };
+    if redo {
+        RelmAction::<RedoAction>::new_stateless(move |_| activate()).into()
+    } else {
+        RelmAction::<UndoAction>::new_stateless(move |_| activate()).into()
+    }
+}
+
 /// Whether the focused widget needs plain keys itself: something you type
 /// into, or anything in a popover.
 fn keys_belong_to_focus(window: &gtk::Widget) -> bool {
@@ -1876,42 +1936,62 @@ fn file_menu_sections(macos: bool) -> Vec<Vec<(&'static str, &'static str)>> {
     sections
 }
 
-/// GTK's default macOS Edit menu sections (`text.*`, `clipboard.*`,
-/// `selection.*`), preserved here because calling `set_menubar` replaces
-/// GTK's built-in `default-menu`.
-fn macos_edit_menu_sections() -> Vec<Vec<(&'static str, &'static str)>> {
-    vec![
-        vec![("Undo", "text.undo"), ("Redo", "text.redo")],
-        vec![
+/// The Edit menu's sections. Undo and Redo are `win.undo` and `win.redo`
+/// everywhere: they act on a focused text field, else on the document
+/// (`undo_action`). On macOS the rest of GTK's default Edit menu
+/// (`clipboard.*`, `selection.*`) follows, preserved because calling
+/// `set_menubar` replaces GTK's built-in `default-menu`; those act on the
+/// focused text field, which a popover menu can't reach, so the hamburger
+/// leaves them out.
+fn edit_menu_sections(macos: bool) -> Vec<Vec<(&'static str, &'static str)>> {
+    let mut sections = vec![vec![("Undo", "win.undo"), ("Redo", "win.redo")]];
+    if macos {
+        sections.push(vec![
             ("Cut", "clipboard.cut"),
             ("Copy", "clipboard.copy"),
             ("Paste", "clipboard.paste"),
             ("Delete", "selection.delete"),
             ("Select All", "selection.select-all"),
-        ],
-    ]
+        ]);
+    }
+    sections
 }
 
-/// The macOS View menu sections. macOS also appends its native full-screen
-/// item automatically to a top-level View menu.
-fn macos_view_menu_sections() -> Vec<Vec<(&'static str, &'static str)>> {
-    vec![vec![("Snap to Grid", "win.toggle-grid-snap")]]
+/// The View menu's sections. macOS appends its native full-screen item to a
+/// top-level View menu by itself; elsewhere we add our own (F11).
+fn view_menu_sections(macos: bool) -> Vec<Vec<(&'static str, &'static str)>> {
+    let mut sections = vec![vec![("Snap to Grid", "win.toggle-grid-snap")]];
+    if !macos {
+        sections.push(vec![("Full Screen", "win.fullscreen")]);
+    }
+    sections
 }
 
-/// The macOS Help menu sections. `app.help` is intentionally unregistered
+/// The Help menu's sections. `app.help` is intentionally unregistered
 /// (disabled stub) until a Help system is added; macOS still attaches its
 /// native Help search bar to a top-level Help menu.
-fn macos_help_menu_sections() -> Vec<Vec<(&'static str, &'static str)>> {
+fn help_menu_sections() -> Vec<Vec<(&'static str, &'static str)>> {
     vec![vec![("Backstage2D Help", "app.help")]]
 }
 
-/// Builds a `gio::Menu` from `(label, action)` sections.
+/// Builds a `gio::Menu` from `(label, action)` sections. Undo and Redo
+/// show their shortcuts, which the window's key handler owns (so text fields
+/// keep theirs), rather than registering them as accelerators.
 fn menu_from_sections(sections: Vec<Vec<(&'static str, &'static str)>>) -> gio::Menu {
     let menu = gio::Menu::new();
     for items in sections {
         let section = gio::Menu::new();
         for (label, action) in items {
-            section.append(Some(label), Some(action));
+            let item = gio::MenuItem::new(Some(label), Some(action));
+            let shown = match action {
+                "win.undo" => Some(primary_accel(false, "z")),
+                "win.redo" => Some(primary_accel(true, "z")),
+                _ => None,
+            };
+            if let Some(accel) = shown {
+                item.set_attribute_value("accel", Some(&accel.to_variant()));
+            }
+            section.append_item(&item);
         }
         menu.append_section(None, &section);
     }
@@ -1924,19 +2004,23 @@ fn file_menu(macos: bool) -> gio::Menu {
     menu_from_sections(file_menu_sections(macos))
 }
 
-/// The native macOS menu bar following Apple's Human Interface Guidelines:
-/// File, Edit, View, Window, and Help beside GTK's built-in Application menu.
-/// Calling `set_menubar` replaces GTK's `default-menu`, so we include Edit
-/// and Window (`window-submenu`) explicitly alongside File, View, and Help.
-fn macos_menubar() -> gio::Menu {
+/// The editor's menus: File, Edit, View, and Help. On macOS this is the
+/// native menu bar, following Apple's Human Interface Guidelines, beside
+/// GTK's built-in Application menu; calling `set_menubar` replaces GTK's
+/// `default-menu`, so Edit and Window (`window-submenu`) are included
+/// explicitly. Elsewhere it is the header bar's hamburger menu, with the
+/// same top-level menus less Window (a macOS convention).
+fn menubar(macos: bool) -> gio::Menu {
     let bar = gio::Menu::new();
-    bar.append_submenu(Some("File"), &file_menu(true));
-    bar.append_submenu(Some("Edit"), &menu_from_sections(macos_edit_menu_sections()));
-    bar.append_submenu(Some("View"), &menu_from_sections(macos_view_menu_sections()));
-    let window_menu = gio::MenuItem::new_submenu(Some("Window"), &gio::Menu::new());
-    window_menu.set_attribute_value("gtk-macos-special", Some(&"window-submenu".to_variant()));
-    bar.append_item(&window_menu);
-    bar.append_submenu(Some("Help"), &menu_from_sections(macos_help_menu_sections()));
+    bar.append_submenu(Some("File"), &file_menu(macos));
+    bar.append_submenu(Some("Edit"), &menu_from_sections(edit_menu_sections(macos)));
+    bar.append_submenu(Some("View"), &menu_from_sections(view_menu_sections(macos)));
+    if macos {
+        let window_menu = gio::MenuItem::new_submenu(Some("Window"), &gio::Menu::new());
+        window_menu.set_attribute_value("gtk-macos-special", Some(&"window-submenu".to_variant()));
+        bar.append_item(&window_menu);
+    }
+    bar.append_submenu(Some("Help"), &menu_from_sections(help_menu_sections()));
     bar
 }
 
@@ -1953,7 +2037,7 @@ fn add_stateless<A: ActionName<State = (), Target = ()>>(
     map.add_action(&action);
 }
 
-/// The File menu's actions, with their accelerators.
+/// The menus' actions, with their accelerators.
 fn register_file_actions(window: &gtk::ApplicationWindow, sender: &ComponentSender<App>) {
     let app = relm4::main_application();
     // Register `win.*` actions on the window's own ActionMap (not only via
@@ -1970,6 +2054,21 @@ fn register_file_actions(window: &gtk::ApplicationWindow, sender: &ComponentSend
     add_stateless::<PublishWebAction>(window, sender, || AppMsg::PublishWeb);
     add_stateless::<CloseAction>(window, sender, || AppMsg::Close);
     add_stateless::<ToggleGridSnapAction>(window, sender, || AppMsg::ToggleGridSnap);
+    window.add_action(&undo_action(window, sender, false));
+    window.add_action(&undo_action(window, sender, true));
+    // Undo and Redo follow the focus into and out of text fields.
+    let s = sender.clone();
+    window.connect_focus_widget_notify(move |_| s.input(AppMsg::FocusMoved));
+    let win = window.clone();
+    let fullscreen: gio::SimpleAction = RelmAction::<FullscreenAction>::new_stateless(move |_| {
+        if win.is_fullscreen() {
+            win.unfullscreen();
+        } else {
+            win.fullscreen();
+        }
+    })
+    .into();
+    window.add_action(&fullscreen);
     add_stateless::<QuitAction>(&app, sender, || AppMsg::CloseRequested);
 
     let new_accel = primary_accel(false, "n");
@@ -1990,6 +2089,9 @@ fn register_file_actions(window: &gtk::ApplicationWindow, sender: &ComponentSend
     app.set_accelerators_for_action::<PublishAction>(&["<Shift>F12"]);
     app.set_accelerators_for_action::<CloseAction>(&[&close_accel]);
     app.set_accelerators_for_action::<QuitAction>(&[&quit_accel]);
+    if !uses_native_menubar(cfg!(target_os = "macos")) {
+        app.set_accelerators_for_action::<FullscreenAction>(&["F11"]);
+    }
 }
 
 /// Opens the project in `dir`.
@@ -2046,7 +2148,7 @@ const CSS: &str = "
 #[cfg(test)]
 mod tests {
     use super::{
-        cursor_name, file_menu, file_menu_sections, frame_rate, macos_menubar, primary_accel_for,
+        cursor_name, file_menu, file_menu_sections, frame_rate, menubar, primary_accel, primary_accel_for,
         primary_shortcut_for, uses_native_menubar,
     };
     use backstage_protocol::CursorKind;
@@ -2123,7 +2225,7 @@ mod tests {
 
     #[test]
     fn macos_menubar_has_apple_hig_submenus() {
-        let bar: gtk::gio::MenuModel = macos_menubar().into();
+        let bar: gtk::gio::MenuModel = menubar(true).into();
         assert_eq!(bar.n_items(), 5);
         let titles: Vec<Option<String>> = (0..bar.n_items())
             .map(|i| bar.item_attribute_value(i, "label", None).and_then(|v| v.get::<String>()))
@@ -2162,7 +2264,7 @@ mod tests {
         assert_eq!(
             collect_sections(&edit),
             vec![
-                vec![("Undo".into(), "text.undo".into()), ("Redo".into(), "text.redo".into())],
+                vec![("Undo".into(), "win.undo".into()), ("Redo".into(), "win.redo".into())],
                 vec![
                     ("Cut".into(), "clipboard.cut".into()),
                     ("Copy".into(), "clipboard.copy".into()),
@@ -2185,5 +2287,46 @@ mod tests {
 
         let help = bar.item_link(4, "submenu").expect("Help submenu");
         assert_eq!(collect_sections(&help), vec![vec![("Backstage2D Help".into(), "app.help".into())]]);
+    }
+
+    fn titles(bar: &gtk::gio::MenuModel) -> Vec<String> {
+        (0..bar.n_items())
+            .map(|i| bar.item_attribute_value(i, "label", None).and_then(|v| v.get::<String>()).unwrap())
+            .collect()
+    }
+
+    fn strings(sections: &[Vec<(&str, &str)>]) -> Vec<Vec<(String, String)>> {
+        sections.iter().map(|s| s.iter().map(|(l, a)| ((*l).into(), (*a).into())).collect()).collect()
+    }
+
+    /// The hamburger has the macOS bar's top-level menus, less Window, with
+    /// the document's Undo and Redo, Full Screen, and Quit under File.
+    #[test]
+    fn hamburger_matches_the_macos_menus() {
+        let bar: gtk::gio::MenuModel = menubar(false).into();
+        assert_eq!(titles(&bar), ["File", "Edit", "View", "Help"]);
+        let mac: gtk::gio::MenuModel = menubar(true).into();
+        let mac_titles: Vec<String> = titles(&mac).into_iter().filter(|t| t != "Window").collect();
+        assert_eq!(titles(&bar), mac_titles);
+
+        let file = bar.item_link(0, "submenu").expect("File submenu");
+        assert_eq!(collect_sections(&file), strings(&file_menu_sections(false)));
+        let edit = bar.item_link(1, "submenu").expect("Edit submenu");
+        assert_eq!(collect_sections(&edit), strings(&[vec![("Undo", "win.undo"), ("Redo", "win.redo")]]));
+        let undo_accel = edit
+            .item_link(0, "section")
+            .and_then(|s| s.item_attribute_value(0, "accel", None))
+            .and_then(|v| v.get::<String>());
+        assert_eq!(undo_accel, Some(primary_accel(false, "z")));
+        let view = bar.item_link(2, "submenu").expect("View submenu");
+        assert_eq!(
+            collect_sections(&view),
+            strings(&[
+                vec![("Snap to Grid", "win.toggle-grid-snap")],
+                vec![("Full Screen", "win.fullscreen")]
+            ])
+        );
+        let help = bar.item_link(3, "submenu").expect("Help submenu");
+        assert_eq!(collect_sections(&help), strings(&[vec![("Backstage2D Help", "app.help")]]));
     }
 }

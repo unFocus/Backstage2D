@@ -151,6 +151,32 @@ map under warm and cool lights; see
 
 ## Next
 
+### Loose ends
+Small gaps and follow-ups found while working on something else, so they
+aren't lost in a conversation. Each says where it is and what done looks
+like; the commit that fixes one deletes it. Bigger deferred work goes under
+its milestone or "Later".
+
+- **A stage error running `backstage_tools`** (reported 2026-12-11, not
+  yet reproduced): the editor and stage started cleanly with the default
+  sample, `lit`, `brick_breaker`, and `scenes`, on a GTX 1050 under GNOME
+  and on lavapipe in cage, with nothing on stderr. Needs what was seen
+  (banner, status line, crash and restart, or terminal output) and when.
+  On hold while the stage–tools interconnect is reworked; recheck after
+  that lands. Done: gone after the rework, or reproduced and fixed with a
+  regression test.
+- **Flaky `recovery::tests::resume_refuses_a_directory_in_use`**
+  (`backstage_tools/src/recovery.rs`; failed once in `scripts/check.sh` on
+  2026-12-11, then passed five reruns): after `drop(live)`, `resume` still
+  found the log "in use", so the `flock` outlived the drop. Unexplained
+  so far (a descriptor inherited by a process forked meanwhile is one
+  guess). Done: the cause found and fixed, or the test made robust to it.
+- **Help menu is a stub** (`help_menu_sections` in
+  `backstage_tools/src/app.rs`): `app.help` is unregistered, so Help →
+  Backstage2D Help is always disabled, and there's no `app.about` or
+  `app.preferences` (ADR 0001's parity note). Done: each opens something
+  real on every platform, or the item is gone.
+
 ### From here: four genre templates
 Backstage2D is now a 2D game engine ([ADR 0008](adr/0008-game-runtime.md)).
 Each milestone below ends with an original template game, shipped as a

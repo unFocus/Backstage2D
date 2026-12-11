@@ -116,8 +116,8 @@ GNOME) first, then macOS and Windows 11. The criteria are now:
   the full suite, GPU included, runs with `scripts/check.sh` on Mac hardware.
 - **macOS native menu bar (2026-12-11 addendum):** On macOS, the editor
   populates the native system menu bar through `GtkApplication::set_menubar`
-  with the standard Apple HIG submenus — **File**, **Edit** (preserving
-  GTK's default `text.*`, `clipboard.*`, and `selection.*` entries),
+  with the standard Apple HIG submenus — **File**, **Edit** (Undo and
+  Redo, then GTK's default `clipboard.*` and `selection.*` entries),
   **View** (`Snap to Grid`, plus macOS's automatic full-screen item),
   **Window** (`gtk-macos-special = "window-submenu"`), and **Help** (a
   stubbed `Backstage2D Help` entry plus macOS's native Help search bar),
@@ -145,6 +145,18 @@ GNOME) first, then macOS and Windows 11. The criteria are now:
   via `GtkApplication::set_menubar` + `set_show_menubar(true)` with the
   header bar's hamburger button hidden, while GNOME keeps the header bar
   hamburger.
+  First step (2026-12-11): the hamburger now holds the same top-level
+  menus as the macOS bar, built by the same `menubar(macos)` function —
+  **File** (with Quit), **Edit**, **View**, and **Help**, without Window
+  (a macOS convention). Edit's Undo and Redo are `win.undo` and `win.redo`
+  on every platform: a focused text field's own undo when one has focus,
+  else the document's — what the keyboard shortcuts already did, which
+  stay with the window's key handler and show as menu labels only. (On
+  macOS they had been GTK's `text.undo`/`text.redo`, which never reached
+  the document.) A popover takes the focus, so the hamburger's always
+  reaches the document, and it leaves out the focus-bound `clipboard.*`
+  and `selection.*` items for the same reason. Its View adds **Full
+  Screen** (`win.fullscreen`, F11), which macOS supplies itself.
 
 ### Alternatives not chosen
 - **GPUI:** Apache-2.0, polished, and strong on macOS/Windows. But its API
