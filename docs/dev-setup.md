@@ -39,7 +39,7 @@ brew install gtk4 pkgconf alsa-lib
 ```sh
 brew install gtk4 pkgconf
 ```
-With Homebrew on `PATH` (`/opt/homebrew/bin` on Apple Silicon), `cargo build --workspace` finds `pkgconf` and GTK 4 without extra environment variables. On macOS, editor shortcuts use `⌘` (and `⌘+click` picks the deepest node, `⌘Q` or `Ctrl+Q` quits the player, and `Ctrl+⌘+F` or `F11` toggles fullscreen), runtime files fall back to `$TMPDIR/bs2d/`, and crash recovery lives under `~/Library/Application Support/Backstage2D/recovery/` (unless `XDG_RUNTIME_DIR` / `XDG_STATE_HOME` are set).
+With Homebrew on `PATH` (`/opt/homebrew/bin` on Apple Silicon), `cargo build --workspace` finds `pkgconf` and GTK 4 without extra environment variables. On macOS, the File menu lives in the native macOS menu bar (and Quit in the Application menu) with the header bar's hamburger button hidden, editor shortcuts use `⌘` (and `⌘+click` picks the deepest node, `⌘Q` or `Ctrl+Q` quits the player, and `Ctrl+⌘+F` or `F11` toggles fullscreen), runtime files fall back to `$TMPDIR/bs2d/`, and crash recovery lives under `~/Library/Application Support/Backstage2D/recovery/` (unless `XDG_RUNTIME_DIR` / `XDG_STATE_HOME` are set).
 
 The system `/usr/bin/pkg-config` comes first on `PATH` and can't see brew's
 `.pc` files, so point the build at brew's pkgconf:
@@ -139,8 +139,8 @@ when `XDG_RUNTIME_DIR` is unset). Files left by processes that died are
 cleaned up the next time the editor starts.
 
 ## Editor keys
-- **Ctrl+O / Ctrl+S / Ctrl+Shift+S** (⌘ on macOS): open, save, save as (also in the
-  header menu). Opening or closing with unsaved changes asks first.
+- **Ctrl+O / Ctrl+S / Ctrl+Shift+S** (⌘ on macOS): open, save, save as (in the
+  header menu on Linux, or the native File menu on macOS). Opening or closing with unsaved changes asks first.
 - **Ctrl+N / Ctrl+W / Ctrl+Q** (⌘ on macOS): new, close, quit.
 - **Ctrl+Enter** (`⌘Return` on macOS): Play: publish the edited project (unsaved edits included)
   to a temporary movie and run `backstage_player` on it, replacing a running

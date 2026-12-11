@@ -23,7 +23,7 @@ use backstage_core::{
 };
 use backstage_protocol::{CursorKind, Modifiers, PointerAt, PointerEvent, ToStage};
 use gtk::{gdk, gio, glib, prelude::*};
-use relm4::actions::{AccelsPlus, RelmAction, RelmActionGroup};
+use relm4::actions::{AccelsPlus, ActionName, RelmAction};
 use relm4::prelude::*;
 use std::cell::Cell;
 use std::collections::BTreeSet;
@@ -123,6 +123,9 @@ pub struct Startup {
     pub project: Option<PathBuf>,
 }
 
+relm4::new_action_group!(AppActions, "app");
+relm4::new_stateless_action!(QuitAction, AppActions, "quit");
+
 relm4::new_action_group!(WinActions, "win");
 relm4::new_stateless_action!(NewAction, WinActions, "new");
 relm4::new_stateless_action!(OpenAction, WinActions, "open");
@@ -132,7 +135,6 @@ relm4::new_stateless_action!(PlayAction, WinActions, "play");
 relm4::new_stateless_action!(PublishAction, WinActions, "publish");
 relm4::new_stateless_action!(PublishWebAction, WinActions, "publish-web");
 relm4::new_stateless_action!(CloseAction, WinActions, "close");
-relm4::new_stateless_action!(QuitAction, WinActions, "quit");
 
 /// What to do once unsaved changes are dealt with.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -323,6 +325,7 @@ impl SimpleComponent for App {
                     set_icon_name: "open-menu-symbolic",
                     set_tooltip_text: Some("Menu"),
                     set_menu_model: Some(&file_menu),
+                    set_visible: !uses_native_menubar(cfg!(target_os = "macos")),
                 },
                 pack_start = &gtk::Button {
                     set_icon_name: "edit-undo-symbolic",
@@ -502,10 +505,13 @@ impl SimpleComponent for App {
         crumbs_widget.set_valign(gtk::Align::Start);
         crumbs_widget.set_margin_start(8);
         crumbs_widget.set_margin_top(8);
-        let file_menu = file_menu();
+        let file_menu = file_menu(false);
         let widgets = view_output!();
         root.add_controller(shortcuts(&sender));
         register_file_actions(&root, &sender);
+        if uses_native_menubar(cfg!(target_os = "macos")) {
+            relm4::main_application().set_menubar(Some(&macos_menubar()));
+        }
         model.path = model.copy.as_ref().map(|c| vec![c.document().project().home()]).unwrap_or_default();
         model.expand_all();
         model.refresh_panels();
@@ -1719,47 +1725,80 @@ fn keys_belong_to_focus(window: &gtk::Widget) -> bool {
         || focus.ancestor(gtk::Popover::static_type()).is_some()
 }
 
+/// Whether the editor uses the OS menu bar instead of the header bar's
+/// hamburger button.
+fn uses_native_menubar(macos: bool) -> bool {
+    macos
+}
+
+/// The File menu's sections as `(label, action)` pairs. On macOS, Quit lives
+/// in GTK's built-in Application menu (`app.quit`) rather than under File.
+fn file_menu_sections(macos: bool) -> Vec<Vec<(&'static str, &'static str)>> {
+    let mut sections = vec![
+        vec![("New", "win.new"), ("Open…", "win.open")],
+        vec![("Save", "win.save"), ("Save As…", "win.save-as")],
+        vec![("Play", "win.play"), ("Publish", "win.publish"), ("Publish for Web…", "win.publish-web")],
+    ];
+    let mut closing = vec![("Close", "win.close")];
+    if !macos {
+        closing.push(("Quit", "app.quit"));
+    }
+    sections.push(closing);
+    sections
+}
+
 /// The File menu: New and Open, Save and Save As, Play and Publish, Close
-/// and Quit.
-fn file_menu() -> gio::Menu {
+/// (and Quit on platforms without a native Application menu).
+fn file_menu(macos: bool) -> gio::Menu {
     let menu = gio::Menu::new();
-    let section = |items: &[(&str, &str)]| {
+    for items in file_menu_sections(macos) {
         let section = gio::Menu::new();
         for (label, action) in items {
             section.append(Some(label), Some(action));
         }
         menu.append_section(None, &section);
-    };
-    section(&[("New", "win.new"), ("Open…", "win.open")]);
-    section(&[("Save", "win.save"), ("Save As…", "win.save-as")]);
-    section(&[("Play", "win.play"), ("Publish", "win.publish"), ("Publish for Web…", "win.publish-web")]);
-    section(&[("Close", "win.close"), ("Quit", "win.quit")]);
+    }
     menu
+}
+
+/// The native macOS menu bar. GTK supplies the leftmost Application menu
+/// (wired to `app.quit`) and appends these submenus beside it.
+fn macos_menubar() -> gio::Menu {
+    let bar = gio::Menu::new();
+    bar.append_submenu(Some("File"), &file_menu(true));
+    bar
+}
+
+/// Registers a stateless action directly on a `gio::ActionMap` (`Application`
+/// for `app.*`, `ApplicationWindow` for `win.*`) so both in-window popovers
+/// and the native macOS menu bar can resolve it.
+fn add_stateless<A: ActionName<State = (), Target = ()>>(
+    map: &impl gio::prelude::ActionMapExt,
+    sender: &ComponentSender<App>,
+    msg: impl Fn() -> AppMsg + 'static,
+) {
+    let s = sender.clone();
+    let action: gio::SimpleAction = RelmAction::<A>::new_stateless(move |_| s.input(msg())).into();
+    map.add_action(&action);
 }
 
 /// The File menu's actions, with their accelerators.
 fn register_file_actions(window: &gtk::ApplicationWindow, sender: &ComponentSender<App>) {
-    let mut group = RelmActionGroup::<WinActions>::new();
-    let s = sender.clone();
-    group.add_action(RelmAction::<NewAction>::new_stateless(move |_| s.input(AppMsg::New)));
-    let s = sender.clone();
-    group.add_action(RelmAction::<OpenAction>::new_stateless(move |_| s.input(AppMsg::Open)));
-    let s = sender.clone();
-    group.add_action(RelmAction::<SaveAction>::new_stateless(move |_| s.input(AppMsg::Save)));
-    let s = sender.clone();
-    group.add_action(RelmAction::<SaveAsAction>::new_stateless(move |_| s.input(AppMsg::SaveAs)));
-    let s = sender.clone();
-    group.add_action(RelmAction::<PlayAction>::new_stateless(move |_| s.input(AppMsg::Play)));
-    let s = sender.clone();
-    group.add_action(RelmAction::<PublishAction>::new_stateless(move |_| s.input(AppMsg::Publish)));
-    let s = sender.clone();
-    group.add_action(RelmAction::<PublishWebAction>::new_stateless(move |_| s.input(AppMsg::PublishWeb)));
-    let s = sender.clone();
-    group.add_action(RelmAction::<CloseAction>::new_stateless(move |_| s.input(AppMsg::Close)));
-    let s = sender.clone();
-    group.add_action(RelmAction::<QuitAction>::new_stateless(move |_| s.input(AppMsg::CloseRequested)));
-    group.register_for_widget(window);
     let app = relm4::main_application();
+    // Register `win.*` actions on the window's own ActionMap (not only via
+    // `insert_action_group`) so GTK's macOS menubar muxer sees them, and
+    // `app.quit` on the application so the native Application menu's Quit
+    // item routes through the unsaved-changes check.
+    add_stateless::<NewAction>(window, sender, || AppMsg::New);
+    add_stateless::<OpenAction>(window, sender, || AppMsg::Open);
+    add_stateless::<SaveAction>(window, sender, || AppMsg::Save);
+    add_stateless::<SaveAsAction>(window, sender, || AppMsg::SaveAs);
+    add_stateless::<PlayAction>(window, sender, || AppMsg::Play);
+    add_stateless::<PublishAction>(window, sender, || AppMsg::Publish);
+    add_stateless::<PublishWebAction>(window, sender, || AppMsg::PublishWeb);
+    add_stateless::<CloseAction>(window, sender, || AppMsg::Close);
+    add_stateless::<QuitAction>(&app, sender, || AppMsg::CloseRequested);
+
     let new_accel = primary_accel(false, "n");
     let open_accel = primary_accel(false, "o");
     let save_accel = primary_accel(false, "s");
@@ -1831,8 +1870,33 @@ const CSS: &str = "
 
 #[cfg(test)]
 mod tests {
-    use super::{cursor_name, frame_rate, primary_accel_for, primary_shortcut_for};
+    use super::{
+        cursor_name, file_menu, file_menu_sections, frame_rate, macos_menubar, primary_accel_for,
+        primary_shortcut_for, uses_native_menubar,
+    };
     use backstage_protocol::CursorKind;
+    use gtk::gio::prelude::MenuModelExt;
+
+    fn collect_sections(menu: &gtk::gio::MenuModel) -> Vec<Vec<(String, String)>> {
+        (0..menu.n_items())
+            .map(|i| {
+                let section = menu.item_link(i, "section").expect("menu section");
+                (0..section.n_items())
+                    .map(|j| {
+                        let label = section
+                            .item_attribute_value(j, "label", None)
+                            .and_then(|v| v.get::<String>())
+                            .unwrap_or_default();
+                        let action = section
+                            .item_attribute_value(j, "action", None)
+                            .and_then(|v| v.get::<String>())
+                            .unwrap_or_default();
+                        (label, action)
+                    })
+                    .collect()
+            })
+            .collect()
+    }
 
     #[test]
     fn every_cursor_has_a_css_name() {
@@ -1862,5 +1926,46 @@ mod tests {
         assert_eq!(primary_accel_for(true, "s", false), "<Control><Shift>s");
         assert_eq!(primary_accel_for(false, "q", true), "<Meta>q");
         assert_eq!(primary_accel_for(true, "s", true), "<Meta><Shift>s");
+    }
+
+    #[test]
+    fn native_menubar_is_macos_only() {
+        assert!(uses_native_menubar(true));
+        assert!(!uses_native_menubar(false));
+    }
+
+    #[test]
+    fn hamburger_file_menu_includes_quit_on_non_macos() {
+        let menu: gtk::gio::MenuModel = file_menu(false).into();
+        let expected: Vec<Vec<(String, String)>> = file_menu_sections(false)
+            .into_iter()
+            .map(|s| s.into_iter().map(|(l, a)| (l.into(), a.into())).collect())
+            .collect();
+        assert_eq!(collect_sections(&menu), expected);
+        let last = expected.last().expect("closing section");
+        assert_eq!(last, &[("Close".into(), "win.close".into()), ("Quit".into(), "app.quit".into())]);
+    }
+
+    #[test]
+    fn macos_menubar_puts_file_items_in_file_submenu_without_duplicate_quit() {
+        let bar: gtk::gio::MenuModel = macos_menubar().into();
+        assert_eq!(bar.n_items(), 1);
+        let title = bar.item_attribute_value(0, "label", None).and_then(|v| v.get::<String>());
+        assert_eq!(title.as_deref(), Some("File"));
+        let file = bar.item_link(0, "submenu").expect("File submenu");
+        let sections = collect_sections(&file);
+        assert_eq!(
+            sections,
+            vec![
+                vec![("New".into(), "win.new".into()), ("Open…".into(), "win.open".into())],
+                vec![("Save".into(), "win.save".into()), ("Save As…".into(), "win.save-as".into())],
+                vec![
+                    ("Play".into(), "win.play".into()),
+                    ("Publish".into(), "win.publish".into()),
+                    ("Publish for Web…".into(), "win.publish-web".into()),
+                ],
+                vec![("Close".into(), "win.close".into())],
+            ]
+        );
     }
 }

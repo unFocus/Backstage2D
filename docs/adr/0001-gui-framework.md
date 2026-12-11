@@ -110,6 +110,19 @@ GNOME) first, then macOS and Windows 11. The criteria are now:
   that touch platform-sensitive code (`.github/workflows/macos.yml`; limited
   because hosted macOS minutes count 10× against the free allowance), and
   the full suite, GPU included, runs with `scripts/check.sh` on Mac hardware.
+- **macOS native menu bar (2026-12-11 addendum):** On macOS, the editor
+  populates the native system menu bar through `GtkApplication::set_menubar`
+  with a **File** submenu and hides the header bar's hamburger `MenuButton`
+  (keeping Undo, Redo, the title, and stage controls in the header bar).
+  Window-scoped actions (`win.*`) are registered directly on the
+  `GtkApplicationWindow`'s `gio::ActionMap` rather than only via
+  `insert_action_group`, so GTK's Quartz menubar muxer resolves them; Quit
+  lives on `app.quit` so GTK's built-in Application menu **Quit** item
+  routes through the unsaved-changes check and is not duplicated under
+  **File**. `main.rs` sets `glib::set_application_name("Backstage2D")` for
+  GTK's Application menu labels; the bold top-level menu bar title next to
+  the Apple icon is left to `CFBundleName` in a packaged `.app` bundle
+  (unbundled `cargo run` launches show the binary name).
 
 ### Alternatives not chosen
 - **GPUI:** Apache-2.0, polished, and strong on macOS/Windows. But its API

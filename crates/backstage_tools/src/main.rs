@@ -17,6 +17,7 @@ fn main() {
     let stage_binary = exe.with_file_name("backstage_stage");
     let player_binary = exe.with_file_name("backstage_player");
     // GTK doesn't see our arguments: it would refuse a project path.
+    gtk::glib::set_application_name("Backstage2D");
     relm4::RelmApp::new("dev.backstage2d.Tools").with_args(vec![program]).run::<App>(Startup {
         stage_binary,
         player_binary,
