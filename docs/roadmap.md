@@ -162,15 +162,19 @@ its milestone or "Later".
   sample, `lit`, `brick_breaker`, and `scenes`, on a GTX 1050 under GNOME
   and on lavapipe in cage, with nothing on stderr. Needs what was seen
   (banner, status line, crash and restart, or terminal output) and when.
-  On hold while the stage–tools interconnect is reworked; recheck after
-  that lands. Done: gone after the rework, or reproduced and fixed with a
-  regression test.
+  The interconnect rework (loopback TCP, ADR 0002's "Transport") has
+  landed: recheck. Done: gone after the rework, or reproduced and fixed
+  with a regression test.
 - **Flaky `recovery::tests::resume_refuses_a_directory_in_use`**
   (`backstage_tools/src/recovery.rs`; failed once in `scripts/check.sh` on
   2026-12-11, then passed five reruns): after `drop(live)`, `resume` still
-  found the log "in use", so the `flock` outlived the drop. Unexplained
-  so far (a descriptor inherited by a process forked meanwhile is one
-  guess). Done: the cause found and fixed, or the test made robust to it.
+  found the log "in use", so the `flock` outlived the drop. Likeliest
+  cause: another test thread in the same binary spawned a process
+  (`supervisor::tests::pid_alive_checks_process_existence` runs `true`)
+  while the log was open. Until `exec`, the child holds a copy of every
+  descriptor, `O_CLOEXEC` ones included, and an `flock` belongs to the
+  open file, so it outlives our `drop`. Done: the cause confirmed and the
+  test made robust to it (say, `resume` retried briefly).
 - **Help menu is a stub** (`help_menu_sections` in
   `backstage_tools/src/app.rs`): `app.help` is unregistered, so Help →
   Backstage2D Help is always disabled, and there's no `app.about` or
@@ -520,7 +524,25 @@ rustc as the referee against a checker of our own
 - Dockable panels (libpanel)
 - Raster painting, shape tweens, masks, filters, blend modes
 - GPU compute rasterization for live vectors
-- Windows 11 editor
+- Windows 11 editor. Steps, each portable on Linux and macOS too:
+  - [x] The stage link on loopback TCP with a token, not a Unix socket
+    (ADR 0002's "Transport"); the stage builds on Windows, and CI builds it
+  - Asset paths saved with `/` whatever the OS: `Asset.path` is a
+    `PathBuf`, and import builds it with `join`, so a project saved on
+    Windows would write `sources\x.svg`, which breaks it everywhere else.
+    `asset_path_is_inside` should also refuse `\`, drive letters, and UNC
+    prefixes
+  - A runtime directory on Windows (`runtime_dir` falls back to the temp
+    folder only on macOS), and frame rings Windows can delete: it refuses
+    to delete a file another process has mapped, as the stage does to its
+    old ring on resize
+  - Stale runtime files found by locks (as recovery does), not
+    `supervisor::pid_alive`'s `kill(pid, 0)`
+  - Small platform bits: Play's crash report (`play.rs` names Unix signals;
+    Windows has NTSTATUS exit codes), dark mode (`appearance.rs`), and
+    fractional scaling at 125% and 150%
+  - GTK 4 on Windows: build with gvsbuild (MSVC, like the player), bundle
+    its DLLs, schemas, and icons, and a CI job
 - [x] Web player: WebGPU (`wasm32-unknown-unknown`), `scripts/build-web.sh`
   bundles, and the editor's File → Publish for Web…, with Ogg Opus through
   safe, pure-Rust `symphonia-opus` (ADR 0012)

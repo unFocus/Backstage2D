@@ -8,9 +8,10 @@ use backstage_core::{
     Asset, AssetId, AssetKind, Color, Command, Document, Entry, Node, NodeId, NodeKind, ProjectSettings,
     Props, Text, Time,
 };
-use backstage_protocol::{AssetBytes, PointerAt, PointerEvent, Snapshot, ToStage, ToTools};
+use backstage_protocol::{AssetBytes, PointerAt, PointerEvent, Snapshot, ToStage, ToTools, Token, link};
 use backstage_render::{HOVER, PASTEBOARD};
-use common::{StageHarness, color_close};
+use common::{Launch, StageHarness, color_close};
+use std::io;
 use std::time::{Duration, Instant};
 
 fn pasteboard() -> [f32; 4] {
@@ -366,6 +367,21 @@ fn closing_the_socket_stops_the_stage() {
     stage.close_socket();
     assert!(stage.wait_exit().success(), "tools going away is a clean shutdown");
     assert_eq!(stage.ring_files(), Vec::<String>::new());
+}
+
+#[test]
+fn a_stage_with_the_wrong_token_is_never_accepted() {
+    let mut launch = Launch::new(true, Some(&Token([9; 16]).to_hex()));
+    let err = link::accept(&launch.listener, &common::TOKEN, Duration::from_secs(3)).unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+    // Turned away, it finds the connection closed and goes.
+    launch.wait_exit();
+}
+
+#[test]
+fn a_stage_without_a_token_refuses_to_start() {
+    let mut launch = Launch::new(true, None);
+    assert!(!launch.wait_exit().success());
 }
 
 #[test]

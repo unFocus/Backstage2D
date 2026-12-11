@@ -267,6 +267,7 @@ dependencies = [
  "backstage_core",
  "backstage_protocol",
  "backstage_svg",
+ "getrandom 0.4.3",
  "gtk4",
  "libc",
  "relm4",

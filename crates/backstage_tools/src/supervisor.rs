@@ -5,12 +5,13 @@
 
 use backstage_core::{CompId, Entry, NodeId};
 use backstage_protocol::{
-    CursorKind, FrameRing, PROTOCOL_VERSION, PickMode, ToStage, ToTools, read_message, write_message,
+    CursorKind, FrameRing, PROTOCOL_VERSION, PickMode, TOKEN_ENV, ToStage, ToTools, Token, link,
+    read_message, write_message,
 };
 use gtk::glib;
 use relm4::gtk;
 use std::io;
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -19,8 +20,8 @@ use std::time::{Duration, Instant};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Session numbers are unique across all supervisors in this process, so
-/// socket paths (`tools-<pid>-<session>.sock`) never collide.
+/// Session numbers are unique across all supervisors in this process, so an
+/// event can always be told apart from an older session's.
 static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug)]
@@ -85,7 +86,7 @@ pub struct Supervisor {
     stage_binary: PathBuf,
     session: u64,
     child: Option<Child>,
-    writer: Arc<Mutex<Option<UnixStream>>>,
+    writer: Arc<Mutex<Option<TcpStream>>>,
     latest: Arc<LatestFrame>,
 }
 
@@ -109,18 +110,22 @@ impl Supervisor {
         self.writer = Arc::default();
         self.latest = Arc::default();
 
-        let socket_path =
-            backstage_protocol::runtime_dir()?.join(format!("tools-{}-{session}.sock", std::process::id()));
-        let _ = std::fs::remove_file(&socket_path);
-        let listener = UnixListener::bind(&socket_path)?;
-        let child = Command::new(&self.stage_binary).arg("--socket").arg(&socket_path).spawn()?;
+        let listener = link::listen()?;
+        let token = Token(new_token()?);
+        let child = Command::new(&self.stage_binary)
+            .arg("--connect")
+            .arg(listener.local_addr()?.to_string())
+            .env(TOKEN_ENV, token.to_hex())
+            .spawn()?;
         let stage_pid = child.id();
         self.child = Some(child);
 
         let writer = self.writer.clone();
         let latest = self.latest.clone();
         std::thread::Builder::new().name(format!("stage-session-{session}")).spawn(move || {
-            let reason = match accept(&listener, &socket_path) {
+            let accepted = link::accept(&listener, &token, CONNECT_TIMEOUT);
+            drop(listener);
+            let reason = match accepted {
                 Ok(stream) => run_session(stream, &writer, &latest, &|e| emit(session, e)),
                 Err(e) => format!("stage did not connect: {e}"),
             };
@@ -184,31 +189,17 @@ impl Drop for Supervisor {
     }
 }
 
-fn accept(listener: &UnixListener, socket_path: &Path) -> io::Result<UnixStream> {
-    listener.set_nonblocking(true)?;
-    let deadline = Instant::now() + CONNECT_TIMEOUT;
-    let result = loop {
-        match listener.accept() {
-            Ok((stream, _)) => break Ok(stream),
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                break Err(io::Error::new(io::ErrorKind::TimedOut, "timed out"));
-            }
-            Err(e) => break Err(e),
-        }
-    };
-    let _ = std::fs::remove_file(socket_path);
-    let stream = result?;
-    stream.set_nonblocking(false)?;
-    Ok(stream)
+/// A fresh secret for one session's link.
+fn new_token() -> io::Result<[u8; 16]> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).map_err(|e| io::Error::other(format!("no OS random numbers: {e}")))?;
+    Ok(bytes)
 }
 
 /// Reads stage messages until the connection ends. Returns why it ended.
 fn run_session(
-    mut stream: UnixStream,
-    writer: &Mutex<Option<UnixStream>>,
+    mut stream: TcpStream,
+    writer: &Mutex<Option<TcpStream>>,
     latest: &LatestFrame,
     emit: &dyn Fn(StageEvent),
 ) -> String {
@@ -300,7 +291,7 @@ fn remove_ring_files(stage_pid: u32) {
     }
 }
 
-/// Removes sockets and frame rings left behind by processes that died without
+/// Removes frame rings and Play's movies left behind by processes that died without
 /// cleaning up (for example when the whole process group was killed).
 pub fn remove_stale_files() {
     let Ok(dir) = backstage_protocol::runtime_dir() else { return };
@@ -312,12 +303,11 @@ pub fn remove_stale_files() {
     }
 }
 
-/// The pid that owns a runtime file (`stage-<pid>-…`, `tools-<pid>-…`, or
-/// Play's movie, `play-<pid>.bs2m`).
+/// The pid that owns a runtime file (`stage-<pid>-…`, or Play's movie,
+/// `play-<pid>.bs2m`).
 fn owner_pid(file_name: &str) -> Option<u32> {
     file_name
         .strip_prefix("stage-")
-        .or_else(|| file_name.strip_prefix("tools-"))
         .or_else(|| file_name.strip_prefix("play-"))
         .and_then(|rest| rest.split(['-', '.']).next())
         .and_then(|pid| pid.parse().ok())
@@ -330,7 +320,7 @@ mod tests {
     #[test]
     fn owner_pid_parses_runtime_file_names() {
         assert_eq!(owner_pid("stage-1234-7.frames"), Some(1234));
-        assert_eq!(owner_pid("tools-99-1.sock"), Some(99));
+        assert_eq!(owner_pid("tools-99-1.sock"), None);
         assert_eq!(owner_pid("play-12.bs2m"), Some(12));
         assert_eq!(owner_pid("stage-abc-1.frames"), None);
         assert_eq!(owner_pid("other-1234-1"), None);

@@ -20,7 +20,6 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 fn setup() {
     static ENV: Once = Once::new();
     ENV.call_once(|| {
-        // Keep the path short so Unix sockets under it stay below macOS's 104-byte SUN_LEN.
         let dir = std::env::temp_dir().join(format!("bs-it-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         // SAFETY: runs once, before this binary's tests start processes or
@@ -142,7 +141,7 @@ fn stale_files_from_dead_processes_are_swept() {
     let dead_pid = dead.id();
     dead.wait().unwrap();
     let own_pid = std::process::id();
-    let stale = [format!("stage-{dead_pid}-1.frames"), format!("tools-{dead_pid}-1.sock")];
+    let stale = [format!("stage-{dead_pid}-1.frames"), format!("play-{dead_pid}.bs2m")];
     let live = format!("stage-{own_pid}-999.frames");
     for name in stale.iter().chain([&live]) {
         std::fs::write(dir.join(name), b"").unwrap();

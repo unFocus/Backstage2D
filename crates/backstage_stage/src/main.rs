@@ -1,8 +1,9 @@
 //! Stage process: the editing engine. Renders offscreen with wgpu and streams
 //! frames to the tools process through a shared-memory ring.
 //!
-//! Started by `backstage_tools` as `backstage_stage --socket <path>`. Exits
-//! when the socket closes, so it never outlives its tools process. The
+//! Started by `backstage_tools` as `backstage_stage --connect <addr>`, with
+//! the link's token in the environment ([`backstage_protocol::link`]). Exits
+//! when the connection closes, so it never outlives its tools process. The
 //! document arrives with `Load`; the stage is its only writer (see
 //! [`host`]). See `docs/adr/0002-stage-process-isolation.md`.
 
@@ -20,7 +21,7 @@ use backstage_core::{
 };
 use backstage_protocol::{
     CursorKind, FRAME_SLOTS, FrameRing, Modifiers, PROTOCOL_VERSION, PickMode, PointerAt, PointerEvent,
-    ToStage, ToTools, read_message, write_message,
+    TOKEN_ENV, ToStage, ToTools, Token, read_message, write_message,
 };
 use backstage_render::pick::Rect;
 use backstage_render::{
@@ -28,7 +29,7 @@ use backstage_render::{
     Renderer, SELECTION, frame_stage,
 };
 use handles::{Grip, Handles};
-use std::os::unix::net::UnixStream;
+use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -64,9 +65,14 @@ fn is_disconnect(e: &anyhow::Error) -> bool {
 }
 
 fn run() -> Result<()> {
-    let Args { socket: socket_path } = parse_args(std::env::args().skip(1))?;
-    let mut socket = UnixStream::connect(&socket_path)
-        .with_context(|| format!("connecting to {}", socket_path.display()))?;
+    let Args { connect } = parse_args(std::env::args().skip(1))?;
+    let token = std::env::var(TOKEN_ENV)
+        .ok()
+        .and_then(|hex| Token::from_hex(&hex))
+        .with_context(|| format!("{TOKEN_ENV} must hold the link's token (32 hex digits)"))?;
+    let mut socket = TcpStream::connect(connect).with_context(|| format!("connecting to {connect}"))?;
+    socket.set_nodelay(true)?;
+    token.send(&mut socket)?;
     let inbox = spawn_reader(socket.try_clone()?);
 
     let gpu = pollster::block_on(HeadlessGpu::new("stage"))
@@ -140,7 +146,7 @@ enum Flow {
 /// Everything the stage process holds between messages.
 struct Stage {
     gpu: HeadlessGpu,
-    socket: UnixStream,
+    socket: TcpStream,
     host: host::DocumentHost,
     /// The asset files of the latest `Load`.
     assets: AssetFiles,
@@ -167,7 +173,7 @@ struct Stage {
 }
 
 impl Stage {
-    fn new(gpu: HeadlessGpu, socket: UnixStream) -> Self {
+    fn new(gpu: HeadlessGpu, socket: TcpStream) -> Self {
         let renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
         Self {
             gpu,
@@ -817,30 +823,33 @@ impl<'p> Shown<'p> {
     }
 }
 
-/// Command-line arguments: `--socket <path>`.
+/// Command-line arguments: `--connect <addr>`, the tools process's loopback
+/// listener.
 #[derive(Debug, PartialEq)]
 struct Args {
-    socket: PathBuf,
+    connect: SocketAddr,
 }
 
 fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args> {
-    let usage = "usage: backstage_stage --socket <path>";
-    let mut socket = None;
+    let usage = "usage: backstage_stage --connect <addr>";
+    let mut connect = None;
     while let Some(flag) = args.next() {
-        if flag != "--socket" {
+        if flag != "--connect" {
             bail!("unknown argument {flag:?}; {usage}");
         }
         let value = args.next().with_context(|| format!("{flag} needs a value; {usage}"))?;
-        if socket.replace(PathBuf::from(value)).is_some() {
+        let addr: SocketAddr =
+            value.parse().with_context(|| format!("{value:?} is not an address; {usage}"))?;
+        if connect.replace(addr).is_some() {
             bail!("{flag} given twice; {usage}");
         }
     }
-    Ok(Args { socket: socket.context(usage)? })
+    Ok(Args { connect: connect.context(usage)? })
 }
 
 /// Forwards incoming messages to the main loop. The channel disconnects when
-/// the socket closes, which the main loop treats as shutdown.
-fn spawn_reader(mut socket: UnixStream) -> mpsc::Receiver<ToStage> {
+/// the connection closes, which the main loop treats as shutdown.
+fn spawn_reader(mut socket: TcpStream) -> mpsc::Receiver<ToStage> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         while let Ok(msg) = read_message::<ToStage>(&mut socket) {
@@ -900,17 +909,16 @@ fn ring_path(generation: u64) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::{Args, parse_args};
-    use std::path::PathBuf;
 
     fn args(list: &[&str]) -> impl Iterator<Item = String> {
         list.iter().map(|s| s.to_string()).collect::<Vec<_>>().into_iter()
     }
 
     #[test]
-    fn parses_socket() {
+    fn parses_connect() {
         assert_eq!(
-            parse_args(args(&["--socket", "/run/x.sock"])).unwrap(),
-            Args { socket: PathBuf::from("/run/x.sock") }
+            parse_args(args(&["--connect", "127.0.0.1:4321"])).unwrap(),
+            Args { connect: "127.0.0.1:4321".parse().unwrap() }
         );
     }
 
@@ -918,11 +926,13 @@ mod tests {
     fn rejects_bad_arguments() {
         for bad in [
             &[][..],
-            &["--socket"],
-            &["--sock", "/x"],
-            &["--socket", "/x", "extra"],
-            &["--project", "p", "--socket", "/s"],
-            &["--socket", "/a", "--socket", "/b"],
+            &["--connect"],
+            &["--conn", "127.0.0.1:1"],
+            &["--connect", "/run/x.sock"],
+            &["--connect", "127.0.0.1:1", "extra"],
+            &["--project", "p", "--connect", "127.0.0.1:1"],
+            &["--connect", "127.0.0.1:1", "--connect", "127.0.0.1:2"],
+            &["--socket", "/x"],
         ] {
             assert!(parse_args(args(bad)).is_err(), "{bad:?}");
         }

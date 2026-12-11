@@ -1,8 +1,9 @@
 //! Messages and transport shared by the stage and tools processes.
 //!
-//! Control messages travel as length-prefixed postcard frames over a Unix
-//! socket. Rendered stage frames travel through a shared-memory ring
-//! ([`FrameRing`]) so the socket only carries small notifications. See
+//! Control messages travel as length-prefixed postcard frames over a
+//! loopback TCP connection, opened with a token ([`link`]). Rendered stage
+//! frames travel through a shared-memory ring ([`FrameRing`]) so the
+//! connection only carries small notifications. See
 //! `docs/adr/0002-stage-process-isolation.md`.
 //!
 //! Document data (the project snapshot and log entries) travels as RON text
@@ -11,8 +12,10 @@
 //! can read back; postcard can't.
 
 mod frame_ring;
+pub mod link;
 
 pub use frame_ring::{FRAME_SLOTS, FrameRing};
+pub use link::{TOKEN_ENV, Token};
 
 use backstage_core::{
     AnimId, AssetFiles, AssetId, CompId, Entry, LoadError, NodeId, Project, SaveError, Time,
@@ -23,7 +26,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
 /// Bumped on any incompatible change to the messages below.
-pub const PROTOCOL_VERSION: u32 = 11;
+pub const PROTOCOL_VERSION: u32 = 12;
 
 /// Upper bound on a single control message, to reject garbage early. Big
 /// enough for a project snapshot.
@@ -336,11 +339,10 @@ pub fn read_message<T: DeserializeOwned>(r: &mut impl Read) -> io::Result<T> {
     postcard::from_bytes(&buf).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }
 
-/// Directory holding the stage socket, frame rings, and Play's temporary
-/// movie, created on disk (`create_dir_all`) if it does not yet exist.
+/// Directory holding the stage's frame rings and Play's temporary movie,
+/// created on disk (`create_dir_all`) if it does not yet exist.
 /// Uses `$XDG_RUNTIME_DIR/backstage2d` when set; on macOS, falls back to
-/// `<temp_dir>/bs2d` (kept short so Unix socket paths stay well within
-/// macOS's 104-byte `sun_path` limit).
+/// `<temp_dir>/bs2d`.
 pub fn runtime_dir() -> io::Result<PathBuf> {
     let dir = runtime_dir_from(std::env::var_os("XDG_RUNTIME_DIR"), std::env::temp_dir())?;
     std::fs::create_dir_all(&dir)?;

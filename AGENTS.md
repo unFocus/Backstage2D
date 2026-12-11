@@ -58,8 +58,9 @@ changing anything architectural.
   runs it).
   **Windows 11** builds the player, runtime crates, and `brick_breaker`
   natively with MSVC (VS 2022 Build Tools, C++ workload; no other system
-  libraries). `backstage_stage` and `backstage_tools` don't build there yet
-  (Unix sockets, `std::os::unix`, GTK), and `scripts/check.sh` is Bash-only.
+  libraries). `backstage_stage` builds (the stage link is loopback TCP), but
+  `backstage_tools` doesn't yet (`std::os::unix`, GTK), and
+  `scripts/check.sh` is Bash-only.
 - **Audio build deps:** `alsa-lib` on Linux (headers for cpal; the binary
   loads the system's libasound). Ogg, Opus, and Vorbis decoding is safe, pure Rust
   (Symphonia's crates and `symphonia-opus`), so no `cmake` or C `libopus` is needed.
