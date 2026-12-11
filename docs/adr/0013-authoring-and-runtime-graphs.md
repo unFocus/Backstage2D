@@ -59,8 +59,10 @@ would reach. Everything else was just drawing.
 A node is a full runtime node only when something needs to reach it or move
 it on its own:
 - game code addresses it by name: an **exposed name**, marked explicitly on
-  the node, like Flash's instance names (see "Who decides" below for why
-  this one is the author's choice),
+  an `Instance` node in a composition (or on the root), like Flash's
+  instance names (see "Who decides" below for why this one is the author's
+  choice). Only instances get exposed names; something code must reach on
+  its own is made a composition and placed as an instance,
 - it's animated or driven by a controller (a clip, a state machine),
 - it has interaction (bounds, listeners),
 - it's an `Instance` spawned or handled by game code (ADR 0008).
@@ -104,9 +106,10 @@ name and handle (ADRs 0008 and 0009), and nodes are data. What code can reach
 is knowable, as long as names are declared.
 
 **Risks, and what answers them:**
-1. **Names that code builds at runtime** (`format!("brick{i}")`) can't be
-   found by reading the code. So *identity* stays the author's choice: an
-   exposed name, set on the node. The subset lint warns about name literals
+1. **Names that code builds at runtime** (`format!("brick {row}-{column}")`,
+   as the brick breaker does) can't be found by reading the code. So
+   *identity* stays the author's choice: an exposed name, set on an
+   instance. The subset lint warns about name literals
    in `Cx` calls that no node exposes, and about exposed names nothing
    reads. Looking up a name that isn't exposed is an error in development
    builds, never a silent miss.
@@ -185,10 +188,18 @@ runtime graph never sees the planar map.
 ## Open questions
 - ~~How is identity marked?~~ Settled 2026-12-10: an exposed name on the
   node, with the subset lint checking literals against it ("Who decides").
-- **Where exposed names live in the file:** a flag beside the node's name,
-  or a list on the composition. And whether an exposed name inside a
-  composition is reached by path from the instance (`"paddle/strip"`), as
-  `Cx` finds names today.
+- ~~Where exposed names live?~~ Settled 2026-12-10: on `Instance` nodes in
+  a composition, or on the root. Nested exposed instances are reached by path
+  from their parent (`"paddle/strip"`), as `Cx` finds names today.
+- **Elements inside an instance that code changes:** the brick breaker sets
+  `"score"` and `"headline"` text in the root and shows `"crack 2"` or hides
+  `"light"` inside a brick (`set_text`, `set_node`), and none of those are
+  instances. The lean: an exposed instance's elements stay reachable for
+  property overrides by name, and the publisher keeps a property slot for
+  each one code names (a visibility bit, a text), not a full node. Names
+  built at runtime (`"crack {n}"`) then need the composition to list its
+  settable elements, or the slot kept for every named element of an exposed
+  instance. Decide with the first compile step.
 - **Draw order and batching:** how far can batching reorder items without
   changing the picture? Only within runs of the same material, or across
   items that don't overlap?

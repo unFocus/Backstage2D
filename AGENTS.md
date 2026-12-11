@@ -35,15 +35,15 @@ changing anything architectural.
   storage; vector relief includes brush stacks and shading-to-normals; surface
   layers; raster channel layers for bitmap and pixel art. A layer is content
   (vector, bitmap, feature) + target channel + blend; heights stack before
-  normals; channel layers stay inside their object (a composition) and bake in
-  its own space.
+  normals; a channel layer covers the whole composition it's in (nested
+  instances too), never leaks out of it, and bakes in its own space.
 - ADR 0012 (proposed): audio. WAV, Opus, and Vorbis files; synths (sound as math)
   baked at load; sequences whose tempo follows a clock. Sounds are named
   project data; `step` emits one-shots as events, and music is world state.
   Our own mixer on cpal, in the player only.
 - ADR 0013 (proposed): the authoring graph (the project's tree, kept exactly)
   is compiled at publish into a runtime graph; runtime identity is opt-in, and
-  static subtrees fold. The author marks what code can reach (exposed names);
+  static subtrees fold. The author marks what code can reach (exposed names, on instances);
   the publisher decides what each object costs (folded, baked, or a full
   instance). Games never get renderer APIs for performance.
   Generators are features (data the runtime expands) or game code.

@@ -213,12 +213,25 @@ A refinement of ADR 0010's channel layers, from the same planning.
 - **The object is the composition** (Flash's symbol; a MovieClip when it
   has a timeline). It already nests through `Instance` nodes, to any depth,
   with its own clips. No new "sprite" kind is needed.
-- **A channel layer applies to the siblings beneath it, within its parent**
-  (a group or the composition), like a clipped layer in an image editor.
-  Inside a drawing's own group it shapes just that drawing, which keeps
-  "relief belongs to the drawing". At the top of a group it acts as an
-  adjustment layer for everything in the group: one stone normal layer over
-  a wall made of many shapes.
+- **A channel layer applies to the whole composition it's in:** every
+  element, nested instances included (decided 2026-12-10). One stone normal
+  layer covers a wall made of many shapes and parts. To keep something out
+  of its effect, compose one level up: put that thing beside the composition
+  in the parent, with its own layer if it needs one. The author controls the
+  cost here, which is fine because they're also choosing the behaviour.
+  Relief on a single drawing stays where it is today (`Shape.relief`), so
+  "relief belongs to the drawing" still holds; a channel layer is the
+  composition-wide version.
+- **Nested compositions stack:** an instance's own channel layers apply to
+  it first, in its space, and the parent's apply over the whole, child
+  included (heights add, normals blend as detail, materials cut).
+- **An outer layer stays in its composition's space.** When a child
+  instance moves inside a composition with a channel layer, the layer
+  doesn't move with the child: the child slides under it, like a gel over a
+  stage. That keeps children from re-baking: the outer layer is drawn into
+  the channels as its own item, clipped to the composition's coverage, not
+  baked into each child. To make a texture move with a child, put the layer
+  in the child's composition.
 - **Channel layers never leak out of their object.** One inside a
   composition never touches what's behind the instance, so an object looks
   the same wherever it's dropped, and it can be baked on its own.
@@ -266,9 +279,12 @@ A refinement of ADR 0010's channel layers, from the same planning.
   where it starts (moved ahead of M7 on 2026-12-10).
 
 ## Open questions
-- **A channel layer's reach in the stack:** only the siblings beneath it
-  (the lean, above), or every sibling in its parent? The first is more
-  flexible; the second is simpler to explain.
+- ~~A channel layer's reach?~~ Settled 2026-12-10: the whole composition
+  it's in, nested instances included.
+- **Clipping to a composition's coverage:** an outer channel layer needs
+  the composition's coverage as a mask each frame its children move. A
+  stencil pass, or the coverage the channel buffers already hold; measure
+  when it's built.
 - ~~Planar map, or paths with boolean operations?~~ Settled 2026-12-10:
   planar editing, paths in groups as storage (above).
 - ~~Relief storage?~~ Settled 2026-12-10 for the direction: vector layers and
