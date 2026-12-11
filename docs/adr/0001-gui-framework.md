@@ -129,6 +129,18 @@ GNOME) first, then macOS and Windows 11. The criteria are now:
   GTK's Application menu labels; the bold top-level menu bar title next to
   the Apple icon is left to `CFBundleName` in a packaged `.app` bundle
   (unbundled `cargo run` launches show the binary name).
+- **Cross-platform menu parity & future KDE/Windows menu bar (2026-12-11
+  note):** Keep menu items and actions in parity across platforms as far as
+  each platform's conventions allow, including exposing shared **View**,
+  **Edit**, and **Help** items in the Linux hamburger menu (and wiring
+  standard `app.about`, `app.preferences`, and `app.help` actions plus
+  focus-aware stage/text Edit actions across all builds). When the editor
+  targets Windows — and optionally for a KDE Plasma mode on Linux, where a
+  traditional top menu bar (and KDE's Global Menu plasmoid over D-Bus) is
+  native — the same `GMenuModel` can be shown as an in-window top menu bar
+  via `GtkApplication::set_menubar` + `set_show_menubar(true)` with the
+  header bar's hamburger button hidden, while GNOME keeps the header bar
+  hamburger.
 
 ### Alternatives not chosen
 - **GPUI:** Apache-2.0, polished, and strong on macOS/Windows. But its API
