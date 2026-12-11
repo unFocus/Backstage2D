@@ -129,7 +129,7 @@ editor's `WorkingCopy`, `Load`, and the protocol are unchanged, and
 - **File → Open keeps the stage:** the editor makes a new `WorkingCopy`
   (with its own recovery directory) and sends its `Load` to the running
   stage. A commit for the old document can still arrive before `Loaded`,
-  since the socket is ordered, so a copy ignores commits between sending
+  since the stage link is ordered, so a copy ignores commits between sending
   `Load` and checking the `Loaded` it answers. If the old copy's own `Load`
   is still unanswered, the next `Loaded` wouldn't be the new one's, so the
   editor starts a fresh stage instead.
@@ -187,7 +187,7 @@ fsync, and every replay.
   property panels (M3), on-stage drags (M4), and Save. Undo, crash
   recovery, and autosave come with them for free.
 - **Each panel edit costs one local round trip** before the editor shows
-  it. On a Unix socket that is well under a frame.
+  it. Over the loopback link that is well under a frame.
 - **The renderer's mesh cache is cleared after every load and commit.** It
   is keyed by shape address, which adding or removing nodes can move or
   reuse. If that shows up in profiles, it can be keyed by content instead.

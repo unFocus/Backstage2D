@@ -1,20 +1,24 @@
-//! A minimal stand-in for the tools process: listens on a socket, starts the
+//! A minimal stand-in for the tools process: listens on loopback, starts the
 //! real `backstage_stage` binary, and speaks the protocol to it.
 
 #![allow(dead_code)] // each test binary uses a different subset
 
 use backstage_core::Entry;
 use backstage_protocol::{
-    AssetBytes, FrameRing, PROTOCOL_VERSION, Snapshot, ToStage, ToTools, read_message, write_message,
+    AssetBytes, FrameRing, PROTOCOL_VERSION, Snapshot, TOKEN_ENV, ToStage, ToTools, Token, link,
+    read_message, write_message,
 };
 use std::io;
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 pub const TIMEOUT: Duration = Duration::from_secs(20);
+
+/// The link token the harness hands its stages.
+pub const TOKEN: Token = Token(*b"stage-test-token");
 
 pub struct Frame {
     pub pixels: Vec<u8>,
@@ -43,9 +47,9 @@ pub fn color_close(actual: [u8; 4], expected: [f32; 4]) -> bool {
 }
 
 pub struct StageHarness {
-    pub child: Child,
-    pub stream: Option<UnixStream>,
-    runtime_dir: PathBuf,
+    // Declared first so the connection closes before the stage is killed.
+    pub stream: Option<TcpStream>,
+    launch: Launch,
     surface: Option<(u64, FrameRing, u32, u32, u32)>,
 }
 
@@ -56,34 +60,13 @@ impl StageHarness {
     }
 
     pub fn spawn_with_fallback(fallback: bool) -> Self {
-        Self::spawn_with(fallback, &[])
-    }
-
-    /// Starts the stage with extra command-line arguments.
-    pub fn spawn_with(fallback: bool, extra: &[&str]) -> Self {
-        static COUNTER: AtomicU32 = AtomicU32::new(0);
-        let runtime_dir = std::env::temp_dir().join(format!(
-            "backstage-stage-it-{}-{}",
-            std::process::id(),
-            COUNTER.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = std::fs::remove_dir_all(&runtime_dir);
-        std::fs::create_dir_all(&runtime_dir).unwrap();
-        let socket_path = runtime_dir.join("tools.sock");
-        let listener = UnixListener::bind(&socket_path).unwrap();
-
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_backstage_stage"));
-        cmd.arg("--socket").arg(&socket_path).args(extra).env("XDG_RUNTIME_DIR", &runtime_dir);
-        if fallback {
-            cmd.env(backstage_render::FALLBACK_ENV, "1");
-        }
-        let child = cmd.spawn().unwrap();
-        let stream = accept(&listener).expect("stage did not connect");
+        let launch = Launch::new(fallback, Some(&TOKEN.to_hex()));
+        let stream = link::accept(&launch.listener, &TOKEN, TIMEOUT).expect("stage did not connect");
         stream.set_read_timeout(Some(TIMEOUT)).unwrap();
-        Self { child, stream: Some(stream), runtime_dir, surface: None }
+        Self { stream: Some(stream), launch, surface: None }
     }
 
-    fn stream(&mut self) -> &mut UnixStream {
+    fn stream(&mut self) -> &mut TcpStream {
         self.stream.as_mut().expect("socket already closed")
     }
 
@@ -204,7 +187,7 @@ impl StageHarness {
 
     /// Frame-ring files the stage currently has in its runtime directory.
     pub fn ring_files(&self) -> Vec<String> {
-        let dir = self.runtime_dir.join("backstage2d");
+        let dir = self.launch.runtime_dir.join("backstage2d");
         let mut names: Vec<String> = std::fs::read_dir(dir)
             .into_iter()
             .flatten()
@@ -232,6 +215,47 @@ impl StageHarness {
     }
 
     pub fn wait_exit(&mut self) -> ExitStatus {
+        self.launch.wait_exit()
+    }
+}
+
+/// A stage started against a loopback listener, before anything is accepted.
+pub struct Launch {
+    pub listener: TcpListener,
+    pub child: Child,
+    pub runtime_dir: PathBuf,
+}
+
+impl Launch {
+    /// Starts the stage with `token` (hex) in its environment, or none.
+    pub fn new(fallback: bool, token: Option<&str>) -> Self {
+        static COUNTER: AtomicU32 = AtomicU32::new(0);
+        let runtime_dir = std::env::temp_dir().join(format!(
+            "backstage-stage-it-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&runtime_dir);
+        std::fs::create_dir_all(&runtime_dir).unwrap();
+        let listener = link::listen().unwrap();
+
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_backstage_stage"));
+        cmd.arg("--connect")
+            .arg(listener.local_addr().unwrap().to_string())
+            .env("XDG_RUNTIME_DIR", &runtime_dir)
+            .env_remove(TOKEN_ENV);
+        if let Some(token) = token {
+            cmd.env(TOKEN_ENV, token);
+        }
+        if fallback {
+            cmd.env(backstage_render::FALLBACK_ENV, "1");
+        }
+        let child = cmd.spawn().unwrap();
+        Self { listener, child, runtime_dir }
+    }
+
+    /// Waits for the stage to exit, failing the test if it doesn't.
+    pub fn wait_exit(&mut self) -> ExitStatus {
         let deadline = Instant::now() + TIMEOUT;
         loop {
             if let Some(status) = self.child.try_wait().unwrap() {
@@ -243,27 +267,10 @@ impl StageHarness {
     }
 }
 
-impl Drop for StageHarness {
+impl Drop for Launch {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
         let _ = std::fs::remove_dir_all(&self.runtime_dir);
-    }
-}
-
-fn accept(listener: &UnixListener) -> io::Result<UnixStream> {
-    listener.set_nonblocking(true)?;
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
-        match listener.accept() {
-            Ok((stream, _)) => {
-                stream.set_nonblocking(false)?;
-                return Ok(stream);
-            }
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            Err(e) => return Err(e),
-        }
     }
 }

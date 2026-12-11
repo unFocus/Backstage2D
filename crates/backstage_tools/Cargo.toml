@@ -12,6 +12,7 @@ backstage_core.workspace = true
 backstage_protocol.workspace = true
 backstage_svg.workspace = true
 gtk.workspace = true
+getrandom.workspace = true
 libc.workspace = true
 relm4.workspace = true
 serde.workspace = true

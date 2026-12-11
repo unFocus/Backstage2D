@@ -79,11 +79,13 @@ cargo run -p backstage_player -- samples/bounce.bs2m
 cargo run --release -p brick_breaker
 ```
 The editor isn't supported on Windows for now (it stays Linux-first; see
-[platforms.md](platforms.md)): `backstage_stage` and `backstage_tools` use
-Unix domain sockets and `std::os::unix`, and the editor also needs GTK 4. `scripts/check.sh` is a Bash script and isn't set up for
-Windows either. Build the player side with `cargo build -p backstage_player
--p brick_breaker` (or `cargo build --workspace --exclude backstage_tools
---exclude backstage_stage`) rather than `--workspace`.
+[platforms.md](platforms.md)): `backstage_tools` still uses `std::os::unix`
+and needs GTK 4. `backstage_stage` builds (its link to the editor is loopback
+TCP), but its runtime directory and frame-ring cleanup aren't Windows-ready
+yet. `scripts/check.sh` is a Bash script and isn't set up for Windows
+either. Build the player side with `cargo build -p backstage_player -p
+brick_breaker` (or `cargo build --workspace --exclude backstage_tools`)
+rather than `--workspace`.
 
 ## Build time vs run time
 - **Build time:** brew's GTK (4.24 when this was written) provides the
@@ -133,7 +135,8 @@ The editor sends the project to the stage every time the stage (re)starts.
 A project that fails to load at startup is shown in a banner, and no stage
 is started until one opens, the same as after Close.
 
-Runtime files (the socket and frame rings) live in
+The editor and stage talk over loopback TCP (ADR 0002's "Transport"), so
+no socket file is involved. Runtime files (frame rings and Play's movie) live in
 `$XDG_RUNTIME_DIR/backstage2d/` on Linux (or `$TMPDIR/bs2d/` on macOS
 when `XDG_RUNTIME_DIR` is unset). Files left by processes that died are
 cleaned up the next time the editor starts.

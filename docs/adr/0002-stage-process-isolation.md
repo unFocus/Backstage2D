@@ -15,6 +15,9 @@
   "selection" below is superseded.
 - **M4:** the on-stage edit hooks are built: picking, marquee, and drags
   that commit commands (see [ADR 0006](0006-on-stage-editing.md)).
+- **Transport (2026-12-11):** the link moved from a Unix domain socket to
+  loopback TCP with a token preamble (see "Transport" below), so it works the
+  same on every platform.
 - **Still to build:** query hooks, if they turn out to be needed.
 
 ## Terms
@@ -141,6 +144,45 @@ gone), so picking is included: median 1.1 ms on the RX 6800, 4.2 ms on
 lavapipe. The GTK upload and the
 compositor are still not included, and they are now most of the delay,
 which makes zero-copy (C) the next improvement.
+
+### Transport (2026-12-11)
+The link started as a Unix domain socket in the runtime directory. That
+kept the editor off Windows (`std::os::unix`), and cost us socket files,
+stale-socket sweeping, and keeping paths under macOS's 104-byte `sun_path`.
+It is now **loopback TCP**, std-only and one code path everywhere
+(`backstage_protocol::link`):
+- The tools process listens on `127.0.0.1:0` (never another interface) and
+  starts the stage with `--connect <addr>` and a random 128-bit token in
+  `BACKSTAGE_STAGE_TOKEN` (the environment, unlike the command line, isn't
+  visible to other users).
+- Before any message, the stage writes the token's 16 raw bytes. The tools
+  process drops connections without them and keeps waiting, so another
+  local program can neither pose as the stage nor lock it out, and nothing
+  is parsed from a peer that hasn't proved itself. Once the stage is in,
+  the listener closes.
+- Both ends set `TCP_NODELAY`. Messages, ordering, heartbeats, and "EOF
+  means the other side is gone" are unchanged; frames still go through the
+  shared-memory ring.
+- Latency is unchanged: the probe measured a median of 1.3–1.4 ms on the
+  RX 6800 both before and after the switch (that day's numbers; the earlier
+  1.1 ms was measured on an older build).
+
+**Rejected:**
+- *The stage's stdin and stdout:* anything running in the stage (game code
+  in future, or any crate it pulls in) that prints to stdout would corrupt
+  the stream. Redirecting stdout at startup is easy on Unix but unreliable
+  on Windows, where each C runtime keeps its own descriptor 1.
+- *An extra inherited pipe:* `std` doesn't expose handle inheritance on
+  Windows.
+- *The `interprocess` crate* (Unix sockets, named pipes): a dependency, and
+  macOS still needs a socket file with the path limit.
+
+**Not for remote devices.** Testing on a Steam Deck, phone, or tablet means
+running the *player* there, with its own debug link to the editor (movie
+push, logs, input, inspection). That is a separate protocol; it can reuse
+this framing and token handshake, but listening beyond loopback would need
+real pairing and encryption. The stage link stays loopback-only: its frames
+travel through shared memory.
 
 ## Consequences
 - The tools process never links wgpu, the renderer, or the VM. It only
