@@ -527,9 +527,11 @@ rustc as the referee against a checker of our own
 - Windows 11 editor. Steps, each portable on Linux and macOS too:
   - [x] The stage link on loopback TCP with a token, not a Unix socket
     (ADR 0002's "Transport"); the stage builds on Windows, and CI builds it
-  - Asset paths saved with `/` whatever the OS: `Asset.path` is a
-    `PathBuf`, and import builds it with `join`, so a project saved on
-    Windows would write `sources\x.svg`, which breaks it everywhere else.
+  - Asset paths saved with `/` whatever the OS (AGENTS.md: Linux and
+    macOS conventions are canonical, and Windows converts at its edges):
+    `Asset.path` is a `PathBuf`, and import builds it with `join`, so a
+    project saved on Windows would write `sources\x.svg`, which breaks it
+    everywhere else.
     `asset_path_is_inside` should also refuse `\`, drive letters, and UNC
     prefixes
   - A runtime directory on Windows (`runtime_dir` falls back to the temp

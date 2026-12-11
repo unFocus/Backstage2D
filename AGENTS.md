@@ -184,6 +184,12 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   player/runtime only — no WebGL2 fallback). No X11 (winit is built
   Wayland-only). No GPL dependencies. LGPL and MPL are fine (statically
   linked LGPL code must stay relinkable by users).
+- **Linux and macOS conventions are canonical; Windows adapts at its
+  edges.** Anything written to disk or the wire (project files, movies,
+  asset paths, logs) uses the Linux/macOS form: `/` separators, LF line
+  endings. Windows code converts on the way in and out, so a project saved
+  on Windows is byte-for-byte what Linux would save. Supporting Windows is
+  the Windows port's job: don't complicate Linux or macOS code for it.
 - **Licensing is undecided:** `LICENSE` says all rights reserved, and every
   crate has `publish = false`. Don't add license headers or change that
   without the user deciding.
