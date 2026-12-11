@@ -538,6 +538,9 @@ rustc as the referee against a checker of our own
     folder only on macOS), and frame rings Windows can delete: it refuses
     to delete a file another process has mapped, as the stage does to its
     old ring on resize
+  - A recovery folder on Windows: `recovery::root_from` falls back to
+    `$HOME/.local/state` without `XDG_STATE_HOME`, and Windows usually has
+    no `HOME`; use `%LOCALAPPDATA%\Backstage2D\recovery`
   - Stale runtime files found by locks (as recovery does), not
     `supervisor::pid_alive`'s `kill(pid, 0)`
   - Small platform bits: Play's crash report (`play.rs` names Unix signals;
