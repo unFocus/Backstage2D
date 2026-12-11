@@ -57,7 +57,7 @@ symphonia-format-ogg = "0.6.1"
 symphonia-opus = "0.1.3"
 # The lock-free queue from the player to the audio thread (MIT/Apache).
 rtrb = "0.4.1"
-# POSIX signal numbers and process checks (used by backstage_tools).
+# POSIX signal numbers (backstage_tools, on Unix).
 libc = "0.2"
 
 # Web runtime (wasm32-unknown-unknown), player only.

@@ -7,7 +7,7 @@ use backstage_core::sample::ids;
 use backstage_core::{AssetFiles, Command, Entry, Props};
 use backstage_protocol::{Snapshot, ToStage};
 use backstage_tools::recovery::Recovery;
-use backstage_tools::supervisor::{self, StageEvent, Supervisor};
+use backstage_tools::supervisor::{StageEvent, Supervisor};
 use backstage_tools::working_copy::WorkingCopy;
 use std::sync::Once;
 use std::sync::mpsc::{Receiver, channel};
@@ -129,7 +129,7 @@ fn stop_shuts_the_stage_down() {
     let pid = connected_pid(&events, session);
     sup.stop();
     wait_for(&events, |s, e| (s == session && matches!(e, StageEvent::Exited(_))).then_some(()));
-    assert!(!supervisor::pid_alive(pid), "stage {pid} still running");
+    assert!(!common::pid_alive(pid), "stage {pid} still running");
     assert_eq!(rings_of(pid), Vec::<String>::new());
 }
 
@@ -137,11 +137,14 @@ fn stop_shuts_the_stage_down() {
 fn stale_files_from_dead_processes_are_swept() {
     setup();
     let dir = backstage_protocol::runtime_dir().unwrap();
-    let mut dead = std::process::Command::new("true").spawn().unwrap();
-    let dead_pid = dead.id();
-    dead.wait().unwrap();
+    // Past any real pid, and its owner lock is free: it's gone.
+    let dead_pid = 4_000_000_000u32;
     let own_pid = std::process::id();
-    let stale = [format!("stage-{dead_pid}-1.frames"), format!("play-{dead_pid}.bs2m")];
+    let stale = [
+        format!("stage-{dead_pid}-1.frames"),
+        format!("play-{dead_pid}.bs2m"),
+        format!("owner-{dead_pid}.lock"),
+    ];
     let live = format!("stage-{own_pid}-999.frames");
     for name in stale.iter().chain([&live]) {
         std::fs::write(dir.join(name), b"").unwrap();

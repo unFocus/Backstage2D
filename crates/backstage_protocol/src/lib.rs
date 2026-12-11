@@ -13,6 +13,7 @@
 
 mod frame_ring;
 pub mod link;
+pub mod runtime;
 
 pub use frame_ring::{FRAME_SLOTS, FrameRing};
 pub use link::{TOKEN_ENV, Token};
@@ -340,12 +341,14 @@ pub fn read_message<T: DeserializeOwned>(r: &mut impl Read) -> io::Result<T> {
 }
 
 /// Directory holding the stage's frame rings and Play's temporary movie,
-/// created on disk (`create_dir_all`) if it does not yet exist.
-/// Uses `$XDG_RUNTIME_DIR/backstage2d` when set; on macOS, falls back to
-/// `<temp_dir>/bs2d`.
+/// created on disk (`create_dir_all`) if it does not yet exist, and claimed
+/// for this process (see [`runtime`]) so another editor never sweeps our
+/// files away. Uses `$XDG_RUNTIME_DIR/backstage2d` when set; on macOS,
+/// falls back to `<temp_dir>/bs2d`.
 pub fn runtime_dir() -> io::Result<PathBuf> {
     let dir = runtime_dir_from(std::env::var_os("XDG_RUNTIME_DIR"), std::env::temp_dir())?;
     std::fs::create_dir_all(&dir)?;
+    runtime::claim(&dir)?;
     Ok(dir)
 }
 

@@ -13,10 +13,13 @@ backstage_protocol.workspace = true
 backstage_svg.workspace = true
 gtk.workspace = true
 getrandom.workspace = true
-libc.workspace = true
 relm4.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+
+# Signal names for Play's crash reports.
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
