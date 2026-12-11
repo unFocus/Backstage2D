@@ -105,7 +105,9 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   argument wins) makes the editor open that project at startup instead of
   the built-in sample. On macOS, editor accelerators (`<Meta>`) and
   stage deepest-node picking use `⌘` instead of `Ctrl` (every `Ctrl+…`
-  shortcut below is `⌘…` on macOS), and the player also accepts `⌘Q` and
+  shortcut below is `⌘…` on macOS), the File menu lives in the native macOS
+  menu bar (`app.quit` in the Application menu) with the header bar's
+  hamburger button hidden, and the player also accepts `⌘Q` and
   `Ctrl+⌘F`. File → Open (Ctrl+O) sends another one to the
   running stage with `Load`; the stage takes no project argument. New is
   Ctrl+N (`Project::blank`, untitled), Save Ctrl+S, Save As Ctrl+Shift+S,

@@ -93,13 +93,17 @@ GNOME) first, then macOS and Windows 11. The criteria are now:
   GTK 4.14 APIs, so the binary runs on the system GTK (4.22 on the dev host)
   even when it's built against newer headers.
 - **Light and dark:** without libadwaita, GTK goes dark only through
-  `gtk-application-prefer-dark-theme` or a dark theme name. KDE sets those
-  for GTK apps, but GNOME only publishes `color-scheme` through the settings
-  portal. So the editor reads the portal itself at startup, follows its
-  `SettingChanged` signal, and sets the GTK setting (`appearance.rs`;
-  added 2026-10-21). On macOS, `appearance.rs` reads `AppleInterfaceStyle`
-  at startup. Panels drawn with cairo pick a light or dark palette
-  from the widget's text colour (`timeline::palette_for`).
+  `gtk-interface-color-scheme` (GTK 4.20+), `gtk-application-prefer-dark-theme`,
+  or a dark theme name. KDE sets those for GTK apps, but GNOME only publishes
+  `color-scheme` through the settings portal. So the editor reads the portal
+  itself at startup, follows its `SettingChanged` signal, and sets the GTK
+  setting (`appearance.rs`; added 2026-10-21). On macOS, `appearance.rs` reads
+  `AppleInterfaceStyle` at startup. To avoid GTK 4.20+'s deprecation warning
+  without raising the `v4_14` Cargo feature, `appearance.rs` looks up
+  `gtk-interface-color-scheme` at runtime via GObject property introspection
+  and falls back to `gtk-application-prefer-dark-theme` on older GTK builds.
+  Panels drawn with cairo pick a light or dark palette from the widget's text
+  colour (`timeline::palette_for`).
 - **macOS editor enabled early (2026-12-07 addendum):** Originally deferred
   to "Later" in [platforms.md](../platforms.md) and [roadmap.md](../roadmap.md),
   the GTK 4 native macOS backend + Metal through wgpu + Core Audio through
@@ -110,6 +114,37 @@ GNOME) first, then macOS and Windows 11. The criteria are now:
   that touch platform-sensitive code (`.github/workflows/macos.yml`; limited
   because hosted macOS minutes count 10× against the free allowance), and
   the full suite, GPU included, runs with `scripts/check.sh` on Mac hardware.
+- **macOS native menu bar (2026-12-11 addendum):** On macOS, the editor
+  populates the native system menu bar through `GtkApplication::set_menubar`
+  with the standard Apple HIG submenus — **File**, **Edit** (preserving
+  GTK's default `text.*`, `clipboard.*`, and `selection.*` entries),
+  **View** (`Snap to Grid`, plus macOS's automatic full-screen item),
+  **Window** (`gtk-macos-special = "window-submenu"`), and **Help** (a
+  stubbed `Backstage2D Help` entry plus macOS's native Help search bar),
+  since setting a menubar replaces GTK's built-in `default-menu` — and
+  hides the header bar's hamburger `MenuButton` (keeping Undo, Redo, the
+  title, and stage controls in the header bar).
+  Window-scoped actions (`win.*`) are registered directly on the
+  `GtkApplicationWindow`'s `gio::ActionMap` rather than only via
+  `insert_action_group`, so GTK's Quartz menubar muxer resolves them; Quit
+  lives on `app.quit` so GTK's built-in Application menu **Quit** item
+  routes through the unsaved-changes check and is not duplicated under
+  **File**. `main.rs` sets `glib::set_application_name("Backstage2D")` for
+  GTK's Application menu labels; the bold top-level menu bar title next to
+  the Apple icon is left to `CFBundleName` in a packaged `.app` bundle
+  (unbundled `cargo run` launches show the binary name).
+- **Cross-platform menu parity & future KDE/Windows menu bar (2026-12-11
+  note):** Keep menu items and actions in parity across platforms as far as
+  each platform's conventions allow, including exposing shared **View**,
+  **Edit**, and **Help** items in the Linux hamburger menu (and wiring
+  standard `app.about`, `app.preferences`, and `app.help` actions plus
+  focus-aware stage/text Edit actions across all builds). When the editor
+  targets Windows — and optionally for a KDE Plasma mode on Linux, where a
+  traditional top menu bar (and KDE's Global Menu plasmoid over D-Bus) is
+  native — the same `GMenuModel` can be shown as an in-window top menu bar
+  via `GtkApplication::set_menubar` + `set_show_menubar(true)` with the
+  header bar's hamburger button hidden, while GNOME keeps the header bar
+  hamburger.
 
 ### Alternatives not chosen
 - **GPUI:** Apache-2.0, polished, and strong on macOS/Windows. But its API
