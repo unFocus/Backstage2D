@@ -823,8 +823,15 @@ mod tests {
             for seed in seeds {
                 let _ = pick(&project, &seed).apply(&mut project);
             }
-            let movie = publish(&project, &none()).unwrap();
-            prop_assert_eq!(read_movie(&movie).unwrap().project, strip_for_publishing(&project));
+            // Assets added along the way carry some bytes, as the editor's do.
+            let mut files = AssetFiles::new();
+            for &id in project.assets.keys() {
+                files.insert(id, &b"bytes"[..]);
+            }
+            let movie = publish(&project, &files).unwrap();
+            let read = read_movie(&movie).unwrap();
+            prop_assert_eq!(read.project, strip_for_publishing(&project));
+            prop_assert_eq!(read.files, files);
         }
     }
 }

@@ -307,7 +307,7 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   `Typesetter`, shared with picking, reads fonts from them). The editor's
   `WorkingCopy` holds them. Game binaries pass theirs to `run_project`.
 - Protocol changes show up in the insta wire snapshot. Bump
-  `PROTOCOL_VERSION` (now 10) with them.
+  `PROTOCOL_VERSION` (now 11) with them.
 - Core types never go through postcard directly: they skip default fields,
   which postcard can't read back. In protocol messages, document data uses
   `#[serde(with = "ron_text")]` or a `Snapshot` (the project's files).
@@ -321,6 +321,10 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
 - **Every edit is an `Entry`** (`Do(Command)`, `Undo`, `Redo`) that the
   stage commits. The editor never changes its `WorkingCopy` directly; it
   submits and applies only `Committed` entries.
+- **Asset bytes never go in commands** (ADR 0004, section 6). `AddAsset`
+  declares one; its bytes go first with `WorkingCopy::put_assets` (kept
+  for recovery, then `ToStage::PutAssets`). An asset ID always names the
+  same bytes.
 - **Commands never generate IDs.** The caller picks them, so replay is
   deterministic.
 - **A new command needs:** an exact inverse (the round-trip tests compare

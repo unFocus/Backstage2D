@@ -2,9 +2,9 @@
 
 use crate::animation::{Ease, Key, LoopMode, Property, Value, ValueKind};
 use crate::command::{Command, Command::*};
-use crate::id::{AnimId, NodeId};
+use crate::id::{AnimId, AssetId, CompId, NodeId};
 use crate::node::{Instance, Node, NodeFlags, NodeKind, Props, TimeMode};
-use crate::project::Project;
+use crate::project::{Asset, AssetKind, Composition, Project};
 use crate::time::Time;
 use proptest::prelude::*;
 use std::path::PathBuf;
@@ -113,7 +113,8 @@ pub fn pick(p: &Project, seed: &Seed) -> Command {
         ValueKind::Time => Value::Time(at),
     };
     let children = c.nodes[&other].children.len();
-    match which % 12 {
+    let assets: Vec<_> = p.assets.keys().copied().collect();
+    match which % 16 {
         0 => SetRest { comp, node, rest: Props::at(x, -x) },
         1 => SetKey { comp, anim, node, property, key: Key::new(at, value, Ease::Linear) },
         2 => {
@@ -136,6 +137,10 @@ pub fn pick(p: &Project, seed: &Seed) -> Command {
             } else if n[3] % 4 == 1 {
                 // A negative radius is invalid, and must fail cleanly.
                 NodeKind::Light(crate::Light::new(crate::Color::WHITE, 2.0, x, 10.0))
+            } else if n[3] % 4 == 2 && !assets.is_empty() {
+                // Whatever kind the asset is: a bitmap of a font is fine,
+                // and keeps the asset from being removed.
+                NodeKind::Bitmap(assets[nth(assets.len(), n[1])])
             } else {
                 NodeKind::Group
             };
@@ -168,6 +173,28 @@ pub fn pick(p: &Project, seed: &Seed) -> Command {
             }),
             ..p.settings
         }),
+        11 => {
+            let id = CompId::from_raw(0x00ce_0000 + n[0] as u64 % 8);
+            AddComposition(Box::new(Composition::new(
+                id,
+                format!("c{}", n[3]),
+                NodeId::from_raw(0x00ce_1000),
+            )))
+        }
+        12 => RemoveComposition(comps[nth(comps.len(), n[1])]),
+        13 => {
+            let id = AssetId::from_raw(0x00a5_0000 + n[0] as u64 % 8);
+            // Some paths are taken, and some leave the project.
+            let path = match n[3] % 8 {
+                0 => "../outside.png".to_owned(),
+                i => format!("assets/a{}.bin", i % 4),
+            };
+            let kind = [AssetKind::Bitmap, AssetKind::Font, AssetKind::Audio][n[2] % 3];
+            AddAsset { id, asset: Asset { name: path.clone(), path: path.into(), kind } }
+        }
+        14 => RemoveAsset(
+            assets.get(nth(assets.len(), n[1])).copied().unwrap_or(AssetId::from_raw(0x00a5_0000)),
+        ),
         _ => SetAnimationTiming {
             comp,
             anim,

@@ -275,6 +275,19 @@ pub struct Composition {
 }
 
 impl Composition {
+    /// An empty composition: a root group named `name`, and no animations.
+    pub fn new(id: CompId, name: impl Into<String>, root: NodeId) -> Self {
+        let name = name.into();
+        Self {
+            id,
+            root,
+            nodes: BTreeMap::from([(root, Node::new(name.clone(), NodeKind::Group))]),
+            name,
+            animations: BTreeMap::new(),
+            default_animation: None,
+        }
+    }
+
     pub fn root_node(&self) -> Option<&Node> {
         self.nodes.get(&self.root)
     }
@@ -306,6 +319,14 @@ pub struct Asset {
     /// Relative to the project directory, e.g. `assets/logo.png`.
     pub path: PathBuf,
     pub kind: AssetKind,
+}
+
+/// Whether an asset path is relative and stays inside the project folder
+/// (no `..`, no root): where saving may write it.
+pub fn asset_path_is_inside(path: &std::path::Path) -> bool {
+    use std::path::Component;
+    let mut parts = path.components().peekable();
+    parts.peek().is_some() && parts.all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

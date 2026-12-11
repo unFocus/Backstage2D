@@ -366,6 +366,18 @@ on its own:
   that hand-written coordinates give stiff art, and that a real test of the
   style needs an artist's SVG
   ([ADR 0010](adr/0010-render-policies.md#findings-round-2-a-character-with-a-matching-normal-map-2026-11-07)).
+  Decided 2026-12-11: import is Flash's Ctrl+R (a composition in the
+  Library, plus one instance on the edited scene), and the source SVG is
+  kept as an editor-only asset. The Library gets sections: compositions,
+  media (which ship), and sources (which don't).
+  - [x] **Commands for compositions and assets** (`AddComposition`,
+    `RemoveComposition`, `AddAsset`, `RemoveAsset`; removal refused while
+    in use), with asset bytes travelling beside entries
+    ([ADR 0004](adr/0004-commands-and-document-authority.md), section 6):
+    `ToStage::PutAssets` (protocol v11), stores that only grow in the
+    editor and the stage, and the bytes kept for crash recovery.
+  - [ ] **SVG import** (DE-1): File → Import… (Ctrl+R), a `backstage_svg`
+    crate on `usvg`, the source kept, Library sections.
 - [ ] **Surface layers and shading to normals** (DE-28, DE-29): the glass
   and bronze looks become authored.
 - [ ] **Features and expand** (DE-70, DE-71): repeat, scatter, shatter;

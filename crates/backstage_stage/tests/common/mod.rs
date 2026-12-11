@@ -5,7 +5,7 @@
 
 use backstage_core::Entry;
 use backstage_protocol::{
-    FrameRing, PROTOCOL_VERSION, Snapshot, ToStage, ToTools, read_message, write_message,
+    AssetBytes, FrameRing, PROTOCOL_VERSION, Snapshot, ToStage, ToTools, read_message, write_message,
 };
 use std::io;
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -24,6 +24,14 @@ pub struct Frame {
 }
 
 impl Frame {
+    /// How many pixels are close to `color`.
+    pub fn count(&self, color: [f32; 4]) -> usize {
+        (0..self.height)
+            .flat_map(|y| (0..self.width).map(move |x| (x, y)))
+            .filter(|&(x, y)| color_close(self.pixel(x, y), color))
+            .count()
+    }
+
     pub fn pixel(&self, x: u32, y: u32) -> [u8; 4] {
         let i = (y * self.stride + x * 4) as usize;
         self.pixels[i..i + 4].try_into().unwrap()
@@ -101,7 +109,12 @@ impl StageHarness {
 
     /// Sends `Load` and returns the `(seq, hash)` of the stage's `Loaded`.
     pub fn load(&mut self, base: Snapshot, log: Vec<Entry>) -> (u64, u64) {
-        self.send(&ToStage::Load { base, assets: Default::default(), log });
+        self.load_with(base, Default::default(), log)
+    }
+
+    /// `load`, with asset files.
+    pub fn load_with(&mut self, base: Snapshot, assets: AssetBytes, log: Vec<Entry>) -> (u64, u64) {
+        self.send(&ToStage::Load { base, assets, log });
         self.recv_until(|m| match m {
             ToTools::Loaded { seq, hash } => Some((*seq, *hash)),
             _ => None,

@@ -3,13 +3,14 @@
 //!
 //! Each editor run writes `$XDG_STATE_HOME/backstage2d/recovery/<name>/`:
 //! `base.bs2d/` (the project as opened), `log.ron` (one committed entry per
-//! line), and `meta.ron` (where the project is saved, and how much of the
-//! log that covers). The running editor holds a lock on `log.ron`; the OS
+//! line), `meta.ron` (where the project is saved, and how much of the log
+//! that covers), and `assets/` (the bytes of assets added by edits, one file
+//! per asset id, since entries never carry bytes). The running editor holds a lock on `log.ron`; the OS
 //! drops it when the process dies, however it dies, so an unlocked
 //! directory is an orphan. See
 //! `docs/adr/0004-commands-and-document-authority.md`.
 
-use backstage_core::{Document, Entry, Project};
+use backstage_core::{AssetFiles, AssetId, Document, Entry, Project};
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions, TryLockError};
@@ -20,6 +21,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub(crate) const BASE_DIR: &str = "base.bs2d";
 pub(crate) const LOG_FILE: &str = "log.ron";
 pub(crate) const META_FILE: &str = "meta.ron";
+pub(crate) const ASSETS_DIR: &str = "assets";
 
 /// `meta.ron`: where the project lives, and how much of the log is already
 /// saved there.
@@ -97,6 +99,26 @@ impl Recovery {
         line.push('\n');
         self.log.write_all(line.as_bytes())?;
         self.log.sync_data()
+    }
+
+    /// Keeps the bytes of assets an entry is about to add, before it's
+    /// submitted, so a crash can't log an entry whose bytes are lost. A
+    /// file already there is left alone: an id always names the same bytes.
+    pub(crate) fn put_assets(&self, files: &AssetFiles) -> io::Result<()> {
+        let dir = self.dir.join(ASSETS_DIR);
+        fs::create_dir_all(&dir)?;
+        for (id, bytes) in files.iter() {
+            let path = dir.join(id.to_string());
+            if path.exists() {
+                continue;
+            }
+            let tmp = dir.join(format!("{id}.tmp"));
+            let mut file = File::create(&tmp)?;
+            file.write_all(bytes)?;
+            file.sync_all()?;
+            fs::rename(&tmp, &path)?;
+        }
+        File::open(&dir)?.sync_all()
     }
 
     /// Replaces `meta.ron` atomically.
@@ -193,6 +215,28 @@ fn parse(dir: &Path, log_text: &str) -> Result<Recovered, String> {
         Err(e) => return Err(format!("{}: {e}", meta_path.display())),
     };
     Ok(Recovered { base, log, meta })
+}
+
+/// The asset bytes kept in a recovery directory by
+/// [`Recovery::put_assets`]. Files that aren't an asset id (a `.tmp` a
+/// crash left) are skipped.
+pub fn read_assets(dir: &Path) -> Result<AssetFiles, String> {
+    let dir = dir.join(ASSETS_DIR);
+    let err = |e: io::Error| format!("{}: {e}", dir.display());
+    let entries = match fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(AssetFiles::new()),
+        Err(e) => return Err(err(e)),
+    };
+    let mut files = AssetFiles::new();
+    for entry in entries {
+        let path = entry.map_err(err)?.path();
+        let Some(id) = path.file_name().and_then(|n| n.to_str()?.parse::<AssetId>().ok()) else {
+            continue;
+        };
+        files.insert(id, fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?);
+    }
+    Ok(files)
 }
 
 /// A project directory's name without its extension, or "Untitled".

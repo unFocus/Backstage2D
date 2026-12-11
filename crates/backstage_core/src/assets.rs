@@ -30,6 +30,22 @@ impl AssetFiles {
         self.files.insert(id, bytes.into());
     }
 
+    /// Adds `other`'s files, for a store that only grows (ADR 0004's
+    /// addendum): an id always names the same bytes, so one already here
+    /// with other bytes is refused, and nothing is added. Identical files
+    /// are kept as they were.
+    pub fn put(&mut self, other: &AssetFiles) -> Result<(), AssetId> {
+        if let Some((&id, _)) =
+            other.files.iter().find(|(id, bytes)| self.files.get(id).is_some_and(|b| b != *bytes))
+        {
+            return Err(id);
+        }
+        for (&id, bytes) in &other.files {
+            self.files.entry(id).or_insert_with(|| bytes.clone());
+        }
+        Ok(())
+    }
+
     pub fn remove(&mut self, id: AssetId) -> Option<Arc<[u8]>> {
         self.files.remove(&id)
     }
@@ -68,6 +84,28 @@ impl FromIterator<(AssetId, Vec<u8>)> for AssetFiles {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn put_only_adds_and_never_changes_bytes() {
+        let (a, b) = (AssetId::from_raw(1), AssetId::from_raw(2));
+        let mut store = AssetFiles::new();
+        store.insert(a, &b"a"[..]);
+        let before = store.clone();
+        let mut more = AssetFiles::new();
+        more.insert(a, &b"a"[..]);
+        more.insert(b, &b"b"[..]);
+        store.put(&more).unwrap();
+        assert_eq!(store.get(b), Some(&b"b"[..]));
+        // The identical file kept its allocation.
+        assert!(Arc::ptr_eq(&store.files[&a], &before.files[&a]));
+
+        let mut changed = AssetFiles::new();
+        changed.insert(AssetId::from_raw(3), &b"c"[..]);
+        changed.insert(b, &b"other"[..]);
+        let kept = store.clone();
+        assert_eq!(store.put(&changed), Err(b));
+        assert_eq!(store, kept, "a refused put adds nothing");
+    }
 
     #[test]
     fn clones_share_bytes_and_compare_by_content() {

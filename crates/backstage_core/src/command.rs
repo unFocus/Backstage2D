@@ -8,13 +8,15 @@
 //! See `docs/adr/0002-stage-process-isolation.md`.
 
 use crate::animation::{Key, LoopMode, Property, Track};
-use crate::id::{AnimId, CompId, NodeId};
-use crate::node::{Node, NodeFlags, Props};
-use crate::project::{Composition, EditorPrefs, Project, ProjectSettings, PublishSettings};
+use crate::id::{AnimId, AssetId, CompId, NodeId};
+use crate::node::{Node, NodeFlags, NodeKind, Props};
+use crate::project::{Asset, Composition, EditorPrefs, Project, ProjectSettings, PublishSettings};
+use crate::sound::SoundSource;
 use crate::time::Time;
 use crate::validate::ValidationError;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Command {
@@ -103,6 +105,21 @@ pub enum Command {
     SetSettings(ProjectSettings),
     SetEditorPrefs(EditorPrefs),
     SetPublishSettings(PublishSettings),
+    /// Adds a composition to the library. Its `id` is the key.
+    AddComposition(Box<Composition>),
+    /// Removes a composition that no scene and no other composition's
+    /// instance refers to.
+    RemoveComposition(CompId),
+    /// Declares an asset. Its bytes never travel in a command: they go to
+    /// the stage beforehand (`ToStage::PutAssets`, ADR 0004's addendum), and
+    /// an ID always names the same bytes.
+    AddAsset {
+        id: AssetId,
+        asset: Asset,
+    },
+    /// Removes an asset that nothing refers to. Its bytes stay where they
+    /// were kept, so undoing needs nothing sent again.
+    RemoveAsset(AssetId),
     /// Applies all or nothing, in order. Its inverse undoes them in reverse.
     Batch(Vec<Command>),
 }
@@ -131,6 +148,20 @@ pub enum CommandError {
     MoveIntoOwnSubtree { comp: CompId, node: NodeId },
     #[error("index {index} is past the end ({len})")]
     IndexOutOfRange { index: usize, len: usize },
+    #[error("composition {0} already exists")]
+    CompositionExists(CompId),
+    #[error("composition {comp} is in use by {by}")]
+    CompositionInUse { comp: CompId, by: String },
+    #[error("asset {0} does not exist")]
+    MissingAsset(AssetId),
+    #[error("asset {0} already exists")]
+    AssetExists(AssetId),
+    #[error("asset {asset}'s path {path:?} must be relative and stay inside the project")]
+    AssetPath { asset: AssetId, path: PathBuf },
+    #[error("asset {asset}'s path {path:?} is already asset {other}'s")]
+    AssetPathTaken { asset: AssetId, path: PathBuf, other: AssetId },
+    #[error("asset {asset} is in use by {by}")]
+    AssetInUse { asset: AssetId, by: String },
     #[error("the change would make the project invalid:\n{}", .0.iter().map(|e| format!("  - {e}")).collect::<Vec<_>>().join("\n"))]
     Invalid(Vec<ValidationError>),
     #[error("command {index} of the batch failed: {source}")]
@@ -181,6 +212,8 @@ impl Command {
             | RenameAnimation { comp, .. }
             | SetAnimationTiming { comp, .. } => project.validate_composition(*comp),
             SetSettings(_) => project.validate_settings(),
+            // Rare, and they touch references across the whole project.
+            AddComposition(_) | RemoveComposition(_) | AddAsset { .. } | RemoveAsset(_) => project.validate(),
             SetEditorPrefs(_) | SetPublishSettings(_) | Batch(_) => Ok(()),
         }
     }
@@ -356,6 +389,48 @@ impl Command {
             SetPublishSettings(publish) => {
                 SetPublishSettings(std::mem::replace(&mut project.publish, publish.clone()))
             }
+            AddComposition(comp) => {
+                let id = comp.id;
+                if project.compositions.contains_key(&id) {
+                    return Err(CommandError::CompositionExists(id));
+                }
+                project.compositions.insert(id, Composition::clone(comp));
+                RemoveComposition(id)
+            }
+            RemoveComposition(comp) => {
+                let comp = *comp;
+                if !project.compositions.contains_key(&comp) {
+                    return Err(CommandError::MissingComposition(comp));
+                }
+                if let Some(by) = composition_user(project, comp) {
+                    return Err(CommandError::CompositionInUse { comp, by });
+                }
+                AddComposition(Box::new(project.compositions.remove(&comp).expect("checked above")))
+            }
+            AddAsset { id, asset } => {
+                let id = *id;
+                if project.assets.contains_key(&id) {
+                    return Err(CommandError::AssetExists(id));
+                }
+                if !crate::project::asset_path_is_inside(&asset.path) {
+                    return Err(CommandError::AssetPath { asset: id, path: asset.path.clone() });
+                }
+                if let Some((&other, _)) = project.assets.iter().find(|(_, a)| a.path == asset.path) {
+                    return Err(CommandError::AssetPathTaken { asset: id, path: asset.path.clone(), other });
+                }
+                project.assets.insert(id, asset.clone());
+                RemoveAsset(id)
+            }
+            RemoveAsset(id) => {
+                let id = *id;
+                if !project.assets.contains_key(&id) {
+                    return Err(CommandError::MissingAsset(id));
+                }
+                if let Some(by) = asset_user(project, id) {
+                    return Err(CommandError::AssetInUse { asset: id, by });
+                }
+                AddAsset { id, asset: project.assets.remove(&id).expect("checked above") }
+            }
             Batch(commands) => {
                 let mut inverses = Vec::with_capacity(commands.len());
                 for (index, command) in commands.iter().enumerate() {
@@ -373,10 +448,58 @@ impl Command {
         })
     }
 
+    /// The assets this command declares, batches included: what the stage
+    /// must already hold the bytes of before it commits it.
+    pub fn added_assets(&self) -> Vec<AssetId> {
+        match self {
+            Command::AddAsset { id, .. } => vec![*id],
+            Command::Batch(commands) => commands.iter().flat_map(Command::added_assets).collect(),
+            _ => Vec::new(),
+        }
+    }
+
     /// A batch, or the command itself if there is only one.
     fn batch(mut commands: Vec<Command>) -> Command {
         if commands.len() == 1 { commands.pop().unwrap() } else { Command::Batch(commands) }
     }
+}
+
+/// What refers to `comp`: a scene of the director, or an instance in
+/// another composition. `None` if nothing does.
+fn composition_user(project: &Project, comp: CompId) -> Option<String> {
+    if let Some(scene) = project.director.states.values().find(|s| s.comp == comp) {
+        return Some(format!("scene {:?}", scene.name));
+    }
+    project.compositions.values().filter(|c| c.id != comp).find_map(|c| {
+        c.nodes.iter().find_map(|(&id, n)| match &n.kind {
+            NodeKind::Instance(i) if i.comp == comp => Some(format!("node {id} in {}", c.id)),
+            _ => None,
+        })
+    })
+}
+
+/// What refers to asset `asset`: a bitmap or text node, or a sound.
+/// `None` if nothing does.
+fn asset_user(project: &Project, asset: AssetId) -> Option<String> {
+    for c in project.compositions.values() {
+        for (&id, n) in &c.nodes {
+            let uses = match &n.kind {
+                NodeKind::Bitmap(a) => *a == asset,
+                NodeKind::Text(t) => t.font == asset,
+                _ => false,
+            };
+            if uses {
+                return Some(format!("node {id} in {}", c.id));
+            }
+        }
+    }
+    project.sounds.iter().find_map(|(&id, sound)| {
+        sound
+            .sources
+            .iter()
+            .any(|s| matches!(s, SoundSource::File(a) if *a == asset))
+            .then(|| format!("sound {id}"))
+    })
 }
 
 /// Applies an inverse to restore a state that was valid before, so it needs
@@ -454,10 +577,13 @@ mod tests {
     use super::{Command, Command::*, CommandError as E};
     use crate::animation::{Ease, Key, LoopMode, Property, Track, Value};
     use crate::geom::Color;
-    use crate::id::{AnimId, CompId, NodeId};
-    use crate::node::{Instance, Node, NodeFlags, NodeKind, Props, TimeMode};
-    use crate::project::{EditorPrefs, Project, ProjectSettings, PublishSettings};
+    use crate::id::{AnimId, AssetId, CompId, NodeId, SoundId};
+    use crate::node::{Instance, Node, NodeFlags, NodeKind, Props, Text, TimeMode};
+    use crate::project::{
+        Asset, AssetKind, Composition, EditorPrefs, Project, ProjectSettings, PublishSettings,
+    };
     use crate::sample::{self, ids::*};
+    use crate::sound::Sound;
     use crate::time::{Time, TimeGrid};
     use crate::validate::ValidationError;
 
@@ -472,7 +598,11 @@ mod tests {
     /// inverse (redo) gets the edited project back. Returns the edited
     /// project and the inverse.
     fn round_trip(command: Command) -> (Project, Command) {
-        let original = sample::bounce();
+        round_trip_on(sample::bounce(), command)
+    }
+
+    /// `round_trip` on another project.
+    fn round_trip_on(original: Project, command: Command) -> (Project, Command) {
         let mut p = original.clone();
         let inverse = command.apply(&mut p).unwrap_or_else(|e| panic!("{command:?} failed: {e}"));
         p.validate().unwrap();
@@ -487,7 +617,11 @@ mod tests {
     /// Applies `command` to the sample, expects it to fail, and checks the
     /// project is untouched.
     fn fails(command: Command) -> E {
-        let original = sample::bounce();
+        fails_on(sample::bounce(), command)
+    }
+
+    /// `fails` on another project.
+    fn fails_on(original: Project, command: Command) -> E {
         let mut p = original.clone();
         let err = command.apply(&mut p).expect_err("expected the command to fail");
         assert_eq!(p, original, "a failed command changed the project");
@@ -908,6 +1042,137 @@ mod tests {
     fn errors_render_readably() {
         let text = fails(Batch(vec![RemoveNode { comp: STAGE, node: STAGE_ROOT }])).to_string();
         assert!(text.contains("batch") && text.contains("root node"), "{text}");
+    }
+
+    const NEW_COMP: CompId = CompId::from_raw(0xc0de_0001);
+    const NEW_COMP_ROOT: NodeId = NodeId::from_raw(0xc0de_1000);
+    const FONT: AssetId = AssetId::from_raw(0xf0_0001);
+    const CLIP: AssetId = AssetId::from_raw(0xf0_0002);
+
+    fn new_comp() -> Composition {
+        Composition::new(NEW_COMP, "New", NEW_COMP_ROOT)
+    }
+
+    fn asset(path: &str, kind: AssetKind) -> Asset {
+        Asset { name: path.into(), path: path.into(), kind }
+    }
+
+    /// The sample with a font and a sound file declared, and nothing using
+    /// them.
+    fn with_assets() -> Project {
+        let mut p = sample::bounce();
+        p.assets.insert(FONT, asset("assets/a.ttf", AssetKind::Font));
+        p.assets.insert(CLIP, asset("assets/hit.wav", AssetKind::Audio));
+        p
+    }
+
+    #[test]
+    fn add_and_remove_a_composition() {
+        let (p, inverse) = round_trip(AddComposition(Box::new(new_comp())));
+        assert_eq!(p.compositions[&NEW_COMP], new_comp());
+        assert_eq!(inverse, RemoveComposition(NEW_COMP));
+
+        let (p, inverse) = round_trip_on(p, RemoveComposition(NEW_COMP));
+        assert!(!p.compositions.contains_key(&NEW_COMP));
+        assert_eq!(inverse, AddComposition(Box::new(new_comp())));
+
+        // A composition keeps its animations and its contents when removed.
+        let mut p = sample::bounce();
+        p.compositions.get_mut(&STAGE).unwrap().nodes.retain(|&id, _| id != EYES);
+        p.compositions
+            .get_mut(&STAGE)
+            .unwrap()
+            .nodes
+            .get_mut(&STAGE_ROOT)
+            .unwrap()
+            .children
+            .retain(|&id| id != EYES);
+        p.validate().unwrap();
+        let blinker = p.compositions[&BLINKER].clone();
+        let (_, inverse) = round_trip_on(p, RemoveComposition(BLINKER));
+        assert_eq!(inverse, AddComposition(Box::new(blinker)));
+    }
+
+    #[test]
+    fn compositions_that_cant_be_added_or_removed() {
+        let mut stage = new_comp();
+        stage.id = STAGE;
+        assert_eq!(fails(AddComposition(Box::new(stage))), E::CompositionExists(STAGE));
+        let mut rootless = new_comp();
+        rootless.nodes.clear();
+        assert!(matches!(fails(AddComposition(Box::new(rootless))), E::Invalid(_)));
+
+        assert_eq!(fails(RemoveComposition(NEW_COMP)), E::MissingComposition(NEW_COMP));
+        let in_use = |e: E| match e {
+            E::CompositionInUse { by, .. } => by,
+            e => panic!("expected in use, got {e}"),
+        };
+        assert!(in_use(fails_on(sample::scenes(), RemoveComposition(TITLE))).contains("scene \"Title\""));
+        assert!(in_use(fails(RemoveComposition(BLINKER))).contains(&EYES.to_string()));
+        // The stage is the start scene's and nobody's instance.
+        assert!(in_use(fails(RemoveComposition(STAGE))).contains("scene"));
+    }
+
+    #[test]
+    fn add_and_remove_an_asset() {
+        let font = asset("assets/fonts/b.ttf", AssetKind::Font);
+        let id = AssetId::from_raw(0xf0_0003);
+        let (p, inverse) = round_trip(AddAsset { id, asset: font.clone() });
+        assert_eq!(p.assets[&id], font);
+        assert_eq!(inverse, RemoveAsset(id));
+        let (p, inverse) = round_trip_on(p, RemoveAsset(id));
+        assert!(p.assets.is_empty());
+        assert_eq!(inverse, AddAsset { id, asset: font });
+    }
+
+    #[test]
+    fn assets_that_cant_be_added_or_removed() {
+        let id = AssetId::from_raw(0xf0_0003);
+        let add = |path: &str| AddAsset { id, asset: asset(path, AssetKind::Bitmap) };
+        assert_eq!(
+            fails_on(with_assets(), AddAsset { id: FONT, asset: asset("x.ttf", AssetKind::Font) }),
+            E::AssetExists(FONT)
+        );
+        for outside in ["", "../a.png", "/tmp/a.png", "assets/../../a.png"] {
+            assert!(matches!(fails(add(outside)), E::AssetPath { .. }), "{outside:?}");
+        }
+        assert!(matches!(
+            fails_on(with_assets(), add("assets/a.ttf")),
+            E::AssetPathTaken { other: FONT, .. }
+        ));
+        assert_eq!(fails(RemoveAsset(FONT)), E::MissingAsset(FONT));
+
+        let in_use = |p: Project, asset: AssetId| match fails_on(p, RemoveAsset(asset)) {
+            E::AssetInUse { by, .. } => by,
+            e => panic!("expected in use, got {e}"),
+        };
+        let mut p = with_assets();
+        let text = Text::new("hi", FONT, 12.0, Color::BLACK);
+        p.compositions.get_mut(&STAGE).unwrap().nodes.insert(NEW, Node::new("label", NodeKind::Text(text)));
+        p.compositions.get_mut(&STAGE).unwrap().nodes.get_mut(&STAGE_ROOT).unwrap().children.push(NEW);
+        p.validate().unwrap();
+        assert!(in_use(p, FONT).contains(&NEW.to_string()));
+
+        let mut p = with_assets();
+        p.assets.insert(id, asset("assets/a.png", AssetKind::Bitmap));
+        p.compositions.get_mut(&BALL).unwrap().nodes.insert(NEW, Node::new("pic", NodeKind::Bitmap(id)));
+        p.compositions.get_mut(&BALL).unwrap().nodes.get_mut(&BALL_ROOT).unwrap().children.push(NEW);
+        p.validate().unwrap();
+        assert!(in_use(p, id).contains(&NEW.to_string()));
+
+        let mut p = with_assets();
+        let sound = SoundId::from_raw(1);
+        p.sounds.insert(sound, Sound::file("hit", CLIP));
+        p.validate().unwrap();
+        assert_eq!(in_use(p, CLIP), format!("sound {sound}"));
+    }
+
+    #[test]
+    fn added_assets_look_inside_batches() {
+        let a = |raw| AddAsset { id: AssetId::from_raw(raw), asset: asset("a", AssetKind::Font) };
+        let cmd = Batch(vec![a(1), RemoveAsset(AssetId::from_raw(9)), Batch(vec![a(2)])]);
+        assert_eq!(cmd.added_assets(), [AssetId::from_raw(1), AssetId::from_raw(2)]);
+        assert!(RemoveAsset(AssetId::from_raw(1)).added_assets().is_empty());
     }
 
     mod random_edits {

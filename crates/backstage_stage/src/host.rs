@@ -3,7 +3,7 @@
 //! numbers it, and reports it with `Committed`, which the editor copies.
 //! See `docs/adr/0002-stage-process-isolation.md`.
 
-use backstage_core::{Document, Entry, Project};
+use backstage_core::{AssetFiles, Document, Entry, Project};
 use backstage_protocol::{Snapshot, ToTools};
 
 #[derive(Default)]
@@ -23,11 +23,17 @@ impl DocumentHost {
     }
 
     /// Applies an entry and returns `Committed`, or `Rejected` with the
-    /// document unchanged.
-    pub fn submit(&mut self, request: u64, entry: &Entry) -> ToTools {
+    /// document unchanged. An entry that declares assets needs their bytes
+    /// in `assets` already (sent with `PutAssets`).
+    pub fn submit(&mut self, request: u64, entry: &Entry, assets: &AssetFiles) -> ToTools {
         let Some(doc) = self.doc.as_mut() else {
             return ToTools::Rejected { request, reason: "no document loaded".into() };
         };
+        if let Entry::Do(command) = entry
+            && let Some(id) = command.added_assets().into_iter().find(|&id| !assets.contains(id))
+        {
+            return ToTools::Rejected { request, reason: format!("no bytes for asset {id}") };
+        }
         match doc.apply(entry) {
             Ok(seq) => ToTools::Committed { seq, request: Some(request), entry: entry.clone() },
             Err(e) => ToTools::Rejected { request, reason: e.to_string() },
@@ -51,7 +57,7 @@ impl DocumentHost {
 mod tests {
     use super::DocumentHost;
     use backstage_core::sample::{self, ids::*};
-    use backstage_core::{Command, Document, Entry, Props};
+    use backstage_core::{AssetFiles, Command, Document, Entry, Props};
     use backstage_protocol::{Snapshot, ToTools};
 
     fn sample_snapshot() -> Snapshot {
@@ -73,7 +79,7 @@ mod tests {
         );
         assert!(host.commit(&Entry::Redo).is_err(), "nothing to redo");
         assert_eq!(
-            host.submit(5, &Entry::Undo),
+            host.submit(5, &Entry::Undo, &AssetFiles::new()),
             ToTools::Committed { seq: 2, request: Some(5), entry: Entry::Undo }
         );
     }
@@ -83,7 +89,7 @@ mod tests {
         let mut host = DocumentHost::default();
         assert!(host.project().is_none());
         assert_eq!(
-            host.submit(1, &nudge(1.0)),
+            host.submit(1, &nudge(1.0), &AssetFiles::new()),
             ToTools::Rejected { request: 1, reason: "no document loaded".into() }
         );
     }
@@ -115,17 +121,20 @@ mod tests {
         let mut host = DocumentHost::default();
         host.load(&sample_snapshot(), &[]).unwrap();
         assert_eq!(
-            host.submit(10, &nudge(1.0)),
+            host.submit(10, &nudge(1.0), &AssetFiles::new()),
             ToTools::Committed { seq: 1, request: Some(10), entry: nudge(1.0) }
         );
-        let ToTools::Rejected { request: 11, reason } = host.submit(11, &Entry::Redo) else { panic!() };
+        let ToTools::Rejected { request: 11, reason } = host.submit(11, &Entry::Redo, &AssetFiles::new())
+        else {
+            panic!()
+        };
         assert_eq!(reason, "nothing to redo");
         assert_eq!(
-            host.submit(12, &Entry::Undo),
+            host.submit(12, &Entry::Undo, &AssetFiles::new()),
             ToTools::Committed { seq: 2, request: Some(12), entry: Entry::Undo }
         );
         assert_eq!(
-            host.submit(13, &Entry::Redo),
+            host.submit(13, &Entry::Redo, &AssetFiles::new()),
             ToTools::Committed { seq: 3, request: Some(13), entry: Entry::Redo }
         );
     }
@@ -139,5 +148,23 @@ mod tests {
             Ok(ToTools::Loaded { seq: 0, hash: Document::new(sample::bounce()).hash() })
         );
         assert_eq!(host.project(), Some(&sample::bounce()));
+    }
+
+    #[test]
+    fn an_entry_that_adds_an_asset_needs_its_bytes() {
+        use backstage_core::{Asset, AssetId, AssetKind};
+        let id = AssetId::from_raw(3);
+        let asset = Asset { name: "f".into(), path: "assets/f.ttf".into(), kind: AssetKind::Font };
+        let add = Entry::Do(Command::Batch(vec![Command::AddAsset { id, asset }]));
+        let mut host = DocumentHost::default();
+        host.load(&sample_snapshot(), &[]).unwrap();
+        let ToTools::Rejected { reason, .. } = host.submit(1, &add, &AssetFiles::new()) else { panic!() };
+        assert!(reason.contains(&id.to_string()), "{reason}");
+        let mut files = AssetFiles::new();
+        files.insert(id, &b"glyphs"[..]);
+        assert!(matches!(host.submit(2, &add, &files), ToTools::Committed { seq: 1, .. }));
+        // Undo and redo need nothing sent again.
+        assert!(matches!(host.submit(3, &Entry::Undo, &AssetFiles::new()), ToTools::Committed { .. }));
+        assert!(matches!(host.submit(4, &Entry::Redo, &AssetFiles::new()), ToTools::Committed { .. }));
     }
 }

@@ -29,6 +29,18 @@ pub enum CommitError {
 }
 
 #[derive(Debug, thiserror::Error)]
+pub enum PutError {
+    /// The copy already has other bytes for this asset: nothing was put.
+    /// An id always names the same bytes.
+    #[error("asset {0} already has other bytes")]
+    Conflict(backstage_core::AssetId),
+    /// The bytes *were* put, but keeping them for recovery failed. Autosave
+    /// is off from here on; `message` still has to go to the stage.
+    #[error("autosave failed: {error}")]
+    AutosaveFailed { message: ToStage, error: io::Error },
+}
+
+#[derive(Debug, thiserror::Error)]
 pub enum SaveToError {
     /// Nothing was saved; the copy still counts as unsaved.
     #[error(transparent)]
@@ -42,8 +54,10 @@ pub enum SaveToError {
 pub struct WorkingCopy {
     /// The project as opened, sent with every `Load`.
     base: Snapshot,
-    /// The project's asset files, sent with every `Load`, written on save,
-    /// and published with the movie. (No edit changes them yet.)
+    /// Asset bytes, sent with every `Load`; those the project declares are
+    /// written on save and published with the movie. A store that only
+    /// grows ([`put_assets`](Self::put_assets)): it keeps the bytes of an
+    /// asset whose adding was undone, for redo.
     assets: AssetFiles,
     /// Always `Document::replay(base, log)`.
     doc: Document,
@@ -84,16 +98,22 @@ impl WorkingCopy {
     /// Takes over an orphaned recovery directory (see
     /// [`recovery::scan`]): the document comes back with its undo history,
     /// its path, and its saved state, and new edits go on being appended
-    /// to the same directory. The asset files are read again from the
-    /// project's directory; any that can't be read are left out (saving and
-    /// publishing will then say which is missing).
+    /// to the same directory. The asset files the base declares are read
+    /// again from the project's directory; any that can't be read are left
+    /// out (saving and publishing will then say which is missing). Those
+    /// that edits added come from the recovery directory.
     pub fn restore(dir: &Path) -> Result<Self, String> {
         let (recovery, recovered) = Recovery::resume(dir)?;
         let (doc, saved) = recovered.replay()?;
-        let assets = match &recovered.meta.source {
+        let mut assets = match &recovered.meta.source {
             Some(source) => read_available_assets(&recovered.base, source),
             None => AssetFiles::new(),
         };
+        for (id, bytes) in recovery::read_assets(dir)?.iter() {
+            if !assets.contains(id) {
+                assets.insert(id, bytes);
+            }
+        }
         Ok(Self {
             base: Snapshot::of(&recovered.base).map_err(|e| e.to_string())?,
             assets,
@@ -141,6 +161,23 @@ impl WorkingCopy {
     pub fn load_message(&mut self) -> ToStage {
         self.awaiting_load = true;
         ToStage::Load { base: self.base.clone(), assets: AssetBytes::of(&self.assets), log: self.log.clone() }
+    }
+
+    /// Adds asset bytes for an entry about to be submitted, and returns the
+    /// `PutAssets` to send the stage first (ADR 0004's addendum: entries
+    /// never carry bytes). They're kept for recovery before anything is
+    /// sent, so a logged entry never names bytes a crash lost.
+    pub fn put_assets(&mut self, files: &AssetFiles) -> Result<ToStage, PutError> {
+        self.assets.put(files).map_err(PutError::Conflict)?;
+        let message = ToStage::PutAssets(AssetBytes::of(files));
+        if let Some(recovery) = &self.recovery
+            && let Err(error) = recovery.put_assets(files)
+        {
+            // An entry logged without its bytes couldn't be restored.
+            self.recovery = None;
+            return Err(PutError::AutosaveFailed { message, error });
+        }
+        Ok(message)
     }
 
     /// A request to apply `entry`. The copy changes only when the stage
@@ -620,6 +657,70 @@ mod tests {
         assert!(restored.is_dirty());
         restored.discard();
         fs::remove_dir_all(opened.parent().unwrap()).unwrap();
+    }
+
+    /// An entry declaring a font, and the font's bytes.
+    fn add_font() -> (Entry, AssetFiles) {
+        let id = backstage_core::AssetId::from_raw(9);
+        let kind = backstage_core::AssetKind::Font;
+        let asset = backstage_core::Asset { name: "G".into(), path: "assets/g.ttf".into(), kind };
+        let mut files = AssetFiles::new();
+        files.insert(id, &b"glyphs"[..]);
+        (Entry::Do(Command::AddAsset { id, asset }), files)
+    }
+
+    #[test]
+    fn put_assets_come_back_after_a_crash() {
+        let (mut copy, dir) = with_recovery();
+        let (entry, files) = add_font();
+        let ToStage::PutAssets(bytes) = copy.put_assets(&files).unwrap() else { panic!() };
+        assert_eq!(bytes.files(), files);
+        copy.committed(1, &entry).unwrap();
+        let ToStage::Load { assets, .. } = copy.load_message() else { panic!() };
+        assert_eq!(assets.files(), files, "a restarted stage gets them too");
+        drop(copy);
+
+        let restored = WorkingCopy::restore(&dir).unwrap();
+        assert_eq!(restored.assets(), &files);
+        assert!(restored.document().project().assets.contains_key(&files.iter().next().unwrap().0));
+        restored.discard();
+    }
+
+    #[test]
+    fn put_assets_never_changes_bytes() {
+        let (mut copy, dir) = with_recovery();
+        let (_, files) = add_font();
+        copy.put_assets(&files).unwrap();
+        copy.put_assets(&files).expect("the same bytes again are fine");
+        let mut other = AssetFiles::new();
+        let id = files.iter().next().unwrap().0;
+        other.insert(id, &b"other glyphs"[..]);
+        assert!(matches!(copy.put_assets(&other), Err(PutError::Conflict(got)) if got == id));
+        assert_eq!(copy.assets(), &files);
+        assert_eq!(fs::read(dir.join("assets").join(id.to_string())).unwrap(), b"glyphs");
+        copy.discard();
+    }
+
+    #[test]
+    fn save_writes_only_the_assets_the_project_declares() {
+        let (mut copy, _) = with_recovery();
+        let (entry, files) = add_font();
+        copy.put_assets(&files).unwrap();
+        copy.committed(1, &entry).unwrap();
+        let target = tempdir().join("added.bs2d");
+        copy.save_to(&target).unwrap();
+        assert_eq!(fs::read(target.join("assets/g.ttf")).unwrap(), b"glyphs");
+
+        // Undone, the asset isn't the project's any more: Save As elsewhere
+        // leaves it out, though the copy keeps its bytes for redo.
+        copy.committed(2, &Entry::Undo).unwrap();
+        let elsewhere = tempdir().join("undone.bs2d");
+        copy.save_to(&elsewhere).unwrap();
+        assert!(!elsewhere.join("assets/g.ttf").exists());
+        assert_eq!(copy.assets(), &files);
+        copy.discard();
+        fs::remove_dir_all(target.parent().unwrap()).unwrap();
+        fs::remove_dir_all(elsewhere.parent().unwrap()).unwrap();
     }
 
     #[test]

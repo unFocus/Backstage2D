@@ -259,7 +259,7 @@ impl Stage {
                 }
             },
             ToStage::Submit { request, entry } => {
-                let reply = self.host.submit(request, &entry);
+                let reply = self.host.submit(request, &entry, &self.assets);
                 if matches!(reply, ToTools::Committed { .. }) {
                     // Meshes are cached by shape address, which adding or
                     // removing nodes can move or reuse.
@@ -269,6 +269,14 @@ impl Stage {
                     self.cancel_edit();
                 }
                 self.send(&reply)?;
+            }
+            ToStage::PutAssets(bytes) => {
+                if let Err(id) = self.assets.put(&bytes.files()) {
+                    let e = format!("PutAssets: asset {id} already has other bytes");
+                    let _ = self.send(&ToTools::Log(e.clone()));
+                    bail!(e);
+                }
+                self.renderer.typesetter().set_files(&self.assets);
             }
             ToStage::Shutdown => return Ok(Flow::Exit),
         }

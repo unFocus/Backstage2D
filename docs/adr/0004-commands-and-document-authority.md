@@ -154,6 +154,34 @@ editor's `WorkingCopy`, `Load`, and the protocol are unchanged, and
   appending there. The document is the replayed log, so the undo history
   and the saved state come back, and the path comes from `meta.ron`.
 
+### 6. Asset bytes travel beside entries, never in them (added 2026-12-11)
+Import (the SVG import planned for the editor work before M7, with the
+source file kept) is the first edit that brings bytes into a project, so
+the document needs commands for compositions and assets. Their bytes
+don't go into a command: in RON a `Vec<u8>` is a list of decimal numbers,
+about four times the file's size, and would land in every log line, every
+fsync, and every replay.
+- **Commands declare; bytes go first.** `AddAsset { id, asset }` and
+  `RemoveAsset` change only `project.assets`, as `AddComposition` and
+  `RemoveComposition` change `project.compositions`. Removing either is
+  refused while anything refers to it (a scene, an instance, a bitmap or
+  text node, a sound), and these four commands validate the whole project.
+- **An id always names the same bytes.** New content means a new id, so
+  bytes never need changing, and a store of them only grows.
+- **Order:** the editor keeps the bytes for recovery
+  (`recovery/<run>/assets/<id>`, synced), sends `ToStage::PutAssets`, then
+  submits the entry that declares them. The stage rejects an entry whose
+  `AddAsset` it has no bytes for, and stops on a `PutAssets` that would
+  change bytes it has (`AssetFiles::put`).
+- **Stores, not snapshots.** The editor's `WorkingCopy` and the stage keep
+  every asset's bytes for the session, including those of an undone add, so
+  undo and redo never send them again. `Load` (which carries asset bytes
+  since protocol v10) sends the whole store, so a restarted stage can
+  replay a log that adds assets. Save writes only the assets the project
+  declares.
+- **Restore** reads the base's assets from the project folder, as before,
+  and the added ones from the recovery directory.
+
 ## Consequences
 - **Every future editing feature only produces entries:** timeline and
   property panels (M3), on-stage drags (M4), and Save. Undo, crash

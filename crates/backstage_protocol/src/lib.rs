@@ -23,7 +23,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
 /// Bumped on any incompatible change to the messages below.
-pub const PROTOCOL_VERSION: u32 = 10;
+pub const PROTOCOL_VERSION: u32 = 11;
 
 /// Upper bound on a single control message, to reject garbage early. Big
 /// enough for a project snapshot.
@@ -125,6 +125,11 @@ pub enum ToStage {
         comp: CompId,
         nodes: Vec<NodeId>,
     },
+    /// Asset bytes for entries to come (ADR 0004's addendum): sent before
+    /// the `Submit` whose `AddAsset` declares them, since commands never
+    /// carry bytes. The stage keeps them for the rest of the session, as
+    /// `Load` would send them again. An id always names the same bytes.
+    PutAssets(AssetBytes),
 }
 
 /// Pointer input over the stage section, in logical pixels. Only the
@@ -646,6 +651,7 @@ mod tests {
                 playing: true,
             },
             ToStage::Selection { comp: ids::STAGE, nodes: vec![ids::GROUND, ids::EYES] },
+            ToStage::PutAssets(AssetBytes { files: vec![(6, vec![0xef])] }),
             ToStage::Transport {
                 composition: None,
                 animation: None,

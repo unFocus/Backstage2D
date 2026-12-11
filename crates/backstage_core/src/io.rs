@@ -274,10 +274,7 @@ fn load_with(dir: &Path, read: impl Fn(&Path) -> Result<String, LoadError>) -> R
 /// `asset`'s file under `dir`, or `None` if its path could leave `dir`
 /// (absolute, a prefix, or `..`). `.` parts are allowed.
 fn asset_file(dir: &Path, asset: &Asset) -> Option<PathBuf> {
-    use std::path::Component;
-    let mut parts = asset.path.components().peekable();
-    parts.peek()?;
-    parts.all(|c| matches!(c, Component::Normal(_) | Component::CurDir)).then(|| dir.join(&asset.path))
+    crate::project::asset_path_is_inside(&asset.path).then(|| dir.join(&asset.path))
 }
 
 /// Reads the file of each of `project`'s assets from the project folder

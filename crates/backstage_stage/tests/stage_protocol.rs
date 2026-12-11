@@ -4,8 +4,11 @@
 mod common;
 
 use backstage_core::sample::{self, ids};
-use backstage_core::{Color, Command, Document, Entry, ProjectSettings, Time};
-use backstage_protocol::{PointerAt, PointerEvent, Snapshot, ToStage, ToTools};
+use backstage_core::{
+    Asset, AssetId, AssetKind, Color, Command, Document, Entry, Node, NodeId, NodeKind, ProjectSettings,
+    Props, Text, Time,
+};
+use backstage_protocol::{AssetBytes, PointerAt, PointerEvent, Snapshot, ToStage, ToTools};
 use backstage_render::{HOVER, PASTEBOARD};
 use common::{StageHarness, color_close};
 use std::time::{Duration, Instant};
@@ -112,6 +115,70 @@ fn committed_edits_undo_and_redo_show_on_stage() {
         ToTools::Committed { seq: 3, request: Some(9), entry: Entry::Redo }
     );
     assert!(color_close(stage_interior(&mut stage), RED));
+}
+
+/// A font, and a big red line of text in it on the sample's stage: one
+/// entry that declares the asset and uses it.
+fn add_text() -> (AssetBytes, Entry) {
+    let font = AssetId::from_raw(0xf0_0001);
+    let bytes = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../assets/fonts/atkinson-hyperlegible-next/AtkinsonHyperlegibleNext-wght.ttf"
+    ))
+    .unwrap();
+    let asset = Asset { name: "font".into(), path: "assets/font.ttf".into(), kind: AssetKind::Font };
+    let text = Text::new("HHH", font, 200.0, Color::rgb8(255, 0, 0));
+    let node = Node::new("label", NodeKind::Text(text)).with_rest(Props::at(20.0, 250.0));
+    let entry = Entry::Do(Command::Batch(vec![
+        Command::AddAsset { id: font, asset },
+        Command::AddNode {
+            comp: ids::STAGE,
+            parent: ids::STAGE_ROOT,
+            index: 0,
+            id: NodeId::from_raw(0xf0_1000),
+            node: Box::new(node),
+        },
+    ]));
+    (AssetBytes { files: vec![(font.raw(), bytes)] }, entry)
+}
+
+#[test]
+fn assets_arrive_before_the_entry_that_declares_them() {
+    let mut stage = StageHarness::spawn();
+    stage.handshake();
+    stage.load_sample();
+    resize(&mut stage, 320, 200);
+    assert_eq!(stage.next_frame().count(RED), 0);
+
+    let (bytes, entry) = add_text();
+    let ToTools::Rejected { request: 1, reason } = stage.submit(1, entry.clone()) else {
+        panic!("committed an asset with no bytes")
+    };
+    assert!(reason.contains("no bytes"), "{reason}");
+
+    stage.send(&ToStage::PutAssets(bytes.clone()));
+    // Sending the same bytes again is fine.
+    stage.send(&ToStage::PutAssets(bytes.clone()));
+    assert_eq!(
+        stage.submit(2, entry.clone()),
+        ToTools::Committed { seq: 1, request: Some(2), entry: entry.clone() }
+    );
+    let red = stage.next_frame().count(RED);
+    assert!(red > 500, "the text drew {red} red pixels");
+
+    // A new stage replays the log, with the bytes sent in `Load`.
+    let mut again = StageHarness::spawn();
+    again.handshake();
+    let expected = Document::replay(sample::bounce(), std::slice::from_ref(&entry)).unwrap();
+    assert_eq!(
+        again.load_with(Snapshot::of(&sample::bounce()).unwrap(), bytes, vec![entry]),
+        (1, expected.hash())
+    );
+    resize(&mut again, 320, 200);
+    // The sample plays with no transport, so its balls cover a little more
+    // or less of the text by now.
+    let replayed = again.next_frame().count(RED);
+    assert!(replayed > 500, "the replayed text drew {replayed} red pixels");
 }
 
 /// Sets the playhead, and returns once every later frame reflects it: the
