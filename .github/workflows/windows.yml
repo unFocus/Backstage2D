@@ -2,10 +2,12 @@ name: Windows
 
 # Hosted Windows minutes count 2x against the free 2,000 a month, so, like the
 # macOS job, this runs only on pull requests that touch Cargo files or the
-# platform-sensitive runtime crates, or by hand (Actions -> Windows -> Run
-# workflow). The player side and the stage build on Windows; backstage_tools
-# still needs GTK and Unix-only bits (docs/dev-setup.md). Hosted VMs have no
-# GPU, so GPU, stage, and golden tests run locally.
+# platform-sensitive crates, or by hand (Actions -> Windows -> Run workflow).
+# GTK 4 is built once with gvsbuild (MSVC) and cached under
+# C:\gtk-build\gtk\x64\release. DX12 ships Microsoft Basic Render Driver
+# (WARP), so stage_protocol and supervisor integration tests run here too;
+# lavapipe golden pixel diffs and headless cage UI smoke tests remain
+# Linux-only.
 on:
   pull_request:
     paths:
@@ -14,11 +16,15 @@ on:
       - "rust-toolchain.toml"
       - "**/Cargo.toml"
       - ".gitattributes"
+      - "crates/backstage_tools/**"
+      - "crates/backstage_svg/**"
       - "crates/backstage_player/**"
       - "crates/backstage_render/**"
       - "crates/backstage_audio/**"
       - "crates/backstage_protocol/**"
       - "crates/backstage_stage/**"
+      - "crates/backstage_uidriver/**"
+      - "scripts/bundle-windows.ps1"
       - ".github/workflows/windows.yml"
   workflow_dispatch:
 
@@ -28,15 +34,47 @@ concurrency:
 
 jobs:
   windows:
-    name: Windows (player side and stage, build + non-GPU tests)
+    name: Windows (workspace build + non-GPU and WARP tests)
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       CARGO_TERM_COLOR: always
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       BACKSTAGE_AUDIO: off
+      GTK_PREFIX: C:\gtk-build\gtk\x64\release
     steps:
       - uses: actions/checkout@v7
+
+      - name: Cache GTK 4 prefix (gvsbuild)
+        id: cache-gtk
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.GTK_PREFIX }}
+          key: gtk4-gvsbuild-2026.10.0-x64-release-v1
+
+      - name: Set up Python for gvsbuild
+        if: steps.cache-gtk.outputs.cache-hit != 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build GTK 4 from source with gvsbuild (on cache miss)
+        if: steps.cache-gtk.outputs.cache-hit != 'true'
+        run: |
+          if (-not (Test-Path "C:\msys64\usr\bin\pacman.exe")) {
+            winget install --id MSYS2.MSYS2 -e --source winget --accept-package-agreements --accept-source-agreements --silent
+          }
+          & "C:\msys64\usr\bin\bash.exe" -lc "pacman -Sy --noconfirm --needed patch make coreutils diffutils bison flex"
+          python -m pip install --upgrade pip gvsbuild==2026.10.0
+          gvsbuild build --configuration release gtk4 adwaita-icon-theme pkgconf
+          Remove-Item -Recurse -Force "C:\gtk-build\build", "C:\gtk-build\src", "C:\gtk-build\tools" -ErrorAction SilentlyContinue
+          Get-ChildItem "${{ env.GTK_PREFIX }}" -Recurse -Filter "*.pdb" -ErrorAction SilentlyContinue | Remove-Item -Force
+
+      - name: Configure GTK 4 environment
+        run: |
+          Add-Content -Path $env:GITHUB_PATH -Value "${{ env.GTK_PREFIX }}\bin"
+          Add-Content -Path $env:GITHUB_ENV -Value "PKG_CONFIG_PATH=${{ env.GTK_PREFIX }}\lib\pkgconfig"
+          Add-Content -Path $env:GITHUB_ENV -Value "LIB=${{ env.GTK_PREFIX }}\lib"
 
       - name: Install Rust (toolchain from rust-toolchain.toml)
         run: |
@@ -45,16 +83,23 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Clippy and build the player side and the stage
+      - name: Show environment
         run: |
-          cargo clippy --locked --all-targets -p backstage_core -p backstage_script -p backstage_render -p backstage_audio -p backstage_player -p brick_breaker -p backstage_protocol -p backstage_stage -- -D warnings
-          cargo build --locked -p backstage_player -p brick_breaker -p backstage_stage
+          rustc --version
+          pkg-config --modversion gtk4
 
-      - name: Run non-GPU tests
+      - name: Format, Clippy, and build workspace
         run: |
-          cargo test --locked -p backstage_core -p backstage_script -p backstage_audio -p backstage_player
+          cargo fmt --all --check
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo build --workspace --locked
+
+      - name: Run tests
+        run: |
+          cargo test --locked -p backstage_core -p backstage_protocol -p backstage_script -p backstage_audio -p backstage_uidriver -p backstage_player
+          cargo test --locked -p backstage_svg --lib --test import
           cargo test --locked -p backstage_render --lib
           cargo test --locked -p brick_breaker --lib --test play --test subset
-          # The stage link's token handshake over real Windows TCP.
-          cargo test --locked -p backstage_protocol
-          cargo test --locked -p backstage_stage --bins
+          # DX12 ships Microsoft Basic Render Driver (WARP), so stage_protocol and supervisor run here too.
+          cargo test --locked -p backstage_stage --bins --test stage_protocol
+          cargo test --locked -p backstage_tools --lib --test dependency_boundaries --test supervisor

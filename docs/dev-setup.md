@@ -9,8 +9,10 @@ containers or `rpm-ostree` layering.
   components.
 - GTK 4 dev files (headers and `.pc`), needed to build `backstage_tools`.
   On Bazzite the system image ships the GTK runtime but not the dev files;
-  on macOS Homebrew provides both headers and runtime.
-- A C compiler / linker (`cc` on Linux, Xcode Command Line Tools on macOS).
+  on macOS Homebrew provides both headers and runtime; on Windows `gvsbuild`
+  builds GTK 4 with MSVC into `C:\gtk-build\gtk\x64\release`.
+- A C compiler / linker (`cc` on Linux, Xcode Command Line Tools on macOS,
+  Visual Studio 2022 Build Tools on Windows).
 - **Linux only:** ALSA dev files (`alsa.pc` and headers) for cpal, the
   player's audio device layer. The system image ships `libasound.so.2` but
   not the dev files; brew's `alsa-lib` provides them. As with GTK, the binary
@@ -63,29 +65,62 @@ cargo clean -p gtk4-sys -p gdk4-sys -p gsk4-sys -p glib-sys -p gobject-sys \
   -p gio-sys -p pango-sys -p cairo-sys-rs -p gdk-pixbuf-sys -p graphene-sys
 ```
 
-### Windows 11 (player and games)
-The player, the runtime crates, and `brick_breaker` build natively with the
-MSVC toolchain and need no other system libraries: cpal uses WASAPI, and Opus
-decoding is pure Rust. Install Git, rustup, and the Visual Studio 2022 Build
-Tools with the C++ workload (MSVC plus the Windows 11 SDK):
+### Windows 11
+The player, the runtime crates, `backstage_stage`, and `brick_breaker` build
+natively with the MSVC toolchain and need no external system libraries: cpal
+uses WASAPI, and Ogg/Opus/Vorbis decoding is pure Rust. Install Git, rustup,
+and the Visual Studio 2022 Build Tools with the C++ workload (MSVC plus the
+Windows 11 SDK):
 ```powershell
 winget install --id Git.Git -e
 winget install --id Rustlang.Rustup -e
 winget install --id Microsoft.VisualStudio.2022.BuildTools -e --override "--quiet --wait --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
 ```
-Then, from a new terminal:
+From a new terminal, the player and games run directly:
 ```powershell
 cargo run -p backstage_player -- samples/bounce.bs2m
 cargo run --release -p brick_breaker
 ```
-The editor isn't supported on Windows for now (it stays Linux-first; see
-[platforms.md](platforms.md)): `backstage_tools` still uses `std::os::unix`
-and needs GTK 4. `backstage_stage` builds (its link to the editor is loopback
-TCP), but its runtime directory and frame-ring cleanup aren't Windows-ready
-yet. `scripts/check.sh` is a Bash script and isn't set up for Windows
-either. Build the player side with `cargo build -p backstage_player -p
-brick_breaker` (or `cargo build --workspace --exclude backstage_tools`)
-rather than `--workspace`.
+
+To also build the editor (`backstage_tools`), compile GTK 4 from source once
+with [`gvsbuild`](https://github.com/wingtk/gvsbuild) (using Python 3.12 and
+MSYS2's build utilities while compiling natively with MSVC):
+```powershell
+winget install --id Python.Python.3.12 -e
+winget install --id MSYS2.MSYS2 -e
+C:\msys64\usr\bin\bash.exe -lc "pacman -Sy --noconfirm --needed patch make coreutils diffutils bison flex"
+python -m venv C:\gtk-build\.venv
+C:\gtk-build\.venv\Scripts\python.exe -m pip install --upgrade pip gvsbuild
+C:\gtk-build\.venv\Scripts\gvsbuild.exe build --configuration release gtk4 adwaita-icon-theme pkgconf
+```
+Once `gvsbuild` finishes, only `C:\gtk-build\gtk\x64\release` (~140 MB) is
+needed (`C:\gtk-build\build`, `C:\gtk-build\src`, and `C:\gtk-build\tools` can
+be deleted to reclaim ~6 GB). Point your user environment variables at it,
+then open a new terminal:
+- Append `C:\gtk-build\gtk\x64\release\bin` to `Path` (for `pkg-config.exe`
+  and runtime `.dll`s)
+- Set `PKG_CONFIG_PATH` to `C:\gtk-build\gtk\x64\release\lib\pkgconfig`
+- Set `LIB` to `C:\gtk-build\gtk\x64\release\lib`
+
+Verify with `pkg-config --modversion gtk4`, then build or run the workspace:
+```powershell
+cargo build --workspace
+cargo run -p backstage_tools
+```
+To assemble a self-contained folder (`backstage_tools.exe`,
+`backstage_stage.exe`, `backstage_player.exe`, GTK runtime DLLs, pixbuf
+loaders, compiled GSettings schemas, and Adwaita icons; default
+`target/windows/editor`):
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/bundle-windows.ps1
+```
+On Windows, the editor follows the system dark-mode setting (`AppsUseLightTheme`),
+uses `%TEMP%\backstage2d\` for runtime files and
+`%LOCALAPPDATA%\Backstage2D\recovery\` for crash recovery (unless
+`XDG_RUNTIME_DIR` / `XDG_STATE_HOME` are set), and runs `stage_protocol` and
+`supervisor` tests on DX12's WARP software adapter when
+`BACKSTAGE_WGPU_FALLBACK=1`. `scripts/check.sh` is a Bash script; see
+`.github/workflows/windows.yml` for the PowerShell test commands.
 
 ## Build time vs run time
 - **Build time:** brew's GTK (4.24 when this was written) provides the
