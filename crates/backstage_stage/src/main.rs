@@ -59,8 +59,13 @@ fn main() -> Result<()> {
 }
 
 fn is_disconnect(e: &anyhow::Error) -> bool {
-    e.downcast_ref::<std::io::Error>().is_some_and(|e| {
-        matches!(e.kind(), std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset)
+    e.chain().filter_map(|c| c.downcast_ref::<std::io::Error>()).any(|e| {
+        matches!(
+            e.kind(),
+            std::io::ErrorKind::BrokenPipe
+                | std::io::ErrorKind::ConnectionReset
+                | std::io::ErrorKind::ConnectionAborted
+        )
     })
 }
 
@@ -908,10 +913,26 @@ fn ring_path(generation: u64) -> Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Args, parse_args};
+    use super::{Args, is_disconnect, parse_args};
+    use anyhow::Context;
+    use std::io;
 
     fn args(list: &[&str]) -> impl Iterator<Item = String> {
         list.iter().map(|s| s.to_string()).collect::<Vec<_>>().into_iter()
+    }
+
+    #[test]
+    fn recognizes_peer_disconnect_errors_including_winsock_abort() {
+        for kind in
+            [io::ErrorKind::BrokenPipe, io::ErrorKind::ConnectionReset, io::ErrorKind::ConnectionAborted]
+        {
+            let bare = anyhow::Error::new(io::Error::new(kind, "peer gone"));
+            assert!(is_disconnect(&bare), "{kind:?}");
+            let wrapped = Err::<(), _>(io::Error::new(kind, "peer gone")).context("writing").unwrap_err();
+            assert!(is_disconnect(&wrapped), "wrapped {kind:?}");
+        }
+        let other = anyhow::Error::new(io::Error::new(io::ErrorKind::TimedOut, "slow"));
+        assert!(!is_disconnect(&other));
     }
 
     #[test]
