@@ -533,10 +533,11 @@ rustc as the referee against a checker of our own
     OS (`backstage_core::portable_path`; AGENTS.md: Linux and macOS
     conventions are canonical, and Windows converts at its edges), and
     `asset_path_is_inside` refusing a name with `\` or `:`
-  - A runtime directory on Windows (`runtime_dir` falls back to the temp
-    folder only on macOS), and frame rings Windows can delete: it refuses
-    to delete a file another process has mapped, as the stage does to its
-    old ring on resize
+  - [x] A runtime directory on Windows (`runtime_dir` falls back to
+    `<temp_dir>/backstage2d`, alongside macOS's `<temp_dir>/bs2d`), and frame
+    rings Windows can delete while mapped (closing the `File` handle after
+    `MmapMut::map_mut` lets Rust's POSIX-semantics `remove_file` unlink an old
+    ring on resize even while the tools process still holds its mapping)
   - A recovery folder on Windows: `recovery::root_from` falls back to
     `$HOME/.local/state` without `XDG_STATE_HOME`, and Windows usually has
     no `HOME`; use `%LOCALAPPDATA%\Backstage2D\recovery`

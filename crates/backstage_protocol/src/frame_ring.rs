@@ -123,6 +123,20 @@ mod tests {
         assert!(reader.read(1, 7).is_none(), "overwritten slot must be rejected");
     }
 
+    /// On a resize the stage unlinks its previous ring right away while the
+    /// tools process may still hold its mapping; Windows allows that too once
+    /// the file handles are closed after mapping.
+    #[test]
+    fn unlinking_while_mapped_hides_the_file_and_keeps_mappings_live() {
+        let tmp = TempRing::new("unlink");
+        let mut writer = FrameRing::create(&tmp.0, 8, 2).unwrap();
+        let reader = FrameRing::open(&tmp.0, 8, 2).unwrap();
+        std::fs::remove_file(&tmp.0).unwrap();
+        assert!(!tmp.0.exists(), "unlinked ring must disappear from the directory");
+        writer.write(0, 3, &[77; 16]);
+        assert_eq!(reader.read(0, 3).unwrap(), vec![77; 16]);
+    }
+
     #[test]
     fn open_rejects_a_ring_that_is_too_small() {
         let tmp = TempRing::new("small");

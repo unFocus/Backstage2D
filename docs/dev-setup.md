@@ -137,8 +137,8 @@ is started until one opens, the same as after Close.
 
 The editor and stage talk over loopback TCP (ADR 0002's "Transport"), so
 no socket file is involved. Runtime files (frame rings and Play's movie) live in
-`$XDG_RUNTIME_DIR/backstage2d/` on Linux (or `$TMPDIR/bs2d/` on macOS
-when `XDG_RUNTIME_DIR` is unset). Each process using the folder holds a
+`$XDG_RUNTIME_DIR/backstage2d/` on Linux (or `$TMPDIR/bs2d/` on macOS and
+`%TEMP%\backstage2d\` on Windows when `XDG_RUNTIME_DIR` is unset). Each process using the folder holds a
 lock on its `owner-<pid>.lock` while it runs; the editor deletes, when it
 starts, the files of any owner whose lock is free (a process that died).
 
