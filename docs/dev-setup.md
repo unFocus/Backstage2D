@@ -181,11 +181,12 @@ changes.
 ## Autosave and crash recovery
 Every committed edit is autosaved to
 `$XDG_STATE_HOME/backstage2d/recovery/<pid>-<unix time>/` (defaulting to
-`~/.local/state/backstage2d/recovery/` on Linux or
-`~/Library/Application Support/Backstage2D/recovery/` on macOS): `base.bs2d/` is the project as opened, `log.ron` holds
+`~/.local/state/backstage2d/recovery/` on Linux,
+`~/Library/Application Support/Backstage2D/recovery/` on macOS, or
+`%LOCALAPPDATA%\Backstage2D\recovery\` on Windows): `base.bs2d/` is the project as opened, `log.ron` holds
 one edit per line, and `meta.ron` records where the project is saved and
 how much of the log that covers. The editor prints the directory at
-startup and holds a lock on its log while it runs. A clean exit removes the
+startup and holds a lock on its `lock` file while it runs. A clean exit removes the
 directory unless there are unsaved changes. At startup the editor offers to
 restore the newest directory a crashed editor left with unsaved changes
 (Restore, Discard, or Not Now), and deletes leftovers with nothing unsaved.

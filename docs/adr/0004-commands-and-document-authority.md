@@ -102,7 +102,10 @@ editor's playhead, v3) and the edited composition in it (v4).
 
 ### 5. Autosave
 The editor writes a recovery directory for each run:
-`$XDG_STATE_HOME/backstage2d/recovery/<pid>-<unix time>/`. It holds:
+`$XDG_STATE_HOME/backstage2d/recovery/<pid>-<unix time>/` (defaulting to
+`~/.local/state/backstage2d/recovery/` on Linux,
+`~/Library/Application Support/Backstage2D/recovery/` on macOS, and
+`%LOCALAPPDATA%\Backstage2D\recovery\` on Windows). It holds:
 - `base.bs2d/`: the project as opened;
 - `log.ron`: one committed entry per line, flushed to disk (`sync_data`)
   before the commit counts as handled.
@@ -135,10 +138,13 @@ editor's `WorkingCopy`, `Load`, and the protocol are unchanged, and
   editor starts a fresh stage instead.
 
 **Restoring after an editor crash** (`recovery.rs`):
-- **A live directory is locked.** The editor holds an exclusive lock on its
-  `log.ron` (`File::try_lock`). The OS releases it when the process dies,
-  even on SIGKILL, so an unlocked directory is an orphan. This works the
-  same on every platform and doesn't depend on PIDs, which get reused.
+- **A live directory is locked.** The editor holds an exclusive lock on a
+  `lock` file inside the directory (`File::try_lock`, opened read+write as
+  Win32 `LockFileEx` requires; keeping the lock off `log.ron` itself lets
+  readers inspect `log.ron` on Windows, where file locks are mandatory). The
+  OS releases it when the process dies, even on SIGKILL, so an unlocked
+  directory is an orphan. This works the same on every platform and doesn't
+  depend on PIDs, which get reused.
 - **At startup, `scan`** takes a shared lock on each directory in turn:
   - a directory another editor holds is skipped;
   - an unreadable one is reported on stderr and never deleted;
@@ -203,8 +209,6 @@ fsync, and every replay.
   fsync allows.
 - **More than one orphan:** offered one per launch, newest first. A list to
   choose from can come later if this turns out to matter.
-- **Deleting a directory on Windows** while its lock is held needs checking
-  when the editor is ported there.
 - **The arrow-key nudge:** a debug edit, removed once on-stage editing
   exists (M4).
 - **Runtime state:** the playhead survives a stage restart, since the
