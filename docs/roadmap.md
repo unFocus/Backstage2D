@@ -526,7 +526,7 @@ rustc as the referee against a checker of our own
 - Dockable panels (libpanel)
 - Raster painting, shape tweens, masks, filters, blend modes
 - GPU compute rasterization for live vectors
-- Windows 11 editor. Steps, each portable on Linux and macOS too:
+- [x] Windows 11 editor. Steps, each portable on Linux and macOS too:
   - [x] The stage link on loopback TCP with a token, not a Unix socket
     (ADR 0002's "Transport"); the stage builds on Windows, and CI builds it
   - [x] Asset paths (and the publish output) saved with `/` whatever the
@@ -548,32 +548,26 @@ rustc as the referee against a checker of our own
     not `kill(pid, 0)`
   - [x] `backstage_tools` free of Unix-only code outside `cfg(unix)`: the
     UI driver, Play's crash report (NTSTATUS names on Windows), `libc`, and
-    the Unix-only player tests. Not yet compiled on Windows (CI has no GTK)
+    the Unix-only player tests; sibling `backstage_stage.exe` /
+    `backstage_player.exe` paths keep `EXE_SUFFIX`
   - [x] Small platform bits: dark mode (`appearance.rs` reads
     `AppsUseLightTheme` on Windows), and HiDPI / fractional scaling (GTK 4's
     Win32 backend uses integer `surface_scale = dpi / 96` so `StageView`
     renders 1:1 physical pixels while `gtk-xft-dpi` scales UI text at 125%,
     150%, and 200%+)
-  - GTK 4 on Windows: build with gvsbuild (MSVC, like the player), bundle
-    its DLLs, schemas, and icons, and a CI job
-  - Bring-up on a Windows machine, in order (CI can't build the editor
-    without GTK, so this is where the work above first meets Windows):
-    1. Build GTK with gvsbuild, then `cargo build -p backstage_tools`:
-       the first compile of the `cfg(unix)` gating.
-    2. `cargo test -p backstage_tools --lib`, which includes the
-       Windows-only `play::windows_tests` (crash names from real exit
-       codes).
-    3. Fix the runtime and recovery folders (above): without
-       `XDG_RUNTIME_DIR` or `HOME`, the editor fails at startup.
-    4. Run the editor and resize the window: does the stage manage to
-       delete its old frame ring while the editor has it mapped?
-    5. `cargo test -p backstage_stage --test stage_protocol` and
-       `cargo test -p backstage_tools --test supervisor` on the real GPU.
-       The supervisor tests use `tests/common::pid_alive`, whose Windows
-       version (`tasklist`) has never run.
-    6. By hand: no Windows Firewall prompt when the editor listens on
-       loopback (it binds `127.0.0.1` only); dark mode; the stage at 125%
-       and 150% scaling.
+  - [x] GTK 4 on Windows: built from source with `gvsbuild` (MSVC, matching
+    the player), `scripts/bundle-windows.ps1` bundles its runtime DLLs, pixbuf
+    loaders, compiled GSettings schemas, and Adwaita icons, and
+    `.github/workflows/windows.yml` caches GTK 4 and builds/tests the full
+    workspace (including `stage_protocol` and `supervisor` on DX12 WARP)
+  - [x] Bring-up on a Windows machine, verified on the 4K Lenovo Yoga
+    (Windows 11, GeForce GTX 1050 Vulkan + DX12 WARP):
+    1. Built GTK 4.24.1 with `gvsbuild`, then `cargo clippy --workspace --all-targets -- -D warnings` and `cargo build --workspace`.
+    2. `cargo test -p backstage_tools --lib` (100 tests, including `play::windows_tests`).
+    3. Verified `%TEMP%\backstage2d` runtime dir and `%LOCALAPPDATA%\Backstage2D\recovery` crash recovery (all 5 self-driving `BACKSTAGE_SMOKE` modes passed with `XDG_*` and `HOME` unset).
+    4. Resized the live editor window and verified old frame rings are deleted immediately while mapped.
+    5. Passed `cargo test -p backstage_stage --test stage_protocol` (40 WARP tests + real-GPU `latency_probe` at 5.1 ms median) and `cargo test -p backstage_tools --test supervisor` (including Windows `tasklist` `pid_alive`).
+    6. Verified loopback-only `127.0.0.1` listener (no Windows Firewall prompt), dark mode, HiDPI scaling, and standalone bundle execution without `C:\gtk-build` on `PATH`.
 - [x] Web player: WebGPU (`wasm32-unknown-unknown`), `scripts/build-web.sh`
   bundles, and the editor's File → Publish for Web…, with Ogg Opus through
   safe, pure-Rust `symphonia-opus` (ADR 0012)

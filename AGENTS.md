@@ -56,11 +56,13 @@ changing anything architectural.
   (`rustup target add wasm32-unknown-unknown`; `scripts/check.sh` runs
   `cargo clippy --target wasm32-unknown-unknown` when installed, and CI always
   runs it).
-  **Windows 11** builds the player, runtime crates, and `brick_breaker`
-  natively with MSVC (VS 2022 Build Tools, C++ workload; no other system
-  libraries). `backstage_stage` builds (the stage link is loopback TCP), but
-  `backstage_tools` doesn't yet: it needs GTK 4 there, a runtime and a
-  recovery folder for Windows (the roadmap's "Windows 11 editor"), and
+  **Windows 11** builds the entire workspace natively with MSVC (VS 2022 Build
+  Tools, C++ workload). The player, runtime crates, `backstage_stage`, and
+  `brick_breaker` need no external system libraries; `backstage_tools` links
+  GTK 4 built with `gvsbuild` (`C:\gtk-build\gtk\x64\release`; see
+  `docs/dev-setup.md`), uses `%TEMP%\backstage2d` for runtime files and
+  `%LOCALAPPDATA%\Backstage2D\recovery` for crash recovery, and can be
+  packaged into a standalone folder with `scripts/bundle-windows.ps1`.
   `scripts/check.sh` is Bash-only.
 - **Audio build deps:** `alsa-lib` on Linux (headers for cpal; the binary
   loads the system's libasound). Ogg, Opus, and Vorbis decoding is safe, pure Rust
@@ -84,6 +86,7 @@ cargo run -p backstage_player -- samples/scenes.bs2d --input-log   # the directo
 cargo run -p backstage_player -- samples/lit.bs2d          # lighting: glowing balls, relief, bloom, glass panes (also opens in the editor)
 scripts/build-web.sh player [out-dir] [--movie samples/bounce.bs2m]  # generic .bs2m WebGPU web player bundle
 scripts/build-web.sh game brick_breaker [out-dir]                    # static WebGPU web bundle for a Rust game crate
+powershell -ExecutionPolicy Bypass -File scripts/bundle-windows.ps1  # Windows x64 editor + stage + player bundle (target/windows/editor)
 cargo run -p brick_breaker                                # the M6 template game (arrows or pointer; Enter/Up launches)
 BACKSTAGE_BLESS=1 cargo test -p brick_breaker checked_in  # rewrite samples/brick_breaker.bs2d from its code
 cargo run -p brick_breaker -- --record out.ron             # record play as an input log (also --replay in.ron)
@@ -101,8 +104,9 @@ cargo run --release -p backstage_render --example lit_vectors    # ADR 0010's ex
 cargo run --release -p backstage_render --example lit_vectors -- --scene character    # with a matching normal map; also --export-normals out.png, --normals in.png
 # lit_vectors keys: I stats overlay (FPS, CPU/GPU ms per pass, memory), P vsync; --low-power picks the integrated GPU
 ```
-- `BACKSTAGE_WGPU_FALLBACK=1` forces the software renderer (lavapipe) on Linux;
-  macOS ignores it because Metal has no software adapter. `BACKSTAGE_AUDIO=off`
+- `BACKSTAGE_WGPU_FALLBACK=1` forces the software renderer (lavapipe on Linux,
+  DX12 WARP on Windows); macOS ignores it because Metal has no software
+  adapter. `BACKSTAGE_AUDIO=off`
   keeps the player silent; `scripts/check.sh` and the smoke tests set it.
 - A project path on the command line (or `BACKSTAGE_PROJECT=<dir>`; the
   argument wins) makes the editor open that project at startup instead of
@@ -181,7 +185,7 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   screenshot tool. Tests start it as a binary.
 - The renderer draws `evaluate`'s `Scene`. It never samples animations
   itself.
-- Platforms are Wayland, macOS, Windows 11 (player only for now), and WebGPU (`wasm32-unknown-unknown`,
+- Platforms are Wayland, macOS, Windows 11, and WebGPU (`wasm32-unknown-unknown`,
   player/runtime only — no WebGL2 fallback). No X11 (winit is built
   Wayland-only). No GPL dependencies. LGPL and MPL are fine (statically
   linked LGPL code must stay relinkable by users).
@@ -387,9 +391,10 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
 - **Commits go to `main`** (solo project) with a descriptive message, then
   get pushed. CI (`.github/workflows/ci.yml`, Fedora 44 container) runs
   `scripts/check.sh`. Watch it with `gh run watch`. macOS CI
-  (`macos.yml`) runs only on pull requests touching Cargo files or the
-  platform-sensitive crates, or by hand (`gh workflow run macos.yml --ref
-  <branch>`): hosted macOS minutes count 10× against the free allowance.
+  (`macos.yml`) and Windows CI (`windows.yml`, with `gvsbuild` GTK 4 cached)
+  run only on pull requests touching Cargo files or the platform-sensitive
+  crates, or by hand (`gh workflow run macos.yml --ref <branch>`): hosted
+  macOS minutes count 10× and Windows 2× against the free allowance.
 - **To check interactive states (hover, clicks, drags), use a headless
   session:** `cage -- backstage_uidriver --script s.txt -- backstage_tools`.
   The script can move, click (with modifiers), press keys, and take
