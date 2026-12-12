@@ -75,7 +75,6 @@ pub fn pid_alive(pid: u32) -> bool {
 }
 
 /// Whether `pid` is a live process: for tests that check one is gone.
-/// (Not yet run on Windows.)
 #[cfg(windows)]
 pub fn pid_alive(pid: u32) -> bool {
     let out = std::process::Command::new("tasklist")

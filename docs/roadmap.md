@@ -538,9 +538,12 @@ rustc as the referee against a checker of our own
     rings Windows can delete while mapped (closing the `File` handle after
     `MmapMut::map_mut` lets Rust's POSIX-semantics `remove_file` unlink an old
     ring on resize even while the tools process still holds its mapping)
-  - A recovery folder on Windows: `recovery::root_from` falls back to
-    `$HOME/.local/state` without `XDG_STATE_HOME`, and Windows usually has
-    no `HOME`; use `%LOCALAPPDATA%\Backstage2D\recovery`
+  - [x] A recovery folder on Windows: `recovery::root_from` uses
+    `%LOCALAPPDATA%\Backstage2D\recovery` when `XDG_STATE_HOME` is unset, and
+    `Recovery` locks a dedicated `lock` file (opened read+write for Win32
+    `LockFileEx`, leaving `log.ron` readable under Windows mandatory locking),
+    truncates partial crash lines with write access, and skips Unix directory
+    `fsync` in `put_assets`
   - [x] Stale runtime files found by owner locks (`backstage_protocol::runtime`),
     not `kill(pid, 0)`
   - [x] `backstage_tools` free of Unix-only code outside `cfg(unix)`: the

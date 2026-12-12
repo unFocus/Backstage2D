@@ -1,13 +1,18 @@
 //! Recovery directories: the editor's autosave, and finding what a crashed
 //! editor left behind.
 //!
-//! Each editor run writes `$XDG_STATE_HOME/backstage2d/recovery/<name>/`:
+//! Each editor run writes `$XDG_STATE_HOME/backstage2d/recovery/<name>/`
+//! (defaulting to `~/.local/state/backstage2d/recovery/` on Linux,
+//! `~/Library/Application Support/Backstage2D/recovery/` on macOS, and
+//! `%LOCALAPPDATA%\Backstage2D\recovery\` on Windows):
 //! `base.bs2d/` (the project as opened), `log.ron` (one committed entry per
 //! line), `meta.ron` (where the project is saved, and how much of the log
-//! that covers), and `assets/` (the bytes of assets added by edits, one file
-//! per asset id, since entries never carry bytes). The running editor holds a lock on `log.ron`; the OS
-//! drops it when the process dies, however it dies, so an unlocked
-//! directory is an orphan. See
+//! that covers), `lock` (held exclusively by the running editor), and
+//! `assets/` (the bytes of assets added by edits, one file per asset id,
+//! since entries never carry bytes). The OS drops the lock on `lock` when the
+//! process dies, however it dies, so an unlocked directory is an orphan;
+//! keeping the lock off `log.ron` itself lets readers inspect `log.ron` on
+//! Windows, where file locks are mandatory. See
 //! `docs/adr/0004-commands-and-document-authority.md`.
 
 use backstage_core::{AssetFiles, AssetId, Document, Entry, Project};
@@ -20,6 +25,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(crate) const BASE_DIR: &str = "base.bs2d";
 pub(crate) const LOG_FILE: &str = "log.ron";
+pub(crate) const LOCK_FILE: &str = "lock";
 pub(crate) const META_FILE: &str = "meta.ron";
 pub(crate) const ASSETS_DIR: &str = "assets";
 
@@ -33,19 +39,26 @@ pub struct RecoveryMeta {
     pub saved_seq: u64,
 }
 
-/// A recovery directory this editor writes to. Holds the lock on its log
-/// until dropped.
+/// A recovery directory this editor writes to. Holds the lock on its `lock`
+/// file until dropped.
 pub struct Recovery {
     dir: PathBuf,
     log: File,
+    lock: File,
 }
 
 impl Recovery {
     /// `$XDG_STATE_HOME/backstage2d/recovery/` when set; otherwise
-    /// `~/Library/Application Support/Backstage2D/recovery/` on macOS or
-    /// `~/.local/state/backstage2d/recovery/` on other Unix platforms.
+    /// `%LOCALAPPDATA%\Backstage2D\recovery\` on Windows,
+    /// `~/Library/Application Support/Backstage2D/recovery/` on macOS, or
+    /// `~/.local/state/backstage2d/recovery/` on other platforms.
     pub fn root() -> io::Result<PathBuf> {
-        root_from(std::env::var_os("XDG_STATE_HOME"), std::env::var_os("HOME"))
+        root_from(
+            std::env::var_os("XDG_STATE_HOME"),
+            std::env::var_os("HOME"),
+            std::env::var_os("LOCALAPPDATA"),
+            RecoveryOs::CURRENT,
+        )
     }
 
     /// A fresh directory for this run: `<root>/<pid>-<unix seconds>/`.
@@ -71,27 +84,33 @@ impl Recovery {
     /// `source` is where the project was opened from, if anywhere.
     pub fn create(dir: PathBuf, project: &Project, source: Option<&Path>) -> io::Result<Self> {
         backstage_core::save(project, &dir.join(BASE_DIR)).map_err(io::Error::other)?;
+        let lock = open_lock(&dir)?;
         let log = OpenOptions::new().create_new(true).append(true).open(dir.join(LOG_FILE))?;
-        lock(&log)?;
-        let recovery = Self { dir, log };
+        let recovery = Self { dir, log, lock };
         recovery.write_meta(&RecoveryMeta { source: source.map(Path::to_owned), saved_seq: 0 })?;
         Ok(recovery)
     }
 
-    /// Takes over an orphaned directory: locks its log, cuts off a last
-    /// line the crash left incomplete, and reads it back. New entries are
+    /// Takes over an orphaned directory: locks it, cuts off a last log line
+    /// the crash left incomplete, and reads it back. New entries are
     /// appended after the recovered ones.
     pub fn resume(dir: &Path) -> Result<(Self, Recovered), String> {
         let path = dir.join(LOG_FILE);
         let err = |e: io::Error| format!("{}: {e}", path.display());
-        let mut log = OpenOptions::new().read(true).append(true).open(&path).map_err(err)?;
-        lock(&log).map_err(err)?;
+        // `.write(true)` (not `.append(true)`) is needed on Windows for `set_len`.
+        let mut reader = OpenOptions::new().read(true).write(true).open(&path).map_err(err)?;
+        let lock = open_lock(dir).map_err(err)?;
         let mut text = String::new();
-        log.read_to_string(&mut text).map_err(err)?;
+        reader.read_to_string(&mut text).map_err(err)?;
         let complete = complete_lines(&text);
-        log.set_len(complete.len() as u64).map_err(err)?;
+        if complete.len() < text.len() {
+            reader.set_len(complete.len() as u64).map_err(err)?;
+            reader.sync_data().map_err(err)?;
+        }
+        drop(reader);
         let recovered = parse(dir, complete)?;
-        Ok((Self { dir: dir.to_owned(), log }, recovered))
+        let log = OpenOptions::new().append(true).open(&path).map_err(err)?;
+        Ok((Self { dir: dir.to_owned(), log, lock }, recovered))
     }
 
     pub(crate) fn append(&mut self, entry: &Entry) -> io::Result<()> {
@@ -118,7 +137,9 @@ impl Recovery {
             file.sync_all()?;
             fs::rename(&tmp, &path)?;
         }
-        File::open(&dir)?.sync_all()
+        #[cfg(unix)]
+        File::open(&dir)?.sync_all()?;
+        Ok(())
     }
 
     /// Replaces `meta.ron` atomically.
@@ -135,26 +156,63 @@ impl Recovery {
     /// Deletes the directory, unsaved edits and all.
     pub fn remove(self) {
         drop(self.log);
+        drop(self.lock);
         let _ = fs::remove_dir_all(&self.dir);
     }
 }
 
-fn root_from(xdg: Option<OsString>, home: Option<OsString>) -> io::Result<PathBuf> {
-    if let Some(dir) = xdg.filter(|s| !s.is_empty()) {
-        return Ok(PathBuf::from(dir).join("backstage2d/recovery"));
-    }
-    let home = PathBuf::from(home.ok_or_else(|| io::Error::other("HOME is not set"))?);
-    #[cfg(target_os = "macos")]
-    // macOS Application Support uses TitleCase app names (XDG uses lowercase).
-    return Ok(home.join("Library/Application Support/Backstage2D/recovery"));
-    #[cfg(not(target_os = "macos"))]
-    Ok(home.join(".local/state/backstage2d/recovery"))
+#[derive(Clone, Copy)]
+enum RecoveryOs {
+    Macos,
+    Windows,
+    Other,
 }
 
-/// Takes the exclusive lock on a log without waiting.
-fn lock(log: &File) -> io::Result<()> {
-    match log.try_lock() {
-        Ok(()) => Ok(()),
+impl RecoveryOs {
+    const CURRENT: Self = if cfg!(target_os = "macos") {
+        Self::Macos
+    } else if cfg!(windows) {
+        Self::Windows
+    } else {
+        Self::Other
+    };
+}
+
+fn root_from(
+    xdg: Option<OsString>,
+    home: Option<OsString>,
+    local_app_data: Option<OsString>,
+    os: RecoveryOs,
+) -> io::Result<PathBuf> {
+    if let Some(dir) = xdg.filter(|s| !s.is_empty()) {
+        return Ok(PathBuf::from(dir).join("backstage2d").join("recovery"));
+    }
+    match os {
+        RecoveryOs::Windows => {
+            let base = local_app_data
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| io::Error::other("LOCALAPPDATA is not set"))?;
+            Ok(PathBuf::from(base).join("Backstage2D").join("recovery"))
+        }
+        // macOS Application Support uses TitleCase app names (XDG uses lowercase).
+        RecoveryOs::Macos => {
+            let home = home.filter(|s| !s.is_empty()).ok_or_else(|| io::Error::other("HOME is not set"))?;
+            Ok(PathBuf::from(home).join("Library/Application Support/Backstage2D/recovery"))
+        }
+        RecoveryOs::Other => {
+            let home = home.filter(|s| !s.is_empty()).ok_or_else(|| io::Error::other("HOME is not set"))?;
+            Ok(PathBuf::from(home).join(".local/state/backstage2d/recovery"))
+        }
+    }
+}
+
+/// Opens (or creates) `dir/lock` with read+write access (required by Win32
+/// `LockFileEx`) and takes an exclusive lock without waiting.
+fn open_lock(dir: &Path) -> io::Result<File> {
+    let file =
+        OpenOptions::new().read(true).write(true).create(true).truncate(false).open(dir.join(LOCK_FILE))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
         Err(TryLockError::WouldBlock) => {
             Err(io::Error::new(io::ErrorKind::WouldBlock, "in use by another Backstage2D editor"))
         }
@@ -288,20 +346,26 @@ enum Skip {
 /// deleted.
 fn inspect(dir: &Path) -> Result<Option<Candidate>, Skip> {
     let path = dir.join(LOG_FILE);
-    let log = File::open(&path).map_err(|e| Skip::Unreadable(format!("{}: {e}", path.display())))?;
-    match log.try_lock_shared() {
-        Ok(()) => {}
-        Err(TryLockError::WouldBlock) => return Err(Skip::InUse),
-        Err(TryLockError::Error(e)) => return Err(Skip::Unreadable(e.to_string())),
-    }
+    let modified = fs::metadata(&path)
+        .and_then(|m| m.modified())
+        .map_err(|e| Skip::Unreadable(format!("{}: {e}", path.display())))?;
+    let lock_file = match File::open(dir.join(LOCK_FILE)) {
+        Ok(file) => match file.try_lock_shared() {
+            Ok(()) => Some(file),
+            Err(TryLockError::WouldBlock) => return Err(Skip::InUse),
+            Err(TryLockError::Error(e)) => return Err(Skip::Unreadable(e.to_string())),
+        },
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => return Err(Skip::Unreadable(e.to_string())),
+    };
     let recovered = read_recovery(dir).map_err(Skip::Unreadable)?;
     let (doc, saved) = recovered.replay().map_err(Skip::Unreadable)?;
     if doc.project() == &saved {
-        // Still holding the lock, so no other editor is taking it over.
+        // Release the handle before removing the directory (for Windows).
+        drop(lock_file);
         let _ = fs::remove_dir_all(dir);
         return Ok(None);
     }
-    let modified = log.metadata().and_then(|m| m.modified()).unwrap_or(UNIX_EPOCH);
     Ok(Some(Candidate {
         dir: dir.to_owned(),
         name: project_name(recovered.meta.source.as_deref()),
@@ -344,7 +408,7 @@ mod tests {
     }
 
     fn set_age(dir: &Path, secs_ago: u64) {
-        let file = File::options().append(true).open(dir.join(LOG_FILE)).unwrap();
+        let file = File::options().write(true).open(dir.join(LOG_FILE)).unwrap();
         file.set_modified(SystemTime::now() - Duration::from_secs(secs_ago)).unwrap();
     }
 
@@ -406,16 +470,33 @@ mod tests {
 
     #[test]
     fn root_prefers_xdg_state_home_and_uses_platform_default() {
-        let xdg = root_from(Some(OsString::from("/tmp/state")), Some(OsString::from("/home/u"))).unwrap();
-        assert_eq!(xdg, PathBuf::from("/tmp/state/backstage2d/recovery"));
-
-        let default = root_from(None, Some(OsString::from("/Users/u"))).unwrap();
-        if cfg!(target_os = "macos") {
-            assert_eq!(default, PathBuf::from("/Users/u/Library/Application Support/Backstage2D/recovery"));
-        } else {
-            assert_eq!(default, PathBuf::from("/Users/u/.local/state/backstage2d/recovery"));
+        for os in [RecoveryOs::Other, RecoveryOs::Macos, RecoveryOs::Windows] {
+            let xdg = root_from(
+                Some(OsString::from("/tmp/state")),
+                Some(OsString::from("/home/u")),
+                Some(OsString::from("C:/Users/u/AppData/Local")),
+                os,
+            )
+            .unwrap();
+            assert_eq!(xdg, PathBuf::from("/tmp/state").join("backstage2d").join("recovery"));
         }
 
-        assert!(root_from(None, None).is_err());
+        let linux = root_from(None, Some(OsString::from("/home/u")), None, RecoveryOs::Other).unwrap();
+        assert_eq!(linux, PathBuf::from("/home/u/.local/state/backstage2d/recovery"));
+        assert!(root_from(None, None, Some(OsString::from("C:/Local")), RecoveryOs::Other).is_err());
+
+        let mac = root_from(None, Some(OsString::from("/Users/u")), None, RecoveryOs::Macos).unwrap();
+        assert_eq!(mac, PathBuf::from("/Users/u/Library/Application Support/Backstage2D/recovery"));
+        assert!(root_from(None, Some(OsString::new()), None, RecoveryOs::Macos).is_err());
+
+        let win = root_from(
+            Some(OsString::new()),
+            None,
+            Some(OsString::from("C:/Users/u/AppData/Local")),
+            RecoveryOs::Windows,
+        )
+        .unwrap();
+        assert_eq!(win, PathBuf::from("C:/Users/u/AppData/Local").join("Backstage2D").join("recovery"));
+        assert!(root_from(None, Some(OsString::from("C:/Users/u")), None, RecoveryOs::Windows).is_err());
     }
 }

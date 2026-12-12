@@ -14,8 +14,8 @@ fn main() {
     };
     let project = cli::startup_project(project, std::env::var_os(PROJECT_ENV).map(Into::into));
     let exe = std::env::current_exe().expect("cannot locate own executable");
-    let stage_binary = exe.with_file_name("backstage_stage");
-    let player_binary = exe.with_file_name("backstage_player");
+    let stage_binary = cli::sibling_binary(&exe, "backstage_stage");
+    let player_binary = cli::sibling_binary(&exe, "backstage_player");
     // GTK doesn't see our arguments: it would refuse a project path.
     gtk::glib::set_application_name("Backstage2D");
     relm4::RelmApp::new("dev.backstage2d.Tools").with_args(vec![program]).run::<App>(Startup {

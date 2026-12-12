@@ -1,6 +1,6 @@
 //! The editor's command line: `backstage_tools [project.bs2d]`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub const USAGE: &str = "usage: backstage_tools [project.bs2d]";
 
@@ -34,6 +34,17 @@ pub fn startup_project(given: Option<PathBuf>, env: Option<PathBuf>) -> Option<P
     given.or(env)
 }
 
+/// Path to a companion binary (`backstage_stage`, `backstage_player`) sitting
+/// beside the editor's own executable `exe`, keeping the platform's executable
+/// suffix (`.exe` on Windows).
+pub fn sibling_binary(exe: &Path, name: &str) -> PathBuf {
+    sibling_binary_for(exe, name, std::env::consts::EXE_SUFFIX)
+}
+
+fn sibling_binary_for(exe: &Path, name: &str, suffix: &str) -> PathBuf {
+    exe.with_file_name(format!("{name}{suffix}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -62,5 +73,22 @@ mod tests {
         assert_eq!(startup_project(arg.clone(), env.clone()), arg);
         assert_eq!(startup_project(None, env.clone()), env);
         assert_eq!(startup_project(None, None), None);
+    }
+
+    #[test]
+    fn sibling_binary_keeps_the_platform_executable_suffix() {
+        assert_eq!(
+            sibling_binary_for(Path::new("/out/debug/backstage_tools"), "backstage_stage", ""),
+            PathBuf::from("/out/debug/backstage_stage")
+        );
+        assert_eq!(
+            sibling_binary_for(Path::new("C:/out/debug/backstage_tools.exe"), "backstage_stage", ".exe"),
+            PathBuf::from("C:/out/debug/backstage_stage.exe")
+        );
+        let host = sibling_binary(Path::new("/out/backstage_tools"), "backstage_player");
+        assert_eq!(
+            host.file_name().and_then(|n| n.to_str()),
+            Some(format!("backstage_player{}", std::env::consts::EXE_SUFFIX).as_str())
+        );
     }
 }
