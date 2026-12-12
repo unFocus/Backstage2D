@@ -98,7 +98,9 @@ GNOME) first, then macOS and Windows 11. The criteria are now:
   `color-scheme` through the settings portal. So the editor reads the portal
   itself at startup, follows its `SettingChanged` signal, and sets the GTK
   setting (`appearance.rs`; added 2026-10-21). On macOS, `appearance.rs` reads
-  `AppleInterfaceStyle` at startup. To avoid GTK 4.20+'s deprecation warning
+  `AppleInterfaceStyle` at startup; on Windows, `AppsUseLightTheme` (`0` =
+  dark) under `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`.
+  To avoid GTK 4.20+'s deprecation warning
   without raising the `v4_14` Cargo feature, `appearance.rs` looks up
   `gtk-interface-color-scheme` at runtime via GObject property introspection
   and falls back to `gtk-application-prefer-dark-theme` on older GTK builds.
@@ -138,13 +140,13 @@ GNOME) first, then macOS and Windows 11. The criteria are now:
   each platform's conventions allow, including exposing shared **View**,
   **Edit**, and **Help** items in the Linux hamburger menu (and wiring
   standard `app.about`, `app.preferences`, and `app.help` actions plus
-  focus-aware stage/text Edit actions across all builds). When the editor
-  targets Windows — and optionally for a KDE Plasma mode on Linux, where a
-  traditional top menu bar (and KDE's Global Menu plasmoid over D-Bus) is
-  native — the same `GMenuModel` can be shown as an in-window top menu bar
-  via `GtkApplication::set_menubar` + `set_show_menubar(true)` with the
-  header bar's hamburger button hidden, while GNOME keeps the header bar
-  hamburger.
+  focus-aware stage/text Edit actions across all builds). The Windows 11 port
+  keeps the header bar's hamburger menu for now; when an in-window top menu bar
+  is added later, explore making it an optional setting across all platforms
+  with a toggle in Preferences (defaulting to menu bar on when Windows or KDE
+  is detected, and off on macOS — which uses the OS menu bar — or GNOME),
+  weighing `GtkApplication::set_menubar` + `set_show_menubar(true)` against
+  how native the bar looks and feels on Windows and KDE.
   First step (2026-12-11): the hamburger now holds the same top-level
   menus as the macOS bar, built by the same `menubar(macos)` function —
   **File** (with Quit), **Edit**, **View**, and **Help**, without Window
@@ -157,6 +159,15 @@ GNOME) first, then macOS and Windows 11. The criteria are now:
   reaches the document, and it leaves out the focus-bound `clipboard.*`
   and `selection.*` items for the same reason. Its View adds **Full
   Screen** (`win.fullscreen`, F11), which macOS supplies itself.
+- **Windows 11 editor enabled (2026-12-12 addendum):** Built with MSVC against
+  GTK 4.24 compiled from source via `gvsbuild` (`gtk4`, `librsvg`,
+  `adwaita-icon-theme`, `pkgconf`), talking to `backstage_stage` over loopback
+  TCP and unlinking mapped frame rings on resize via POSIX delete semantics.
+  On Windows, GTK 4's Win32 backend runs system-DPI-aware with an integer
+  `surface_scale` (`dpi / 96`: `1` at 100%/125%/150%, `2` at 200%/250%) and
+  scales UI text smoothly via `gtk-xft-dpi = 1024 * dpi / surface_scale`, so
+  `StageView` renders 1:1 physical pixels without compositor upscale blur
+  while pointer coordinates match `surface_scale` directly.
 
 ### Alternatives not chosen
 - **GPUI:** Apache-2.0, polished, and strong on macOS/Windows. But its API
