@@ -549,8 +549,11 @@ rustc as the referee against a checker of our own
   - [x] `backstage_tools` free of Unix-only code outside `cfg(unix)`: the
     UI driver, Play's crash report (NTSTATUS names on Windows), `libc`, and
     the Unix-only player tests. Not yet compiled on Windows (CI has no GTK)
-  - Small platform bits: dark mode (`appearance.rs`), and fractional
-    scaling at 125% and 150%
+  - [x] Small platform bits: dark mode (`appearance.rs` reads
+    `AppsUseLightTheme` on Windows), and HiDPI / fractional scaling (GTK 4's
+    Win32 backend uses integer `surface_scale = dpi / 96` so `StageView`
+    renders 1:1 physical pixels while `gtk-xft-dpi` scales UI text at 125%,
+    150%, and 200%+)
   - GTK 4 on Windows: build with gvsbuild (MSVC, like the player), bundle
     its DLLs, schemas, and icons, and a CI job
   - Bring-up on a Windows machine, in order (CI can't build the editor
