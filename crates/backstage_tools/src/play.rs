@@ -65,8 +65,12 @@ impl Player {
         emit: impl FnOnce(u64, PlayerEvent) + Send + 'static,
     ) -> io::Result<u64> {
         self.stop();
-        let mut child =
-            Command::new(&self.binary).arg(movie).arg("--dev-keys").stderr(Stdio::piped()).spawn()?;
+        let mut child = Command::new(&self.binary)
+            .arg(movie)
+            .arg("--dev-keys")
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| crate::cli::spawn_error(&self.binary, "backstage_player", e))?;
         let stderr = child.stderr.take().expect("stderr is piped");
         let run = NEXT_RUN.fetch_add(1, Ordering::Relaxed);
         let state = Arc::new(Run { child: Mutex::new(Some(child)) });
