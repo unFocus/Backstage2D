@@ -395,6 +395,9 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   run only on pull requests touching Cargo files or the platform-sensitive
   crates, or by hand (`gh workflow run macos.yml --ref <branch>`): hosted
   macOS minutes count 10× and Windows 2× against the free allowance.
+  Windows CI also runs on pushes to `main` touching the same paths, since
+  only a cache saved on `main` reaches every pull request, and a weekly
+  job restores that GTK cache so it isn't evicted.
 - **To check interactive states (hover, clicks, drags), use a headless
   session:** `cage -- backstage_uidriver --script s.txt -- backstage_tools`.
   The script can move, click (with modifiers), press keys, and take

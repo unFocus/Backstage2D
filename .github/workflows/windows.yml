@@ -2,9 +2,14 @@ name: Windows
 
 # Hosted Windows minutes count 2x against the free 2,000 a month, so, like the
 # macOS job, this runs only on pull requests that touch Cargo files or the
-# platform-sensitive crates, or by hand (Actions -> Windows -> Run workflow).
+# platform-sensitive crates, on pushes to main touching the same, or by hand
+# (Actions -> Windows -> Run workflow).
 # GTK 4 is built once with gvsbuild (MSVC) and cached under
-# C:\gtk-build\gtk\x64\release. DX12 ships Microsoft Basic Render Driver
+# C:\gtk-build\gtk\x64\release. A cache saved in a pull request is only
+# visible to that pull request, so runs on main save the one every pull
+# request restores, and a weekly job restores it so it isn't evicted after
+# 7 days unused (a minute of Windows time; on a miss it does nothing, and the
+# next real run rebuilds it). DX12 ships Microsoft Basic Render Driver
 # (WARP), so stage_protocol and supervisor integration tests run here too;
 # lavapipe golden pixel diffs and headless cage UI smoke tests remain
 # Linux-only.
@@ -26,15 +31,57 @@ on:
       - "crates/backstage_uidriver/**"
       - "scripts/bundle-windows.ps1"
       - ".github/workflows/windows.yml"
+  push:
+    branches: [main]
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - "**/Cargo.toml"
+      - ".gitattributes"
+      - "crates/backstage_tools/**"
+      - "crates/backstage_svg/**"
+      - "crates/backstage_player/**"
+      - "crates/backstage_render/**"
+      - "crates/backstage_audio/**"
+      - "crates/backstage_protocol/**"
+      - "crates/backstage_stage/**"
+      - "crates/backstage_uidriver/**"
+      - "scripts/bundle-windows.ps1"
+      - ".github/workflows/windows.yml"
+  schedule:
+    - cron: "17 6 * * 1" # Mondays
   workflow_dispatch:
 
 concurrency:
-  group: windows-${{ github.ref }}
+  # Per event too, so the weekly cache job never cancels a build on main.
+  group: windows-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  GTK_PREFIX: C:\gtk-build\gtk\x64\release
+  GTK_CACHE_KEY: gtk4-gvsbuild-2026.10.0-vs2026-x64-release-v1
+
 jobs:
+  keep-gtk-cache:
+    name: Keep the GTK 4 cache from being evicted
+    if: github.event_name == 'schedule'
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - name: Restore GTK 4 prefix (counts as a use)
+        id: cache-gtk
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.GTK_PREFIX }}
+          key: ${{ env.GTK_CACHE_KEY }}
+      - name: Report a miss
+        if: steps.cache-gtk.outputs.cache-hit != 'true'
+        run: Write-Output "::warning::No GTK 4 cache on main; the next Windows run rebuilds it (about an hour)."
+
   windows:
     name: Windows (workspace build + non-GPU and WARP tests)
+    if: github.event_name != 'schedule'
     runs-on: windows-2025
     # Room for a GTK build on a cache miss (saved as soon as it's done);
     # with the cache, a run takes far less.
@@ -43,8 +90,6 @@ jobs:
       CARGO_TERM_COLOR: always
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       BACKSTAGE_AUDIO: off
-      GTK_PREFIX: C:\gtk-build\gtk\x64\release
-      GTK_CACHE_KEY: gtk4-gvsbuild-2026.10.0-vs2026-x64-release-v1
     steps:
       - uses: actions/checkout@v7
 
