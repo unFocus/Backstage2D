@@ -31,9 +31,10 @@ how edits flow between them.
 - Edit commands with undo/redo: the stage commits them, the editor keeps a
   copy and autosaves the log, and a restarted stage replays it (M2).
 - The editor's panels on the real document (M3): a timeline with a
-  playhead the editor owns and sends to the stage (`Transport`), Layers
-  (the node tree, with editor-only hide/lock/outline), Properties, and a
-  Library from which any composition can be entered. Open/Save, and
+  playhead the editor owns and sends to the stage (`Transport`) and the
+  node tree as its outliner (editor-only hide/lock/outline), Properties, a
+  Library from which any composition can be entered, and Imports, the
+  files behind it ([editor panels](specs/editor-panels.md)). Open/Save, and
   restoring unsaved work after an editor crash.
 - On-stage editing (M4), project files (M4.5), and publishing a movie the
   player opens, with Play running it from the editor (M5).

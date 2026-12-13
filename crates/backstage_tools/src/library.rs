@@ -1,10 +1,11 @@
-//! The Library panel: the project's compositions and assets, in sections:
-//! compositions, media (assets that ship: bitmaps, fonts, audio), and
-//! sources (files compositions were imported from, which don't).
+//! The Library panel: what the project is made of, the things you place
+//! or assign by name: compositions, bitmaps, fonts, and sounds. The files
+//! they come from are the Imports panel's ([`crate::imports`]): an
+//! imported SVG is a composition here and a source file there.
 //! Double-click (or Enter on) a composition to edit it; the one being
-//! edited is highlighted. Assets are listed but can't be opened yet.
+//! edited is highlighted. Other items are listed but can't be opened yet.
 
-use backstage_core::{AssetId, AssetKind, CompId, Project};
+use backstage_core::{AssetId, AssetKind, CompId, Project, SoundId, SoundSource};
 use gtk::prelude::*;
 use relm4::prelude::*;
 use std::cell::{Cell, RefCell};
@@ -14,18 +15,18 @@ use std::rc::Rc;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Section {
     Compositions,
-    /// Assets that ship in the published game.
-    Media,
-    /// Files compositions were imported from: kept, never published.
-    Sources,
+    Bitmaps,
+    Fonts,
+    Sounds,
 }
 
 impl Section {
     pub fn title(self) -> &'static str {
         match self {
             Section::Compositions => "Compositions",
-            Section::Media => "Media",
-            Section::Sources => "Sources",
+            Section::Bitmaps => "Bitmaps",
+            Section::Fonts => "Fonts",
+            Section::Sounds => "Sounds",
         }
     }
 }
@@ -34,7 +35,9 @@ impl Section {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Item {
     Composition(CompId),
+    /// A bitmap or a font: the asset itself is the item.
     Asset(AssetId),
+    Sound(SoundId),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -43,7 +46,7 @@ pub struct LibraryRow {
     pub item: Item,
     pub name: String,
     /// "Start scene: Title", "Scene: Play", "from paddle.svg",
-    /// "2 animations", "Bitmap", …
+    /// "2 animations", "Synth", …
     pub detail: String,
 }
 
@@ -53,6 +56,26 @@ pub struct LibraryModel {
     pub rows: Vec<LibraryRow>,
     /// The composition being edited.
     pub editing: Option<CompId>,
+}
+
+/// The file name an asset was imported from, for "from …" details.
+fn file_name(project: &Project, asset: AssetId) -> Option<String> {
+    let path = &project.assets.get(&asset)?.path;
+    Some(path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned()))
+}
+
+/// What a sound is made of: "from zap.wav", "Synth", "Song", or how many
+/// variations it picks from.
+fn sound_detail(project: &Project, sources: &[SoundSource]) -> String {
+    match sources {
+        [] => "Silent".to_owned(),
+        [SoundSource::File(a)] => {
+            file_name(project, *a).map_or_else(|| "File".to_owned(), |f| format!("from {f}"))
+        }
+        [SoundSource::Synth(_)] => "Synth".to_owned(),
+        [SoundSource::Song(_)] => "Song".to_owned(),
+        many => format!("{} variations", many.len()),
+    }
 }
 
 /// What a composition is to the director: the scenes that load it, the
@@ -69,8 +92,7 @@ fn scene_detail(project: &Project, comp: CompId) -> Option<String> {
 
 impl LibraryModel {
     pub fn build(project: &Project, editing: CompId) -> Self {
-        let by_name = |a: &LibraryRow, b: &LibraryRow| a.name.to_lowercase().cmp(&b.name.to_lowercase());
-        let mut comps: Vec<_> = project
+        let mut rows: Vec<_> = project
             .compositions
             .values()
             .map(|c| LibraryRow {
@@ -78,33 +100,37 @@ impl LibraryModel {
                 item: Item::Composition(c.id),
                 name: c.name.clone(),
                 detail: scene_detail(project, c.id)
-                    .or_else(|| Some(format!("from {}", project.assets.get(&c.source?)?.name)))
+                    .or_else(|| Some(format!("from {}", file_name(project, c.source?)?)))
                     .unwrap_or_else(|| match c.animations.len() {
                         1 => "1 animation".to_owned(),
                         n => format!("{n} animations"),
                     }),
             })
             .collect();
-        comps.sort_by(by_name);
-        let mut assets: Vec<_> = project
-            .assets
-            .iter()
-            .map(|(id, a)| LibraryRow {
-                section: if a.kind.ships() { Section::Media } else { Section::Sources },
-                item: Item::Asset(*id),
+        rows.extend(project.assets.iter().filter_map(|(&id, a)| {
+            let section = match a.kind {
+                AssetKind::Bitmap => Section::Bitmaps,
+                AssetKind::Font => Section::Fonts,
+                // Files behind sounds and compositions: Imports lists them.
+                AssetKind::Audio | AssetKind::Svg => return None,
+            };
+            Some(LibraryRow {
+                section,
+                item: Item::Asset(id),
                 name: a.name.clone(),
-                detail: match a.kind {
-                    AssetKind::Bitmap => "Bitmap",
-                    AssetKind::Font => "Font",
-                    AssetKind::Audio => "Audio",
-                    AssetKind::Svg => "SVG source",
-                }
-                .to_owned(),
+                detail: file_name(project, id).map(|f| format!("from {f}")).unwrap_or_default(),
             })
-            .collect();
-        assets.sort_by(|a, b| a.section.cmp(&b.section).then_with(|| by_name(a, b)));
-        comps.extend(assets);
-        LibraryModel { rows: comps, editing: Some(editing) }
+        }));
+        rows.extend(project.sounds.iter().map(|(&id, sound)| LibraryRow {
+            section: Section::Sounds,
+            item: Item::Sound(id),
+            name: sound.name.clone(),
+            detail: sound_detail(project, &sound.sources),
+        }));
+        rows.sort_by(|a, b| {
+            a.section.cmp(&b.section).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        });
+        LibraryModel { rows, editing: Some(editing) }
     }
 }
 
@@ -112,7 +138,7 @@ impl LibraryModel {
 pub fn edit_target(row: &LibraryRow) -> Option<CompId> {
     match row.item {
         Item::Composition(c) => Some(c),
-        Item::Asset(_) => None,
+        Item::Asset(_) | Item::Sound(_) => None,
     }
 }
 
@@ -257,21 +283,29 @@ mod tests {
     use backstage_core::{Asset, AssetId};
 
     #[test]
-    fn sections_sorted_with_the_stage_and_sources_marked() {
+    fn production_items_by_section_with_files_left_to_imports() {
+        use backstage_core::{Envelope, Pitch, Sound, Synth, Time, Voice, Wave};
         let mut project = sample::bounce();
-        project.assets.insert(
-            AssetId::from_raw(2),
-            Asset { name: "zap.wav".into(), path: "assets/zap.wav".into(), kind: AssetKind::Audio },
+        let asset = |name: &str, path: &str, kind| Asset { name: name.into(), path: path.into(), kind };
+        let (zap, logo, svg, font) =
+            (AssetId::from_raw(2), AssetId::from_raw(1), AssetId::from_raw(3), AssetId::from_raw(4));
+        project.assets.insert(zap, asset("zap.wav", "assets/zap.wav", AssetKind::Audio));
+        project.assets.insert(logo, asset("Logo", "assets/logo.png", AssetKind::Bitmap));
+        project.assets.insert(svg, asset("blinker.svg", "sources/blinker.svg", AssetKind::Svg));
+        project.assets.insert(font, asset("Display", "assets/fonts/display.ttf", AssetKind::Font));
+        project.compositions.get_mut(&BLINKER).unwrap().source = Some(svg);
+        project.sounds.insert(SoundId::from_raw(1), Sound::file("Zap", zap));
+        project.sounds.insert(
+            SoundId::from_raw(2),
+            Sound::synth(
+                "blip",
+                Synth::voice(Voice::new(
+                    Wave::Sine,
+                    Pitch::Hz(440.0),
+                    Envelope { decay: Time::from_ratio(1, 10), ..Default::default() },
+                )),
+            ),
         );
-        project.assets.insert(
-            AssetId::from_raw(1),
-            Asset { name: "Logo.png".into(), path: "assets/logo.png".into(), kind: AssetKind::Bitmap },
-        );
-        project.assets.insert(
-            AssetId::from_raw(3),
-            Asset { name: "blinker.svg".into(), path: "sources/blinker.svg".into(), kind: AssetKind::Svg },
-        );
-        project.compositions.get_mut(&BLINKER).unwrap().source = Some(AssetId::from_raw(3));
         project.validate().unwrap();
         let model = LibraryModel::build(&project, BALL);
         let rows: Vec<_> =
@@ -283,10 +317,12 @@ mod tests {
                 (Compositions, "Ball", "2 animations"),
                 (Compositions, "Blinker", "from blinker.svg"),
                 (Compositions, "Stage", "Start scene: Stage"),
-                (Media, "Logo.png", "Bitmap"),
-                (Media, "zap.wav", "Audio"),
-                (Sources, "blinker.svg", "SVG source"),
-            ]
+                (Bitmaps, "Logo", "from logo.png"),
+                (Fonts, "Display", "from display.ttf"),
+                (Sounds, "blip", "Synth"),
+                (Sounds, "Zap", "from zap.wav"),
+            ],
+            "the WAV and the SVG are files: Imports lists them"
         );
         assert_eq!(model.editing, Some(BALL));
     }
@@ -313,7 +349,7 @@ mod tests {
         let comps: Vec<_> = model.rows.iter().filter_map(edit_target).collect();
         assert_eq!(comps, [BALL, BLINKER, STAGE]);
         let asset = LibraryRow {
-            section: Section::Media,
+            section: Section::Bitmaps,
             item: Item::Asset(AssetId::from_raw(1)),
             name: "a".into(),
             detail: String::new(),

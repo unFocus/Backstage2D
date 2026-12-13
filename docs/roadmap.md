@@ -184,6 +184,12 @@ its milestone or "Later".
   editor from it with GTK's folder off `PATH` (a smoke mode that exits on
   its own), or the script copies every DLL in GTK's `bin` and the reader
   goes.
+- **Imports can't re-import or replace a file**
+  (`backstage_tools/src/imports.rs`): rows are listed only. Done: a
+  changed SVG can be re-imported into its composition, and any file
+  replaced with new bytes under a new asset ID (ADR 0004: an ID always
+  names the same bytes), with the editor-panels spec's open question on
+  edited compositions settled first.
 - **Help menu is a stub** (`help_menu_sections` in
   `backstage_tools/src/app.rs`): `app.help` is unregistered, so Help →
   Backstage2D Help is always disabled, and there's no `app.about` or
@@ -423,6 +429,18 @@ on its own:
     The file is kept as a source asset (`AssetKind::Svg`, never
     published; `Composition.source`), and the Library lists compositions,
     media, and sources. Fixtures are compared with resvg's rendering.
+  - [x] **Editor panels, settled** ([spec](specs/editor-panels.md),
+    decided 2026-12-13): the timeline holds the outliner (no Layers
+    panel), and its key area can be hidden (`EditorPrefs::hide_keys`); the
+    Library lists production items (compositions, bitmaps, fonts, sounds);
+    a new Imports panel lists the files behind them, what ships, and what
+    uses each.
+  - [ ] **Materials and scene lighting:** `SetMaterial` (refused while in
+    use) and `SetShape` commands; a Materials section in the Library;
+    Properties picks a shape's or text's material and edits its fields
+    (EP-6); scene lighting in the document view (DE-42).
+  - [ ] **Relief layers in Properties**, the preview light and views
+    (DE-50, DE-51), and the light tool (DE-40).
 - [ ] **Surface layers and shading to normals** (DE-28, DE-29): the glass
   and bronze looks become authored.
 - [ ] **Features and expand** (DE-70, DE-71): repeat, scatter, shatter;
@@ -517,7 +535,7 @@ rustc as the referee against a checker of our own
   first)
 - **Deferred from M3:**
   - Timeline: zoom and scrolling, one row per property, and editing keys
-  - Layers: reordering and grouping by drag (`MoveNode` exists), and
+  - The outliner: reordering and grouping by drag (`MoveNode` exists), and
     highlighting every selected row, not just the primary
   - Editing a composition in place, with its parent shown around it, and
     returning to where you were when you leave it

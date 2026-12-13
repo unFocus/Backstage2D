@@ -21,6 +21,9 @@ as it checks off the roadmap. We borrowed this pattern from spec-driven tools
   the effects catalogue, and what the engine renders.
 - [Drawing and relief editing](drawing-and-relief-editing.md): how art,
   relief, and materials are made in the editor.
+- [Editor panels](editor-panels.md): what each panel is for: the timeline
+  with its outliner, the Library's production items, Imports' files, and
+  Properties.
 
 ## Format
 Each spec has these sections, in this order:

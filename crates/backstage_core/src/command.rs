@@ -824,6 +824,7 @@ mod tests {
             time_snap: false,
             spatial_grid: 8.0,
             spatial_snap: true,
+            hide_keys: true,
         };
         let (p, _) = round_trip(SetEditorPrefs(prefs));
         assert_eq!(p.editor, prefs);

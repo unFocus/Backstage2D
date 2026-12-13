@@ -25,7 +25,7 @@
     a drop shadow, and the background color. It's never enlarged past 1
     stage unit per logical pixel. The pointer crosshair is drawn on top as
     an engine-side editor overlay (ADR 0002), and so is a small dark cross
-    at the origin of a composition entered from the Library or Layers.
+    at the origin of a composition entered from the Library or the timeline's outliner.
   - **Editor outline view:** items the editor outlines (a node's outline
     flag) are drawn as 1-unit strokes of every path in the node's colour,
     with no fills (`tessellate_outline`). Hidden items never reach the

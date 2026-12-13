@@ -1,11 +1,14 @@
-//! The timeline panel: one animation of the edited composition at a time, a
-//! row per node with its keys, and a playhead the editor owns and sends to
-//! the stage (`ToStage::Transport`).
+//! The timeline panel: the outliner ([`crate::layers`]) on the left, and
+//! beside each of its rows that node's keys in one animation of the edited
+//! composition, under a ruler with the playhead the editor owns and sends
+//! to the stage (`ToStage::Transport`). The key area can be hidden, leaving
+//! just the outliner (`EditorPrefs::hide_keys`).
 //!
 //! The model, layout, and playhead math are plain data, tested without
 //! GTK. The [`Timeline`] component draws them with cairo and reports
-//! scrubbing and picks to the app.
+//! scrubbing to the app; the outliner's own outputs pass through.
 
+use crate::layers::{Layers, LayersModel, LayersMsg, LayersOutput};
 use crate::tree::{subtree, visible_rows};
 use backstage_core::eval::clock::local_time;
 use backstage_core::{AnimId, Animation, CompId, LoopMode, NodeId, Project, Repeat, Time, TimeGrid};
@@ -17,13 +20,11 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::time::Instant;
 
-/// Width of the node-name column.
-pub const NAME_W: f64 = 160.0;
+/// The outliner column's starting width.
+const OUTLINER_W: i32 = 240;
 pub const RULER_H: f64 = 22.0;
-pub const ROW_H: f64 = 22.0;
-/// Indentation per tree level, and the disclosure triangle's width.
-const INDENT: f64 = 12.0;
-const EXPANDER_W: f64 = 14.0;
+/// Where time 0 sits in the key area, so its label and keys aren't cut.
+pub const START_X: f64 = 8.0;
 /// Space after the end of the animation.
 const PAD_R: f64 = 24.0;
 /// Grid lines closer than this are thinned out.
@@ -31,20 +32,16 @@ const MIN_TICK_SPACING: f64 = 6.0;
 /// Grid choices offered in the toolbar, in ticks per second.
 pub const GRID_CHOICES: [u32; 4] = [12, 24, 30, 60];
 
-/// A node's row: its keys in the shown animation.
+/// A node's row: its keys in the shown animation. Rows match the
+/// outliner's one for one.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
     pub node: NodeId,
-    pub name: String,
-    /// 0 for the root node's children.
-    pub depth: usize,
     /// Times with a key on any of the node's tracks, ascending, no
     /// duplicates. A collapsed row has its whole subtree's keys.
     pub keys: Vec<Time>,
-    pub has_children: bool,
-    pub expanded: bool,
-    /// Hidden or locked in the editor (its own flag or an ancestor's).
-    pub dim: bool,
+    /// A collapsed group: its keys stand for its subtree.
+    pub summary: bool,
 }
 
 /// What the timeline shows.
@@ -61,6 +58,8 @@ pub struct TimelineModel {
     pub snap: bool,
     /// The editor's selected nodes, highlighted.
     pub selected: Vec<NodeId>,
+    /// Only the outliner shows.
+    pub hide_keys: bool,
 }
 
 impl Default for TimelineModel {
@@ -74,13 +73,14 @@ impl Default for TimelineModel {
             grid: TimeGrid::default(),
             snap: true,
             selected: Vec::new(),
+            hide_keys: false,
         }
     }
 }
 
 impl TimelineModel {
     /// Composition `comp` with `animation` shown, with the same rows as the
-    /// Layers panel ([`visible_rows`]).
+    /// outliner ([`visible_rows`]).
     pub fn build(
         project: &Project,
         comp: CompId,
@@ -90,6 +90,7 @@ impl TimelineModel {
         let mut model = TimelineModel {
             grid: project.editor.time_grid,
             snap: project.editor.time_snap,
+            hide_keys: project.editor.hide_keys,
             ..Self::default()
         };
         let Some(comp) = project.compositions.get(&comp) else { return model };
@@ -116,15 +117,7 @@ impl TimelineModel {
                 .collect();
             keys.sort();
             keys.dedup();
-            model.rows.push(Row {
-                node: row.node,
-                name: row.name,
-                depth: row.depth,
-                keys,
-                has_children: row.has_children,
-                expanded: row.expanded,
-                dim: row.effective.hidden || row.effective.locked,
-            });
+            model.rows.push(Row { node: row.node, keys, summary: row.has_children && !row.expanded });
         }
         model
     }
@@ -150,8 +143,8 @@ pub struct Tick {
     pub label: Option<String>,
 }
 
-/// Maps time to x: the animation's duration fits the width after the name
-/// column.
+/// Maps time to x in the key area (and the ruler over it): the animation's
+/// duration fits its width.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Layout {
     pub width: f64,
@@ -160,7 +153,7 @@ pub struct Layout {
 
 impl Layout {
     fn track_w(&self) -> f64 {
-        (self.width - NAME_W - PAD_R).max(1.0)
+        (self.width - START_X - PAD_R).max(1.0)
     }
 
     fn secs(&self) -> f64 {
@@ -169,13 +162,13 @@ impl Layout {
 
     pub fn x_of(&self, t: Time) -> f64 {
         if self.secs() <= 0.0 {
-            return NAME_W;
+            return START_X;
         }
-        NAME_W + t.as_secs_f64() / self.secs() * self.track_w()
+        START_X + t.as_secs_f64() / self.secs() * self.track_w()
     }
 
     pub fn time_at(&self, x: f64) -> Time {
-        Time::from_secs_f64((x - NAME_W) / self.track_w() * self.secs())
+        Time::from_secs_f64((x - START_X) / self.track_w() * self.secs())
     }
 
     /// Grid lines from 0 to the end, thinned to stay at least
@@ -208,34 +201,6 @@ impl Layout {
 
 /// Where a scrub at `x` puts the playhead: snapped to the grid if snapping
 /// is on, and within the animation.
-/// Where a press at `(x, y)` lands.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Hit {
-    /// The ruler or the key area: scrubs.
-    Time,
-    /// A row's name: selects that row's node.
-    Row(usize),
-    /// A row's disclosure triangle: expands or collapses it.
-    Expander(usize),
-    /// The name column below the rows: clears the selection.
-    Nothing,
-}
-
-pub fn hit(model: &TimelineModel, x: f64, y: f64) -> Hit {
-    if x >= NAME_W || y < RULER_H {
-        return Hit::Time;
-    }
-    let i = ((y - RULER_H) / ROW_H).floor() as usize;
-    let Some(row) = model.rows.get(i) else { return Hit::Nothing };
-    let indent = indent_x(row.depth);
-    if row.has_children && x >= indent && x < indent + EXPANDER_W { Hit::Expander(i) } else { Hit::Row(i) }
-}
-
-/// Where a row's expander starts; its name follows the expander.
-fn indent_x(depth: usize) -> f64 {
-    4.0 + depth as f64 * INDENT
-}
-
 pub fn scrub_time(model: &TimelineModel, layout: &Layout, x: f64) -> Time {
     let t = layout.time_at(x);
     let t = if model.snap { model.grid.snap(t) } else { t };
@@ -343,7 +308,7 @@ impl Playhead {
 // ---------------------------------------------------------------------------
 // GTK
 
-/// What the draw function reads.
+/// What the draw functions read.
 #[derive(Default)]
 struct Drawn {
     model: TimelineModel,
@@ -353,48 +318,74 @@ struct Drawn {
 pub struct Timeline {
     drawn: Rc<RefCell<Drawn>>,
     playing: bool,
-    /// The current drag started in the ruler or key area.
-    scrubbing: bool,
     /// The grid choices in the dropdown (the project's may be extra).
     grids: Vec<u32>,
-    /// The drawing area's width at its last draw, for mapping scrubs.
+    /// The key area's width at its last draw, for mapping scrubs (the
+    /// ruler uses it too, so a scrollbar beside the keys can't skew it).
     width: Rc<Cell<f64>>,
+    layers: Controller<Layers>,
 }
 
 #[derive(Debug)]
 pub enum TimelineMsg {
     SetModel(TimelineModel),
+    SetLayers(LayersModel),
     /// Local time within the shown animation.
     SetPlayhead(Time),
     SetPlaying(bool),
-    /// Pointer at x in the drawing area, pressed or dragged.
-    DragBegin(f64, f64),
-    /// The drag moved to x.
-    DragTo(f64),
+    /// The pointer pressed or dragged at x in the ruler or the key area.
+    ScrubAt(f64),
     PlayClicked,
     AnimationSelected(u32),
     SnapToggled(bool),
     GridSelected(u32),
+    KeysToggled(bool),
+    Layers(LayersOutput),
 }
 
 #[derive(Debug)]
 pub enum TimelineOutput {
     Scrub(Time),
-    Select(Option<NodeId>),
-    ToggleExpand(NodeId),
     TogglePlay,
     PickAnimation(AnimId),
     SetSnap(bool),
     SetGrid(u32),
+    /// Show or hide the key area.
+    SetHideKeys(bool),
+    /// From the outliner.
+    Layers(LayersOutput),
 }
 
 pub struct TimelineWidgets {
+    ruler: gtk::DrawingArea,
     area: gtk::DrawingArea,
     play: gtk::Button,
     animations: gtk::DropDown,
     time: gtk::Label,
     snap: gtk::ToggleButton,
     grid: gtk::DropDown,
+    keys: gtk::ToggleButton,
+    /// Hidden with the key area.
+    timing: [gtk::Widget; 4],
+}
+
+/// Reports presses and drags at x on `area` as scrubs.
+fn scrub_on(area: &gtk::DrawingArea, sender: &ComponentSender<Timeline>) {
+    let drag = gtk::GestureDrag::new();
+    let s = sender.clone();
+    drag.connect_drag_begin(move |_, x, _| s.input(TimelineMsg::ScrubAt(x)));
+    let s = sender.clone();
+    drag.connect_drag_update(move |g, dx, _| {
+        if let Some((x, _)) = g.start_point() {
+            s.input(TimelineMsg::ScrubAt(x + dx));
+        }
+    });
+    area.add_controller(drag);
+}
+
+fn theme_palette(widget: &impl IsA<gtk::Widget>) -> &'static Palette {
+    let fg = widget.as_ref().color();
+    palette_for((fg.red() as f64, fg.green() as f64, fg.blue() as f64))
 }
 
 impl SimpleComponent for Timeline {
@@ -411,12 +402,13 @@ impl SimpleComponent for Timeline {
     }
 
     fn init(_: (), root: Self::Root, sender: ComponentSender<Self>) -> ComponentParts<Self> {
+        let layers = Layers::builder().launch(()).forward(sender.input_sender(), TimelineMsg::Layers);
         let model = Timeline {
             drawn: Rc::default(),
             playing: false,
             grids: GRID_CHOICES.to_vec(),
             width: Rc::default(),
-            scrubbing: false,
+            layers,
         };
 
         let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
@@ -426,6 +418,10 @@ impl SimpleComponent for Timeline {
         bar.set_margin_bottom(4);
         let title = gtk::Label::new(Some("Timeline"));
         title.add_css_class("backstage-panel-title");
+        let keys = gtk::ToggleButton::with_label("Keys");
+        keys.set_tooltip_text(Some("Show the keys beside the layers"));
+        let s = sender.clone();
+        keys.connect_toggled(move |b| s.input(TimelineMsg::KeysToggled(b.is_active())));
         let play = gtk::Button::from_icon_name("media-playback-start-symbolic");
         play.set_tooltip_text(Some("Play (Enter)"));
         let s = sender.clone();
@@ -446,42 +442,77 @@ impl SimpleComponent for Timeline {
         grid.set_tooltip_text(Some("Time grid"));
         let s = sender.clone();
         grid.connect_selected_notify(move |d| s.input(TimelineMsg::GridSelected(d.selected())));
-        for w in
-            [title.upcast_ref::<gtk::Widget>(), play.upcast_ref(), animations.upcast_ref(), time.upcast_ref()]
-        {
+        for w in [
+            title.upcast_ref::<gtk::Widget>(),
+            keys.upcast_ref(),
+            play.upcast_ref(),
+            animations.upcast_ref(),
+            time.upcast_ref(),
+            snap.upcast_ref(),
+            grid.upcast_ref(),
+        ] {
             bar.append(w);
         }
-        bar.append(&snap);
-        bar.append(&grid);
 
+        // Header: a label over the outliner, the ruler over the keys.
+        let heading = gtk::Label::new(Some("Layers"));
+        heading.set_xalign(0.0);
+        heading.set_margin_start(8);
+        heading.add_css_class("dim-label");
+        let ruler = gtk::DrawingArea::new();
+        ruler.set_content_height(RULER_H as i32);
+        ruler.set_hexpand(true);
+        let (drawn, width) = (model.drawn.clone(), model.width.clone());
+        ruler.set_draw_func(move |ruler, cr, w, h| {
+            let width = if width.get() > 0.0 { width.get() } else { w as f64 };
+            let _ = draw_ruler(cr, &drawn.borrow(), theme_palette(ruler), width, h as f64);
+        });
+        scrub_on(&ruler, &sender);
+        let header = gtk::Paned::new(gtk::Orientation::Horizontal);
+        header.set_start_child(Some(&heading));
+        header.set_end_child(Some(&ruler));
+
+        // Body: the outliner and the keys share one scroller, so their rows
+        // scroll together; the keys follow the outliner's row positions.
+        let list = model.layers.widget().clone();
         let area = gtk::DrawingArea::new();
         area.set_hexpand(true);
         area.set_vexpand(true);
-        let (drawn, last_width) = (model.drawn.clone(), model.width.clone());
+        let (drawn, last_width, rows) = (model.drawn.clone(), model.width.clone(), list.clone());
         area.set_draw_func(move |area, cr, width, height| {
             last_width.set(width as f64);
-            let fg = area.color();
-            let pal = palette_for((fg.red() as f64, fg.green() as f64, fg.blue() as f64));
-            let _ = draw(cr, &drawn.borrow(), pal, width as f64, height as f64);
+            let spans = row_spans(&rows, area, drawn.borrow().model.rows.len());
+            let _ = draw_keys(cr, &drawn.borrow(), theme_palette(area), &spans, width as f64, height as f64);
         });
-        let drag = gtk::GestureDrag::new();
-        let s = sender.clone();
-        drag.connect_drag_begin(move |_, x, y| s.input(TimelineMsg::DragBegin(x, y)));
-        let s = sender.clone();
-        drag.connect_drag_update(move |g, dx, _| {
-            if let Some((x, _)) = g.start_point() {
-                s.input(TimelineMsg::DragTo(x + dx));
-            }
-        });
-        area.add_controller(drag);
+        scrub_on(&area, &sender);
+        let body = gtk::Paned::new(gtk::Orientation::Horizontal);
+        body.set_start_child(Some(&list));
+        body.set_end_child(Some(&area));
+        body.set_vexpand(true);
+        for paned in [&header, &body] {
+            paned.set_position(OUTLINER_W);
+            paned.set_shrink_start_child(false);
+            paned.set_resize_start_child(false);
+        }
+        body.bind_property("position", &header, "position").bidirectional().build();
+        // The ruler reads the key area's width: redraw it when that changes.
+        let r = ruler.clone();
+        area.connect_resize(move |_, _, _| r.queue_draw());
         let scroller = gtk::ScrolledWindow::new();
         scroller.set_hscrollbar_policy(gtk::PolicyType::Never);
-        scroller.set_child(Some(&area));
+        scroller.set_child(Some(&body));
         scroller.set_vexpand(true);
 
         root.append(&bar);
+        root.append(&header);
         root.append(&scroller);
-        let widgets = TimelineWidgets { area, play, animations, time, snap, grid };
+        let timing = [
+            play.clone().upcast(),
+            animations.clone().upcast(),
+            snap.clone().upcast(),
+            grid.clone().upcast(),
+        ];
+        let widgets = TimelineWidgets { ruler, area, play, animations, time, snap, grid, keys, timing };
         ComponentParts { model, widgets }
     }
 
@@ -495,31 +526,12 @@ impl SimpleComponent for Timeline {
                 }
                 drawn.model = model;
             }
+            TimelineMsg::SetLayers(model) => self.layers.emit(LayersMsg::SetModel(model)),
             TimelineMsg::SetPlayhead(t) => drawn.playhead = t,
             TimelineMsg::SetPlaying(playing) => self.playing = playing,
-            TimelineMsg::DragBegin(x, y) => {
-                self.scrubbing = false;
-                match hit(&drawn.model, x, y) {
-                    Hit::Time => {
-                        self.scrubbing = true;
-                        drop(drawn);
-                        SimpleComponent::update(self, TimelineMsg::DragTo(x), sender);
-                    }
-                    Hit::Expander(i) => {
-                        let _ = sender.output(TimelineOutput::ToggleExpand(drawn.model.rows[i].node));
-                    }
-                    Hit::Row(i) => {
-                        let _ = sender.output(TimelineOutput::Select(Some(drawn.model.rows[i].node)));
-                    }
-                    Hit::Nothing => {
-                        let _ = sender.output(TimelineOutput::Select(None));
-                    }
-                }
-            }
-            TimelineMsg::DragTo(x) => {
-                let width = self.width.get();
-                let layout = Layout { width, duration: drawn.model.duration };
-                if self.scrubbing && drawn.model.animation.is_some() {
+            TimelineMsg::ScrubAt(x) => {
+                let layout = Layout { width: self.width.get(), duration: drawn.model.duration };
+                if drawn.model.animation.is_some() {
                     let t = scrub_time(&drawn.model, &layout, x);
                     drawn.playhead = t;
                     self.playing = false;
@@ -547,6 +559,14 @@ impl SimpleComponent for Timeline {
                 {
                     let _ = sender.output(TimelineOutput::SetGrid(tps));
                 }
+            }
+            TimelineMsg::KeysToggled(shown) => {
+                if shown == drawn.model.hide_keys {
+                    let _ = sender.output(TimelineOutput::SetHideKeys(!shown));
+                }
+            }
+            TimelineMsg::Layers(out) => {
+                let _ = sender.output(TimelineOutput::Layers(out));
             }
         }
     }
@@ -583,14 +603,35 @@ impl SimpleComponent for Timeline {
         }
         widgets.snap.set_active(model.snap);
 
-        widgets.time.set_label(&if model.animation.is_some() {
+        let shown = !model.hide_keys;
+        widgets.keys.set_active(shown);
+        widgets.ruler.set_visible(shown);
+        widgets.area.set_visible(shown);
+        for w in &widgets.timing {
+            w.set_visible(shown);
+        }
+        widgets.time.set_label(&if !shown {
+            String::new()
+        } else if model.animation.is_some() {
             format!("{:.2} s / {:.2} s", drawn.playhead.as_secs_f64(), model.duration.as_secs_f64())
         } else {
             "No animations".to_owned()
         });
-        widgets.area.set_content_height((RULER_H + ROW_H * model.rows.len() as f64) as i32 + 8);
+        widgets.ruler.queue_draw();
         widgets.area.queue_draw();
     }
+}
+
+/// Where each of the outliner's first `n` rows sits in `area`, top and
+/// height: the keys line up with whatever height the theme gives rows.
+fn row_spans(list: &gtk::ListBox, area: &gtk::DrawingArea, n: usize) -> Vec<(f64, f64)> {
+    (0..n)
+        .map_while(|i| {
+            let row = list.row_at_index(i as i32)?;
+            let b = row.compute_bounds(area)?;
+            Some((b.y() as f64, b.height() as f64))
+        })
+        .collect()
 }
 
 fn list_strings(dropdown: &gtk::DropDown) -> Vec<String> {
@@ -611,9 +652,6 @@ pub struct Palette {
     label: Rgb,
     end: Rgb,
     separator: Rgb,
-    expander: Rgb,
-    name: Rgb,
-    dim_name: Rgb,
     key_span: Rgb,
     key: Rgb,
     summary_key: Rgb,
@@ -628,9 +666,6 @@ impl Palette {
         label: (0.65, 0.65, 0.7),
         end: (0.5, 0.5, 0.56),
         separator: (0.28, 0.28, 0.31),
-        expander: (0.7, 0.7, 0.75),
-        name: (0.85, 0.85, 0.88),
-        dim_name: (0.5, 0.5, 0.54),
         key_span: (0.35, 0.55, 0.85),
         key: (0.9, 0.9, 0.95),
         summary_key: (0.6, 0.6, 0.66),
@@ -643,9 +678,6 @@ impl Palette {
         label: (0.35, 0.35, 0.4),
         end: (0.5, 0.5, 0.56),
         separator: (0.82, 0.82, 0.85),
-        expander: (0.35, 0.35, 0.4),
-        name: (0.12, 0.12, 0.14),
-        dim_name: (0.55, 0.55, 0.6),
         key_span: (0.35, 0.55, 0.85),
         key: (0.15, 0.15, 0.2),
         summary_key: (0.5, 0.5, 0.56),
@@ -663,7 +695,8 @@ fn rgb(cr: &gtk::cairo::Context, (r, g, b): Rgb) {
     cr.set_source_rgb(r, g, b);
 }
 
-fn draw(
+/// The ruler: tick marks, whole-second labels, and the playhead's head.
+fn draw_ruler(
     cr: &gtk::cairo::Context,
     drawn: &Drawn,
     pal: &Palette,
@@ -672,29 +705,61 @@ fn draw(
 ) -> Result<(), gtk::cairo::Error> {
     let model = &drawn.model;
     let layout = Layout { width, duration: model.duration };
-    rgb(cr, pal.background);
+    rgb(cr, pal.name_column);
     cr.paint()?;
     cr.set_font_size(11.0);
     cr.set_line_width(1.0);
-
-    // Grid: faint ticks, brighter whole seconds, labels on the ruler.
     for tick in layout.ticks(model.grid) {
         let x = tick.x.floor() + 0.5;
-        if tick.major {
-            rgb(cr, pal.major_tick);
-        } else {
-            rgb(cr, pal.minor_tick);
-        }
-        cr.move_to(x, if tick.major { RULER_H - 8.0 } else { RULER_H - 4.0 });
+        rgb(cr, if tick.major { pal.major_tick } else { pal.minor_tick });
+        cr.move_to(x, if tick.major { height - 8.0 } else { height - 4.0 });
         cr.line_to(x, height);
         cr.stroke()?;
         if let Some(label) = &tick.label {
             rgb(cr, pal.label);
-            cr.move_to(x + 3.0, RULER_H - 9.0);
+            cr.move_to(x + 3.0, height - 9.0);
             cr.show_text(label)?;
         }
     }
-    // End of the animation.
+    rgb(cr, pal.separator);
+    cr.move_to(0.0, height - 0.5);
+    cr.line_to(width, height - 0.5);
+    cr.stroke()?;
+    if model.animation.is_some() {
+        let x = layout.x_of(drawn.playhead).floor() + 0.5;
+        cr.set_source_rgb(0.95, 0.25, 0.3);
+        cr.rectangle(x - 4.0, 2.0, 8.0, height - 6.0);
+        cr.fill()?;
+        cr.move_to(x, height - 4.0);
+        cr.line_to(x, height);
+        cr.stroke()?;
+    }
+    Ok(())
+}
+
+/// The key area: grid lines, each row's keys at `spans` (the outliner's
+/// rows), the selection, the end of the animation, and the playhead.
+fn draw_keys(
+    cr: &gtk::cairo::Context,
+    drawn: &Drawn,
+    pal: &Palette,
+    spans: &[(f64, f64)],
+    width: f64,
+    height: f64,
+) -> Result<(), gtk::cairo::Error> {
+    let model = &drawn.model;
+    let layout = Layout { width, duration: model.duration };
+    rgb(cr, pal.background);
+    cr.paint()?;
+    cr.set_line_width(1.0);
+
+    for tick in layout.ticks(model.grid) {
+        let x = tick.x.floor() + 0.5;
+        rgb(cr, if tick.major { pal.major_tick } else { pal.minor_tick });
+        cr.move_to(x, 0.0);
+        cr.line_to(x, height);
+        cr.stroke()?;
+    }
     if model.animation.is_some() {
         let x = layout.x_of(model.duration).floor() + 0.5;
         rgb(cr, pal.end);
@@ -703,60 +768,25 @@ fn draw(
         cr.stroke()?;
     }
 
-    // Rows: name column, separators, and key marks.
-    rgb(cr, pal.name_column);
-    cr.rectangle(0.0, 0.0, NAME_W, height);
-    cr.fill()?;
-    for (i, row) in model.rows.iter().enumerate() {
-        let y = RULER_H + i as f64 * ROW_H;
+    for (row, &(y, h)) in model.rows.iter().zip(spans) {
         if model.selected.contains(&row.node) {
             cr.set_source_rgba(0.25, 0.45, 0.8, 0.45);
-            cr.rectangle(0.0, y, width, ROW_H);
+            cr.rectangle(0.0, y, width, h);
             cr.fill()?;
         }
         rgb(cr, pal.separator);
-        cr.move_to(0.0, (y + ROW_H).floor() + 0.5);
-        cr.line_to(width, (y + ROW_H).floor() + 0.5);
+        cr.move_to(0.0, (y + h).floor() - 0.5);
+        cr.line_to(width, (y + h).floor() - 0.5);
         cr.stroke()?;
-        let indent = indent_x(row.depth);
-        if row.has_children {
-            // ▸ collapsed, ▾ expanded.
-            let (cx, cy) = (indent + EXPANDER_W / 2.0, y + ROW_H / 2.0);
-            rgb(cr, pal.expander);
-            if row.expanded {
-                cr.move_to(cx - 4.0, cy - 2.0);
-                cr.line_to(cx + 4.0, cy - 2.0);
-                cr.line_to(cx, cy + 3.0);
-            } else {
-                cr.move_to(cx - 2.0, cy - 4.0);
-                cr.line_to(cx + 3.0, cy);
-                cr.line_to(cx - 2.0, cy + 4.0);
-            }
-            cr.close_path();
-            cr.fill()?;
-        }
-        if row.dim {
-            rgb(cr, pal.dim_name);
-        } else {
-            rgb(cr, pal.name);
-        }
-        cr.move_to(indent + EXPANDER_W, y + ROW_H - 7.0);
-        cr.show_text(&row.name)?;
-        // A collapsed row's keys stand for its subtree: dimmer.
-        let summary = row.has_children && !row.expanded;
-
         if let (Some(first), Some(last)) = (row.keys.first(), row.keys.last()) {
             cr.set_source_rgba(pal.key_span.0, pal.key_span.1, pal.key_span.2, 0.35);
-            cr.rectangle(layout.x_of(*first), y + 4.0, layout.x_of(*last) - layout.x_of(*first), ROW_H - 8.0);
+            cr.rectangle(layout.x_of(*first), y + 4.0, layout.x_of(*last) - layout.x_of(*first), h - 8.0);
             cr.fill()?;
         }
-        if summary {
-            rgb(cr, pal.summary_key);
-        } else {
-            rgb(cr, pal.key);
-        }
+        // A collapsed row's keys stand for its subtree: dimmer.
+        rgb(cr, if row.summary { pal.summary_key } else { pal.key });
         for &key in &row.keys {
-            let (x, cy, r) = (layout.x_of(key), y + ROW_H / 2.0, 4.0);
+            let (x, cy, r) = (layout.x_of(key), y + h / 2.0, 4.0);
             cr.move_to(x, cy - r);
             cr.line_to(x + r, cy);
             cr.line_to(x, cy + r);
@@ -765,18 +795,11 @@ fn draw(
             cr.fill()?;
         }
     }
-    rgb(cr, pal.separator);
-    cr.move_to(0.0, RULER_H - 0.5);
-    cr.line_to(width, RULER_H - 0.5);
-    cr.stroke()?;
 
-    // Playhead.
     if model.animation.is_some() {
         let x = layout.x_of(drawn.playhead).floor() + 0.5;
         cr.set_source_rgb(0.95, 0.25, 0.3);
-        cr.rectangle(x - 4.0, 2.0, 8.0, RULER_H - 6.0);
-        cr.fill()?;
-        cr.move_to(x, RULER_H - 4.0);
+        cr.move_to(x, 0.0);
         cr.line_to(x, height);
         cr.stroke()?;
     }
@@ -817,7 +840,6 @@ mod tests {
         let root = project.compositions[&STAGE].root_node().unwrap();
         let ids: Vec<_> = model.rows.iter().map(|r| r.node).collect();
         assert_eq!(ids, root.children, "top-level nodes in child order");
-        assert!(model.rows.iter().all(|r| r.depth == 0));
         for row in &model.rows {
             let mut expected: Vec<Time> = main
                 .tracks
@@ -827,7 +849,7 @@ mod tests {
                 .collect();
             expected.sort();
             expected.dedup();
-            assert_eq!(row.keys, expected, "{}", row.name);
+            assert_eq!(row.keys, expected, "{}", row.node);
         }
         assert!(model.rows.iter().any(|r| !r.keys.is_empty()), "the sample animates something");
         assert!(model.rows.iter().any(|r| r.keys.is_empty()), "and leaves something alone");
@@ -839,7 +861,7 @@ mod tests {
         project.director = backstage_core::Project::director_for(BALL, &project.compositions);
         let model = build(&project, Some(BALL_SQUASH));
         assert_eq!(model.animations.len(), 2);
-        assert_eq!(model.rows.iter().map(|r| (r.node, r.depth)).collect::<Vec<_>>(), [(BALL_BODY, 0)]);
+        assert_eq!(model.rows.iter().map(|r| r.node).collect::<Vec<_>>(), [BALL_BODY]);
         let squash = &project.compositions[&BALL].animations[&BALL_SQUASH];
         assert_eq!(model.duration, squash.duration);
 
@@ -853,8 +875,8 @@ mod tests {
         ground.children = vec![EYES];
         stage.nodes.get_mut(&STAGE_ROOT).unwrap().children.retain(|&n| n != EYES);
         let model = build(&project, Some(STAGE_MAIN));
-        let depths: Vec<_> = model.rows.iter().map(|r| (r.node, r.depth)).collect();
-        assert_eq!(&depths[..2], [(GROUND, 0), (EYES, 1)]);
+        let nodes: Vec<_> = model.rows.iter().map(|r| r.node).collect();
+        assert_eq!(&nodes[..2], [GROUND, EYES], "a child follows its parent");
     }
 
     #[test]
@@ -898,8 +920,9 @@ mod tests {
         let open = TimelineModel::build(&project, STAGE, Some(STAGE_MAIN), &BTreeSet::from([GROUP]));
         let rows = visible_rows(comp, &BTreeSet::from([GROUP]));
         assert_eq!(
-            open.rows.iter().map(|r| (r.node, r.depth)).collect::<Vec<_>>(),
-            rows.iter().map(|r| (r.node, r.depth)).collect::<Vec<_>>()
+            open.rows.iter().map(|r| (r.node, r.summary)).collect::<Vec<_>>(),
+            rows.iter().map(|r| (r.node, r.has_children && !r.expanded)).collect::<Vec<_>>(),
+            "one row per outliner row"
         );
         assert!(open.rows[0].keys.is_empty(), "the group itself has no keys");
 
@@ -917,31 +940,14 @@ mod tests {
         });
         let closed = TimelineModel::build(&project, STAGE, Some(STAGE_MAIN), &BTreeSet::new());
         assert_eq!(closed.rows.len(), 3);
-        assert_eq!((closed.rows[0].node, closed.rows[0].expanded), (GROUP, false));
+        assert_eq!((closed.rows[0].node, closed.rows[0].summary), (GROUP, true));
         assert_eq!(closed.rows[0].keys, [secs(1, 2)]);
-    }
-
-    #[test]
-    fn presses_select_rows_clear_the_selection_or_scrub() {
-        let project = sample::bounce();
-        let model = build(&project, Some(STAGE_MAIN));
-        let n = model.rows.len();
-        assert_eq!(hit(&model, 10.0, RULER_H + 1.0), Hit::Row(0));
-        assert_eq!(hit(&model, 10.0, RULER_H + ROW_H * (n as f64 - 0.5)), Hit::Row(n - 1));
-        assert_eq!(hit(&model, 10.0, RULER_H + ROW_H * n as f64 + 1.0), Hit::Nothing);
-        assert_eq!(hit(&model, 10.0, 5.0), Hit::Time, "the ruler");
-        assert_eq!(hit(&model, NAME_W + 1.0, RULER_H + 1.0), Hit::Time, "the key area");
-
-        let grouped = build(&crate::tree::tests::grouped(), Some(STAGE_MAIN));
-        assert_eq!(hit(&grouped, indent_x(0) + 2.0, RULER_H + 1.0), Hit::Expander(0));
-        assert_eq!(hit(&grouped, indent_x(0) + EXPANDER_W + 2.0, RULER_H + 1.0), Hit::Row(0));
-        assert_eq!(hit(&grouped, indent_x(1) + 2.0, RULER_H + ROW_H + 1.0), Hit::Row(1), "no children");
     }
 
     #[test]
     fn x_and_time_round_trip() {
         let layout = Layout { width: 972.0, duration: Time::from_secs(4) };
-        assert_eq!(layout.x_of(Time::ZERO), NAME_W);
+        assert_eq!(layout.x_of(Time::ZERO), START_X);
         assert_eq!(layout.x_of(Time::from_secs(4)), 972.0 - PAD_R);
         for t in [secs(0, 1), secs(1, 3), secs(5, 2), secs(4, 1)] {
             let back = layout.time_at(layout.x_of(t));
@@ -953,13 +959,13 @@ mod tests {
     fn scrubbing_snaps_to_the_grid_and_stays_in_the_animation() {
         let project = sample::bounce();
         let mut model = build(&project, Some(STAGE_MAIN));
-        let layout = Layout { width: NAME_W + 400.0 + PAD_R, duration: Time::from_secs(4) }; // 100 px/s
+        let layout = Layout { width: START_X + 400.0 + PAD_R, duration: Time::from_secs(4) }; // 100 px/s
         model.grid = TimeGrid::new(60);
-        assert_eq!(scrub_time(&model, &layout, NAME_W + 50.4), secs(30, 60));
+        assert_eq!(scrub_time(&model, &layout, START_X + 50.4), secs(30, 60));
         model.grid = TimeGrid::new(24);
-        assert_eq!(scrub_time(&model, &layout, NAME_W + 50.4), secs(12, 24));
+        assert_eq!(scrub_time(&model, &layout, START_X + 50.4), secs(12, 24));
         model.snap = false;
-        let t = scrub_time(&model, &layout, NAME_W + 50.4);
+        let t = scrub_time(&model, &layout, START_X + 50.4);
         assert!((t.as_secs_f64() - 0.504).abs() < 1e-6, "{t}");
         model.snap = true;
         assert_eq!(scrub_time(&model, &layout, 0.0), Time::ZERO);

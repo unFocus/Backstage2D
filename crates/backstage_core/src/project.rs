@@ -182,11 +182,20 @@ pub struct EditorPrefs {
     /// Spatial grid spacing in stage pixels.
     pub spatial_grid: f32,
     pub spatial_snap: bool,
+    /// The timeline shows only its outliner, without the key area.
+    #[serde(skip_serializing_if = "is_false")]
+    pub hide_keys: bool,
 }
 
 impl Default for EditorPrefs {
     fn default() -> Self {
-        Self { time_grid: TimeGrid::new(60), time_snap: true, spatial_grid: 10.0, spatial_snap: false }
+        Self {
+            time_grid: TimeGrid::new(60),
+            time_snap: true,
+            spatial_grid: 10.0,
+            spatial_snap: false,
+            hide_keys: false,
+        }
     }
 }
 
