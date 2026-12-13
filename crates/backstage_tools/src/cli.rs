@@ -1,5 +1,6 @@
 //! The editor's command line: `backstage_tools [project.bs2d]`.
 
+use std::io;
 use std::path::{Path, PathBuf};
 
 pub const USAGE: &str = "usage: backstage_tools [project.bs2d]";
@@ -43,6 +44,18 @@ pub fn sibling_binary(exe: &Path, name: &str) -> PathBuf {
 
 fn sibling_binary_for(exe: &Path, name: &str, suffix: &str) -> PathBuf {
     exe.with_file_name(format!("{name}{suffix}"))
+}
+
+/// Wraps a failure to spawn a companion binary (`backstage_stage` or
+/// `backstage_player`) with its path and, when missing, how to build it,
+/// keeping the original [`io::ErrorKind`].
+pub fn spawn_error(binary: &Path, package: &str, err: io::Error) -> io::Error {
+    let detail = if err.kind() == io::ErrorKind::NotFound {
+        format!("{} not found ({err}); build it first with `cargo build -p {package}`", binary.display())
+    } else {
+        format!("{}: {err}", binary.display())
+    };
+    io::Error::new(err.kind(), detail)
 }
 
 #[cfg(test)]
@@ -90,5 +103,26 @@ mod tests {
             host.file_name().and_then(|n| n.to_str()),
             Some(format!("backstage_player{}", std::env::consts::EXE_SUFFIX).as_str())
         );
+    }
+
+    #[test]
+    fn spawn_error_names_the_missing_binary_and_keeps_error_kind() {
+        let missing = spawn_error(
+            Path::new("target/debug/backstage_stage.exe"),
+            "backstage_stage",
+            io::Error::new(io::ErrorKind::NotFound, "os error 2"),
+        );
+        assert_eq!(missing.kind(), io::ErrorKind::NotFound);
+        let msg = missing.to_string();
+        assert!(msg.contains("target/debug/backstage_stage.exe"), "{msg}");
+        assert!(msg.contains("cargo build -p backstage_stage"), "{msg}");
+
+        let busy = spawn_error(
+            Path::new("/tmp/player"),
+            "backstage_player",
+            io::Error::new(io::ErrorKind::PermissionDenied, "denied"),
+        );
+        assert_eq!(busy.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(busy.to_string(), "/tmp/player: denied");
     }
 }

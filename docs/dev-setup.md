@@ -139,11 +139,13 @@ uses `%TEMP%\backstage2d\` for runtime files and
 
 ## Running
 ```sh
+cargo build -p backstage_stage -p backstage_player    # companion binaries (or `cargo build --workspace`)
 cargo run -p backstage_tools                          # editor
 cargo run -p backstage_player -- samples/bounce.bs2m  # player (no editor); a project folder works too
 ```
-The editor starts `backstage_stage` from the same `target/` directory. The
-stage logs the GPU it picked, for example
+The editor starts `backstage_stage` (and `Play` starts `backstage_player`)
+from the same `target/` directory (`cargo run -p backstage_tools` alone only
+builds `backstage_tools`). The stage logs the GPU it picked, for example
 `backstage_stage: using AMD Radeon RX 6800 (RADV NAVI21) (Vulkan)`.
 
 By default the editor opens the built-in bounce sample. To open a project

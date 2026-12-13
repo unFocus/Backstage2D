@@ -116,7 +116,8 @@ impl Supervisor {
             .arg("--connect")
             .arg(listener.local_addr()?.to_string())
             .env(TOKEN_ENV, token.to_hex())
-            .spawn()?;
+            .spawn()
+            .map_err(|e| crate::cli::spawn_error(&self.stage_binary, "backstage_stage", e))?;
         let stage_pid = child.id();
         self.child = Some(child);
 
