@@ -2,7 +2,8 @@
 
 use crate::health::{AfterExit, StageHealth};
 use crate::import;
-use crate::layers::{self, Layers, LayersModel, LayersMsg, LayersOutput};
+use crate::imports::{Imports, ImportsModel, ImportsMsg};
+use crate::layers::{self, LayersModel, LayersOutput};
 use crate::library::{Library, LibraryModel, LibraryMsg, LibraryOutput};
 use crate::path;
 use crate::play::{Player, PlayerEvent};
@@ -190,10 +191,10 @@ pub struct App {
     /// An import's request, and the instance it places in a composition:
     /// selected when the stage commits it.
     pending_select: Option<(u64, CompId, NodeId)>,
-    layers: Controller<Layers>,
     library: Controller<Library>,
-    /// Expanded tree nodes: editor session state, shared by Layers and the
-    /// timeline.
+    imports: Controller<Imports>,
+    /// Expanded tree nodes: editor session state, for the timeline's
+    /// outliner and its keys.
     expanded: BTreeSet<NodeId>,
     /// The breadcrumb: the edited composition, entered from the root.
     /// Session state; `[root]` when a document opens.
@@ -238,7 +239,6 @@ pub enum AppMsg {
     /// Enter: play or pause the timeline.
     TogglePlay,
     Properties(PropertiesOutput),
-    Layers(LayersOutput),
     Library(LibraryOutput),
     /// Escape: cancel the drag on the stage, if one is held, or else
     /// select nothing.
@@ -368,10 +368,12 @@ impl SimpleComponent for App {
                 },
             },
 
+            #[name = "main_paned"]
             gtk::Paned {
                 set_orientation: gtk::Orientation::Vertical,
-                set_position: 660,
                 set_shrink_end_child: false,
+                // The timeline keeps its height; the stage takes the rest.
+                set_resize_end_child: false,
 
                 #[wrap(Some)]
                 set_start_child = &gtk::Paned {
@@ -383,7 +385,7 @@ impl SimpleComponent for App {
                         set_orientation: gtk::Orientation::Vertical,
                         set_position: 260,
                         set_start_child: Some(&library_widget),
-                        set_end_child: Some(&layers_widget),
+                        set_end_child: Some(&imports_widget),
                     },
 
                     #[wrap(Some)]
@@ -499,8 +501,8 @@ impl SimpleComponent for App {
             selection: Vec::new(),
             selection_sync: SelectionSync::default(),
             pending_select: None,
-            layers: Layers::builder().launch(()).forward(sender.input_sender(), AppMsg::Layers),
             library: Library::builder().launch(()).forward(sender.input_sender(), AppMsg::Library),
+            imports: Imports::builder().launch(()).detach(),
             expanded: BTreeSet::new(),
             path: Vec::new(),
             crumbs: gtk::Box::new(gtk::Orientation::Horizontal, 2),
@@ -519,7 +521,7 @@ impl SimpleComponent for App {
         let stage_view = &model.stage_view;
         let timeline_widget = model.timeline.widget().clone();
         let properties_widget = model.properties.widget().clone();
-        let layers_widget = model.layers.widget().clone();
+        let imports_widget = model.imports.widget().clone();
         let library_widget = model.library.widget().clone();
         let crumbs_widget = &model.crumbs;
         crumbs_widget.add_css_class("backstage-crumbs");
@@ -529,6 +531,15 @@ impl SimpleComponent for App {
         crumbs_widget.set_margin_top(8);
         let hamburger = menubar(false);
         let widgets = view_output!();
+        // The timeline (with its outliner) starts TIMELINE_H tall, whatever
+        // height the window opens at.
+        let placed = std::cell::Cell::new(false);
+        widgets.main_paned.connect_max_position_notify(move |p| {
+            if !placed.get() && p.max_position() > TIMELINE_H * 2 {
+                placed.set(true);
+                p.set_position(p.max_position() - TIMELINE_H);
+            }
+        });
         root.add_controller(shortcuts(&sender));
         register_file_actions(&root, &sender);
         if uses_native_menubar(cfg!(target_os = "macos")) {
@@ -613,7 +624,6 @@ impl SimpleComponent for App {
             AppMsg::Timeline(out) => self.on_timeline(out),
             AppMsg::TogglePlay => self.toggle_play(),
             AppMsg::Properties(out) => self.on_properties(out),
-            AppMsg::Layers(out) => self.on_layers(out),
             AppMsg::Library(out) => self.on_library(out),
             AppMsg::Escape if self.stage_held => self.supervisor.send(&ToStage::CancelGesture),
             AppMsg::Escape => self.select(None),
@@ -868,8 +878,9 @@ impl App {
         self.timeline.widget().set_sensitive(self.copy.is_some());
         let Some(copy) = &self.copy else {
             self.timeline.emit(TimelineMsg::SetModel(TimelineModel::default()));
-            self.layers.emit(LayersMsg::SetModel(LayersModel::default()));
+            self.timeline.emit(TimelineMsg::SetLayers(LayersModel::default()));
             self.library.emit(LibraryMsg::SetModel(LibraryModel::default()));
+            self.imports.emit(ImportsMsg::SetModel(ImportsModel::default()));
             self.properties.emit(PropertiesMsg::SetModel(PropertiesModel::Document {
                 name: String::new(),
                 settings: Default::default(),
@@ -911,8 +922,9 @@ impl App {
         }
         self.timeline.emit(TimelineMsg::SetModel(timeline));
         self.properties.emit(PropertiesMsg::SetModel(properties));
-        self.layers.emit(LayersMsg::SetModel(layers));
+        self.timeline.emit(TimelineMsg::SetLayers(layers));
         self.library.emit(LibraryMsg::SetModel(LibraryModel::build(project, comp)));
+        self.imports.emit(ImportsMsg::SetModel(ImportsModel::build(project, copy.assets())));
         self.show_playhead();
         self.show_crumbs();
     }
@@ -1002,8 +1014,8 @@ impl App {
     fn on_timeline(&mut self, out: TimelineOutput) {
         match out {
             TimelineOutput::Scrub(t) => self.seek(t),
-            TimelineOutput::Select(node) => self.select(node),
-            TimelineOutput::ToggleExpand(node) => self.toggle_expand(node),
+            TimelineOutput::Layers(out) => self.on_layers(out),
+            TimelineOutput::SetHideKeys(hide) => self.set_prefs(|p| p.hide_keys = hide),
             TimelineOutput::TogglePlay => self.toggle_play(),
             TimelineOutput::PickAnimation(id) => {
                 self.playhead.pick(Some(id));
@@ -1441,7 +1453,7 @@ impl App {
                 self.run_smoke_step(step, sender);
             }
             Some(SmokeStep::Select) => {
-                // The same path as clicking the first row in Layers.
+                // The same path as clicking the first row in the outliner.
                 let first = self.copy.as_ref().and_then(|c| {
                     let comp = c.document().project().home_composition()?;
                     comp.root_node()?.children.first().copied()
@@ -2127,7 +2139,19 @@ fn new_copy(project: Project, assets: AssetFiles, dir: Option<&Path>) -> anyhow:
     Ok(copy)
 }
 
+/// The timeline's starting height.
+const TIMELINE_H: i32 = 240;
+
 const CSS: &str = "
+.backstage-layers row {
+    min-height: 0;
+    padding: 0;
+}
+.backstage-flag {
+    min-height: 0;
+    min-width: 0;
+    padding: 1px 3px;
+}
 .backstage-panel-title {
     font-weight: bold;
     padding: 6px 8px;

@@ -196,8 +196,8 @@ starts, the files of any owner whose lock is free (a process that died).
 - **Ctrl+Z / Ctrl+Shift+Z** (`⌘Z` / `⇧⌘Z` on macOS): undo and redo (or the header buttons).
 - **Enter:** play or pause the timeline. Dragging on the timeline scrubs.
 - **Escape:** cancel a drag on the stage, or else clear the selection.
-- **F2** or a double-click renames a layer.
-- **Double-click** a composition in the Library, or an instance in Layers,
+- **F2** or a double-click renames a row in the timeline's outliner.
+- **Double-click** a composition in the Library, or an instance in the timeline's outliner,
   to edit that composition; the breadcrumb over the stage goes back.
 - **Arrow keys:** nudge the selection by 1 px, or 10 with Shift (animated
   properties get a key at the playhead, as stage drags do).

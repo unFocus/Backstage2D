@@ -138,7 +138,7 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   selection. The arrow keys nudge the selection by 1 px, or 10 with Shift.
   Ctrl+' turns grid snapping on or off (and shows the grid; spacing in
   the Properties panel's document view). F2 (or a double-click) renames
-  the selected layer. Window shortcuts step aside
+  the selected row in the timeline's outliner. Window shortcuts step aside
   for focused text fields, spin buttons, and popovers
   (`keys_belong_to_focus` in `app.rs`).
 - The editor owns the playhead and sends it with `ToStage::Transport`,
@@ -170,7 +170,7 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
 - The stage reports where it sits in the stage section with
   `ToTools::Framing` (logical pixels).
 - Double-clicking a composition in the Library, or an
-  instance in Layers, edits that composition; the breadcrumb over the
+  instance in the timeline's outliner, edits that composition; the breadcrumb over the
   stage goes back.
 
 ## Architecture rules (enforced by `dependency_boundaries.rs`)
@@ -353,7 +353,12 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   whole projects), lookups before any change, and a case in the
   random-edit proptest picker (`backstage_core/src/test_util.rs`).
 
-## Editor panels (M3)
+## Editor panels (M3; roles in `docs/specs/editor-panels.md`)
+- The timeline holds the outliner (`layers.rs`, a child component of
+  `timeline.rs`); there's no Layers panel. The Library lists production
+  items (compositions, bitmaps, fonts, sounds), and Imports
+  (`imports.rs`) the files behind them. Put new UI in one of these roles
+  before adding a panel.
 - Each panel is a relm4 component in `backstage_tools` with a **pure model
   built from the project** (unit-tested without GTK) and a thin GTK part.
   The app rebuilds every model in `refresh_panels()` after each commit,

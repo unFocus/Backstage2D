@@ -1,7 +1,8 @@
-//! The Layers panel: the edited composition's node tree (the outliner).
-//! It owns structure: selection, expanding and collapsing, renaming, and
-//! the editor-only hide/lock/outline toggles. The timeline shows the same
-//! rows ([`crate::tree::visible_rows`]).
+//! The outliner: the edited composition's node tree, as the timeline's
+//! left column (the timeline draws each row's keys beside it). It owns
+//! structure: selection, expanding and collapsing, renaming, and the
+//! editor-only hide/lock/outline toggles. Rows are
+//! [`crate::tree::visible_rows`], the same ones the timeline's keys follow.
 
 use crate::tree::TreeRow;
 use backstage_core::{Command, CompId, Entry, NodeId, Project, editor};
@@ -88,26 +89,21 @@ impl SimpleComponent for Layers {
     type Init = ();
     type Input = LayersMsg;
     type Output = LayersOutput;
-    type Root = gtk::Box;
+    /// The bare list: the timeline puts it in its scroller, beside the keys.
+    type Root = gtk::ListBox;
     type Widgets = LayersWidgets;
 
     fn init_root() -> Self::Root {
-        let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        root.add_css_class("backstage-panel");
-        root
-    }
-
-    fn init(_: (), root: Self::Root, sender: ComponentSender<Self>) -> ComponentParts<Self> {
-        let model = Layers { model: LayersModel::default(), renaming: None, quiet: Rc::default() };
-
-        let heading = gtk::Label::new(Some("Layers"));
-        heading.set_xalign(0.0);
-        heading.add_css_class("backstage-panel-title");
-        root.append(&heading);
-
         let list = gtk::ListBox::new();
         list.set_selection_mode(gtk::SelectionMode::Single);
         list.add_css_class("backstage-layers");
+        list.set_vexpand(true);
+        list
+    }
+
+    fn init(_: (), list: Self::Root, sender: ComponentSender<Self>) -> ComponentParts<Self> {
+        let model = Layers { model: LayersModel::default(), renaming: None, quiet: Rc::default() };
+
         let (s, quiet) = (sender.clone(), model.quiet.clone());
         list.connect_row_selected(move |_, row| {
             if !quiet.get() {
@@ -124,12 +120,15 @@ impl SimpleComponent for Layers {
             glib::Propagation::Proceed
         });
         list.add_controller(keys);
-
-        let scroller = gtk::ScrolledWindow::new();
-        scroller.set_hscrollbar_policy(gtk::PolicyType::Never);
-        scroller.set_vexpand(true);
-        scroller.set_child(Some(&list));
-        root.append(&scroller);
+        // A press below the last row clears the selection.
+        let below = gtk::GestureClick::new();
+        let (s, l) = (sender.clone(), list.clone());
+        below.connect_pressed(move |_, _, _, y| {
+            if l.row_at_y(y as i32).is_none() {
+                s.input(LayersMsg::RowSelected(None));
+            }
+        });
+        list.add_controller(below);
 
         ComponentParts { model, widgets: LayersWidgets { list, built: None } }
     }
