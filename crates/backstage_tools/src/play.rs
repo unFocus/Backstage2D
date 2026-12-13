@@ -6,8 +6,8 @@
 //!
 //! Game code will run here, never in the editing stage (ADR 0008).
 
-use std::collections::VecDeque;
-use std::io::{self, BufRead, BufReader};
+use crate::stderr_tail::StderrTail;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -75,16 +75,7 @@ impl Player {
         let run = NEXT_RUN.fetch_add(1, Ordering::Relaxed);
         let state = Arc::new(Run { child: Mutex::new(Some(child)) });
         let watched = state.clone();
-        std::thread::Builder::new().name(format!("player-{run}")).spawn(move || {
-            let mut tail = VecDeque::with_capacity(TAIL_LINES);
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                eprintln!("player: {line}");
-                if tail.len() == TAIL_LINES {
-                    tail.pop_front();
-                }
-                tail.push_back(line);
-            }
-            let tail = Vec::from(tail);
+        StderrTail::follow(stderr, format!("player-{run}"), "player: ", TAIL_LINES, move |tail| {
             let report = match reap(&watched) {
                 Some(Ok(status)) => exit_report(status, &tail),
                 Some(Err(e)) => Some(format!("Could not wait for the player: {e}")),

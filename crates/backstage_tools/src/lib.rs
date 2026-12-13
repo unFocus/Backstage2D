@@ -18,6 +18,7 @@ pub mod recovery;
 pub mod selection;
 pub mod smoke;
 pub mod stage_view;
+pub mod stderr_tail;
 pub mod supervisor;
 pub mod timeline;
 pub mod tree;
