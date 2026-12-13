@@ -170,11 +170,20 @@ its milestone or "Later".
   `pid_alive`), and the tools library's tests no longer start processes.
   Done: no recurrence for a few weeks of `scripts/check.sh` runs, or, if
   it comes back, `resume` retried briefly.
-- **Windows dark mode is read once** (`appearance::follow_system`, the
-  `cfg(windows)` one): it reads `AppsUseLightTheme` at startup, while Linux
-  follows the portal's changes live. Done: switching Windows between light
-  and dark restyles a running editor (`WM_SETTINGCHANGE`, or a registry
-  change notification).
+- **Windows dark mode is read once, through `reg.exe`**
+  (`appearance::follow_system`, the `cfg(windows)` one): it runs `reg query`
+  and parses its text at startup, while Linux follows the portal's changes
+  live. Done: the value is read directly with `windows-sys`'s registry
+  functions (already in `Cargo.lock`; no subprocess, no text parsing), and a
+  registry change notification on the key restyles a running editor when
+  Windows switches between light and dark.
+- **Nothing checks the Windows bundle on a clean machine**
+  (`scripts/bundle-windows.ps1`): it copies only the GTK DLLs its own PE
+  import reader finds, so a parsing gap shows up only as a missing DLL on
+  someone else's machine. Done: Windows CI builds the bundle and starts the
+  editor from it with GTK's folder off `PATH` (a smoke mode that exits on
+  its own), or the script copies every DLL in GTK's `bin` and the reader
+  goes.
 - **Help menu is a stub** (`help_menu_sections` in
   `backstage_tools/src/app.rs`): `app.help` is unregistered, so Help →
   Backstage2D Help is always disabled, and there's no `app.about` or

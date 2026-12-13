@@ -3,6 +3,7 @@
 //! Each start is a new *session*. Events from older sessions are tagged with
 //! their session number so the UI can ignore them after a restart.
 
+use crate::stderr_tail::StderrTail;
 use backstage_core::{CompId, Entry, NodeId};
 use backstage_protocol::{
     CursorKind, FrameRing, PROTOCOL_VERSION, PickMode, TOKEN_ENV, ToStage, ToTools, Token, link,
@@ -11,15 +12,16 @@ use backstage_protocol::{
 use gtk::glib;
 use relm4::gtk;
 use std::io;
-use std::io::BufRead;
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStderr, Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// How many of the stage's last stderr lines explain an early exit.
+const STDERR_LINES: usize = 4;
 
 /// Session numbers are unique across all supervisors in this process, so an
 /// event can always be told apart from an older session's.
@@ -121,7 +123,8 @@ impl Supervisor {
             .spawn()
             .map_err(|e| crate::cli::spawn_error(&self.stage_binary, "backstage_stage", e))?;
         let stage_pid = child.id();
-        let stderr = StageStderr::follow(child.stderr.take().expect("stderr is piped"), session)?;
+        let stderr = child.stderr.take().expect("stderr is piped");
+        let stderr = StderrTail::follow(stderr, format!("stage-stderr-{session}"), "", STDERR_LINES, drop)?;
         self.child = Some(child);
 
         let writer = self.writer.clone();
@@ -135,7 +138,7 @@ impl Supervisor {
                 Err(e) if e.kind() == io::ErrorKind::NotConnected => {
                     format!(
                         "stage exited before connecting: {}\nOut of date? `cargo build -p backstage_stage`",
-                        stderr.tail().unwrap_or_else(|| "no error output".into())
+                        last_words(&stderr.lines())
                     )
                 }
                 Err(e) => format!("stage did not connect: {e}"),
@@ -200,50 +203,10 @@ impl Drop for Supervisor {
     }
 }
 
-/// The stage's stderr, copied line by line to the editor's own (where the
-/// stage's logs have always gone), keeping the last few lines to explain an
-/// early exit. It closes when the stage exits.
-#[derive(Clone)]
-struct StageStderr(Arc<Mutex<StderrState>>);
-
-#[derive(Default)]
-struct StderrState {
-    tail: std::collections::VecDeque<String>,
-    closed: bool,
-}
-
-impl StageStderr {
-    const TAIL_LINES: usize = 4;
-
-    fn follow(stderr: ChildStderr, session: u64) -> io::Result<Self> {
-        let this = Self(Arc::default());
-        let shared = this.clone();
-        std::thread::Builder::new().name(format!("stage-stderr-{session}")).spawn(move || {
-            for line in io::BufReader::new(stderr).lines() {
-                let Ok(line) = line else { break };
-                eprintln!("{line}");
-                let mut state = shared.0.lock().unwrap();
-                if state.tail.len() == Self::TAIL_LINES {
-                    state.tail.pop_front();
-                }
-                state.tail.push_back(line);
-            }
-            shared.0.lock().unwrap().closed = true;
-        })?;
-        Ok(this)
-    }
-
-    /// Whether the stage has closed its stderr: it has exited.
-    fn closed(&self) -> bool {
-        self.0.lock().unwrap().closed
-    }
-
-    /// The last lines the stage wrote, joined, if any.
-    fn tail(&self) -> Option<String> {
-        let state = self.0.lock().unwrap();
-        let lines: Vec<&str> = state.tail.iter().map(|l| l.trim()).filter(|l| !l.is_empty()).collect();
-        (!lines.is_empty()).then(|| lines.join(" / "))
-    }
+/// A stage's last stderr lines on one line, for the banner.
+fn last_words(lines: &[String]) -> String {
+    let lines: Vec<&str> = lines.iter().map(|l| l.trim()).filter(|l| !l.is_empty()).collect();
+    if lines.is_empty() { "no error output".to_owned() } else { lines.join(" / ") }
 }
 
 /// A fresh secret for one session's link.

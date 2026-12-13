@@ -11,6 +11,7 @@
 //! serializing (`skip_serializing_if`), which only a self-describing format
 //! can read back; postcard can't.
 
+pub mod dirs;
 mod frame_ring;
 pub mod link;
 pub mod runtime;
@@ -22,7 +23,6 @@ use backstage_core::{
     AnimId, AssetFiles, AssetId, CompId, Entry, LoadError, NodeId, Project, SaveError, Time,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::ffi::OsString;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
@@ -340,45 +340,15 @@ pub fn read_message<T: DeserializeOwned>(r: &mut impl Read) -> io::Result<T> {
     postcard::from_bytes(&buf).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }
 
-/// Directory holding the stage's frame rings and Play's temporary movie,
-/// created on disk (`create_dir_all`) if it does not yet exist, and claimed
-/// for this process (see [`runtime`]) so another editor never sweeps our
-/// files away. Uses `$XDG_RUNTIME_DIR/backstage2d` when set; falls back to
-/// `<temp_dir>/bs2d` on macOS and `<temp_dir>/backstage2d` on Windows.
+/// Directory holding the stage's frame rings and Play's temporary movie
+/// ([`dirs::runtime_dir`] for where), created on disk if it does not yet
+/// exist, and claimed for this process (see [`runtime`]) so another editor
+/// never sweeps our files away.
 pub fn runtime_dir() -> io::Result<PathBuf> {
-    let dir =
-        runtime_dir_from(std::env::var_os("XDG_RUNTIME_DIR"), std::env::temp_dir(), RuntimeOs::CURRENT)?;
+    let dir = dirs::runtime_dir()?;
     std::fs::create_dir_all(&dir)?;
     runtime::claim(&dir)?;
     Ok(dir)
-}
-
-#[derive(Clone, Copy)]
-enum RuntimeOs {
-    Macos,
-    Windows,
-    Other,
-}
-
-impl RuntimeOs {
-    const CURRENT: Self = if cfg!(target_os = "macos") {
-        Self::Macos
-    } else if cfg!(windows) {
-        Self::Windows
-    } else {
-        Self::Other
-    };
-}
-
-fn runtime_dir_from(xdg: Option<OsString>, temp: PathBuf, os: RuntimeOs) -> io::Result<PathBuf> {
-    if let Some(base) = xdg.filter(|s| !s.is_empty()) {
-        return Ok(PathBuf::from(base).join("backstage2d"));
-    }
-    match os {
-        RuntimeOs::Macos => Ok(temp.join("bs2d")),
-        RuntimeOs::Windows => Ok(temp.join("backstage2d")),
-        RuntimeOs::Other => Err(io::Error::new(io::ErrorKind::NotFound, "XDG_RUNTIME_DIR is not set")),
-    }
 }
 
 #[cfg(test)]
@@ -706,41 +676,5 @@ mod tests {
             out += &format!("{msg:?} => {}\n", hex(&msg));
         }
         insta::assert_snapshot!(out);
-    }
-
-    #[test]
-    fn runtime_dir_prefers_xdg_and_falls_back_on_macos_and_windows() {
-        for os in [RuntimeOs::Macos, RuntimeOs::Windows, RuntimeOs::Other] {
-            let dir =
-                runtime_dir_from(Some(OsString::from("/run/user/1000")), PathBuf::from("/tmp"), os).unwrap();
-            assert_eq!(dir, PathBuf::from("/run/user/1000").join("backstage2d"));
-        }
-
-        let mac = runtime_dir_from(None, PathBuf::from("/tmp"), RuntimeOs::Macos).unwrap();
-        assert_eq!(mac, PathBuf::from("/tmp").join("bs2d"));
-        if cfg!(target_os = "macos") {
-            let dir = runtime_dir_from(None, std::env::temp_dir(), RuntimeOs::CURRENT).unwrap();
-            let sock = dir.join(format!("tools-{}-999.sock", u32::MAX));
-            assert!(
-                sock.as_os_str().len() < 104,
-                "socket path {} ({} bytes) must fit macOS sun_path limit",
-                sock.display(),
-                sock.as_os_str().len()
-            );
-        }
-
-        let win =
-            runtime_dir_from(Some(OsString::new()), PathBuf::from("C:/Temp"), RuntimeOs::Windows).unwrap();
-        assert_eq!(win, PathBuf::from("C:/Temp").join("backstage2d"));
-
-        let other = runtime_dir_from(None, PathBuf::from("/tmp"), RuntimeOs::Other).unwrap_err();
-        assert_eq!(other.kind(), io::ErrorKind::NotFound);
-
-        let host = runtime_dir_from(None, std::env::temp_dir(), RuntimeOs::CURRENT);
-        if cfg!(any(target_os = "macos", windows)) {
-            assert!(host.is_ok());
-        } else {
-            assert_eq!(host.unwrap_err().kind(), io::ErrorKind::NotFound);
-        }
     }
 }

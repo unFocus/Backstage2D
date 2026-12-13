@@ -17,7 +17,6 @@
 
 use backstage_core::{AssetFiles, AssetId, Document, Entry, Project};
 use serde::{Deserialize, Serialize};
-use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -48,17 +47,10 @@ pub struct Recovery {
 }
 
 impl Recovery {
-    /// `$XDG_STATE_HOME/backstage2d/recovery/` when set; otherwise
-    /// `%LOCALAPPDATA%\Backstage2D\recovery\` on Windows,
-    /// `~/Library/Application Support/Backstage2D/recovery/` on macOS, or
-    /// `~/.local/state/backstage2d/recovery/` on other platforms.
+    /// Where recovery directories live on this platform
+    /// ([`backstage_protocol::dirs::recovery_root`]).
     pub fn root() -> io::Result<PathBuf> {
-        root_from(
-            std::env::var_os("XDG_STATE_HOME"),
-            std::env::var_os("HOME"),
-            std::env::var_os("LOCALAPPDATA"),
-            RecoveryOs::CURRENT,
-        )
+        backstage_protocol::dirs::recovery_root()
     }
 
     /// A fresh directory for this run: `<root>/<pid>-<unix seconds>/`.
@@ -153,51 +145,6 @@ impl Recovery {
         drop(self.log);
         drop(self.lock);
         let _ = fs::remove_dir_all(&self.dir);
-    }
-}
-
-#[derive(Clone, Copy)]
-enum RecoveryOs {
-    Macos,
-    Windows,
-    Other,
-}
-
-impl RecoveryOs {
-    const CURRENT: Self = if cfg!(target_os = "macos") {
-        Self::Macos
-    } else if cfg!(windows) {
-        Self::Windows
-    } else {
-        Self::Other
-    };
-}
-
-fn root_from(
-    xdg: Option<OsString>,
-    home: Option<OsString>,
-    local_app_data: Option<OsString>,
-    os: RecoveryOs,
-) -> io::Result<PathBuf> {
-    if let Some(dir) = xdg.filter(|s| !s.is_empty()) {
-        return Ok(PathBuf::from(dir).join("backstage2d").join("recovery"));
-    }
-    match os {
-        RecoveryOs::Windows => {
-            let base = local_app_data
-                .filter(|s| !s.is_empty())
-                .ok_or_else(|| io::Error::other("LOCALAPPDATA is not set"))?;
-            Ok(PathBuf::from(base).join("Backstage2D").join("recovery"))
-        }
-        // macOS Application Support uses TitleCase app names (XDG uses lowercase).
-        RecoveryOs::Macos => {
-            let home = home.filter(|s| !s.is_empty()).ok_or_else(|| io::Error::other("HOME is not set"))?;
-            Ok(PathBuf::from(home).join("Library/Application Support/Backstage2D/recovery"))
-        }
-        RecoveryOs::Other => {
-            let home = home.filter(|s| !s.is_empty()).ok_or_else(|| io::Error::other("HOME is not set"))?;
-            Ok(PathBuf::from(home).join(".local/state/backstage2d/recovery"))
-        }
     }
 }
 
@@ -500,37 +447,5 @@ mod tests {
         let err = read_recovery(&dir).unwrap().replay().unwrap_err();
         assert!(err.contains("past the log"), "{err}");
         fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn root_prefers_xdg_state_home_and_uses_platform_default() {
-        for os in [RecoveryOs::Other, RecoveryOs::Macos, RecoveryOs::Windows] {
-            let xdg = root_from(
-                Some(OsString::from("/tmp/state")),
-                Some(OsString::from("/home/u")),
-                Some(OsString::from("C:/Users/u/AppData/Local")),
-                os,
-            )
-            .unwrap();
-            assert_eq!(xdg, PathBuf::from("/tmp/state").join("backstage2d").join("recovery"));
-        }
-
-        let linux = root_from(None, Some(OsString::from("/home/u")), None, RecoveryOs::Other).unwrap();
-        assert_eq!(linux, PathBuf::from("/home/u/.local/state/backstage2d/recovery"));
-        assert!(root_from(None, None, Some(OsString::from("C:/Local")), RecoveryOs::Other).is_err());
-
-        let mac = root_from(None, Some(OsString::from("/Users/u")), None, RecoveryOs::Macos).unwrap();
-        assert_eq!(mac, PathBuf::from("/Users/u/Library/Application Support/Backstage2D/recovery"));
-        assert!(root_from(None, Some(OsString::new()), None, RecoveryOs::Macos).is_err());
-
-        let win = root_from(
-            Some(OsString::new()),
-            None,
-            Some(OsString::from("C:/Users/u/AppData/Local")),
-            RecoveryOs::Windows,
-        )
-        .unwrap();
-        assert_eq!(win, PathBuf::from("C:/Users/u/AppData/Local").join("Backstage2D").join("recovery"));
-        assert!(root_from(None, Some(OsString::from("C:/Users/u")), None, RecoveryOs::Windows).is_err());
     }
 }
