@@ -80,7 +80,7 @@ changing anything architectural.
 ## Commands
 ```sh
 scripts/check.sh                                   # everything CI runs; must pass before committing
-cargo run -p backstage_tools [-- project.bs2d]     # editor (starts backstage_stage itself)
+cargo run -p backstage_tools [-- project.bs2d]     # editor (builds, then starts, backstage_stage and backstage_player)
 cargo run -p backstage_player -- samples/bounce.bs2m      # a movie, or a project folder
 cargo run -p backstage_player -- samples/scenes.bs2d --input-log   # the director: Enter or click starts; back after 10 s
 cargo run -p backstage_player -- samples/lit.bs2d          # lighting: glowing balls, relief, bloom, glass panes (also opens in the editor)
@@ -422,6 +422,9 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   - `VertexState.buffers` holds `Option`s
 - Use `relm4::gtk` rather than depending on gtk4 separately under another
   name, so the versions stay unified.
-- `cargo test -p backstage_tools` doesn't rebuild `backstage_stage`; the
-  tests' `stage_binary()` runs `cargo build -p backstage_stage` first. A
-  stale stage speaking an older protocol just crash-loops.
+- Cargo builds only the package it's asked for, so `backstage_stage` and
+  `backstage_player` beside the editor can be stale. When cargo starts the
+  editor (`CARGO` set), `cli::companions` builds both first, with the
+  editor's profile; the tests' `stage_binary()` does the same. A stage that
+  exits before connecting (one from an older protocol rejects its
+  arguments) is reported at once with its stderr and a rebuild hint.

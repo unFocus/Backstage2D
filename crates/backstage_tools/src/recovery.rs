@@ -83,8 +83,9 @@ impl Recovery {
     /// Saves `project` as the base in `dir` and starts an empty, locked log.
     /// `source` is where the project was opened from, if anywhere.
     pub fn create(dir: PathBuf, project: &Project, source: Option<&Path>) -> io::Result<Self> {
-        backstage_core::save(project, &dir.join(BASE_DIR)).map_err(io::Error::other)?;
+        fs::create_dir_all(&dir)?;
         let lock = open_lock(&dir)?;
+        backstage_core::save(project, &dir.join(BASE_DIR)).map_err(io::Error::other)?;
         let log = OpenOptions::new().create_new(true).append(true).open(dir.join(LOG_FILE))?;
         let recovery = Self { dir, log, lock };
         recovery.write_meta(&RecoveryMeta { source: source.map(Path::to_owned), saved_seq: 0 })?;
@@ -95,21 +96,15 @@ impl Recovery {
     /// the crash left incomplete, and reads it back. New entries are
     /// appended after the recovered ones.
     pub fn resume(dir: &Path) -> Result<(Self, Recovered), String> {
+        let lock = open_lock(dir).map_err(|e| format!("{}: {e}", dir.join(LOCK_FILE).display()))?;
         let path = dir.join(LOG_FILE);
         let err = |e: io::Error| format!("{}: {e}", path.display());
-        // `.write(true)` (not `.append(true)`) is needed on Windows for `set_len`.
-        let mut reader = OpenOptions::new().read(true).write(true).open(&path).map_err(err)?;
-        let lock = open_lock(dir).map_err(err)?;
+        let mut log = OpenOptions::new().read(true).append(true).open(&path).map_err(err)?;
         let mut text = String::new();
-        reader.read_to_string(&mut text).map_err(err)?;
+        log.read_to_string(&mut text).map_err(err)?;
         let complete = complete_lines(&text);
-        if complete.len() < text.len() {
-            reader.set_len(complete.len() as u64).map_err(err)?;
-            reader.sync_data().map_err(err)?;
-        }
-        drop(reader);
+        truncate_log(&log, &path, complete.len() as u64).map_err(err)?;
         let recovered = parse(dir, complete)?;
-        let log = OpenOptions::new().append(true).open(&path).map_err(err)?;
         Ok((Self { dir: dir.to_owned(), log, lock }, recovered))
     }
 
@@ -206,11 +201,25 @@ fn root_from(
     }
 }
 
-/// Opens (or creates) `dir/lock` with read+write access (required by Win32
-/// `LockFileEx`) and takes an exclusive lock without waiting.
+/// Cuts the log back to `len` bytes, dropping a line a crash left
+/// incomplete.
+#[cfg(not(windows))]
+fn truncate_log(log: &File, _path: &Path, len: u64) -> io::Result<()> {
+    log.set_len(len)
+}
+
+/// Cuts the log back to `len` bytes. Windows gives an append handle no
+/// `FILE_WRITE_DATA`, which truncating needs, so this opens a writable one.
+#[cfg(windows)]
+fn truncate_log(_log: &File, path: &Path, len: u64) -> io::Result<()> {
+    OpenOptions::new().write(true).open(path)?.set_len(len)
+}
+
+/// Opens (or creates) `dir/lock` and takes an exclusive lock on it without
+/// waiting. The lock is a file of its own, not `log.ron`, so the log stays
+/// readable (on Windows a lock also blocks reads through other handles).
 fn open_lock(dir: &Path) -> io::Result<File> {
-    let file =
-        OpenOptions::new().read(true).write(true).create(true).truncate(false).open(dir.join(LOCK_FILE))?;
+    let file = OpenOptions::new().write(true).create(true).truncate(false).open(dir.join(LOCK_FILE))?;
     match file.try_lock() {
         Ok(()) => Ok(file),
         Err(TryLockError::WouldBlock) => {
@@ -345,24 +354,24 @@ enum Skip {
 /// A candidate, or `None` if the directory had nothing unsaved and was
 /// deleted.
 fn inspect(dir: &Path) -> Result<Option<Candidate>, Skip> {
-    let path = dir.join(LOG_FILE);
-    let modified = fs::metadata(&path)
-        .and_then(|m| m.modified())
-        .map_err(|e| Skip::Unreadable(format!("{}: {e}", path.display())))?;
-    let lock_file = match File::open(dir.join(LOCK_FILE)) {
-        Ok(file) => match file.try_lock_shared() {
-            Ok(()) => Some(file),
-            Err(TryLockError::WouldBlock) => return Err(Skip::InUse),
-            Err(TryLockError::Error(e)) => return Err(Skip::Unreadable(e.to_string())),
-        },
-        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-        Err(e) => return Err(Skip::Unreadable(e.to_string())),
-    };
+    let unreadable = |path: &Path, e: io::Error| Skip::Unreadable(format!("{}: {e}", path.display()));
+    let lock_path = dir.join(LOCK_FILE);
+    let lock = File::open(&lock_path).map_err(|e| unreadable(&lock_path, e))?;
+    match lock.try_lock_shared() {
+        Ok(()) => {}
+        Err(TryLockError::WouldBlock) => return Err(Skip::InUse),
+        Err(TryLockError::Error(e)) => return Err(unreadable(&lock_path, e)),
+    }
+    let log_path = dir.join(LOG_FILE);
+    let modified =
+        fs::metadata(&log_path).and_then(|m| m.modified()).map_err(|e| unreadable(&log_path, e))?;
     let recovered = read_recovery(dir).map_err(Skip::Unreadable)?;
     let (doc, saved) = recovered.replay().map_err(Skip::Unreadable)?;
     if doc.project() == &saved {
-        // Release the handle before removing the directory (for Windows).
-        drop(lock_file);
+        // Still holding the lock, so no other editor is taking it over.
+        // Windows can't remove a directory with a file open in it, though.
+        #[cfg(windows)]
+        drop(lock);
         let _ = fs::remove_dir_all(dir);
         return Ok(None);
     }
@@ -440,6 +449,31 @@ mod tests {
         }
         drop(live);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn scan_leaves_a_directory_without_a_lock_file_alone() {
+        let root = tempdir();
+        drop(write(root.join("unlocked"), None, &[], 0));
+        fs::remove_file(root.join("unlocked").join(LOCK_FILE)).unwrap();
+        assert!(scan(&root).is_empty());
+        assert!(root.join("unlocked").exists(), "no lock file: not ours to delete");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn resume_cuts_off_a_line_the_crash_left_incomplete() {
+        let dir = tempdir();
+        drop(write(dir.clone(), None, &[nudge(1.0)], 0));
+        let mut log = File::options().append(true).open(dir.join(LOG_FILE)).unwrap();
+        log.write_all(b"Do(Nud").unwrap();
+        drop(log);
+        let (mut resumed, recovered) = Recovery::resume(&dir).unwrap();
+        assert_eq!(recovered.log, [nudge(1.0)]);
+        resumed.append(&nudge(2.0)).unwrap();
+        drop(resumed);
+        assert_eq!(read_recovery(&dir).unwrap().log, [nudge(1.0), nudge(2.0)]);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

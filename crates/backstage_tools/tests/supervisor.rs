@@ -105,6 +105,47 @@ fn kill_reports_exit_and_cleans_up_rings() {
     assert_eq!(rings_of(pid), Vec::<String>::new(), "killed stage's rings must be removed");
 }
 
+/// A stage that can't connect, as one built before the editor's protocol
+/// changed: it rejects its arguments and exits. Written for the platform's
+/// shell, since only its stderr and exit matter.
+fn rejecting_stage() -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("bs-it-old-stage-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    #[cfg(unix)]
+    let path = {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join("backstage_stage");
+        std::fs::write(&path, "#!/bin/sh\necho 'Error: unknown argument \"--connect\"' >&2\nexit 2\n")
+            .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    };
+    #[cfg(windows)]
+    let path = {
+        let path = dir.join("backstage_stage.cmd");
+        std::fs::write(&path, "@echo Error: unknown argument \"--connect\" 1>&2\r\n@exit /b 2\r\n").unwrap();
+        path
+    };
+    path
+}
+
+#[test]
+fn a_stage_that_exits_before_connecting_is_reported_at_once_with_its_error() {
+    setup();
+    let mut sup = Supervisor::new(rejecting_stage());
+    let started = Instant::now();
+    let (session, events) = start(&mut sup);
+    let reason = wait_for(&events, |s, e| match e {
+        StageEvent::Exited(reason) if s == session => Some(reason),
+        _ => None,
+    });
+    let waited = started.elapsed();
+    sup.reap();
+    assert!(waited < Duration::from_secs(3), "took {waited:?}: waited for a stage that had exited");
+    assert!(reason.contains("unknown argument"), "the stage's own error is missing: {reason}");
+    assert!(reason.contains("cargo build -p backstage_stage"), "no hint to rebuild: {reason}");
+}
+
 #[test]
 fn restart_starts_a_new_session() {
     setup();

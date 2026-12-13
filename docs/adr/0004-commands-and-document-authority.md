@@ -139,12 +139,17 @@ editor's `WorkingCopy`, `Load`, and the protocol are unchanged, and
 
 **Restoring after an editor crash** (`recovery.rs`):
 - **A live directory is locked.** The editor holds an exclusive lock on a
-  `lock` file inside the directory (`File::try_lock`, opened read+write as
-  Win32 `LockFileEx` requires; keeping the lock off `log.ron` itself lets
-  readers inspect `log.ron` on Windows, where file locks are mandatory). The
-  OS releases it when the process dies, even on SIGKILL, so an unlocked
-  directory is an orphan. This works the same on every platform and doesn't
-  depend on PIDs, which get reused.
+  `lock` file inside the directory (`File::try_lock`), taken before anything
+  else is written or read there. The lock lives apart from the data so the
+  log stays readable: on Windows a lock also blocks reads through other
+  handles. The OS releases it when the process dies, even on SIGKILL, so an
+  unlocked directory is an orphan, and a directory with no `lock` file isn't
+  ours to touch. This works the same on every platform and doesn't depend
+  on PIDs, which get reused. Two things differ on Windows only, each behind
+  `cfg(windows)`: cutting off a torn last line opens a writable handle (an
+  append handle can't truncate there), and `scan` lets go of its lock just
+  before deleting a directory (Windows can't delete one with a file open in
+  it; elsewhere the lock is held through the delete).
 - **At startup, `scan`** takes a shared lock on each directory in turn:
   - a directory another editor holds is skipped;
   - an unreadable one is reported on stderr and never deleted;

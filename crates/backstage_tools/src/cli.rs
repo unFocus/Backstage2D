@@ -46,6 +46,66 @@ fn sibling_binary_for(exe: &Path, name: &str, suffix: &str) -> PathBuf {
     exe.with_file_name(format!("{name}{suffix}"))
 }
 
+/// The companion binaries the editor starts: `(backstage_stage,
+/// backstage_player)`.
+///
+/// `cargo run -p backstage_tools` builds only the editor, so the stage beside
+/// it may be missing or out of date (an older stage speaks an older protocol
+/// and can't connect). When cargo started the editor (`CARGO` is set), this
+/// builds both first, with the editor's own profile, and uses the
+/// executables cargo reports. Otherwise (a bundle, a direct launch), they
+/// are the binaries beside `exe`.
+pub fn companions(exe: &Path) -> (PathBuf, PathBuf) {
+    let siblings = (sibling_binary(exe, "backstage_stage"), sibling_binary(exe, "backstage_player"));
+    let Some(cargo) = std::env::var_os("CARGO") else { return siblings };
+    match build_companions(&cargo, exe) {
+        Ok((Some(stage), Some(player))) => (stage, player),
+        Ok(_) => {
+            eprintln!("cargo reported no stage or player executable; using the ones beside the editor");
+            siblings
+        }
+        Err(e) => {
+            eprintln!("building the stage and player failed ({e}); using the ones beside the editor");
+            siblings
+        }
+    }
+}
+
+fn build_companions(cargo: &std::ffi::OsStr, exe: &Path) -> io::Result<(Option<PathBuf>, Option<PathBuf>)> {
+    let mut build = std::process::Command::new(cargo);
+    build.args(["build", "-p", "backstage_stage", "-p", "backstage_player"]);
+    build.args(["--message-format=json-render-diagnostics", "--profile", &cargo_profile(exe)]);
+    if let Some(dir) = std::env::var_os("CARGO_MANIFEST_DIR") {
+        build.current_dir(dir);
+    }
+    let output = build.stderr(std::process::Stdio::inherit()).output()?;
+    if !output.status.success() {
+        return Err(io::Error::other(format!("cargo build exited with {}", output.status)));
+    }
+    let messages = String::from_utf8_lossy(&output.stdout);
+    Ok((cargo_executable(&messages, "backstage_stage"), cargo_executable(&messages, "backstage_player")))
+}
+
+/// The cargo profile that built `exe`, from its directory's name: cargo puts
+/// the `dev` profile's output in `debug/`, and every other profile's in a
+/// directory named after it.
+pub fn cargo_profile(exe: &Path) -> String {
+    match exe.parent().and_then(Path::file_name).and_then(|n| n.to_str()) {
+        Some("debug") | None => "dev".to_owned(),
+        Some(profile) => profile.to_owned(),
+    }
+}
+
+/// The executable of `package`'s binary target in cargo's JSON messages
+/// (`--message-format=json…`).
+pub fn cargo_executable(messages: &str, package: &str) -> Option<PathBuf> {
+    messages
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|m| m["reason"] == "compiler-artifact" && m["target"]["name"] == package)
+        .find_map(|m| m["executable"].as_str().map(PathBuf::from))
+}
+
 /// Wraps a failure to spawn a companion binary (`backstage_stage` or
 /// `backstage_player`) with its path and, when missing, how to build it,
 /// keeping the original [`io::ErrorKind`].
@@ -103,6 +163,31 @@ mod tests {
             host.file_name().and_then(|n| n.to_str()),
             Some(format!("backstage_player{}", std::env::consts::EXE_SUFFIX).as_str())
         );
+    }
+
+    #[test]
+    fn cargo_profile_comes_from_the_executables_directory() {
+        assert_eq!(cargo_profile(Path::new("/r/target/debug/backstage_tools")), "dev");
+        assert_eq!(cargo_profile(Path::new("/r/target/release/backstage_tools")), "release");
+        assert_eq!(
+            cargo_profile(Path::new("/r/target/x86_64-unknown-linux-gnu/debug/backstage_tools")),
+            "dev"
+        );
+        assert_eq!(cargo_profile(Path::new("C:/r/target/profiling/backstage_tools.exe")), "profiling");
+    }
+
+    #[test]
+    fn finds_the_executable_in_cargos_messages() {
+        let messages = r#"{"reason":"compiler-artifact","target":{"name":"backstage_protocol"},"executable":null}
+{"reason":"compiler-artifact","target":{"name":"backstage_stage"},"executable":"/t/debug/backstage_stage"}
+not json
+{"reason":"build-finished","success":true}"#;
+        assert_eq!(
+            cargo_executable(messages, "backstage_stage"),
+            Some(PathBuf::from("/t/debug/backstage_stage"))
+        );
+        assert_eq!(cargo_executable(messages, "backstage_player"), None);
+        assert_eq!(cargo_executable(messages, "backstage_protocol"), None);
     }
 
     #[test]
