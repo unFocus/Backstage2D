@@ -11,9 +11,10 @@ use backstage_protocol::{
 use gtk::glib;
 use relm4::gtk;
 use std::io;
+use std::io::BufRead;
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::process::{Child, ChildStderr, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -112,22 +113,31 @@ impl Supervisor {
 
         let listener = link::listen()?;
         let token = Token(new_token()?);
-        let child = Command::new(&self.stage_binary)
+        let mut child = Command::new(&self.stage_binary)
             .arg("--connect")
             .arg(listener.local_addr()?.to_string())
             .env(TOKEN_ENV, token.to_hex())
+            .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| crate::cli::spawn_error(&self.stage_binary, "backstage_stage", e))?;
         let stage_pid = child.id();
+        let stderr = StageStderr::follow(child.stderr.take().expect("stderr is piped"), session)?;
         self.child = Some(child);
 
         let writer = self.writer.clone();
         let latest = self.latest.clone();
         std::thread::Builder::new().name(format!("stage-session-{session}")).spawn(move || {
-            let accepted = link::accept(&listener, &token, CONNECT_TIMEOUT);
+            let accepted = link::accept_until(&listener, &token, CONNECT_TIMEOUT, &|| stderr.closed());
             drop(listener);
             let reason = match accepted {
                 Ok(stream) => run_session(stream, &writer, &latest, &|e| emit(session, e)),
+                // Closed stderr: the stage exited, and every line it wrote is in.
+                Err(e) if e.kind() == io::ErrorKind::NotConnected => {
+                    format!(
+                        "stage exited before connecting: {}\nOut of date? `cargo build -p backstage_stage`",
+                        stderr.tail().unwrap_or_else(|| "no error output".into())
+                    )
+                }
                 Err(e) => format!("stage did not connect: {e}"),
             };
             writer.lock().unwrap().take();
@@ -187,6 +197,52 @@ impl Supervisor {
 impl Drop for Supervisor {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+/// The stage's stderr, copied line by line to the editor's own (where the
+/// stage's logs have always gone), keeping the last few lines to explain an
+/// early exit. It closes when the stage exits.
+#[derive(Clone)]
+struct StageStderr(Arc<Mutex<StderrState>>);
+
+#[derive(Default)]
+struct StderrState {
+    tail: std::collections::VecDeque<String>,
+    closed: bool,
+}
+
+impl StageStderr {
+    const TAIL_LINES: usize = 4;
+
+    fn follow(stderr: ChildStderr, session: u64) -> io::Result<Self> {
+        let this = Self(Arc::default());
+        let shared = this.clone();
+        std::thread::Builder::new().name(format!("stage-stderr-{session}")).spawn(move || {
+            for line in io::BufReader::new(stderr).lines() {
+                let Ok(line) = line else { break };
+                eprintln!("{line}");
+                let mut state = shared.0.lock().unwrap();
+                if state.tail.len() == Self::TAIL_LINES {
+                    state.tail.pop_front();
+                }
+                state.tail.push_back(line);
+            }
+            shared.0.lock().unwrap().closed = true;
+        })?;
+        Ok(this)
+    }
+
+    /// Whether the stage has closed its stderr: it has exited.
+    fn closed(&self) -> bool {
+        self.0.lock().unwrap().closed
+    }
+
+    /// The last lines the stage wrote, joined, if any.
+    fn tail(&self) -> Option<String> {
+        let state = self.0.lock().unwrap();
+        let lines: Vec<&str> = state.tail.iter().map(|l| l.trim()).filter(|l| !l.is_empty()).collect();
+        (!lines.is_empty()).then(|| lines.join(" / "))
     }
 }
 

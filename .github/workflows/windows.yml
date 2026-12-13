@@ -36,21 +36,26 @@ jobs:
   windows:
     name: Windows (workspace build + non-GPU and WARP tests)
     runs-on: windows-2025
-    timeout-minutes: 60
+    # Room for a GTK build on a cache miss (saved as soon as it's done);
+    # with the cache, a run takes far less.
+    timeout-minutes: 150
     env:
       CARGO_TERM_COLOR: always
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       BACKSTAGE_AUDIO: off
       GTK_PREFIX: C:\gtk-build\gtk\x64\release
+      GTK_CACHE_KEY: gtk4-gvsbuild-2026.10.0-vs18-x64-release-v1
     steps:
       - uses: actions/checkout@v7
 
-      - name: Cache GTK 4 prefix (gvsbuild)
+      # Restored and saved as separate steps: the save runs right after the
+      # GTK build, so a later failure or timeout doesn't throw it away.
+      - name: Restore GTK 4 prefix (gvsbuild)
         id: cache-gtk
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ${{ env.GTK_PREFIX }}
-          key: gtk4-gvsbuild-2026.10.0-x64-release-v1
+          key: ${{ env.GTK_CACHE_KEY }}
 
       - name: Set up Python for gvsbuild
         if: steps.cache-gtk.outputs.cache-hit != 'true'
@@ -60,15 +65,28 @@ jobs:
 
       - name: Build GTK 4 from source with gvsbuild (on cache miss)
         if: steps.cache-gtk.outputs.cache-hit != 'true'
+        timeout-minutes: 90
         run: |
           if (-not (Test-Path "C:\msys64\usr\bin\pacman.exe")) {
             winget install --id MSYS2.MSYS2 -e --source winget --accept-package-agreements --accept-source-agreements --silent
           }
           & "C:\msys64\usr\bin\bash.exe" -lc "pacman -Sy --noconfirm --needed patch make coreutils diffutils bison flex"
           python -m pip install --upgrade pip gvsbuild==2026.10.0
-          gvsbuild build --configuration release gtk4 adwaita-icon-theme pkgconf
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # The image has VS 2026 (version 18); gvsbuild looks for 17 by default.
+          gvsbuild build --configuration release --vs-ver 18 gtk4 adwaita-icon-theme pkgconf
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Never cache a prefix without GTK in it.
+          if (-not (Test-Path "${{ env.GTK_PREFIX }}\lib\pkgconfig\gtk4.pc")) { throw "gvsbuild left no gtk4.pc" }
           Remove-Item -Recurse -Force "C:\gtk-build\build", "C:\gtk-build\src", "C:\gtk-build\tools" -ErrorAction SilentlyContinue
           Get-ChildItem "${{ env.GTK_PREFIX }}" -Recurse -Filter "*.pdb" -ErrorAction SilentlyContinue | Remove-Item -Force
+
+      - name: Save GTK 4 prefix
+        if: steps.cache-gtk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.GTK_PREFIX }}
+          key: ${{ env.GTK_CACHE_KEY }}
 
       - name: Configure GTK 4 environment
         run: |

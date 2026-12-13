@@ -90,9 +90,11 @@ winget install --id Python.Python.3.12 -e
 winget install --id MSYS2.MSYS2 -e
 C:\msys64\usr\bin\bash.exe -lc "pacman -Sy --noconfirm --needed patch make coreutils diffutils bison flex"
 python -m venv C:\gtk-build\.venv
-C:\gtk-build\.venv\Scripts\python.exe -m pip install --upgrade pip gvsbuild
+C:\gtk-build\.venv\Scripts\python.exe -m pip install --upgrade pip gvsbuild==2026.10.0
 C:\gtk-build\.venv\Scripts\gvsbuild.exe build --configuration release gtk4 adwaita-icon-theme pkgconf
 ```
+`gvsbuild` looks for Visual Studio 2022 (version 17) by default; with
+Visual Studio 2026, add `--vs-ver 18` (CI does).
 Once `gvsbuild` finishes, only `C:\gtk-build\gtk\x64\release` (~140 MB) is
 needed (`C:\gtk-build\build`, `C:\gtk-build\src`, and `C:\gtk-build\tools` can
 be deleted to reclaim ~6 GB). Point your user environment variables at it,
@@ -139,13 +141,15 @@ uses `%TEMP%\backstage2d\` for runtime files and
 
 ## Running
 ```sh
-cargo build -p backstage_stage -p backstage_player    # companion binaries (or `cargo build --workspace`)
 cargo run -p backstage_tools                          # editor
 cargo run -p backstage_player -- samples/bounce.bs2m  # player (no editor); a project folder works too
 ```
-The editor starts `backstage_stage` (and `Play` starts `backstage_player`)
-from the same `target/` directory (`cargo run -p backstage_tools` alone only
-builds `backstage_tools`). The stage logs the GPU it picked, for example
+The editor starts `backstage_stage` (and `Play` starts `backstage_player`).
+Under `cargo run` it builds both first, with its own profile, since cargo
+builds only the package it runs; launched any other way (a bundle,
+`target/debug/backstage_tools` directly), it uses the ones beside its own
+executable. A stage that exits before connecting, such as one built before
+a protocol change, shows its error in the banner at once. The stage logs the GPU it picked, for example
 `backstage_stage: using AMD Radeon RX 6800 (RADV NAVI21) (Vulkan)`.
 
 By default the editor opens the built-in bounce sample. To open a project

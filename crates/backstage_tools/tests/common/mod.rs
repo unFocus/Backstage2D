@@ -38,28 +38,10 @@ fn built(package: &str) -> PathBuf {
         .output()
         .expect("running cargo build");
     assert!(output.status.success(), "building {package} failed");
-    let path = executable(&String::from_utf8_lossy(&output.stdout), package)
+    let path = backstage_tools::cli::cargo_executable(&String::from_utf8_lossy(&output.stdout), package)
         .unwrap_or_else(|| panic!("cargo reported no executable for {package}"));
     assert!(path.exists(), "{} missing", path.display());
     path
-}
-
-/// The executable of `package`'s binary target in cargo's JSON messages.
-fn executable(messages: &str, package: &str) -> Option<PathBuf> {
-    messages
-        .lines()
-        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-        .filter(|m| m["reason"] == "compiler-artifact" && m["target"]["name"] == package)
-        .find_map(|m| m["executable"].as_str().map(PathBuf::from))
-}
-
-#[test]
-fn finds_the_executable_in_cargos_messages() {
-    let messages = r#"{"reason":"compiler-artifact","target":{"name":"backstage_protocol"},"executable":null}
-{"reason":"compiler-artifact","target":{"name":"backstage_stage"},"executable":"/t/debug/backstage_stage"}
-{"reason":"build-finished","success":true}"#;
-    assert_eq!(executable(messages, "backstage_stage"), Some(PathBuf::from("/t/debug/backstage_stage")));
-    assert_eq!(executable(messages, "backstage_player"), None);
 }
 
 /// Whether `pid` is a live process: for tests that check one is gone.

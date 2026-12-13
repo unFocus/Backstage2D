@@ -79,6 +79,17 @@ pub fn listen() -> io::Result<TcpListener> {
 /// missing token are dropped and the wait goes on, so a stray connection
 /// can't keep the stage out. Fails with `TimedOut` if none came.
 pub fn accept(listener: &TcpListener, token: &Token, timeout: Duration) -> io::Result<TcpStream> {
+    accept_until(listener, token, timeout, &|| false)
+}
+
+/// [`accept`] that also stops waiting, with `NotConnected`, as soon as
+/// `gone` says the peer can no longer connect (the stage process exited).
+pub fn accept_until(
+    listener: &TcpListener,
+    token: &Token,
+    timeout: Duration,
+    gone: &dyn Fn() -> bool,
+) -> io::Result<TcpStream> {
     listener.set_nonblocking(true)?;
     let deadline = Instant::now() + timeout;
     loop {
@@ -96,6 +107,9 @@ pub fn accept(listener: &TcpListener, token: &Token, timeout: Duration) -> io::R
             }
             Err(e) if e.kind() != io::ErrorKind::WouldBlock => return Err(e),
             Err(_) => {}
+        }
+        if gone() {
+            return Err(io::Error::new(io::ErrorKind::NotConnected, "gone before connecting"));
         }
         if Instant::now() >= deadline {
             return Err(io::Error::new(io::ErrorKind::TimedOut, "timed out"));
@@ -177,6 +191,15 @@ mod tests {
         Token([7; 16]).send(&mut wrong).unwrap();
         let err = accept(&listener, &TOKEN, Duration::from_millis(300)).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+    }
+
+    #[test]
+    fn accept_stops_waiting_once_the_peer_is_gone() {
+        let listener = listen().unwrap();
+        let start = Instant::now();
+        let err = accept_until(&listener, &TOKEN, Duration::from_secs(20), &|| true).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::NotConnected);
+        assert!(start.elapsed() < Duration::from_secs(1), "{:?}", start.elapsed());
     }
 
     #[test]

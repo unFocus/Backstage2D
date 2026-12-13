@@ -445,6 +445,11 @@ impl SimpleComponent for App {
                                 add_css_class: "backstage-stage-banner",
                                 set_halign: gtk::Align::Center,
                                 set_valign: gtk::Align::Center,
+                                set_margin_all: 16,
+                                set_justify: gtk::Justification::Center,
+                                set_wrap: true,
+                                set_wrap_mode: gtk::pango::WrapMode::WordChar,
+                                set_max_width_chars: 56,
                                 #[watch]
                                 set_visible: model.banner.is_some(),
                                 #[watch]
@@ -1807,10 +1812,10 @@ impl App {
                 if self.health.exited(Instant::now()) == AfterExit::GiveUp {
                     self.status = "Stage stopped".into();
                     self.banner =
-                        Some(format!("Stage keeps crashing ({reason}).\nUse Restart Stage to retry."));
+                        Some(format!("Stage keeps crashing:\n{reason}\nUse Restart Stage to retry."));
                     return;
                 }
-                self.status = format!("Stage down: {reason}");
+                self.status = format!("Stage down: {}", reason.lines().next().unwrap_or_default());
                 self.banner = Some(format!("Restarting stage…\n({reason})"));
                 let s = sender.clone();
                 glib::timeout_add_local_once(Duration::from_millis(750), move || {
