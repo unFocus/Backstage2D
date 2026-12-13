@@ -94,7 +94,7 @@ C:\gtk-build\.venv\Scripts\python.exe -m pip install --upgrade pip gvsbuild==202
 C:\gtk-build\.venv\Scripts\gvsbuild.exe build --configuration release gtk4 adwaita-icon-theme pkgconf
 ```
 `gvsbuild` looks for Visual Studio 2022 (version 17) by default; with
-Visual Studio 2026, add `--vs-ver 18` (CI does).
+Visual Studio 2026, add `--vs-ver vs2026` (CI does).
 Once `gvsbuild` finishes, only `C:\gtk-build\gtk\x64\release` (~140 MB) is
 needed (`C:\gtk-build\build`, `C:\gtk-build\src`, and `C:\gtk-build\tools` can
 be deleted to reclaim ~6 GB). Point your user environment variables at it,

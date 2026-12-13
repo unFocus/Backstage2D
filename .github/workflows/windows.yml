@@ -44,7 +44,7 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       BACKSTAGE_AUDIO: off
       GTK_PREFIX: C:\gtk-build\gtk\x64\release
-      GTK_CACHE_KEY: gtk4-gvsbuild-2026.10.0-vs18-x64-release-v1
+      GTK_CACHE_KEY: gtk4-gvsbuild-2026.10.0-vs2026-x64-release-v1
     steps:
       - uses: actions/checkout@v7
 
@@ -73,8 +73,8 @@ jobs:
           & "C:\msys64\usr\bin\bash.exe" -lc "pacman -Sy --noconfirm --needed patch make coreutils diffutils bison flex"
           python -m pip install --upgrade pip gvsbuild==2026.10.0
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          # The image has VS 2026 (version 18); gvsbuild looks for 17 by default.
-          gvsbuild build --configuration release --vs-ver 18 gtk4 adwaita-icon-theme pkgconf
+          # The image has VS 2026; gvsbuild looks for VS 2022 by default.
+          gvsbuild build --configuration release --vs-ver vs2026 gtk4 adwaita-icon-theme pkgconf
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # Never cache a prefix without GTK in it.
           if (-not (Test-Path "${{ env.GTK_PREFIX }}\lib\pkgconfig\gtk4.pc")) { throw "gvsbuild left no gtk4.pc" }
