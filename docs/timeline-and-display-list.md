@@ -15,7 +15,7 @@ below stay as they are.
   stage is the root composition.
 - Nodes are groups, shapes, flipbooks, bitmaps, nested composition
   instances, and masks. Sibling order is z-order.
-- The editor shows every composition's tree in its **Layers** outliner, with
+- The editor shows every composition's tree in the timeline's **outliner**, with
   editor-only hide, lock, and outline on any node (see Editor panels).
 
 ## Animations
@@ -101,30 +101,34 @@ Implemented in `backstage_core::eval`.
 - **Structure and time are separate.** The node tree is fixed and
   animations only key properties: nothing enters or leaves by playhead
   position. So the tree's structure (order, grouping, names,
-  hide/lock/outline) belongs in a **Layers** outliner, which works the same
-  whatever animation is shown. The **timeline** mirrors the same tree, with
-  synced expand state and selection, and shows one animation's keys. (This
-  is Rive's and Spine's arrangement. In Flash a layer's content changed per
-  keyframe, so layers and time had to share one interface.)
-- **Layers** lists the edited composition's tree. Groups expand and
-  collapse (session state, not saved; everything starts expanded), and
-  double-clicking a name or pressing F2 renames it. The timeline shows the
-  same rows (`tree::visible_rows`) with the same expand state; a collapsed
-  row's keys are its whole subtree's, drawn dimmer. An instance has no
-  expander: its content is another composition.
-- **Hide, lock, and outline** are toggles on each Layers row. They're
+  hide/lock/outline) is an **outliner** that works the same whatever
+  animation is shown, and the keys of one animation sit beside it. (In
+  Flash a layer's content changed per keyframe, so layers and time had to
+  share one interface; here they share one panel only to save showing the
+  tree twice.) Until 2026-12-13 the outliner was a separate Layers panel
+  that the timeline mirrored; they're one panel now
+  ([editor panels](specs/editor-panels.md), EP-1).
+- **The outliner** is the timeline's left column: the edited composition's
+  tree. Groups expand and collapse (session state, not saved; everything
+  starts expanded), and double-clicking a name or pressing F2 renames it.
+  Each row's keys are drawn beside it (`tree::visible_rows`, aligned to the
+  rows' real positions); a collapsed row's keys are its whole subtree's,
+  drawn dimmer. An instance has no expander: its content is another
+  composition. The key area can be hidden (Keys), leaving the outliner.
+- **Hide, lock, and outline** are toggles on each outliner row. They're
   editor-only (saved with the project, undoable, never seen by playback)
   and apply to the node's subtree; a toggle that's only inherited shows
   faded. Hidden nodes aren't drawn on the editor's stage, outlined ones are
   drawn as thin outlines in the node's colour (the swatch on its row), and
   locked ones can't be edited in Properties or picked on the stage.
-  Hidden and locked rows are dimmed in Layers and the timeline.
-- **Library** lists the compositions (the root marked "Stage", the others
-  with their number of animations) and then the assets, each sorted by
-  name, and highlights the composition being edited. Double-clicking a
-  composition edits it, straight from the root.
+  Hidden and locked rows' names are dimmed.
+- **Library** lists production items in sections (compositions, the start
+  scene marked; bitmaps; fonts; sounds), each sorted by name, and
+  highlights the composition being edited. Double-clicking a composition
+  edits it, straight from the root. **Imports** lists the files behind
+  them.
 - **Entering a composition** (Flash's "edit symbol"): double-clicking an
-  instance in Layers edits the composition it shows (F2 still renames it).
+  instance in the outliner edits the composition it shows (F2 still renames it).
   A breadcrumb over the stage's top-left corner ("Stage › Ball") goes back
   out, and is hidden at the root. The composition is edited **in
   isolation**: the stage shows only it, with its origin (registration

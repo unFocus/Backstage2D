@@ -180,8 +180,8 @@ File → Import… (Ctrl+R) reads an SVG or SVGZ file. As Flash's Import to
 Stage did, it adds a composition named after the file to the Library and
 places one instance of it on top of the edited composition, at the file's
 own coordinates, selected. It's one entry, so one undo removes it all. The
-file is kept in the project as a source asset (`sources/<name>.svg`, shown
-under Sources in the Library), so it can be imported again later;
+file is kept in the project as a source asset (`sources/<name>.svg`, listed in
+the Imports panel as a source; the composition is the Library's), so it can be imported again later;
 publishing leaves it out.
 - **Kept:** groups (as group nodes, with their transforms, opacity, and the
   blend modes the engine has); paths, each its own shape node named after

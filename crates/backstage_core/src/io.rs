@@ -423,6 +423,16 @@ mod tests {
     }
 
     #[test]
+    fn hidden_keys_are_saved_only_when_set() {
+        let text = |p: &Project| to_files(p).unwrap().pop().unwrap().1;
+        let mut project = sample::bounce();
+        assert!(!text(&project).contains("hide_keys"), "shown keys aren't written");
+        project.editor.hide_keys = true;
+        assert!(text(&project).contains("hide_keys: true,"), "{}", text(&project));
+        assert_eq!(from_files(&to_files(&project).unwrap()).unwrap(), project);
+    }
+
+    #[test]
     fn tick_rates_are_saved_only_when_set() {
         let text = |p: &Project| to_files(p).unwrap().pop().unwrap().1;
         let mut project = sample::bounce();

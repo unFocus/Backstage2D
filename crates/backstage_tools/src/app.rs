@@ -532,12 +532,13 @@ impl SimpleComponent for App {
         let hamburger = menubar(false);
         let widgets = view_output!();
         // The timeline (with its outliner) starts TIMELINE_H tall, whatever
-        // height the window opens at.
+        // height the window opens at. Not from `max_position`: that already
+        // leaves the timeline its minimum height.
         let placed = std::cell::Cell::new(false);
         widgets.main_paned.connect_max_position_notify(move |p| {
-            if !placed.get() && p.max_position() > TIMELINE_H * 2 {
+            if !placed.get() && p.max_position() > 0 {
                 placed.set(true);
-                p.set_position(p.max_position() - TIMELINE_H);
+                p.set_position((p.height() - TIMELINE_H).clamp(p.min_position(), p.max_position()));
             }
         });
         root.add_controller(shortcuts(&sender));
@@ -2146,6 +2147,11 @@ const CSS: &str = "
 .backstage-layers row {
     min-height: 0;
     padding: 0;
+}
+.backstage-layers entry {
+    min-height: 0;
+    padding-top: 0;
+    padding-bottom: 0;
 }
 .backstage-flag {
     min-height: 0;
