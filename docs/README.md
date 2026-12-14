@@ -2,7 +2,6 @@
 
 - [vision.md](vision.md): what Backstage2D is (a 2D game engine with a Flash-inspired editor), and what it isn't
 - [architecture.md](architecture.md): crate layout and core data model
-- [timeline-and-display-list.md](timeline-and-display-list.md): how compositions, animations, and the evaluated scene behave
 - [rendering.md](rendering.md): the renderer (what's implemented, what's next)
 - [scripting.md](scripting.md): game code (ADR 0009 in short) and its open questions
 - [platforms.md](platforms.md): supported platforms (modern only, Wayland first)
@@ -13,6 +12,7 @@
   - [Materials and lighting](specs/materials-and-lighting.md) (proposed)
   - [Drawing and relief editing](specs/drawing-and-relief-editing.md) (proposed)
   - [Editor panels](specs/editor-panels.md) (proposed)
+  - [Compositions and animation](specs/compositions-and-animation.md)
 - [adr/](adr/): architecture decision records (one file per decision)
   - [0001: GUI framework](adr/0001-gui-framework.md)
   - [0002: Stage process isolation](adr/0002-stage-process-isolation.md)

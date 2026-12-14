@@ -21,6 +21,14 @@ file. The Library holds what you made from them: a composition, a bitmap,
 a sound, a font, a material. You place and assign Library items, never
 files.
 
+**Structure and time are separate.** The node tree is fixed, and
+animations only key properties ([compositions and animation](compositions-and-animation.md)),
+so the tree's structure (order, grouping, names, hide, lock, outline) is an
+outliner that works the same whatever animation is shown, with one
+animation's keys beside it. In Flash a layer's content changed per
+keyframe, so layers and time had to share one interface; here they share
+one panel only to save showing the tree twice.
+
 ## Requirements
 
 | ID | Requirement | Status | Verifies |
@@ -31,6 +39,14 @@ files.
 | EP-4 | **Imports lists files**, one row per asset file: its path, its kind and size, whether published games carry it ("ships") or only the editor keeps it ("source"), and what uses it ("Brick (composition)", "Zap (sound)", "unused"). | Built | `imports.rs` tests |
 | EP-5 | **Importing makes both:** a file in Imports, and an item in the Library made from it. File → Import… (Ctrl+R) does this for SVGs today. | Partial: SVG only | `import.rs` tests |
 | EP-6 | **Properties inspects the selection:** a node's fields, or the document's settings (and lighting, DE-42) when nothing is selected, or a material clicked in the Library until any pick (on the stage, even of empty space, in the outliner, Escape, or another Library row), or until another composition or document is opened. A shape's or text's material is picked from a dropdown (None, the palette, New material…; "mixed" shows blank) and shows with its own fields. Editing them changes the shared material, and Properties says how many paths and texts share it. | Built | `properties.rs` tests; headless session |
+| EP-7 | **Outliner rows:** groups expand and collapse (session state, not saved; everything starts expanded), and a collapsed row shows its whole subtree's keys, dimmer. An instance has no expander: its content is another composition. | Built | `collapsed_rows_summarize_their_subtree_and_the_timeline_mirrors_the_tree`, `groups_expand_and_collapse` |
+| EP-8 | **Hide, lock, and outline** are toggles on each row, editor-only (saved, undoable, never seen by playback), applying to the node's subtree; an inherited toggle shows faded. Hidden nodes aren't drawn on the editor's stage; outlined ones are thin outlines in the node's colour (its row's swatch); locked ones can't be edited in Properties or picked. Hidden and locked rows' names are dimmed. | Built | `flag_edits_toggle_one_flag_and_undo_exactly`, `rows_carry_own_and_inherited_flags`; `backstage_stage::view` tests |
+| EP-9 | **Entering a composition** (Flash's "edit symbol"): double-clicking an instance in the outliner, or a composition in the Library, edits it in isolation, its origin at the stage centre with a small dark cross. A breadcrumb over the stage ("Stage › Ball") goes back, hidden at the root. Entering or leaving clears the selection, expands every group, and shows the default animation paused at 0. A restarted stage comes back in it (the edited composition travels with `Transport`). Editing in place, with the parent around it, comes later. | Built | `entering_goes_deeper_and_crumbs_go_back`, `pruning_keeps_the_root_and_drops_missing_compositions`; UI smoke |
+| EP-10 | **Selection** is an ordered list of the edited composition's nodes, the last primary; Properties shows the primary. Panels set one node; on the stage, Shift+click and the marquee select several. Escape, a click on empty stage, or a click below the timeline's rows clears it. The editor owns it and the stage mirrors it ([ADR 0005](../adr/0005-edit-state.md)). | Built | `sends_changes_once_and_again_after_a_reset`, `picks_apply_only_to_the_edited_composition`; stage integration tests |
+| EP-11 | **Properties edits rest values.** A property the shown animation keys is marked ◆: editing it changes the rest value, not the keys. Every change is a command, so it's undoable. Keying at the playhead from Properties comes later. | Partial: rest values only | `properties.rs` tests |
+| EP-12 | **The playhead:** the editor owns the transport (the edited composition, its animation, its clock, playing or not) and resends it whenever a stage connects. The stage starts paused at 0, as in Flash; Enter plays and pauses, and scrubbing pauses. Seeking just evaluates another moment, so free-running nested instances move with it. | Built | `the_playhead_pauses_plays_and_loops_like_the_stage`, `scrubbing_snaps_to_the_grid_and_stays_in_the_animation`; stage integration tests |
+| EP-13 | **Grids are editing aids, not playback:** the time grid snaps the playhead (and later keys) to N ticks a second (60 by default); with spatial snapping on (Ctrl+'), moves put the primary node's pivot on the grid and scale handles the dragged corner, and the grid shows. Both are `EditorPrefs`. | Built | `scrubbing_snaps_to_the_grid_and_stays_in_the_animation`; golden `sample_t0_grid_550x400_1x.png`; stage integration tests |
+| EP-14 | **Keys step aside:** window shortcuts (Enter, Escape, arrows, Ctrl+Z) yield to a focused text field or spin button, or an open popover. | Built | `keys_belong_to_focus` in `app.rs`; headless session |
 
 ## Authoring
 Not applicable: this spec is the authoring surface.

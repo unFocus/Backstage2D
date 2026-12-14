@@ -277,8 +277,9 @@ pub struct Time(pub i64); // flicks
   node (like Flash's layer rows) and keys on that node's property tracks. An
   animation picker switches between them, like Rive and Spine.
 - The tools process uses the same types for its panels.
-- `docs/timeline-and-display-list.md` and the data-model sketch in
-  `docs/architecture.md` get rewritten to match once this is accepted.
+- `docs/timeline-and-display-list.md` (now the
+  [compositions and animation spec](../specs/compositions-and-animation.md))
+  and the data-model sketch in `docs/architecture.md` get rewritten to match once this is accepted.
 
 ## Decisions (2026-09-28)
 1. The reusable unit is a **Composition**.

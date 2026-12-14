@@ -24,6 +24,9 @@ as it checks off the roadmap. We borrowed this pattern from spec-driven tools
 - [Editor panels](editor-panels.md): what each panel is for: the timeline
   with its outliner, the Library's production items, Imports' files, and
   Properties.
+- [Compositions and animation](compositions-and-animation.md): the node
+  tree, animations, nesting and the mixer, blending, and how a scene is
+  evaluated.
 
 ## Format
 Each spec has these sections, in this order:
