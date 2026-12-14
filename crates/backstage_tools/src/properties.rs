@@ -647,6 +647,7 @@ fn material_fields(
     mut row: i32,
     model: &Rc<RefCell<PropertiesModel>>,
     sender: &ComponentSender<Properties>,
+    quiet: &Rc<Cell<bool>>,
     shown: fn(&PropertiesModel) -> Option<&MaterialView>,
 ) -> MaterialFields {
     let mut attach = |key: &str, widget: &gtk::Widget| {
@@ -683,9 +684,11 @@ fn material_fields(
     note.add_css_class("dim-label");
     grid.attach(&note, 1, row, 1, 1);
 
+    // Nothing while the panel shows the model: setting a widget isn't an
+    // edit, even when it can't show the value exactly.
     let now = {
-        let model = model.clone();
-        move || shown(&model.borrow()).cloned()
+        let (model, quiet) = (model.clone(), quiet.clone());
+        move || if quiet.get() { None } else { shown(&model.borrow()).cloned() }
     };
     let edit = |f: Box<dyn Fn(Material) -> Option<Material>>| {
         let (s, n) = (sender.clone(), now.clone());
@@ -773,14 +776,14 @@ impl MaterialFields {
         if self.name.text() != m.name {
             self.name.set_text(&m.name);
         }
-        self.emission.set_value(m.emission as f64);
-        self.gloss.set_value(m.gloss as f64);
-        self.shininess.set_value(m.shininess as f64);
+        show_number(&self.emission, m.emission as f64);
+        show_number(&self.gloss, m.gloss as f64);
+        show_number(&self.shininess, m.shininess as f64);
         self.glass.set_active(m.glass.is_some());
         self.refraction_row.set_visible(m.glass.is_some());
         self.refraction.set_sensitive(editable);
         if let Some(g) = m.glass {
-            self.refraction.set_value(g.refraction as f64);
+            show_number(&self.refraction, g.refraction as f64);
         }
         self.note.set_label(&view.note());
     }
@@ -825,6 +828,20 @@ fn moved(old: f32, new: f64, digits: u32) -> bool {
     (old as f64 - new).abs() >= 0.5 * 10f64.powi(-(digits as i32))
 }
 
+/// Shows `value` in `spin`, widening its range first if it lies outside:
+/// the range is an editing aid, and clamping a valid value would change
+/// the document just by showing it.
+fn show_number(spin: &gtk::SpinButton, value: f64) {
+    let range = spin.adjustment();
+    if value > range.upper() {
+        range.set_upper(value);
+    }
+    if value < range.lower() {
+        range.set_lower(value);
+    }
+    spin.set_value(value);
+}
+
 fn to_rgba(c: Color) -> gdk::RGBA {
     gdk::RGBA::new(c.r, c.g, c.b, c.a)
 }
@@ -847,6 +864,7 @@ fn lighting_section(
     mut row: i32,
     model: &Rc<RefCell<PropertiesModel>>,
     sender: &ComponentSender<Properties>,
+    quiet: &Rc<Cell<bool>>,
 ) -> LightingWidgets {
     let heading = gtk::Label::new(Some("Lighting"));
     heading.set_xalign(0.0);
@@ -891,10 +909,11 @@ fn lighting_section(
     radius.set_tooltip_text(Some("How far the glow spreads, in stage units"));
     let radius_row = attach("Radius", radius.upcast_ref());
 
+    // Nothing while the panel shows the model (see `material_fields`).
     let now = {
-        let model = model.clone();
+        let (model, quiet) = (model.clone(), quiet.clone());
         move || match &*model.borrow() {
-            PropertiesModel::Document(doc) => Some(doc.lighting.clone()),
+            PropertiesModel::Document(doc) if !quiet.get() => Some(doc.lighting.clone()),
             _ => None,
         }
     };
@@ -995,13 +1014,13 @@ impl LightingWidgets {
         }
         if let Some(l) = view.lighting {
             show_color(&self.ambient, l.ambient);
-            self.exposure.set_value(l.exposure as f64);
+            show_number(&self.exposure, l.exposure as f64);
             self.bloom.set_active(bloom.is_some());
         }
         if let Some(b) = bloom {
-            self.threshold.set_value(b.threshold as f64);
-            self.strength.set_value(b.strength as f64);
-            self.radius.set_value(b.radius as f64);
+            show_number(&self.threshold, b.threshold as f64);
+            show_number(&self.strength, b.strength as f64);
+            show_number(&self.radius, b.radius as f64);
         }
     }
 }
@@ -1161,13 +1180,14 @@ impl SimpleComponent for Properties {
         node_grid.attach(&material_key, 0, row, 1, 1);
         node_grid.attach(&material, 1, row, 1, 1);
         let material_row = KeyRow { key: material_key, widget: material.clone().upcast() };
-        let shared = material_fields(&node_grid, row + 1, &model.model, &sender, node_material);
+        let shared = material_fields(&node_grid, row + 1, &model.model, &sender, &model.quiet, node_material);
         // The shared material's name is edited here, beside the picker's.
         shared.name_row.key.set_label("Name");
 
         // Material page.
         let material_grid = grid();
-        let inspected = material_fields(&material_grid, 0, &model.model, &sender, inspected_material);
+        let inspected =
+            material_fields(&material_grid, 0, &model.model, &sender, &model.quiet, inspected_material);
 
         // Document page.
         let doc_grid = grid();
@@ -1221,7 +1241,7 @@ impl SimpleComponent for Properties {
             doc_grid.attach(&key_label(key), 0, row as i32, 1, 1);
             doc_grid.attach(widget, 1, row as i32, 1, 1);
         }
-        let lighting = lighting_section(&doc_grid, 9, &model.model, &sender);
+        let lighting = lighting_section(&doc_grid, 9, &model.model, &sender, &model.quiet);
         // Each settings widget reports the whole settings with its change.
         let settings_now = {
             let model = model.model.clone();
@@ -1418,11 +1438,11 @@ impl SimpleComponent for Properties {
                 w.stack.set_visible_child_name("document");
                 w.heading.set_label("Properties · Document");
                 w.doc_name.set_label(name);
-                w.width.set_value(settings.stage_width as f64);
-                w.height.set_value(settings.stage_height as f64);
+                show_number(&w.width, settings.stage_width as f64);
+                show_number(&w.height, settings.stage_height as f64);
                 show_color(&w.background, settings.background);
                 w.pixel_art.set_active(settings.pixel_art);
-                w.grid_spacing.set_value(prefs.spatial_grid as f64);
+                show_number(&w.grid_spacing, prefs.spatial_grid as f64);
                 w.grid_snap.set_active(prefs.spatial_snap);
                 let (title, placeholders) = (&publish.title, publish_placeholders(name));
                 if w.publish_title.text() != *title {
@@ -1474,7 +1494,7 @@ impl SimpleComponent for Properties {
                                 Value::Index(i) => i as f64,
                                 _ => 0.0,
                             };
-                            spin.set_value(v);
+                            show_number(spin, v);
                         }
                         (Field::Switch(switch), Value::Bool(on)) => {
                             switch.set_visible(shown);
