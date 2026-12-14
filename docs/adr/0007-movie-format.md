@@ -19,6 +19,9 @@ Self-describing formats (RON, JSON, CBOR) write field names, so skipped
 fields come back as their defaults.
 
 ## Decision
+Current behaviour, including publishing from the editor and the web: the
+[publishing spec](../specs/publishing.md).
+
 
 ### The container (`name.bs2m`)
 | Bytes | Field |

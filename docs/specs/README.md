@@ -32,6 +32,8 @@ as it checks off the roadmap. We borrowed this pattern from spec-driven tools
   replays.
 - [Audio](audio.md): sounds, formats, synths and songs, the mixer, and
   output.
+- [Publishing](publishing.md): movies, Play and Publish, the web, and game
+  binaries.
 
 ## Format
 Each spec has these sections, in this order:

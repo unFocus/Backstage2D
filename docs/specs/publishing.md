@@ -1,0 +1,70 @@
+# Spec: publishing
+
+**Status:** Built through M6, except where a requirement says otherwise
+(2026-12-14). The movie format is [ADR 0007](../adr/0007-movie-format.md)'s
+decision (with its byte layout and the alternatives weighed); this spec
+says what publishing does.
+
+## Intent
+A project becomes something anyone can run, without the editor: one
+`.bs2m` movie file for the player, a static folder for the web, or a game
+binary built from Rust. What plays is exactly what the editor showed:
+published playback and the editor's preview evaluate the same project the
+same way. Editor-only data stays behind.
+
+## Requirements
+
+### The movie
+| ID | Requirement | Status | Verifies |
+|---|---|---|---|
+| PB-1 | A **movie** (`.bs2m`) is one file: a versioned header, the project's canonical RON deflated, then the asset files it declares (stored, not deflated). | Built | Movie tests; insta snapshot of the header, payload, and asset section |
+| PB-2 | Publishing **drops editor-only data**: editor prefs, node hide/lock/outline flags (editor-hidden nodes still play), the output path, and source assets (imported SVGs) with their links. Names and the publish title stay. | Built | Movie tests (stripped project); `evaluate` gives the same scenes from the project and the movie |
+| PB-3 | Publishing is **pure and deterministic**: the same project gives the same bytes, with no GPU, editor, or stage. It validates first and refuses an invalid project, and a declared asset without its file. | Built | Movie tests |
+| PB-4 | Reading refuses anything wrong with a clear error before trusting it: not a movie, a newer version, reserved bytes set, lengths over the limit (256 MiB) or not matching, a bad checksum, trailing bytes, a bad asset section, an invalid project. | Built | Movie tests (one refusal each) |
+| PB-5 | **Old movies keep loading:** `samples/bounce.bs2m`, and the version 1 container (before asset files) in `samples/compat/`. A change old readers can't handle bumps `MOVIE_VERSION` (now 2). | Built | `sample_matches` (compared by decoded payload) |
+| PB-6 | A smaller or faster payload encoding (CBOR or postcard-safe), if real content needs it, as a new movie version. | Proposed: revisit before shipping output | — |
+
+### Publishing from the editor
+| ID | Requirement | Status | Verifies |
+|---|---|---|---|
+| PB-10 | **Publish settings** (a game title, an output file) are saved with the project only when set, and edited in the Properties panel's document view, undoably. The title names the player's window. | Built | Core I/O tests; `properties.rs` tests |
+| PB-11 | **File → Publish (Shift+F12)** writes the movie at once with no dialog, unsaved edits included: to the settings' file (absolute, or relative to the folder holding the project), else `<name>.bs2m` beside the project. An untitled project without an absolute file asks where. The file is replaced atomically. | Built | `movie_paths`; `publish_to` tests |
+| PB-12 | **Play (Ctrl+Enter)** publishes the edited project to a temporary movie and runs the player on it, replacing a running one. A player that fails or crashes is reported with its exit code or signal and the end of its stderr; one the user closes isn't. Quitting the editor closes it. | Built | `play` tests; UI smoke (`BACKSTAGE_SMOKE=play`) |
+| PB-13 | **File → Publish for Web…** writes a static folder (`index.html`, `backstage_player.js`, `backstage_player_bg.wasm`, `movie.bs2m`) from a prebuilt web runtime, refusing an incomplete or stale runtime. Re-publishing replaces the folder cleanly; a failed publish leaves none behind. | Built | `web_publish` tests |
+| PB-14 | Play for a project with game code (building its crate). | Planned | — |
+
+### Players and game binaries
+| ID | Requirement | Status | Verifies |
+|---|---|---|---|
+| PB-20 | `backstage_player` plays a movie or a project folder; its window is titled from the movie's title, else the file name. | Built | Player tests; player smoke |
+| PB-21 | A **game binary** is the player with a game's code and project built in (`run_project`), shipping neither the editor nor the subset lint. | Built | `dependency_boundaries.rs`; game smoke |
+| PB-22 | The **web**: the generic player plays any movie, and a game crate builds into its own static bundle (`scripts/build-web.sh`), WebGPU only. | Built | CI's wasm32 clippy; by hand in a browser |
+| PB-23 | A **projector**: the player with a game appended, as one executable. | Planned (Later) | — |
+| PB-24 | Video export. | Planned (Later) | — |
+
+## Authoring
+- **Editor:** Play, Publish, and Publish for Web… in the File menu;
+  publish settings in Properties' document view.
+- **Command line:** `scripts/build-web.sh player [out-dir] [--movie file.bs2m]`
+  and `scripts/build-web.sh game <crate> [out-dir]`; a game binary is
+  `cargo run -p <crate>`.
+
+## Review
+- **Assets are stored, not deflated.** Right for Opus; fonts and WAV could
+  be deflated if movie size matters.
+- **Publishing ships sound files as they are** (see [audio](audio.md)'s
+  open question on transcoding WAV).
+
+## Open questions
+- **Licensing** before handing anyone a player or a projector (`LICENSE`
+  is all rights reserved).
+- **Baked output** (ADR 0013): published games ship compiled runtime graphs
+  and baked relief, rather than doing that work at load.
+
+## Links
+- [ADR 0007](../adr/0007-movie-format.md): the movie format, its byte
+  layout, and the alternatives.
+- [ADR 0013](../adr/0013-authoring-and-runtime-graphs.md): what publishing
+  will compile.
+- Roadmap: M5 (done); the web player and the Windows bundle (done);
+  Later's projector.

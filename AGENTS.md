@@ -125,9 +125,11 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   without the user deciding.
 
 ## Game runtime conventions (ADRs 0008, 0009)
-The engine API itself (the world, clocks, input, `Game` and `Cx`, text,
-sound, the camera, script overrides, lighting) is described in ADR 0008's,
-0010's, and 0012's implementation notes. The rules:
+What the runtime does is in the specs: [game runtime](docs/specs/game-runtime.md)
+(the world, clocks, input, `Game` and `Cx`, the camera, replays),
+[audio](docs/specs/audio.md), [compositions and animation](docs/specs/compositions-and-animation.md),
+[materials and lighting](docs/specs/materials-and-lighting.md), and
+[publishing](docs/specs/publishing.md). The rules:
 - **Code parity:** anything the editor can author must be reachable through
   the engine API. Spawning is not special: loading a scene spawns its
   authored tree the same way game code does.
