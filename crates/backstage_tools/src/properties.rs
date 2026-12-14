@@ -116,9 +116,11 @@ pub struct MaterialSlot {
 }
 
 impl MaterialSlot {
-    /// For a node whose art can have a material (shapes and text).
+    /// For a node whose art can have a material: text, and shapes with at
+    /// least one path (an empty shape has nothing to paint).
     pub fn build(project: &Project, kind: &NodeKind) -> Option<Self> {
         let pick = match kind {
+            NodeKind::Shape(shape) if shape.paths.is_empty() => return None,
             NodeKind::Shape(shape) => {
                 let mut materials = shape.paths.iter().map(|p| p.material);
                 match materials.next() {
@@ -236,10 +238,11 @@ pub fn remove_material(project: &Project, id: MaterialId) -> Result<Entry, Strin
 }
 
 /// `kind` with its art painting with `material` (every path of a shape),
-/// or `None` if it can't have one.
+/// or `None` if it can't have one (or is a shape with no paths).
 fn with_material(kind: &NodeKind, material: Option<MaterialId>) -> Option<NodeKind> {
     let mut kind = kind.clone();
     match &mut kind {
+        NodeKind::Shape(shape) if shape.paths.is_empty() => return None,
         NodeKind::Shape(shape) => shape.paths.iter_mut().for_each(|p| p.material = material),
         NodeKind::Text(text) => text.material = material,
         _ => return None,
@@ -867,7 +870,8 @@ fn lighting_section(
     lit.set_halign(gtk::Align::Start);
     lit.set_tooltip_text(Some("Light the project: lights, materials, relief, and glow"));
     let lit_row = attach("Lit", lit.upcast_ref());
-    let ambient = gtk::ColorDialogButton::new(Some(gtk::ColorDialog::new()));
+    // Ambient light has no alpha: the lighting pass reads only its colour.
+    let ambient = gtk::ColorDialogButton::new(Some(gtk::ColorDialog::builder().with_alpha(false).build()));
     ambient.set_halign(gtk::Align::Start);
     ambient.set_tooltip_text(Some("The light everything gets, wherever it is"));
     let ambient_row = attach("Ambient", ambient.upcast_ref());
@@ -1822,5 +1826,19 @@ mod tests {
         assert_eq!(edited.materials[&id].name, "Material");
         inverse.apply(&mut edited).unwrap();
         assert_eq!(edited, project);
+    }
+
+    #[test]
+    fn a_shape_with_no_paths_has_no_material() {
+        let mut project = sample::lit();
+        let stage = project.compositions.get_mut(&STAGE).unwrap();
+        let NodeKind::Shape(ground) = &mut stage.nodes.get_mut(&GROUND).unwrap().kind else { panic!() };
+        ground.paths.clear();
+        project.validate().unwrap();
+        let view = node(PropertiesModel::build(&project, "", STAGE, Some(GROUND), None, None));
+        assert_eq!(view.material, None, "nothing to paint");
+        assert_eq!(material_assign(&project, STAGE, GROUND, Some(GLASS)), None);
+        let id = MaterialId::from_raw(0x9100_00ff);
+        assert_eq!(assign_new_material(&project, STAGE, GROUND, id), None, "no material made for nothing");
     }
 }

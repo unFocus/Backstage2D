@@ -205,11 +205,6 @@ its milestone or "Later".
   field has focus (an `EventControllerScroll` on each spin button passing
   the event up), with a headless session showing a scroll over the fields
   edits nothing.
-- **A Library material stays in Properties when the same node is clicked
-  again** (`App::inspected`, `app.rs`): the material view is dropped when
-  the node selection changes, so clicking the node that was already
-  selected leaves the material showing. Done: any pick on the stage or in
-  the outliner, changed or not, returns Properties to the selection.
 - **Flipbooks have no material picker** (`MaterialSlot::build` in
   `properties.rs`): shapes and text get one; a flipbook's drawings can name
   materials in RON but not in the editor. Done: a flipbook's picker sets

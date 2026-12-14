@@ -65,6 +65,27 @@ pub struct LibraryModel {
     pub inspected: Option<MaterialId>,
 }
 
+impl LibraryModel {
+    /// The row to highlight: the inspected material, else the edited
+    /// composition.
+    pub fn highlight(&self) -> Option<Item> {
+        match (self.inspected, self.editing) {
+            (Some(m), _) => Some(Item::Material(m)),
+            (None, Some(c)) => Some(Item::Composition(c)),
+            (None, None) => None,
+        }
+    }
+
+    /// What clicking row `i` asks of the app: to show a material, to stop
+    /// showing one (any other row), or nothing.
+    pub fn clicked(&self, i: usize) -> Option<Option<MaterialId>> {
+        match self.rows.get(i)?.item {
+            Item::Material(id) => (self.inspected != Some(id)).then_some(Some(id)),
+            _ => self.inspected.is_some().then_some(None),
+        }
+    }
+}
+
 /// What a material is, by its strongest trait, and how much it's used:
 /// "Glass · 2 uses", "Emissive · unused".
 fn material_detail(project: &Project, id: MaterialId, m: &Material) -> String {
@@ -177,6 +198,9 @@ pub fn edit_target(row: &LibraryRow) -> Option<CompId> {
 
 pub struct Library {
     model: LibraryModel,
+    /// The highlight last put on the list. It's put again only when the
+    /// model's changes, so a click or the arrow keys aren't undone.
+    applied: Cell<Option<Item>>,
     /// Set while the list is changed from the model, so its selection
     /// signals aren't taken for clicks.
     quiet: Rc<Cell<bool>>,
@@ -197,8 +221,8 @@ pub enum LibraryMsg {
 #[derive(Debug)]
 pub enum LibraryOutput {
     Edit(CompId),
-    /// Show this material in Properties.
-    Inspect(MaterialId),
+    /// Show this material in Properties, or (`None`) stop showing one.
+    Inspect(Option<MaterialId>),
     NewMaterial,
     RemoveMaterial(MaterialId),
 }
@@ -224,7 +248,8 @@ impl SimpleComponent for Library {
     }
 
     fn init(_: (), root: Self::Root, sender: ComponentSender<Self>) -> ComponentParts<Self> {
-        let model = Library { model: LibraryModel::default(), quiet: Rc::default() };
+        let model =
+            Library { model: LibraryModel::default(), applied: Cell::default(), quiet: Rc::default() };
         let heading = gtk::Label::new(Some("Library"));
         heading.set_xalign(0.0);
         heading.set_hexpand(true);
@@ -303,10 +328,12 @@ impl SimpleComponent for Library {
                 }
             }
             LibraryMsg::Selected(i) => {
-                if let Some(Item::Material(id)) = self.model.rows.get(i).map(|r| r.item)
-                    && self.model.inspected != Some(id)
-                {
-                    let _ = sender.output(LibraryOutput::Inspect(id));
+                if let Some(inspect) = self.model.clicked(i) {
+                    // The list already shows this row selected: the app's
+                    // answer must not move it.
+                    self.model.inspected = inspect;
+                    self.applied.set(self.model.highlight());
+                    let _ = sender.output(LibraryOutput::Inspect(inspect));
                 }
             }
             LibraryMsg::Delete(i) => {
@@ -322,7 +349,8 @@ impl SimpleComponent for Library {
 
     fn update_view(&self, w: &mut Self::Widgets, _sender: ComponentSender<Self>) {
         self.quiet.set(true);
-        if w.built.as_ref() != Some(&self.model.rows) {
+        let rebuilt = w.built.as_ref() != Some(&self.model.rows);
+        if rebuilt {
             while let Some(child) = w.list.first_child() {
                 w.list.remove(&child);
             }
@@ -353,15 +381,17 @@ impl SimpleComponent for Library {
             w.list.invalidate_headers();
             w.built = Some(self.model.rows.clone());
         }
-        // The inspected material, else the edited composition.
-        let highlighted = self.model.rows.iter().position(|r| match r.item {
-            Item::Material(m) => Some(m) == self.model.inspected,
-            Item::Composition(c) => self.model.inspected.is_none() && Some(c) == self.model.editing,
-            _ => false,
-        });
-        match highlighted.and_then(|i| w.list.row_at_index(i as i32)) {
-            Some(row) => w.list.select_row(Some(&row)),
-            None => w.list.unselect_all(),
+        // The inspected material, else the edited composition: put on the
+        // list when that changes (or the rows were rebuilt), and otherwise
+        // left to the user's clicks and arrow keys.
+        let highlight = self.model.highlight();
+        if rebuilt || highlight != self.applied.get() {
+            self.applied.set(highlight);
+            let at = self.model.rows.iter().position(|r| Some(r.item) == highlight);
+            match at.and_then(|i| w.list.row_at_index(i as i32)) {
+                Some(row) => w.list.select_row(Some(&row)),
+                None => w.list.unselect_all(),
+            }
         }
         self.quiet.set(false);
     }
@@ -473,5 +503,23 @@ mod tests {
         assert_eq!(edit_target(&model.rows[3]), None, "materials aren't opened like compositions");
         let gone = LibraryModel::build(&project, STAGE, Some(MaterialId::from_raw(1)));
         assert_eq!(gone.inspected, None, "a removed material isn't inspected");
+    }
+
+    #[test]
+    fn clicks_show_a_material_or_let_it_go() {
+        let project = sample::lit();
+        let model = LibraryModel::build(&project, STAGE, None);
+        let row = |item: Item| model.rows.iter().position(|r| r.item == item).unwrap();
+        assert_eq!(model.highlight(), Some(Item::Composition(STAGE)));
+        assert_eq!(model.clicked(row(Item::Material(GLASS))), Some(Some(GLASS)));
+        assert_eq!(model.clicked(row(Item::Composition(BALL))), None, "nothing to let go");
+
+        let model = LibraryModel::build(&project, STAGE, Some(GLASS));
+        let row = |item: Item| model.rows.iter().position(|r| r.item == item).unwrap();
+        assert_eq!(model.highlight(), Some(Item::Material(GLASS)));
+        assert_eq!(model.clicked(row(Item::Material(GLASS))), None, "already shown");
+        assert_eq!(model.clicked(row(Item::Material(GLOW))), Some(Some(GLOW)));
+        assert_eq!(model.clicked(row(Item::Composition(BALL))), Some(None), "another row lets it go");
+        assert_eq!(model.clicked(99), None);
     }
 }
