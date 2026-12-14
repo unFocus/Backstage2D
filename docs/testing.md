@@ -136,7 +136,8 @@ env -u WAYLAND_DISPLAY WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO
   GSK_RENDERER=cairo BACKSTAGE_WGPU_FALLBACK=1 XDG_STATE_HOME=/tmp/s-state \
   cage -- target/debug/backstage_uidriver --script /tmp/s.txt -- target/debug/backstage_tools
 ```
-- **Commands:** `move X Y`, `down`, `up`, `click X Y [shift] [ctrl] [alt]`,
+- **Commands:** `move X Y`, `down`, `up`, `scroll N` (wheel notches,
+  positive down), `click X Y [shift] [ctrl] [alt]`,
   `key NAME down|up` (shift, ctrl, alt, escape, enter, delete, the arrows,
   n, w, z, apostrophe, f12), `shot PATH`, and `wait MS`.
 - **From the app:** without `--script`, the app gets a socket in

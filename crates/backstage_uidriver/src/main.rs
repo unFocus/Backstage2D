@@ -12,6 +12,8 @@
 //!
 //! - `move X Y`: move the pointer to output pixel (X, Y).
 //! - `down`, `up`: press or release the primary button.
+//! - `scroll N`: turn the wheel N notches where the pointer is (positive
+//!   scrolls down).
 //! - `click X Y [shift] [ctrl] [alt]`: move, press, and release, holding the
 //!   modifiers.
 //! - `key NAME down|up`: shift, ctrl, alt, escape, enter, delete, up, down,
@@ -177,6 +179,7 @@ fn execute(driver: &mut wayland::Driver, command: Command) -> Result<()> {
     match command {
         Command::Move { x, y } => driver.move_to(x, y),
         Command::Button { pressed } => driver.button(pressed),
+        Command::Scroll(notches) => driver.scroll(notches),
         Command::Click { x, y, mods } => {
             let held: Vec<Key> = [(mods.shift, Key::Shift), (mods.ctrl, Key::Ctrl), (mods.alt, Key::Alt)]
                 .into_iter()

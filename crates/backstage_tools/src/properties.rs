@@ -11,8 +11,8 @@
 //! [`Properties`] component shows them and reports changes to the app.
 
 use backstage_core::{
-    AnimId, BlendMode, Color, Command, CompId, EditorPrefs, Entry, NodeId, NodeKind, Project,
-    ProjectSettings, Property, Props, PublishSettings, Value,
+    AnimId, BlendMode, Bloom, Color, Command, CompId, EditorPrefs, Entry, Lighting, NodeId, NodeKind,
+    Project, ProjectSettings, Property, Props, PublishSettings, StateId, Value,
 };
 use gtk::{gdk, prelude::*};
 use relm4::prelude::*;
@@ -67,8 +67,93 @@ pub fn blend_index(mode: BlendMode) -> usize {
 /// What the panel shows.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PropertiesModel {
-    Document { name: String, settings: ProjectSettings, prefs: EditorPrefs, publish: PublishSettings },
+    Document(DocumentView),
     Node(NodeView),
+}
+
+impl Default for PropertiesModel {
+    fn default() -> Self {
+        PropertiesModel::Document(DocumentView::default())
+    }
+}
+
+/// The document's settings, shown when nothing is selected.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct DocumentView {
+    pub name: String,
+    pub settings: ProjectSettings,
+    pub prefs: EditorPrefs,
+    pub publish: PublishSettings,
+    pub lighting: LightingView,
+}
+
+/// Whose lighting the document view edits.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum LightingOwner {
+    /// The project's (`settings.lighting`), which every scene without its
+    /// own uses.
+    #[default]
+    Project,
+    /// A director scene's own (`Scene.lighting`), replacing the project's.
+    Scene(StateId),
+}
+
+/// The lighting the edited composition is drawn in, and who owns it
+/// (DE-42, ML-5).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct LightingView {
+    pub owner: LightingOwner,
+    /// The owner's lighting: `None` is unlit (only the project can be).
+    pub lighting: Option<Lighting>,
+    /// The scene showing the edited composition, which can be given its own
+    /// lighting, and its name. `None` when no scene shows it.
+    pub scene: Option<(StateId, String)>,
+}
+
+impl LightingView {
+    /// The lighting composition `comp` is edited in, by
+    /// [`Project::lighting_for`]'s rule: the first scene showing it that
+    /// has its own, else the project's.
+    pub fn build(project: &Project, comp: CompId) -> Self {
+        let showing = || project.director.states.iter().filter(|(_, s)| s.comp == comp);
+        let own = showing().find(|(_, s)| s.lighting.is_some());
+        let scene = own.or_else(|| showing().next()).map(|(&id, s)| (id, s.name.clone()));
+        match own {
+            Some((&id, s)) => LightingView { owner: LightingOwner::Scene(id), lighting: s.lighting, scene },
+            None => {
+                LightingView { owner: LightingOwner::Project, lighting: project.settings.lighting, scene }
+            }
+        }
+    }
+}
+
+/// The lighting a project gets when it's first made lit: white ambient
+/// light, so nothing changes until it's dimmed or lights are added.
+pub fn default_lighting() -> Lighting {
+    Lighting::new(Color::WHITE)
+}
+
+/// An entry setting `owner`'s lighting, or `None` if it wouldn't change.
+/// A scene's own lighting can't be unlit: `None` hands it back to the
+/// project's.
+pub fn lighting_edit(project: &Project, owner: &LightingOwner, lighting: Option<Lighting>) -> Option<Entry> {
+    match *owner {
+        LightingOwner::Project => (lighting != project.settings.lighting)
+            .then_some(Entry::Do(Command::SetSettings(ProjectSettings { lighting, ..project.settings }))),
+        LightingOwner::Scene(scene) => {
+            let current = project.director.states.get(&scene)?.lighting;
+            (lighting != current).then_some(Entry::Do(Command::SetSceneLighting { scene, lighting }))
+        }
+    }
+}
+
+/// Gives `scene` its own lighting, starting as a copy of the project's (or
+/// [`default_lighting`]), or hands it back to the project's. `None` if it
+/// already is that way.
+pub fn scene_lighting_edit(project: &Project, scene: StateId, own: bool) -> Option<Entry> {
+    let lighting = own.then(|| project.settings.lighting.unwrap_or_else(default_lighting));
+    let current = project.director.states.get(&scene)?.lighting;
+    (current.is_some() != own).then_some(Entry::Do(Command::SetSceneLighting { scene, lighting }))
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -102,11 +187,14 @@ impl PropertiesModel {
         selection: Option<NodeId>,
         anim: Option<AnimId>,
     ) -> Self {
-        let document = || PropertiesModel::Document {
-            name: name.to_owned(),
-            settings: project.settings,
-            prefs: project.editor,
-            publish: project.publish.clone(),
+        let document = || {
+            PropertiesModel::Document(DocumentView {
+                name: name.to_owned(),
+                settings: project.settings,
+                prefs: project.editor,
+                publish: project.publish.clone(),
+                lighting: LightingView::build(project, comp),
+            })
         };
         let Some(comp) = project.compositions.get(&comp) else { return document() };
         let Some((id, node)) = selection.and_then(|id| Some((id, comp.nodes.get(&id)?))) else {
@@ -274,6 +362,10 @@ pub enum PropertiesMsg {
         title: Option<String>,
         output: Option<String>,
     },
+    /// A lighting field changed: the shown owner's whole lighting.
+    LightingEdited(Option<Lighting>),
+    /// The scene's lighting choice: its own (`true`) or the project's.
+    OwnLighting(bool),
 }
 
 #[derive(Debug)]
@@ -283,6 +375,8 @@ pub enum PropertiesOutput {
     EditSettings(ProjectSettings),
     EditPrefs(EditorPrefs),
     EditPublish { title: Option<String>, output: Option<String> },
+    EditLighting { owner: LightingOwner, lighting: Option<Lighting> },
+    OwnLighting { scene: StateId, own: bool },
 }
 
 pub struct PropertiesWidgets {
@@ -300,6 +394,226 @@ pub struct PropertiesWidgets {
     grid_snap: gtk::Switch,
     publish_title: gtk::Entry,
     movie_file: gtk::Entry,
+    lighting: LightingWidgets,
+}
+
+/// A key label and its field, shown or hidden together.
+struct KeyRow {
+    key: gtk::Label,
+    widget: gtk::Widget,
+}
+
+impl KeyRow {
+    fn set_visible(&self, visible: bool) {
+        self.key.set_visible(visible);
+        self.widget.set_visible(visible);
+    }
+}
+
+/// The document page's lighting section.
+struct LightingWidgets {
+    owner_row: KeyRow,
+    owner: gtk::DropDown,
+    lit_row: KeyRow,
+    lit: gtk::Switch,
+    ambient_row: KeyRow,
+    ambient: gtk::ColorDialogButton,
+    exposure_row: KeyRow,
+    exposure: gtk::SpinButton,
+    bloom_row: KeyRow,
+    bloom: gtk::Switch,
+    threshold_row: KeyRow,
+    threshold: gtk::SpinButton,
+    strength_row: KeyRow,
+    strength: gtk::SpinButton,
+    radius_row: KeyRow,
+    radius: gtk::SpinButton,
+}
+
+/// Whether a spin button showing `digits` decimals moved visibly from
+/// `old`: setting one to a value it can't show exactly isn't an edit.
+fn moved(old: f32, new: f64, digits: u32) -> bool {
+    (old as f64 - new).abs() >= 0.5 * 10f64.powi(-(digits as i32))
+}
+
+fn to_rgba(c: Color) -> gdk::RGBA {
+    gdk::RGBA::new(c.r, c.g, c.b, c.a)
+}
+
+fn from_rgba(c: gdk::RGBA) -> Color {
+    Color { r: c.red(), g: c.green(), b: c.blue(), a: c.alpha() }
+}
+
+/// Sets a colour button without firing a change it doesn't need.
+fn show_color(button: &gtk::ColorDialogButton, c: Color) {
+    if button.rgba().to_str() != to_rgba(c).to_str() {
+        button.set_rgba(&to_rgba(c));
+    }
+}
+
+/// Builds the lighting section into `grid` from `row` on. Each field
+/// reports the shown owner's whole lighting with its change.
+fn lighting_section(
+    grid: &gtk::Grid,
+    mut row: i32,
+    model: &Rc<RefCell<PropertiesModel>>,
+    sender: &ComponentSender<Properties>,
+) -> LightingWidgets {
+    let heading = gtk::Label::new(Some("Lighting"));
+    heading.set_xalign(0.0);
+    heading.add_css_class("heading");
+    heading.set_margin_top(8);
+    grid.attach(&heading, 0, row, 2, 1);
+    row += 1;
+    let mut attach = |key: &str, widget: &gtk::Widget| {
+        let key = key_label(key);
+        grid.attach(&key, 0, row, 1, 1);
+        grid.attach(widget, 1, row, 1, 1);
+        row += 1;
+        KeyRow { key, widget: widget.clone() }
+    };
+    let owner = gtk::DropDown::from_strings(&["The project's", "Its own"]);
+    owner.set_tooltip_text(Some(
+        "A scene can have its own lighting, which replaces the project's while it runs",
+    ));
+    let owner_row = attach("Scene", owner.upcast_ref());
+    let lit = gtk::Switch::new();
+    lit.set_halign(gtk::Align::Start);
+    lit.set_tooltip_text(Some("Light the project: lights, materials, relief, and glow"));
+    let lit_row = attach("Lit", lit.upcast_ref());
+    let ambient = gtk::ColorDialogButton::new(Some(gtk::ColorDialog::new()));
+    ambient.set_halign(gtk::Align::Start);
+    ambient.set_tooltip_text(Some("The light everything gets, wherever it is"));
+    let ambient_row = attach("Ambient", ambient.upcast_ref());
+    let exposure = spin(0.0, 16.0, 0.05, 2);
+    exposure.set_tooltip_text(Some("Scales all light before the tone map"));
+    let exposure_row = attach("Exposure", exposure.upcast_ref());
+    let bloom = gtk::Switch::new();
+    bloom.set_halign(gtk::Align::Start);
+    bloom.set_tooltip_text(Some("A glow around what's brighter than white"));
+    let bloom_row = attach("Bloom", bloom.upcast_ref());
+    let threshold = spin(0.0, 16.0, 0.05, 2);
+    threshold.set_tooltip_text(Some("How bright light must be to glow"));
+    let threshold_row = attach("Threshold", threshold.upcast_ref());
+    let strength = spin(0.0, 8.0, 0.05, 2);
+    let strength_row = attach("Strength", strength.upcast_ref());
+    let radius = spin(0.0, 256.0, 1.0, 1);
+    radius.set_tooltip_text(Some("How far the glow spreads, in stage units"));
+    let radius_row = attach("Radius", radius.upcast_ref());
+
+    let now = {
+        let model = model.clone();
+        move || match &*model.borrow() {
+            PropertiesModel::Document(doc) => Some(doc.lighting.clone()),
+            _ => None,
+        }
+    };
+    let (s, n) = (sender.clone(), now.clone());
+    owner.connect_selected_notify(move |d| {
+        if n().is_some() {
+            s.input(PropertiesMsg::OwnLighting(d.selected() == 1));
+        }
+    });
+    let (s, n) = (sender.clone(), now.clone());
+    lit.connect_active_notify(move |w| {
+        if let Some(view) = n() {
+            let lighting = w.is_active().then(|| view.lighting.unwrap_or_else(default_lighting));
+            s.input(PropertiesMsg::LightingEdited(lighting));
+        }
+    });
+    // The rest edit a lighting there is.
+    let edit = |f: Box<dyn Fn(Lighting) -> Option<Lighting>>| {
+        let (s, n) = (sender.clone(), now.clone());
+        move || {
+            if let Some(changed) = n().and_then(|view| view.lighting).and_then(&f) {
+                s.input(PropertiesMsg::LightingEdited(Some(changed)));
+            }
+        }
+    };
+    let f = edit(Box::new({
+        let a = ambient.clone();
+        move |l| Some(Lighting { ambient: from_rgba(a.rgba()), ..l })
+    }));
+    ambient.connect_rgba_notify(move |_| f());
+    let f = edit(Box::new({
+        let w = exposure.clone();
+        move |l| moved(l.exposure, w.value(), 2).then(|| Lighting { exposure: w.value() as f32, ..l })
+    }));
+    exposure.connect_value_changed(move |_| f());
+    let f = edit(Box::new({
+        let w = bloom.clone();
+        move |l| Some(Lighting { bloom: w.is_active().then(|| l.bloom.unwrap_or_default()), ..l })
+    }));
+    bloom.connect_active_notify(move |_| f());
+    let bloom_field = |w: &gtk::SpinButton, digits: u32, field: fn(&mut Bloom) -> &mut f32| {
+        let w = w.clone();
+        edit(Box::new(move |mut l| {
+            let v = field(l.bloom.as_mut()?);
+            if !moved(*v, w.value(), digits) {
+                return None;
+            }
+            *v = w.value() as f32;
+            Some(l)
+        }))
+    };
+    let f = bloom_field(&threshold, 2, |b| &mut b.threshold);
+    threshold.connect_value_changed(move |_| f());
+    let f = bloom_field(&strength, 2, |b| &mut b.strength);
+    strength.connect_value_changed(move |_| f());
+    let f = bloom_field(&radius, 1, |b| &mut b.radius);
+    radius.connect_value_changed(move |_| f());
+
+    LightingWidgets {
+        owner_row,
+        owner,
+        lit_row,
+        lit,
+        ambient_row,
+        ambient,
+        exposure_row,
+        exposure,
+        bloom_row,
+        bloom,
+        threshold_row,
+        threshold,
+        strength_row,
+        strength,
+        radius_row,
+        radius,
+    }
+}
+
+impl LightingWidgets {
+    fn show(&self, view: &LightingView) {
+        let scene = view.scene.as_ref();
+        self.owner_row.set_visible(scene.is_some());
+        if let Some((_, name)) = scene {
+            self.owner_row.key.set_label(&format!("Scene “{name}”"));
+        }
+        let own = matches!(view.owner, LightingOwner::Scene(_));
+        self.owner.set_selected(own as u32);
+        // A scene's own lighting is always lit: the project's can be off.
+        self.lit_row.set_visible(!own);
+        self.lit.set_active(view.lighting.is_some());
+        let lit = view.lighting.is_some();
+        for row in [&self.ambient_row, &self.exposure_row, &self.bloom_row] {
+            row.set_visible(lit);
+        }
+        let bloom = view.lighting.and_then(|l| l.bloom);
+        for row in [&self.threshold_row, &self.strength_row, &self.radius_row] {
+            row.set_visible(bloom.is_some());
+        }
+        if let Some(l) = view.lighting {
+            show_color(&self.ambient, l.ambient);
+            self.exposure.set_value(l.exposure as f64);
+            self.bloom.set_active(bloom.is_some());
+        }
+        if let Some(b) = bloom {
+            self.threshold.set_value(b.threshold as f64);
+            self.strength.set_value(b.strength as f64);
+            self.radius.set_value(b.radius as f64);
+        }
+    }
 }
 
 fn key_label(text: &str) -> gtk::Label {
@@ -331,7 +645,7 @@ fn spin(min: f64, max: f64, step: f64, digits: u32) -> gtk::SpinButton {
 fn shown_node(model: &PropertiesModel) -> Option<&NodeView> {
     match model {
         PropertiesModel::Node(view) => Some(view),
-        PropertiesModel::Document { .. } => None,
+        PropertiesModel::Document(_) => None,
     }
 }
 
@@ -349,14 +663,7 @@ impl SimpleComponent for Properties {
     }
 
     fn init(_: (), root: Self::Root, sender: ComponentSender<Self>) -> ComponentParts<Self> {
-        let model = Properties {
-            model: Rc::new(RefCell::new(PropertiesModel::Document {
-                name: String::new(),
-                settings: ProjectSettings::default(),
-                prefs: EditorPrefs::default(),
-                publish: PublishSettings::default(),
-            })),
-        };
+        let model = Properties { model: Rc::new(RefCell::new(PropertiesModel::default())) };
 
         let heading = gtk::Label::new(Some("Properties"));
         heading.set_xalign(0.0);
@@ -486,11 +793,12 @@ impl SimpleComponent for Properties {
             doc_grid.attach(&key_label(key), 0, row as i32, 1, 1);
             doc_grid.attach(widget, 1, row as i32, 1, 1);
         }
+        let lighting = lighting_section(&doc_grid, 9, &model.model, &sender);
         // Each settings widget reports the whole settings with its change.
         let settings_now = {
             let model = model.model.clone();
             move || match &*model.borrow() {
-                PropertiesModel::Document { settings, .. } => Some(*settings),
+                PropertiesModel::Document(doc) => Some(doc.settings),
                 PropertiesModel::Node(_) => None,
             }
         };
@@ -511,8 +819,7 @@ impl SimpleComponent for Properties {
         let (s, now) = (sender.clone(), settings_now.clone());
         background.connect_rgba_notify(move |b| {
             if let Some(settings) = now() {
-                let c = b.rgba();
-                let background = Color { r: c.red(), g: c.green(), b: c.blue(), a: c.alpha() };
+                let background = from_rgba(b.rgba());
                 s.input(PropertiesMsg::SettingsEdited(ProjectSettings { background, ..settings }));
             }
         });
@@ -530,7 +837,7 @@ impl SimpleComponent for Properties {
         let prefs_now = {
             let model = model.model.clone();
             move || match &*model.borrow() {
-                PropertiesModel::Document { prefs, .. } => Some(*prefs),
+                PropertiesModel::Document(doc) => Some(doc.prefs),
                 PropertiesModel::Node(_) => None,
             }
         };
@@ -572,6 +879,7 @@ impl SimpleComponent for Properties {
             grid_snap,
             publish_title,
             movie_file,
+            lighting,
         };
         ComponentParts { model, widgets }
     }
@@ -604,22 +912,38 @@ impl SimpleComponent for Properties {
                 }
             }
             PropertiesMsg::SettingsEdited(settings) => {
-                if let PropertiesModel::Document { settings: current, .. } = &*model
-                    && settings != *current
+                if let PropertiesModel::Document(doc) = &*model
+                    && settings != doc.settings
                 {
                     let _ = sender.output(PropertiesOutput::EditSettings(settings));
                 }
             }
             PropertiesMsg::PrefsEdited(prefs) => {
-                if let PropertiesModel::Document { prefs: current, .. } = &*model
-                    && prefs != *current
+                if let PropertiesModel::Document(doc) = &*model
+                    && prefs != doc.prefs
                 {
                     let _ = sender.output(PropertiesOutput::EditPrefs(prefs));
                 }
             }
             PropertiesMsg::PublishEdited { title, output } => {
-                if matches!(&*model, PropertiesModel::Document { .. }) {
+                if matches!(&*model, PropertiesModel::Document(_)) {
                     let _ = sender.output(PropertiesOutput::EditPublish { title, output });
+                }
+            }
+            PropertiesMsg::LightingEdited(lighting) => {
+                if let PropertiesModel::Document(doc) = &*model
+                    && lighting != doc.lighting.lighting
+                {
+                    let owner = doc.lighting.owner.clone();
+                    let _ = sender.output(PropertiesOutput::EditLighting { owner, lighting });
+                }
+            }
+            PropertiesMsg::OwnLighting(own) => {
+                if let PropertiesModel::Document(doc) = &*model
+                    && let Some((scene, _)) = doc.lighting.scene
+                    && own != matches!(doc.lighting.owner, LightingOwner::Scene(_))
+                {
+                    let _ = sender.output(PropertiesOutput::OwnLighting { scene, own });
                 }
             }
         }
@@ -630,16 +954,13 @@ impl SimpleComponent for Properties {
         // `update` sees no change and sends nothing.
         let model = self.model.borrow().clone();
         match &model {
-            PropertiesModel::Document { name, settings, prefs, publish } => {
+            PropertiesModel::Document(DocumentView { name, settings, prefs, publish, lighting }) => {
                 w.stack.set_visible_child_name("document");
                 w.heading.set_label("Properties · Document");
                 w.doc_name.set_label(name);
                 w.width.set_value(settings.stage_width as f64);
                 w.height.set_value(settings.stage_height as f64);
-                let c = settings.background;
-                if w.background.rgba().to_str() != gdk::RGBA::new(c.r, c.g, c.b, c.a).to_str() {
-                    w.background.set_rgba(&gdk::RGBA::new(c.r, c.g, c.b, c.a));
-                }
+                show_color(&w.background, settings.background);
                 w.pixel_art.set_active(settings.pixel_art);
                 w.grid_spacing.set_value(prefs.spatial_grid as f64);
                 w.grid_snap.set_active(prefs.spatial_snap);
@@ -654,6 +975,7 @@ impl SimpleComponent for Properties {
                     w.movie_file.set_text(&output);
                 }
                 w.movie_file.set_placeholder_text(Some(&placeholders.1));
+                w.lighting.show(lighting);
             }
             PropertiesModel::Node(view) => {
                 w.stack.set_visible_child_name("node");
@@ -762,17 +1084,18 @@ mod tests {
         let project = sample::bounce();
         assert_eq!(
             PropertiesModel::build(&project, "bounce", STAGE, None, Some(STAGE_MAIN)),
-            PropertiesModel::Document {
+            PropertiesModel::Document(DocumentView {
                 name: "bounce".into(),
                 settings: project.settings,
                 prefs: project.editor,
                 publish: project.publish.clone(),
-            }
+                lighting: LightingView::build(&project, STAGE),
+            })
         );
         let gone = backstage_core::NodeId::from_raw(1);
         assert!(matches!(
             PropertiesModel::build(&project, "bounce", STAGE, Some(gone), None),
-            PropertiesModel::Document { .. }
+            PropertiesModel::Document(_)
         ));
     }
 
@@ -865,5 +1188,60 @@ mod tests {
         for (i, mode) in BLEND_MODES.into_iter().enumerate() {
             assert_eq!(blend_index(mode), i, "{mode:?}");
         }
+    }
+
+    fn apply(project: &Project, entry: Option<Entry>) -> Project {
+        let Some(Entry::Do(cmd)) = entry else { panic!("expected an edit") };
+        let mut edited = project.clone();
+        cmd.apply(&mut edited).unwrap();
+        edited
+    }
+
+    #[test]
+    fn the_document_edits_the_project_lighting_unless_the_scene_has_its_own() {
+        let project = sample::scenes();
+        let play = LightingView::build(&project, STAGE);
+        assert_eq!(
+            play,
+            LightingView {
+                owner: LightingOwner::Project,
+                lighting: None,
+                scene: Some((PLAY_SCENE, "Play".into()))
+            }
+        );
+        assert_eq!(LightingView::build(&project, BALL).scene, None, "no scene shows the ball");
+
+        // Turning the project's lighting on.
+        let lit = apply(&project, lighting_edit(&project, &play.owner, Some(default_lighting())));
+        assert_eq!(lit.settings.lighting, Some(default_lighting()));
+        assert_eq!(lighting_edit(&lit, &play.owner, Some(default_lighting())), None, "unchanged");
+
+        // The Play scene gets its own, a copy of the project's to start.
+        let own = apply(&lit, scene_lighting_edit(&lit, PLAY_SCENE, true));
+        assert_eq!(own.director.states[&PLAY_SCENE].lighting, Some(default_lighting()));
+        assert_eq!(scene_lighting_edit(&own, PLAY_SCENE, true), None, "already its own");
+        let view = LightingView::build(&own, STAGE);
+        assert_eq!(view.owner, LightingOwner::Scene(PLAY_SCENE));
+
+        // Editing now changes the scene's, not the project's.
+        let dim = Lighting { exposure: 0.5, ..default_lighting() };
+        let edited = apply(&own, lighting_edit(&own, &view.owner, Some(dim)));
+        assert_eq!(edited.director.states[&PLAY_SCENE].lighting, Some(dim));
+        assert_eq!(edited.settings.lighting, Some(default_lighting()));
+        assert_eq!(LightingView::build(&edited, STAGE).lighting, Some(dim));
+
+        // And back to the project's.
+        let back = apply(&edited, scene_lighting_edit(&edited, PLAY_SCENE, false));
+        assert_eq!(back.director.states[&PLAY_SCENE].lighting, None);
+        assert_eq!(LightingView::build(&back, STAGE).owner, LightingOwner::Project);
+        assert_eq!(scene_lighting_edit(&project, backstage_core::StateId::from_raw(1), true), None);
+    }
+
+    #[test]
+    fn a_scene_with_no_project_lighting_starts_from_the_default() {
+        let project = sample::scenes();
+        let own = apply(&project, scene_lighting_edit(&project, TITLE_SCENE, true));
+        assert_eq!(own.director.states[&TITLE_SCENE].lighting, Some(default_lighting()));
+        assert_eq!(own.settings.lighting, None, "the project stays unlit");
     }
 }

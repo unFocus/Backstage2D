@@ -882,12 +882,7 @@ impl App {
             self.timeline.emit(TimelineMsg::SetLayers(LayersModel::default()));
             self.library.emit(LibraryMsg::SetModel(LibraryModel::default()));
             self.imports.emit(ImportsMsg::SetModel(ImportsModel::default()));
-            self.properties.emit(PropertiesMsg::SetModel(PropertiesModel::Document {
-                name: String::new(),
-                settings: Default::default(),
-                prefs: Default::default(),
-                publish: Default::default(),
-            }));
+            self.properties.emit(PropertiesMsg::SetModel(PropertiesModel::default()));
             return;
         };
         let project = copy.document().project();
@@ -1005,6 +1000,12 @@ impl App {
             PropertiesOutput::EditPrefs(prefs) => properties::prefs_edit(project, prefs),
             PropertiesOutput::EditPublish { title, output } => {
                 properties::publish_edit(project, title.as_deref(), output.as_deref())
+            }
+            PropertiesOutput::EditLighting { owner, lighting } => {
+                properties::lighting_edit(project, &owner, lighting)
+            }
+            PropertiesOutput::OwnLighting { scene, own } => {
+                properties::scene_lighting_edit(project, scene, own)
             }
         };
         if let Some(entry) = entry {
