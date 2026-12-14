@@ -444,9 +444,10 @@ on its own:
     uses each.
   - [ ] **Materials and scene lighting:** `SetMaterial` (removal refused
     while in use), `SetNodeKind` (a node's art, never its kind), and
-    `SetSceneLighting` commands (done); a Materials section in the Library;
-    Properties picks a shape's or text's material and edits its fields
-    (EP-6); scene lighting in the document view (DE-42).
+    `SetSceneLighting` commands (done); scene lighting in the document view
+    (DE-42, done: the project's, or the edited scene's own); a Materials
+    section in the Library; Properties picks a shape's or text's material
+    and edits its fields (EP-6).
   - [ ] **Relief layers in Properties**, the preview light and views
     (DE-50, DE-51), and the light tool (DE-40).
 - [ ] **Surface layers and shading to normals** (DE-28, DE-29): the glass

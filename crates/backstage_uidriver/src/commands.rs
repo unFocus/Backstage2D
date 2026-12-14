@@ -103,6 +103,8 @@ pub enum Command {
     Button {
         pressed: bool,
     },
+    /// Turn the wheel this many notches; positive scrolls down.
+    Scroll(i32),
     /// Move there, then press and release, holding `mods`.
     Click {
         x: f64,
@@ -133,6 +135,7 @@ pub fn parse(line: &str) -> Result<Option<Command>> {
         "move" => Command::Move { x: num(0)?, y: num(1)? },
         "down" => Command::Button { pressed: true },
         "up" => Command::Button { pressed: false },
+        "scroll" => Command::Scroll(num(0)? as i32),
         "click" => {
             let mut mods = Mods::default();
             for word in rest.iter().skip(2) {
@@ -163,7 +166,7 @@ pub fn parse(line: &str) -> Result<Option<Command>> {
         Command::Button { .. } => 0,
         Command::Click { .. } => rest.len(), // modifiers checked above
         Command::Key { .. } => 2,
-        Command::Shot(_) | Command::Wait(_) => 1,
+        Command::Shot(_) | Command::Wait(_) | Command::Scroll(_) => 1,
     };
     if rest.len() != expected {
         bail!("{verb}: expected {expected} arguments, got {}", rest.len());
@@ -204,6 +207,8 @@ mod tests {
         assert_eq!(parse("key z up").unwrap(), Some(Command::Key { key: Key::Z, pressed: false }));
         assert_eq!(parse("key n down").unwrap(), Some(Command::Key { key: Key::N, pressed: true }));
         assert_eq!(parse("key w up").unwrap(), Some(Command::Key { key: Key::W, pressed: false }));
+        assert_eq!(parse("scroll -3").unwrap(), Some(Command::Scroll(-3)));
+        assert!(parse("scroll").is_err());
         assert_eq!(parse("shot /tmp/a.png").unwrap(), Some(Command::Shot("/tmp/a.png".into())));
         assert_eq!(parse("  wait 250  # settle").unwrap(), Some(Command::Wait(250)));
         assert_eq!(parse("").unwrap(), None);

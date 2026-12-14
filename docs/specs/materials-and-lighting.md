@@ -108,13 +108,14 @@ writing Rust or RON.
 | ML-54 | A lit 1080p frame fits in a 60 Hz budget on integrated graphics (the Intel UHD 620 class). | Proposed: the experiment measured 18 ms at 1080p, fitting at 720p |
 
 ## Authoring
-Everything above is authored **in Rust** (`sample::lit()`, the brick breaker's
-`project.rs`) or **by hand in RON**. The editor has no material, light, or
-relief UI. It shows lit projects correctly, but can't make one.
+Most of the above is authored **in Rust** (`sample::lit()`, the brick
+breaker's `project.rs`) or **by hand in RON**. The editor shows lit projects
+correctly. Its Properties panel turns lighting on and edits it, for the
+project or for the edited scene (DE-42). It has no light or relief UI yet.
 
 | Feature | Today | Planned |
 |---|---|---|
-| Lighting settings | Rust, RON | The Properties panel's document view |
+| Lighting settings | The Properties panel's document view: the project's, or the edited scene's own (ML-5) | — |
 | Lights | Rust, RON | A light tool and properties (DE-40) |
 | Materials palette | Rust, RON | A palette panel (DE-30) |
 | Which material art uses | Rust, RON, per path | A material brush over regions (DE-31) |

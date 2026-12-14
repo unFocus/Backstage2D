@@ -144,6 +144,16 @@ impl Driver {
         self.sync()
     }
 
+    /// Turns the wheel `notches` clicks (positive is down), 15 units each as
+    /// libinput reports a wheel.
+    pub fn scroll(&mut self, notches: i32) -> Result<()> {
+        let time = self.time();
+        self.pointer.axis_source(wl_pointer::AxisSource::Wheel);
+        self.pointer.axis_discrete(time, wl_pointer::Axis::VerticalScroll, 15.0 * notches as f64, notches);
+        self.pointer.frame();
+        self.sync()
+    }
+
     pub fn key(&mut self, key: Key, pressed: bool) -> Result<()> {
         // wl_keyboard.key_state: 1 pressed, 0 released.
         self.keyboard.key(self.time(), key.evdev(), pressed as u32);
