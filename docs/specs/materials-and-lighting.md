@@ -111,14 +111,16 @@ writing Rust or RON.
 Most of the above is authored **in Rust** (`sample::lit()`, the brick
 breaker's `project.rs`) or **by hand in RON**. The editor shows lit projects
 correctly. Its Properties panel turns lighting on and edits it, for the
-project or for the edited scene (DE-42). It has no light or relief UI yet.
+project or for the edited scene (DE-42), edits the material palette, and
+gives a shape's paths or a text a material (whole nodes, not yet regions).
+It has no light or relief UI yet.
 
 | Feature | Today | Planned |
 |---|---|---|
 | Lighting settings | The Properties panel's document view: the project's, or the edited scene's own (ML-5) | — |
 | Lights | Rust, RON | A light tool and properties (DE-40) |
-| Materials palette | Rust, RON | A palette panel (DE-30) |
-| Which material art uses | Rust, RON, per path | A material brush over regions (DE-31) |
+| Materials palette | The Library's Materials section and Properties (DE-30): add, edit, remove unused | — |
+| Which material art uses | Properties, per shape (all its paths) or text; Rust and RON per path | A material brush over regions (DE-31) |
 | Relief | Rust, RON: layers written as coordinates | Sculpting (DE-20 to DE-27) |
 | Animated glow | Timeline keys on the colour transform (already in the editor) | — |
 

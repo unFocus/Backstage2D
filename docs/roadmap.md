@@ -197,6 +197,23 @@ its milestone or "Later".
   replaced with new bytes under a new asset ID (ADR 0004: an ID always
   names the same bytes), with the editor-panels spec's open question on
   edited compositions settled first.
+- **Scrolling Properties over a spin button edits it**
+  (`backstage_tools/src/properties.rs`): GTK spin buttons take the mouse
+  wheel, so scrolling the panel down to its lighting or material fields
+  with the pointer over a field changes that field (a headless session
+  scaled the ground this way). Done: the wheel scrolls the panel unless the
+  field has focus (an `EventControllerScroll` on each spin button passing
+  the event up), with a headless session showing a scroll over the fields
+  edits nothing.
+- **A Library material stays in Properties when the same node is clicked
+  again** (`App::inspected`, `app.rs`): the material view is dropped when
+  the node selection changes, so clicking the node that was already
+  selected leaves the material showing. Done: any pick on the stage or in
+  the outliner, changed or not, returns Properties to the selection.
+- **Flipbooks have no material picker** (`MaterialSlot::build` in
+  `properties.rs`): shapes and text get one; a flipbook's drawings can name
+  materials in RON but not in the editor. Done: a flipbook's picker sets
+  every drawing's paths (or the shown drawing's, decided then), with tests.
 - **Help menu is a stub** (`help_menu_sections` in
   `backstage_tools/src/app.rs`): `app.help` is unregistered, so Help →
   Backstage2D Help is always disabled, and there's no `app.about` or
@@ -442,12 +459,14 @@ on its own:
     Library lists production items (compositions, bitmaps, fonts, sounds);
     a new Imports panel lists the files behind them, what ships, and what
     uses each.
-  - [ ] **Materials and scene lighting:** `SetMaterial` (removal refused
+  - [x] **Materials and scene lighting:** `SetMaterial` (removal refused
     while in use), `SetNodeKind` (a node's art, never its kind), and
-    `SetSceneLighting` commands (done); scene lighting in the document view
-    (DE-42, done: the project's, or the edited scene's own); a Materials
-    section in the Library; Properties picks a shape's or text's material
-    and edits its fields (EP-6).
+    `SetSceneLighting` commands; lighting in the document view (DE-42: the
+    project's, or the edited scene's own); a Materials section in the
+    Library (+ adds, Delete removes an unused one) and a material page in
+    Properties (DE-30); Properties picks a shape's or text's material and
+    edits its shared fields (EP-6). Materials go on whole nodes for now;
+    regions wait for the material brush (DE-31).
   - [ ] **Relief layers in Properties**, the preview light and views
     (DE-50, DE-51), and the light tool (DE-40).
 - [ ] **Surface layers and shading to normals** (DE-28, DE-29): the glass

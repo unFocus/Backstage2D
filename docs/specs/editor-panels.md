@@ -27,10 +27,10 @@ files.
 |---|---|---|---|
 | EP-1 | The **timeline holds the outliner.** Its left column is the edited composition's node tree: select, expand and collapse, rename (F2 or a double-click), hide, lock, outline, and double-click an instance to edit its composition. Each row's keys sit beside it, scrolling with it. There is no separate Layers panel. | Built | `timeline.rs` and `layers.rs` unit tests; headless session |
 | EP-2 | The timeline's **key area can be hidden** (Keys in its bar), which leaves just the outliner at its column's width, for scenes you don't animate. The choice is saved with the project (`EditorPrefs::hide_keys`, written only when set). | Built | `timeline.rs` and `io.rs` tests; headless session |
-| EP-3 | The **Library lists production items** in sections: compositions (scenes marked), bitmaps, fonts, and sounds, with materials to come. Each row says where its item came from ("from paddle.svg") or what it is ("Synth", "2 animations"). Double-clicking a composition edits it. | Built (materials: planned, with the look editor) | `library.rs` tests |
+| EP-3 | The **Library lists production items** in sections: compositions (scenes marked), materials, bitmaps, fonts, and sounds. Each row says where its item came from ("from paddle.svg") or what it is ("Synth", "2 animations", "Glass · 2 uses"). Double-clicking a composition edits it. Clicking a material shows it in Properties; + adds a material, and Delete removes one that nothing uses (otherwise the status line says what uses it). | Built | `library.rs` tests; headless session |
 | EP-4 | **Imports lists files**, one row per asset file: its path, its kind and size, whether published games carry it ("ships") or only the editor keeps it ("source"), and what uses it ("Brick (composition)", "Zap (sound)", "unused"). | Built | `imports.rs` tests |
 | EP-5 | **Importing makes both:** a file in Imports, and an item in the Library made from it. File → Import… (Ctrl+R) does this for SVGs today. | Partial: SVG only | `import.rs` tests |
-| EP-6 | **Properties inspects the selection:** a node's fields, or the document's settings when nothing is selected. A node's material shows in Properties once one is chosen for it, with the material's own fields. Editing them changes the shared material, and Properties says so. | Partial: nodes and the document; materials planned | `properties.rs` tests |
+| EP-6 | **Properties inspects the selection:** a node's fields, or the document's settings (and lighting, DE-42) when nothing is selected, or a material clicked in the Library until the node selection changes. A shape's or text's material is picked from a dropdown (None, the palette, New material…; "mixed" shows blank) and shows with its own fields. Editing them changes the shared material, and Properties says how many paths and texts share it. | Built | `properties.rs` tests; headless session |
 
 ## Authoring
 Not applicable: this spec is the authoring surface.
@@ -45,8 +45,10 @@ Not applicable: this spec is the authoring surface.
 ## Open questions
 - Re-importing and replacing a file from Imports: what a changed SVG does
   to a composition that has since been edited.
-- Whether materials get a swatch view (assign by dragging) in the Library,
-  or only the list and Properties.
+- ~~Whether materials get a swatch view (assign by dragging) in the
+  Library, or only the list and Properties.~~ The list and Properties for
+  now (2026-12-13). Swatches and drag-to-assign wait for the material brush
+  (DE-31), which paints regions rather than whole nodes.
 
 ## Links
 - [ADR 0001](../adr/0001-gui-framework.md) (GTK 4 and Relm4), and
