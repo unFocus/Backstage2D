@@ -114,7 +114,7 @@ pub fn pick(p: &Project, seed: &Seed) -> Command {
     };
     let children = c.nodes[&other].children.len();
     let assets: Vec<_> = p.assets.keys().copied().collect();
-    match which % 16 {
+    match which % 19 {
         0 => SetRest { comp, node, rest: Props::at(x, -x) },
         1 => SetKey { comp, anim, node, property, key: Key::new(at, value, Ease::Linear) },
         2 => {
@@ -195,6 +195,46 @@ pub fn pick(p: &Project, seed: &Seed) -> Command {
         14 => RemoveAsset(
             assets.get(nth(assets.len(), n[1])).copied().unwrap_or(AssetId::from_raw(0x00a5_0000)),
         ),
+        15 => {
+            // Fixed IDs, so later picks find them to replace or remove (or
+            // to fail to remove while a path uses them).
+            let id = crate::id::MaterialId::from_raw(0x9a7e_0000 + n[0] as u64 % 4);
+            let material = match n[3] % 4 {
+                0 => None,
+                1 => Some(crate::Material::glossy("m", x, 30.0)),
+                2 => Some(crate::Material::glass("g", 8.0, 1.0, 40.0)),
+                _ => Some(crate::Material::emissive("e", x.abs())),
+            };
+            SetMaterial { id, material }
+        }
+        16 => {
+            // Give a shape node's paths one of the palette's materials (or
+            // none, or a missing one), or try to change a node's kind.
+            let mut kind = c.nodes[&node].kind.clone();
+            let materials: Vec<_> = p.materials.keys().copied().collect();
+            let material = match n[3] % 4 {
+                0 => None,
+                1 => Some(crate::id::MaterialId::from_raw(0x9a7e_00ff)),
+                _ => materials.get(nth(materials.len(), n[1])).copied(),
+            };
+            match &mut kind {
+                NodeKind::Shape(shape) => shape.paths.iter_mut().for_each(|path| path.material = material),
+                NodeKind::Text(text) => text.material = material,
+                _ if n[3] % 2 == 1 => kind = NodeKind::Group,
+                _ => kind = NodeKind::Mask,
+            }
+            SetNodeKind { comp, node, kind: Box::new(kind) }
+        }
+        17 => {
+            let scenes: Vec<_> = p.director.states.keys().copied().collect();
+            let scene = scenes
+                .get(nth(scenes.len() + 1, n[1]))
+                .copied()
+                .unwrap_or(crate::id::StateId::from_raw(0x5ce0_0000));
+            let lighting = (n[3] % 2 == 1)
+                .then(|| crate::Lighting { exposure: x, ..crate::Lighting::new(crate::Color::BLACK) });
+            SetSceneLighting { scene, lighting }
+        }
         _ => SetAnimationTiming {
             comp,
             anim,

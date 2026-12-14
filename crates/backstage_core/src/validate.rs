@@ -185,6 +185,14 @@ impl Project {
         if errors.is_empty() { Ok(()) } else { Err(errors) }
     }
 
+    /// Like [`validate`](Self::validate), but only checks the materials'
+    /// own numbers.
+    pub(crate) fn validate_materials(&self) -> Result<(), Vec<ValidationError>> {
+        let mut errors = Vec::new();
+        check_materials(self, &mut errors);
+        if errors.is_empty() { Ok(()) } else { Err(errors) }
+    }
+
     /// Like [`validate`](Self::validate), but only checks `settings`.
     pub(crate) fn validate_settings(&self) -> Result<(), Vec<ValidationError>> {
         let mut errors = Vec::new();

@@ -8,7 +8,8 @@
 //! See `docs/adr/0002-stage-process-isolation.md`.
 
 use crate::animation::{Key, LoopMode, Property, Track};
-use crate::id::{AnimId, AssetId, CompId, NodeId};
+use crate::id::{AnimId, AssetId, CompId, MaterialId, NodeId, StateId};
+use crate::lighting::{Lighting, Material};
 use crate::node::{Node, NodeFlags, NodeKind, Props};
 use crate::project::{Asset, Composition, EditorPrefs, Project, ProjectSettings, PublishSettings};
 use crate::sound::SoundSource;
@@ -120,6 +121,26 @@ pub enum Command {
     /// Removes an asset that nothing refers to. Its bytes stay where they
     /// were kept, so undoing needs nothing sent again.
     RemoveAsset(AssetId),
+    /// Replaces a node's art: a shape's paths and relief, a text's string,
+    /// font, and material, a light's settings. The node stays the same kind
+    /// (a shape stays a shape), so its tracks and children stay valid.
+    SetNodeKind {
+        comp: CompId,
+        node: NodeId,
+        kind: Box<NodeKind>,
+    },
+    /// Adds or replaces a material in the palette (`Some`), or removes one
+    /// that no path or text uses (`None`).
+    SetMaterial {
+        id: MaterialId,
+        material: Option<Material>,
+    },
+    /// Gives a director scene its own lighting, replacing the project's
+    /// while it runs (`Some`), or makes it use the project's (`None`).
+    SetSceneLighting {
+        scene: StateId,
+        lighting: Option<Lighting>,
+    },
     /// Applies all or nothing, in order. Its inverse undoes them in reverse.
     Batch(Vec<Command>),
 }
@@ -162,6 +183,14 @@ pub enum CommandError {
     AssetPathTaken { asset: AssetId, path: PathBuf, other: AssetId },
     #[error("asset {asset} is in use by {by}")]
     AssetInUse { asset: AssetId, by: String },
+    #[error("{comp}: node {node} cannot change kind")]
+    KindChange { comp: CompId, node: NodeId },
+    #[error("material {material} is in use by {by}")]
+    MaterialInUse { material: MaterialId, by: String },
+    #[error("material {0} does not exist")]
+    MissingMaterial(MaterialId),
+    #[error("scene {0} does not exist")]
+    MissingScene(StateId),
     #[error("the change would make the project invalid:\n{}", .0.iter().map(|e| format!("  - {e}")).collect::<Vec<_>>().join("\n"))]
     Invalid(Vec<ValidationError>),
     #[error("command {index} of the batch failed: {source}")]
@@ -210,8 +239,10 @@ impl Command {
             | RenameNode { comp, .. }
             | SetNodeFlags { comp, .. }
             | RenameAnimation { comp, .. }
-            | SetAnimationTiming { comp, .. } => project.validate_composition(*comp),
-            SetSettings(_) => project.validate_settings(),
+            | SetAnimationTiming { comp, .. }
+            | SetNodeKind { comp, .. } => project.validate_composition(*comp),
+            SetSettings(_) | SetSceneLighting { .. } => project.validate_settings(),
+            SetMaterial { .. } => project.validate_materials(),
             // Rare, and they touch references across the whole project.
             AddComposition(_) | RemoveComposition(_) | AddAsset { .. } | RemoveAsset(_) => project.validate(),
             SetEditorPrefs(_) | SetPublishSettings(_) | Batch(_) => Ok(()),
@@ -431,6 +462,38 @@ impl Command {
                 }
                 AddAsset { id, asset: project.assets.remove(&id).expect("checked above") }
             }
+            SetNodeKind { comp, node, kind } => {
+                let (comp, node) = (*comp, *node);
+                let n = node_mut(composition_mut(project, comp)?, node)?;
+                if std::mem::discriminant(&n.kind) != std::mem::discriminant(&**kind) {
+                    return Err(CommandError::KindChange { comp, node });
+                }
+                SetNodeKind {
+                    comp,
+                    node,
+                    kind: Box::new(std::mem::replace(&mut n.kind, NodeKind::clone(kind))),
+                }
+            }
+            SetMaterial { id, material } => {
+                let id = *id;
+                let old = match material {
+                    Some(m) => project.materials.insert(id, m.clone()),
+                    None => {
+                        if !project.materials.contains_key(&id) {
+                            return Err(CommandError::MissingMaterial(id));
+                        }
+                        if let Some(by) = material_user(project, id) {
+                            return Err(CommandError::MaterialInUse { material: id, by });
+                        }
+                        project.materials.remove(&id)
+                    }
+                };
+                SetMaterial { id, material: old }
+            }
+            SetSceneLighting { scene, lighting } => {
+                let s = project.director.states.get_mut(scene).ok_or(CommandError::MissingScene(*scene))?;
+                SetSceneLighting { scene: *scene, lighting: std::mem::replace(&mut s.lighting, *lighting) }
+            }
             Batch(commands) => {
                 let mut inverses = Vec::with_capacity(commands.len());
                 for (index, command) in commands.iter().enumerate() {
@@ -504,6 +567,28 @@ fn asset_user(project: &Project, asset: AssetId) -> Option<String> {
             .any(|s| matches!(s, SoundSource::File(a) if *a == asset))
             .then(|| format!("sound {id}"))
     })
+}
+
+/// What paints with material `material`: a shape's path or a text node.
+/// `None` if nothing does.
+pub fn material_user(project: &Project, material: MaterialId) -> Option<String> {
+    project.compositions.values().find_map(|c| {
+        c.nodes.iter().find_map(|(&id, n)| {
+            node_uses_material(&n.kind, material).then(|| format!("node {id} in {}", c.id))
+        })
+    })
+}
+
+/// Whether a node's art paints with `material`.
+pub fn node_uses_material(kind: &NodeKind, material: MaterialId) -> bool {
+    match kind {
+        NodeKind::Shape(shape) => shape.paths.iter().any(|p| p.material == Some(material)),
+        NodeKind::Flipbook(drawings) => {
+            drawings.iter().flat_map(|d| &d.shape.paths).any(|p| p.material == Some(material))
+        }
+        NodeKind::Text(text) => text.material == Some(material),
+        _ => false,
+    }
 }
 
 /// Applies an inverse to restore a state that was valid before, so it needs
@@ -581,7 +666,8 @@ mod tests {
     use super::{Command, Command::*, CommandError as E};
     use crate::animation::{Ease, Key, LoopMode, Property, Track, Value};
     use crate::geom::Color;
-    use crate::id::{AnimId, AssetId, CompId, NodeId, SoundId};
+    use crate::id::{AnimId, AssetId, CompId, MaterialId, NodeId, SoundId};
+    use crate::lighting::{Lighting, Material};
     use crate::node::{Instance, Node, NodeFlags, NodeKind, Props, Text, TimeMode};
     use crate::project::{
         Asset, AssetKind, Composition, EditorPrefs, Project, ProjectSettings, PublishSettings,
@@ -1229,5 +1315,117 @@ mod tests {
                 prop_assert_eq!(p, original);
             }
         }
+    }
+
+    #[test]
+    fn set_node_kind_replaces_art_but_not_its_kind() {
+        let p = sample::lit();
+        let NodeKind::Shape(mut ground) = p.compositions[&STAGE].nodes[&GROUND].kind.clone() else {
+            panic!()
+        };
+        let old = ground.clone();
+        ground.paths[0].material = Some(GLASS);
+        ground.relief.clear();
+        let kind = Box::new(NodeKind::Shape(ground.clone()));
+        let (after, inverse) = round_trip_on(p, SetNodeKind { comp: STAGE, node: GROUND, kind });
+        assert_eq!(after.compositions[&STAGE].nodes[&GROUND].kind, NodeKind::Shape(ground));
+        assert_eq!(inverse, SetNodeKind { comp: STAGE, node: GROUND, kind: Box::new(NodeKind::Shape(old)) });
+
+        let group = Box::new(NodeKind::Group);
+        assert_eq!(
+            fails_on(sample::lit(), SetNodeKind { comp: STAGE, node: GROUND, kind: group.clone() }),
+            E::KindChange { comp: STAGE, node: GROUND }
+        );
+        assert_eq!(
+            fails_on(sample::lit(), SetNodeKind { comp: STAGE, node: NodeId::from_raw(0xdead), kind: group }),
+            E::MissingNode { comp: STAGE, node: NodeId::from_raw(0xdead) }
+        );
+        // A material the palette doesn't have.
+        let NodeKind::Shape(mut ground) = sample::lit().compositions[&STAGE].nodes[&GROUND].kind.clone()
+        else {
+            panic!()
+        };
+        ground.paths[0].material = Some(MaterialId::from_raw(0xbad));
+        let kind = Box::new(NodeKind::Shape(ground));
+        assert!(matches!(
+            fails_on(sample::lit(), SetNodeKind { comp: STAGE, node: GROUND, kind }),
+            E::Invalid(errors) if matches!(errors[..], [ValidationError::MissingMaterial { .. }])
+        ));
+    }
+
+    #[test]
+    fn set_material_adds_replaces_and_removes() {
+        let id = MaterialId::from_raw(0x9100_00ff);
+        let chrome = Material::glossy("chrome", 2.0, 80.0);
+        let (p, inverse) = round_trip_on(sample::lit(), SetMaterial { id, material: Some(chrome.clone()) });
+        assert_eq!(p.materials[&id], chrome);
+        assert_eq!(inverse, SetMaterial { id, material: None });
+
+        let brighter = Material::emissive("glow", 4.0);
+        let old = p.materials[&GLOW].clone();
+        let (p, inverse) = round_trip_on(p, SetMaterial { id: GLOW, material: Some(brighter.clone()) });
+        assert_eq!(p.materials[&GLOW], brighter);
+        assert_eq!(inverse, SetMaterial { id: GLOW, material: Some(old) });
+
+        let (p, inverse) = round_trip_on(p, SetMaterial { id, material: None });
+        assert!(!p.materials.contains_key(&id));
+        assert_eq!(inverse, SetMaterial { id, material: Some(chrome) });
+    }
+
+    #[test]
+    fn materials_that_cant_be_set_or_removed() {
+        let missing = MaterialId::from_raw(0x9100_00ff);
+        assert_eq!(
+            fails_on(sample::lit(), SetMaterial { id: missing, material: None }),
+            E::MissingMaterial(missing)
+        );
+        match fails_on(sample::lit(), SetMaterial { id: GLASS, material: None }) {
+            E::MaterialInUse { material, by } => {
+                assert_eq!(material, GLASS);
+                assert!(by.contains("node"), "{by}");
+            }
+            e => panic!("expected in use, got {e}"),
+        }
+        let bad = Material::glossy("bad", -1.0, 30.0);
+        assert!(matches!(
+            fails_on(sample::lit(), SetMaterial { id: missing, material: Some(bad) }),
+            E::Invalid(errors) if errors == [ValidationError::BadMaterial(missing)]
+        ));
+        // Text paints with a material too.
+        let mut p = sample::lit();
+        let text = Text { material: Some(GLOW), ..Text::new("hi", FONT, 12.0, Color::WHITE) };
+        p.assets.insert(FONT, asset("assets/a.ttf", AssetKind::Font));
+        let id = NodeId::from_raw(0x7e47);
+        p.compositions.get_mut(&BALL).unwrap().nodes.insert(id, Node::new("t", NodeKind::Text(text)));
+        p.compositions.get_mut(&BALL).unwrap().nodes.get_mut(&BALL_ROOT).unwrap().children.push(id);
+        for c in p.compositions.values_mut() {
+            for n in c.nodes.values_mut() {
+                if let NodeKind::Shape(s) = &mut n.kind {
+                    s.paths.iter_mut().for_each(|path| path.material = None);
+                }
+            }
+        }
+        p.validate().unwrap();
+        assert!(
+            matches!(fails_on(p, SetMaterial { id: GLOW, material: None }), E::MaterialInUse { by, .. } if by.contains(&id.to_string()))
+        );
+    }
+
+    #[test]
+    fn set_scene_lighting() {
+        let p = sample::lit();
+        let scene = p.director.start;
+        let own = Lighting { exposure: 2.0, ..Lighting::new(Color::BLACK) };
+        let (p, inverse) = round_trip_on(p, SetSceneLighting { scene, lighting: Some(own) });
+        assert_eq!(p.director.states[&scene].lighting, Some(own));
+        assert_eq!(inverse, SetSceneLighting { scene, lighting: None });
+
+        let missing = crate::id::StateId::from_raw(0x5ce);
+        assert_eq!(fails(SetSceneLighting { scene: missing, lighting: None }), E::MissingScene(missing));
+        let bad = Lighting { exposure: -1.0, ..own };
+        assert!(matches!(
+            fails_on(sample::lit(), SetSceneLighting { scene, lighting: Some(bad) }),
+            E::Invalid(errors) if errors == [ValidationError::BadSceneLighting(scene)]
+        ));
     }
 }
