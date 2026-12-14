@@ -121,8 +121,9 @@ the root composition as the entry point. Today:
 
 ## Frame loop (player / stage)
 Rendering runs at the display's refresh rate (optionally capped) in the
-player, or on demand (and at 60 Hz while playing a clip) in the editor's
-stage. Nothing in the document depends on it. In the editor, the stage
+player. The editor's stage draws only when something changes (input, a
+commit, the transport, the selection, a resize), and every 60 Hz tick while
+playing; a paused, untouched stage sends no frames. Nothing in the document depends on it. In the editor, the stage
 evaluates a root-only world (`World::with_root`) at the timeline's playhead.
 
 In the player (`backstage_player`), game logic runs on a **fixed tick**

@@ -220,7 +220,13 @@ On the stage:
   corners (Shift snaps to 15°). Several share one box with corner handles.
 
 These step aside while a text field or spin button has focus, or a popover
-is open. The title shows the project's name, with • while it has unsaved
+is open (`keys_belong_to_focus` in `app.rs`).
+
+## Player keys
+The player keeps F11 (full screen) and Ctrl+Q (quit) for itself. Run with
+`--dev-keys`, as Play in the editor does, it also keeps Space (pause), F
+(full screen), and Escape (quit); otherwise those reach the game. On macOS, `⌘Q`
+and `Ctrl+⌘F` work too. `BACKSTAGE_AUDIO=off` keeps it silent. The title shows the project's name, with • while it has unsaved
 changes.
 
 ## Autosave and crash recovery

@@ -163,7 +163,7 @@ env -u WAYLAND_DISPLAY WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO
   tested offline.
 
 ## CI
-Two workflows:
+Three workflows:
 - **`ci.yml`, `scripts/check.sh` (`fedora:44` container):** runs on every
   push to `main`, on pull requests, and on demand. It matches the primary dev
   host's GTK 4, `cage`, and Mesa lavapipe, so golden images rendered on
@@ -177,6 +177,12 @@ Two workflows:
   `gh workflow run macos.yml --ref <branch>`. Pushes straight to `main` don't
   run it. Hosted macOS VMs have no Metal GPU, so the GPU, stage, and golden
   tests need `scripts/check.sh` on Mac hardware.
+- **`windows.yml`:** builds and tests the whole workspace with MSVC,
+  including `stage_protocol` and `supervisor` on DX12 WARP. Hosted Windows
+  minutes count 2×, so it runs on the same pull request paths as macOS, by
+  hand, and on pushes to `main` touching them: only a cache saved on `main`
+  (GTK 4 built with `gvsbuild`) reaches every pull request. A weekly job
+  restores that cache so it isn't evicted.
 - **Toolchain:** `rust-toolchain.toml` says `stable`, so CI gets the newest
   stable Rust while a local rustup may lag behind. Rust 1.100 moved test
   binaries under `target/<profile>/build/`, which broke a test helper that
