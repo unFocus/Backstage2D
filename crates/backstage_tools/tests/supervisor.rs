@@ -35,7 +35,20 @@ type Events = Receiver<(u64, StageEvent)>;
 
 fn start(sup: &mut Supervisor) -> (u64, Events) {
     let (tx, rx) = channel();
-    let session = sup.start(move |s, e| drop(tx.send((s, e)))).unwrap();
+    // A script this binary just wrote can be "busy" for a moment: another
+    // test thread forking then holds a copy of its write descriptor until
+    // that child execs. Retry rather than fail on that.
+    let mut tries = 0;
+    let session = loop {
+        let tx = tx.clone();
+        match sup.start(move |s, e| drop(tx.send((s, e)))) {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && tries < 50 => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            started => break started.unwrap(),
+        }
+    };
     (session, rx)
 }
 
