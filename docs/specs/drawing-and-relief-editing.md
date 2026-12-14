@@ -98,7 +98,7 @@ has, written in Rust today (`games/brick_breaker/src/project.rs` and its
 | In the game today | What the editor needs | Requirements |
 |---|---|---|
 | Brick bodies, paddle, walls: paths with relief | Select a path; edit its relief layers and material | DE-1, DE-20, DE-30, DE-31 |
-| The material palette: frosted and reeded glass, stone, bronze, tech inlay | The palette panel | DE-30 |
+| The material palette: frosted and reeded glass, stone, bronze, tech inlay | The Library's Materials section and Properties | DE-30 |
 | A carved S-scroll, the ogham inscription ("SOLAS"), a triskele | Draw or import lines; turn a line into a groove; text or import for the ogham | DE-1, DE-2, DE-21 |
 | Hammered bronze (dents placed by a seed), reeded glass | Surface layers | DE-28 |
 | The knotwork backdrop: one tile instanced in a grid, turned 45° | A repeat feature (ADR 0013); editing the tile updates every copy | DE-70 |
@@ -144,7 +144,7 @@ cover each.
 ### Painting materials
 | ID | Requirement | Verified by |
 |---|---|---|
-| DE-30 | A **palette panel** lists the project's materials, edits them (gloss, emission, glass, and later kinds), and adds new ones. | Pure model tests (as the other panels have) |
+| DE-30 | The **palette** (the Library's Materials section, edited in Properties, per the editor-panels spec) lists the project's materials, edits them (gloss, emission, glass, and later kinds), and adds new ones. Built 2026-12-13. | Pure model tests (`library.rs`, `properties.rs`) |
 | DE-31 | A **material brush or bucket** assigns a material to a region. | Core tests |
 | DE-32 | Emissive and glass areas can be drawn as their own shapes over the art, not only by painting regions of it: a glowing strand across a cloth, a lit window in a wall. | Core tests; golden |
 
@@ -153,7 +153,7 @@ cover each.
 |---|---|---|
 | DE-40 | Place a light with a tool. The stage shows lights while editing (a marker, its radius, its height) and they can be picked, though they draw nothing in a published game. | Headless UI session |
 | DE-41 | **Shapes that filter or shape a light,** drawn as vectors: to define (see open questions). | — |
-| DE-42 | Edit the project's lighting (ambient, exposure, bloom) in the Properties panel's document view. | Pure model tests |
+| DE-42 | Edit the project's lighting (ambient, exposure, bloom) in the Properties panel's document view, or the edited scene's own. Built 2026-12-13. | Pure model tests (`properties.rs`) |
 
 ### Views while editing
 | ID | Requirement | Verified by |

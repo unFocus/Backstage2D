@@ -20,8 +20,8 @@ use crate::web_publish;
 use crate::working_copy::{self, CommitError, PutError, SaveToError, WorkingCopy};
 use backstage_core::edit::{self, At};
 use backstage_core::{
-    Animation, AssetFiles, AssetId, Command, CompId, EditorPrefs, Entry, NodeId, NodeKind, Project, Time,
-    TimeGrid, Vec2,
+    Animation, AssetFiles, AssetId, Command, CompId, EditorPrefs, Entry, MaterialId, NodeId, NodeKind,
+    Project, Time, TimeGrid, Vec2,
 };
 use backstage_protocol::{CursorKind, Modifiers, PointerAt, PointerEvent, ToStage};
 use gtk::{gdk, gio, glib, prelude::*};
@@ -192,6 +192,9 @@ pub struct App {
     /// selected when the stage commits it.
     pending_select: Option<(u64, CompId, NodeId)>,
     library: Controller<Library>,
+    /// The material picked in the Library, shown in Properties until the
+    /// node selection changes from what it was then.
+    inspected: Option<(MaterialId, Vec<NodeId>)>,
     imports: Controller<Imports>,
     /// Expanded tree nodes: editor session state, for the timeline's
     /// outliner and its keys.
@@ -502,6 +505,7 @@ impl SimpleComponent for App {
             selection_sync: SelectionSync::default(),
             pending_select: None,
             library: Library::builder().launch(()).forward(sender.input_sender(), AppMsg::Library),
+            inspected: None,
             imports: Imports::builder().launch(()).detach(),
             expanded: BTreeSet::new(),
             path: Vec::new(),
@@ -882,7 +886,7 @@ impl App {
             self.timeline.emit(TimelineMsg::SetLayers(LayersModel::default()));
             self.library.emit(LibraryMsg::SetModel(LibraryModel::default()));
             self.imports.emit(ImportsMsg::SetModel(ImportsModel::default()));
-            self.properties.emit(PropertiesMsg::SetModel(PropertiesModel::default()));
+            self.properties.emit(PropertiesMsg::SetModel(Box::default()));
             return;
         };
         let project = copy.document().project();
@@ -896,6 +900,10 @@ impl App {
         self.selection.retain(exists);
         let selection = self.selection.clone();
         let primary = selection.last().copied();
+        if self.inspected.as_ref().is_some_and(|(_, at)| *at != selection) {
+            self.inspected = None;
+        }
+        let inspected = self.inspected.as_ref().map(|(m, _)| *m);
         self.expanded.retain(exists);
         let anim = pick_animation(project, comp, self.playhead.animation);
         let timeline = TimelineModel {
@@ -908,7 +916,8 @@ impl App {
             .map(|c| tree::visible_rows(c, &self.expanded))
             .unwrap_or_default();
         let layers = LayersModel { rows, selected: selection.clone() };
-        let properties = PropertiesModel::build(project, &copy.display_name(), comp, primary, anim);
+        let properties =
+            PropertiesModel::build(project, &copy.display_name(), comp, primary, anim, inspected);
         if let Some(msg) = self.selection_sync.update(comp, &selection) {
             self.supervisor.send(&msg);
         }
@@ -917,9 +926,9 @@ impl App {
             self.send_transport();
         }
         self.timeline.emit(TimelineMsg::SetModel(timeline));
-        self.properties.emit(PropertiesMsg::SetModel(properties));
+        self.properties.emit(PropertiesMsg::SetModel(Box::new(properties)));
         self.timeline.emit(TimelineMsg::SetLayers(layers));
-        self.library.emit(LibraryMsg::SetModel(LibraryModel::build(project, comp)));
+        self.library.emit(LibraryMsg::SetModel(LibraryModel::build(project, comp, inspected)));
         self.imports.emit(ImportsMsg::SetModel(ImportsModel::build(project, copy.assets())));
         self.show_playhead();
         self.show_crumbs();
@@ -970,12 +979,31 @@ impl App {
         }
     }
 
-    /// Editing a composition from the Library: straight from the root.
+    /// Editing a composition from the Library (straight from the root),
+    /// or showing, adding, or removing a material.
     fn on_library(&mut self, out: LibraryOutput) {
-        let LibraryOutput::Edit(comp) = out;
         let Some(copy) = &self.copy else { return };
-        let root = copy.document().project().home();
-        self.edit_path(path::enter(&[root], comp));
+        let project = copy.document().project();
+        match out {
+            LibraryOutput::Edit(comp) => {
+                let root = project.home();
+                self.edit_path(path::enter(&[root], comp));
+            }
+            LibraryOutput::Inspect(id) => {
+                self.inspected = Some((id, self.selection.clone()));
+                self.refresh_panels();
+            }
+            LibraryOutput::NewMaterial => {
+                let id = MaterialId::new();
+                let entry = properties::add_material(project, id);
+                self.inspected = Some((id, self.selection.clone()));
+                self.submit(entry);
+            }
+            LibraryOutput::RemoveMaterial(id) => match properties::remove_material(project, id) {
+                Ok(entry) => self.submit(entry),
+                Err(why) => self.status = why,
+            },
+        }
     }
 
     fn select(&mut self, node: Option<NodeId>) {
@@ -1006,6 +1034,15 @@ impl App {
             }
             PropertiesOutput::OwnLighting { scene, own } => {
                 properties::scene_lighting_edit(project, scene, own)
+            }
+            PropertiesOutput::AssignMaterial { node, material } => {
+                properties::material_assign(project, comp, node, material)
+            }
+            PropertiesOutput::NewMaterialFor { node } => {
+                properties::assign_new_material(project, comp, node, MaterialId::new())
+            }
+            PropertiesOutput::EditMaterial { id, material } => {
+                properties::material_edit(project, id, material)
             }
         };
         if let Some(entry) = entry {

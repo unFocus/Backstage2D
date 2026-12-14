@@ -265,6 +265,17 @@ A refinement of ADR 0010's channel layers, from the same planning.
   distance to the edge has a ridge there); rounded corners soften it. A
   steep `Over` dome shows faint streaks at its rim under a low light.
 
+### Materials belong to the art (2026-12-13)
+A material is part of a drawing, like a fill: each path (and each text)
+names one. It is not an effect on a container. An instance has no material
+of its own: you enter its composition and give its art one, and every
+instance shows it, as a symbol's fill does in Flash. A container-level
+effect (a custom shader on a node, ADR 0010) would sit on top of this, not
+replace it. In the editor, a shape's material is set with `SetNodeKind`,
+which replaces a node's art but never changes its kind (so its tracks and
+children stay valid). `SetMaterial` edits the palette, and removing a
+material is refused while any art paints with it.
+
 ## Consequences
 - ADR 0003's `Shape`, `Flipbook`, and `Bitmap` node kinds become one
   drawing-based kind. That changes the file format and bumps

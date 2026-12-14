@@ -11,12 +11,12 @@
 //! [`Properties`] component shows them and reports changes to the app.
 
 use backstage_core::{
-    AnimId, BlendMode, Bloom, Color, Command, CompId, EditorPrefs, Entry, Lighting, NodeId, NodeKind,
-    Project, ProjectSettings, Property, Props, PublishSettings, StateId, Value,
+    AnimId, BlendMode, Bloom, Color, Command, CompId, EditorPrefs, Entry, Glass, Lighting, Material,
+    MaterialId, NodeId, NodeKind, Project, ProjectSettings, Property, Props, PublishSettings, StateId, Value,
 };
 use gtk::{gdk, prelude::*};
 use relm4::prelude::*;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -69,6 +69,205 @@ pub fn blend_index(mode: BlendMode) -> usize {
 pub enum PropertiesModel {
     Document(DocumentView),
     Node(NodeView),
+    /// A material picked in the Library.
+    Material(MaterialView),
+}
+
+/// A palette material and how many paths and texts paint with it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MaterialView {
+    pub id: MaterialId,
+    pub material: Material,
+    pub users: usize,
+}
+
+impl MaterialView {
+    pub fn build(project: &Project, id: MaterialId) -> Option<Self> {
+        let material = project.materials.get(&id)?.clone();
+        Some(MaterialView { id, material, users: material_users(project, id) })
+    }
+
+    /// "Used by 3 paths and texts", or a warning that edits are shared.
+    pub fn note(&self) -> String {
+        match self.users {
+            0 => "Not used yet".to_owned(),
+            1 => "Used by 1 path or text".to_owned(),
+            n => format!("Shared by {n} paths and texts: editing changes them all"),
+        }
+    }
+}
+
+/// Which material a node's art paints with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MaterialPick {
+    None,
+    One(MaterialId),
+    /// A shape whose paths use different ones.
+    Mixed,
+}
+
+/// A shape's or text's material: the pick, the palette to pick from (by
+/// name), and the picked material's own fields.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MaterialSlot {
+    pub pick: MaterialPick,
+    pub palette: Vec<(MaterialId, String)>,
+    pub shared: Option<MaterialView>,
+}
+
+impl MaterialSlot {
+    /// For a node whose art can have a material (shapes and text).
+    pub fn build(project: &Project, kind: &NodeKind) -> Option<Self> {
+        let pick = match kind {
+            NodeKind::Shape(shape) => {
+                let mut materials = shape.paths.iter().map(|p| p.material);
+                match materials.next() {
+                    None => MaterialPick::None,
+                    Some(first) if materials.all(|m| m == first) => {
+                        first.map_or(MaterialPick::None, MaterialPick::One)
+                    }
+                    Some(_) => MaterialPick::Mixed,
+                }
+            }
+            NodeKind::Text(text) => text.material.map_or(MaterialPick::None, MaterialPick::One),
+            _ => return None,
+        };
+        let mut palette: Vec<_> = project.materials.iter().map(|(&id, m)| (id, m.name.clone())).collect();
+        palette.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()).then(a.0.cmp(&b.0)));
+        let shared = match pick {
+            MaterialPick::One(id) => MaterialView::build(project, id),
+            _ => None,
+        };
+        Some(MaterialSlot { pick, palette, shared })
+    }
+
+    /// The dropdown's entries: "None", the palette, then "New material…".
+    pub fn choices(&self) -> Vec<String> {
+        std::iter::once("None".to_owned())
+            .chain(self.palette.iter().map(|(_, name)| name.clone()))
+            .chain(std::iter::once("New material…".to_owned()))
+            .collect()
+    }
+
+    /// The dropdown entry showing the pick; `None` when mixed.
+    pub fn choice(&self) -> Option<u32> {
+        match self.pick {
+            MaterialPick::None => Some(0),
+            MaterialPick::One(id) => self.palette.iter().position(|(m, _)| *m == id).map(|i| i as u32 + 1),
+            MaterialPick::Mixed => None,
+        }
+    }
+
+    /// What choosing dropdown entry `index` asks for.
+    pub fn chosen(&self, index: u32) -> Option<MaterialChoice> {
+        let index = index as usize;
+        match index {
+            0 => Some(MaterialChoice::Use(None)),
+            i if i <= self.palette.len() => Some(MaterialChoice::Use(Some(self.palette[i - 1].0))),
+            i if i == self.palette.len() + 1 => Some(MaterialChoice::New),
+            _ => None,
+        }
+    }
+}
+
+/// A material dropdown choice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MaterialChoice {
+    Use(Option<MaterialId>),
+    New,
+}
+
+/// How many paths (in shapes and flipbook drawings) and texts paint with
+/// material `id`.
+pub fn material_users(project: &Project, id: MaterialId) -> usize {
+    let paths = |shape: &backstage_core::Shape| shape.paths.iter().filter(|p| p.material == Some(id)).count();
+    project
+        .compositions
+        .values()
+        .flat_map(|c| c.nodes.values())
+        .map(|n| match &n.kind {
+            NodeKind::Shape(shape) => paths(shape),
+            NodeKind::Flipbook(drawings) => drawings.iter().map(|d| paths(&d.shape)).sum(),
+            NodeKind::Text(text) => (text.material == Some(id)) as usize,
+            _ => 0,
+        })
+        .sum()
+}
+
+/// A matte material named "Material", or "Material 2", … whichever the
+/// palette doesn't have yet.
+pub fn new_material(project: &Project) -> Material {
+    let taken = |name: &str| project.materials.values().any(|m| m.name == name);
+    let name = std::iter::once("Material".to_owned())
+        .chain((2..).map(|n| format!("Material {n}")))
+        .find(|n| !taken(n))
+        .expect("an unbounded search finds a free name");
+    Material::new(name)
+}
+
+/// Adds a new material with ID `id` (the caller picks it).
+pub fn add_material(project: &Project, id: MaterialId) -> Entry {
+    Entry::Do(Command::SetMaterial { id, material: Some(new_material(project)) })
+}
+
+/// A `SetMaterial` replacing material `id`'s fields, or `None` if nothing
+/// changed. The name is trimmed; an empty one keeps the old name.
+pub fn material_edit(project: &Project, id: MaterialId, mut material: Material) -> Option<Entry> {
+    let current = project.materials.get(&id)?;
+    material.name = material.name.trim().to_owned();
+    if material.name.is_empty() {
+        material.name = current.name.clone();
+    }
+    (material != *current).then_some(Entry::Do(Command::SetMaterial { id, material: Some(material) }))
+}
+
+/// Removes material `id`, or explains why it can't: it's missing, or art
+/// still paints with it.
+pub fn remove_material(project: &Project, id: MaterialId) -> Result<Entry, String> {
+    let material = project.materials.get(&id).ok_or("That material is gone")?;
+    match material_users(project, id) {
+        0 => Ok(Entry::Do(Command::SetMaterial { id, material: None })),
+        n => Err(format!(
+            "“{}” is used by {n} {}: give them another material first",
+            material.name,
+            if n == 1 { "path or text" } else { "paths and texts" }
+        )),
+    }
+}
+
+/// `kind` with its art painting with `material` (every path of a shape),
+/// or `None` if it can't have one.
+fn with_material(kind: &NodeKind, material: Option<MaterialId>) -> Option<NodeKind> {
+    let mut kind = kind.clone();
+    match &mut kind {
+        NodeKind::Shape(shape) => shape.paths.iter_mut().for_each(|p| p.material = material),
+        NodeKind::Text(text) => text.material = material,
+        _ => return None,
+    }
+    Some(kind)
+}
+
+/// A `SetNodeKind` giving `node`'s art `material`, or `None` if it already
+/// has it or can't have one.
+pub fn material_assign(
+    project: &Project,
+    comp: CompId,
+    node: NodeId,
+    material: Option<MaterialId>,
+) -> Option<Entry> {
+    let current = &project.compositions.get(&comp)?.nodes.get(&node)?.kind;
+    let kind = with_material(current, material)?;
+    (kind != *current).then(|| Entry::Do(Command::SetNodeKind { comp, node, kind: Box::new(kind) }))
+}
+
+/// A new material (ID `id`) given to `node`'s art, in one undoable entry.
+pub fn assign_new_material(project: &Project, comp: CompId, node: NodeId, id: MaterialId) -> Option<Entry> {
+    let current = &project.compositions.get(&comp)?.nodes.get(&node)?.kind;
+    let kind = with_material(current, Some(id))?;
+    Some(Entry::Do(Command::Batch(vec![
+        Command::SetMaterial { id, material: Some(new_material(project)) },
+        Command::SetNodeKind { comp, node, kind: Box::new(kind) },
+    ])))
 }
 
 impl Default for PropertiesModel {
@@ -174,19 +373,26 @@ pub struct NodeView {
     /// Locked in the editor (its own lock or an ancestor's): only the name
     /// can be edited.
     pub locked: bool,
+    /// A shape's or text's material; `None` for other kinds.
+    pub material: Option<MaterialSlot>,
 }
 
 impl PropertiesModel {
-    /// The selected node of `comp`, or the document settings if nothing (or
-    /// a node that no longer exists) is selected. `name` is the document's
-    /// display name; `anim` is the animation the timeline shows.
+    /// The material picked in the Library (`inspected`), else the selected
+    /// node of `comp`, else the document settings if nothing (or a node
+    /// that no longer exists) is selected. `name` is the document's display
+    /// name; `anim` is the animation the timeline shows.
     pub fn build(
         project: &Project,
         name: &str,
         comp: CompId,
         selection: Option<NodeId>,
         anim: Option<AnimId>,
+        inspected: Option<MaterialId>,
     ) -> Self {
+        if let Some(view) = inspected.and_then(|id| MaterialView::build(project, id)) {
+            return PropertiesModel::Material(view);
+        }
         let document = || {
             PropertiesModel::Document(DocumentView {
                 name: name.to_owned(),
@@ -232,6 +438,7 @@ impl PropertiesModel {
                 _ => 0,
             },
             locked: backstage_core::editor::effective(comp).get(&id).is_some_and(|f| f.locked),
+            material: MaterialSlot::build(project, &node.kind),
         })
     }
 }
@@ -347,11 +554,15 @@ struct FieldRow {
 
 pub struct Properties {
     model: Rc<RefCell<PropertiesModel>>,
+    /// Set while the widgets are being set from the model, so lists that
+    /// change their entries aren't taken for picks.
+    quiet: Rc<Cell<bool>>,
 }
 
 #[derive(Debug)]
 pub enum PropertiesMsg {
-    SetModel(PropertiesModel),
+    /// Boxed: a model is far larger than any other message.
+    SetModel(Box<PropertiesModel>),
     /// A field's widget changed.
     Edited(Property, Value),
     Renamed(String),
@@ -366,6 +577,10 @@ pub enum PropertiesMsg {
     LightingEdited(Option<Lighting>),
     /// The scene's lighting choice: its own (`true`) or the project's.
     OwnLighting(bool),
+    /// The node's material dropdown picked this entry.
+    MaterialPicked(u32),
+    /// A material's fields changed: all of them.
+    MaterialEdited(MaterialId, Material),
 }
 
 #[derive(Debug)]
@@ -377,6 +592,9 @@ pub enum PropertiesOutput {
     EditPublish { title: Option<String>, output: Option<String> },
     EditLighting { owner: LightingOwner, lighting: Option<Lighting> },
     OwnLighting { scene: StateId, own: bool },
+    AssignMaterial { node: NodeId, material: Option<MaterialId> },
+    NewMaterialFor { node: NodeId },
+    EditMaterial { id: MaterialId, material: Material },
 }
 
 pub struct PropertiesWidgets {
@@ -395,6 +613,174 @@ pub struct PropertiesWidgets {
     publish_title: gtk::Entry,
     movie_file: gtk::Entry,
     lighting: LightingWidgets,
+    material_row: KeyRow,
+    material_choices: gtk::StringList,
+    material: gtk::DropDown,
+    /// The node's material's fields.
+    shared: MaterialFields,
+    /// The material page's.
+    inspected: MaterialFields,
+}
+
+/// A material's fields, on the material page or under a node's picker.
+struct MaterialFields {
+    name_row: KeyRow,
+    name: gtk::Entry,
+    rows: Vec<KeyRow>,
+    emission: gtk::SpinButton,
+    gloss: gtk::SpinButton,
+    shininess: gtk::SpinButton,
+    glass: gtk::Switch,
+    refraction_row: KeyRow,
+    refraction: gtk::SpinButton,
+    note: gtk::Label,
+}
+
+/// Builds a material's fields into `grid` from `row` on, for the material
+/// `shown` picks out of the panel's model. Each field reports the whole
+/// material with its change.
+fn material_fields(
+    grid: &gtk::Grid,
+    mut row: i32,
+    model: &Rc<RefCell<PropertiesModel>>,
+    sender: &ComponentSender<Properties>,
+    shown: fn(&PropertiesModel) -> Option<&MaterialView>,
+) -> MaterialFields {
+    let mut attach = |key: &str, widget: &gtk::Widget| {
+        let key = key_label(key);
+        grid.attach(&key, 0, row, 1, 1);
+        grid.attach(widget, 1, row, 1, 1);
+        row += 1;
+        KeyRow { key, widget: widget.clone() }
+    };
+    let name = gtk::Entry::new();
+    name.set_hexpand(true);
+    let name_row = attach("Material", name.upcast_ref());
+    let emission = spin(0.0, 64.0, 0.1, 2);
+    emission.set_tooltip_text(Some("Shines on its own at this many times its colour; past 1 it glows"));
+    let emission_row = attach("Emission", emission.upcast_ref());
+    let gloss = spin(0.0, 16.0, 0.05, 2);
+    gloss.set_tooltip_text(Some("How strong its highlights are (0 is matte)"));
+    let gloss_row = attach("Gloss", gloss.upcast_ref());
+    let shininess = spin(0.0, 1024.0, 1.0, 0);
+    shininess.set_tooltip_text(Some("How tight its highlights are: higher is a smaller, sharper spot"));
+    let shininess_row = attach("Shininess", shininess.upcast_ref());
+    let glass = gtk::Switch::new();
+    glass.set_halign(gtk::Align::Start);
+    glass.set_tooltip_text(Some(
+        "See-through: shows what's drawn behind, bent by relief and tinted by the fill",
+    ));
+    let glass_row = attach("Glass", glass.upcast_ref());
+    let refraction = spin(0.0, Glass::MAX_REFRACTION as f64, 0.5, 1);
+    refraction.set_tooltip_text(Some("How far a tilted surface bends what's behind it, in stage units"));
+    let refraction_row = attach("Refraction", refraction.upcast_ref());
+    let note = gtk::Label::new(None);
+    note.set_xalign(0.0);
+    note.set_wrap(true);
+    note.add_css_class("dim-label");
+    grid.attach(&note, 1, row, 1, 1);
+
+    let now = {
+        let model = model.clone();
+        move || shown(&model.borrow()).cloned()
+    };
+    let edit = |f: Box<dyn Fn(Material) -> Option<Material>>| {
+        let (s, n) = (sender.clone(), now.clone());
+        move || {
+            if let Some(view) = n()
+                && let Some(changed) = f(view.material)
+            {
+                s.input(PropertiesMsg::MaterialEdited(view.id, changed));
+            }
+        }
+    };
+    let rename = edit(Box::new({
+        let e = name.clone();
+        move |m| {
+            let name = e.text().trim().to_owned();
+            (!name.is_empty() && name != m.name).then_some(Material { name, ..m })
+        }
+    }));
+    let rename = Rc::new(rename);
+    let r = rename.clone();
+    name.connect_activate(move |_| r());
+    let focus = gtk::EventControllerFocus::new();
+    focus.connect_leave(move |_| rename());
+    name.add_controller(focus);
+    let number = |w: &gtk::SpinButton, digits: u32, field: fn(&mut Material) -> &mut f32| {
+        let w2 = w.clone();
+        let f = edit(Box::new(move |mut m| {
+            let v = field(&mut m);
+            if !moved(*v, w2.value(), digits) {
+                return None;
+            }
+            *v = w2.value() as f32;
+            Some(m)
+        }));
+        w.connect_value_changed(move |_| f());
+    };
+    number(&emission, 2, |m| &mut m.emission);
+    number(&gloss, 2, |m| &mut m.gloss);
+    number(&shininess, 0, |m| &mut m.shininess);
+    let w = refraction.clone();
+    let f = edit(Box::new(move |mut m| {
+        let g = m.glass.as_mut()?;
+        if !moved(g.refraction, w.value(), 1) {
+            return None;
+        }
+        g.refraction = w.value() as f32;
+        Some(m)
+    }));
+    refraction.connect_value_changed(move |_| f());
+    let w = glass.clone();
+    let f = edit(Box::new(move |m| {
+        (w.is_active() != m.glass.is_some())
+            .then(|| Material { glass: w.is_active().then(Glass::default), ..m })
+    }));
+    glass.connect_active_notify(move |_| f());
+
+    MaterialFields {
+        name_row,
+        name,
+        rows: vec![emission_row, gloss_row, shininess_row, glass_row],
+        emission,
+        gloss,
+        shininess,
+        glass,
+        refraction_row,
+        refraction,
+        note,
+    }
+}
+
+impl MaterialFields {
+    fn show(&self, view: Option<&MaterialView>, editable: bool) {
+        self.name_row.set_visible(view.is_some());
+        for row in &self.rows {
+            row.set_visible(view.is_some());
+            row.widget.set_sensitive(editable);
+        }
+        self.name.set_sensitive(editable);
+        self.note.set_visible(view.is_some());
+        let Some(view) = view else {
+            self.refraction_row.set_visible(false);
+            return;
+        };
+        let m = &view.material;
+        if self.name.text() != m.name {
+            self.name.set_text(&m.name);
+        }
+        self.emission.set_value(m.emission as f64);
+        self.gloss.set_value(m.gloss as f64);
+        self.shininess.set_value(m.shininess as f64);
+        self.glass.set_active(m.glass.is_some());
+        self.refraction_row.set_visible(m.glass.is_some());
+        self.refraction.set_sensitive(editable);
+        if let Some(g) = m.glass {
+            self.refraction.set_value(g.refraction as f64);
+        }
+        self.note.set_label(&view.note());
+    }
 }
 
 /// A key label and its field, shown or hidden together.
@@ -645,8 +1031,21 @@ fn spin(min: f64, max: f64, step: f64, digits: u32) -> gtk::SpinButton {
 fn shown_node(model: &PropertiesModel) -> Option<&NodeView> {
     match model {
         PropertiesModel::Node(view) => Some(view),
-        PropertiesModel::Document(_) => None,
+        _ => None,
     }
+}
+
+/// The material shown on the material page.
+fn inspected_material(model: &PropertiesModel) -> Option<&MaterialView> {
+    match model {
+        PropertiesModel::Material(view) => Some(view),
+        _ => None,
+    }
+}
+
+/// The shown node's material.
+fn node_material(model: &PropertiesModel) -> Option<&MaterialView> {
+    shown_node(model)?.material.as_ref()?.shared.as_ref()
 }
 
 impl SimpleComponent for Properties {
@@ -663,7 +1062,8 @@ impl SimpleComponent for Properties {
     }
 
     fn init(_: (), root: Self::Root, sender: ComponentSender<Self>) -> ComponentParts<Self> {
-        let model = Properties { model: Rc::new(RefCell::new(PropertiesModel::default())) };
+        let model =
+            Properties { model: Rc::new(RefCell::new(PropertiesModel::default())), quiet: Rc::default() };
 
         let heading = gtk::Label::new(Some("Properties"));
         heading.set_xalign(0.0);
@@ -741,6 +1141,30 @@ impl SimpleComponent for Properties {
             rows.insert(p, FieldRow { label, field, keyed });
         }
 
+        // The node's material: a dropdown of the palette, then its fields.
+        let row = FIELDS.len() as i32 + 2;
+        let material_choices = gtk::StringList::new(&[]);
+        let material = gtk::DropDown::new(Some(material_choices.clone()), None::<gtk::Expression>);
+        material.set_hexpand(true);
+        material.set_tooltip_text(Some("How the art answers light, from the project's materials"));
+        let (s, quiet) = (sender.clone(), model.quiet.clone());
+        material.connect_selected_notify(move |d| {
+            if !quiet.get() && d.selected() != gtk::INVALID_LIST_POSITION {
+                s.input(PropertiesMsg::MaterialPicked(d.selected()));
+            }
+        });
+        let material_key = key_label("Material");
+        node_grid.attach(&material_key, 0, row, 1, 1);
+        node_grid.attach(&material, 1, row, 1, 1);
+        let material_row = KeyRow { key: material_key, widget: material.clone().upcast() };
+        let shared = material_fields(&node_grid, row + 1, &model.model, &sender, node_material);
+        // The shared material's name is edited here, beside the picker's.
+        shared.name_row.key.set_label("Name");
+
+        // Material page.
+        let material_grid = grid();
+        let inspected = material_fields(&material_grid, 0, &model.model, &sender, inspected_material);
+
         // Document page.
         let doc_grid = grid();
         let doc_name = gtk::Label::new(None);
@@ -799,7 +1223,7 @@ impl SimpleComponent for Properties {
             let model = model.model.clone();
             move || match &*model.borrow() {
                 PropertiesModel::Document(doc) => Some(doc.settings),
-                PropertiesModel::Node(_) => None,
+                _ => None,
             }
         };
         let (s, now) = (sender.clone(), settings_now.clone());
@@ -838,7 +1262,7 @@ impl SimpleComponent for Properties {
             let model = model.model.clone();
             move || match &*model.borrow() {
                 PropertiesModel::Document(doc) => Some(doc.prefs),
-                PropertiesModel::Node(_) => None,
+                _ => None,
             }
         };
         let (s, now) = (sender.clone(), prefs_now.clone());
@@ -856,8 +1280,12 @@ impl SimpleComponent for Properties {
         });
 
         let stack = gtk::Stack::new();
+        // Each page as tall as itself: a short page under a long one's
+        // scroll position would otherwise show as blank.
+        stack.set_vhomogeneous(false);
         stack.add_named(&doc_grid, Some("document"));
         stack.add_named(&node_grid, Some("node"));
+        stack.add_named(&material_grid, Some("material"));
         let scroller = gtk::ScrolledWindow::new();
         scroller.set_hscrollbar_policy(gtk::PolicyType::Never);
         scroller.set_vexpand(true);
@@ -880,6 +1308,11 @@ impl SimpleComponent for Properties {
             publish_title,
             movie_file,
             lighting,
+            material_row,
+            material_choices,
+            material,
+            shared,
+            inspected,
         };
         ComponentParts { model, widgets }
     }
@@ -889,7 +1322,7 @@ impl SimpleComponent for Properties {
         match msg {
             PropertiesMsg::SetModel(new) => {
                 drop(model);
-                *self.model.borrow_mut() = new;
+                *self.model.borrow_mut() = *new;
             }
             PropertiesMsg::Edited(property, value) => {
                 let Some(view) = shown_node(&model) else { return };
@@ -938,6 +1371,28 @@ impl SimpleComponent for Properties {
                     let _ = sender.output(PropertiesOutput::EditLighting { owner, lighting });
                 }
             }
+            PropertiesMsg::MaterialPicked(index) => {
+                let Some(view) = shown_node(&model) else { return };
+                let Some(slot) = &view.material else { return };
+                if view.locked || slot.choice() == Some(index) {
+                    return;
+                }
+                let node = view.id;
+                let out = match slot.chosen(index) {
+                    Some(MaterialChoice::Use(material)) => {
+                        PropertiesOutput::AssignMaterial { node, material }
+                    }
+                    Some(MaterialChoice::New) => PropertiesOutput::NewMaterialFor { node },
+                    None => return,
+                };
+                let _ = sender.output(out);
+            }
+            PropertiesMsg::MaterialEdited(id, material) => {
+                let shown = inspected_material(&model).or_else(|| node_material(&model));
+                if shown.is_some_and(|v| v.id == id && v.material != material) {
+                    let _ = sender.output(PropertiesOutput::EditMaterial { id, material });
+                }
+            }
             PropertiesMsg::OwnLighting(own) => {
                 if let PropertiesModel::Document(doc) = &*model
                     && let Some((scene, _)) = doc.lighting.scene
@@ -953,6 +1408,7 @@ impl SimpleComponent for Properties {
         // Setting a widget to the model's value fires its change signal;
         // `update` sees no change and sends nothing.
         let model = self.model.borrow().clone();
+        self.quiet.set(true);
         match &model {
             PropertiesModel::Document(DocumentView { name, settings, prefs, publish, lighting }) => {
                 w.stack.set_visible_child_name("document");
@@ -1027,8 +1483,29 @@ impl SimpleComponent for Properties {
                         _ => {}
                     }
                 }
+                let slot = view.material.as_ref();
+                w.material_row.set_visible(slot.is_some());
+                w.material.set_sensitive(!view.locked);
+                if let Some(slot) = slot {
+                    let choices = slot.choices();
+                    let current: Vec<String> = (0..w.material_choices.n_items())
+                        .filter_map(|i| w.material_choices.string(i).map(Into::into))
+                        .collect();
+                    if current != choices {
+                        let refs: Vec<&str> = choices.iter().map(String::as_str).collect();
+                        w.material_choices.splice(0, w.material_choices.n_items(), &refs);
+                    }
+                    w.material.set_selected(slot.choice().unwrap_or(gtk::INVALID_LIST_POSITION));
+                }
+                w.shared.show(slot.and_then(|s| s.shared.as_ref()), !view.locked);
+            }
+            PropertiesModel::Material(view) => {
+                w.stack.set_visible_child_name("material");
+                w.heading.set_label(&format!("Properties · {} (material)", view.material.name));
+                w.inspected.show(Some(view), true);
             }
         }
+        self.quiet.set(false);
     }
 }
 
@@ -1083,7 +1560,7 @@ mod tests {
     fn nothing_selected_shows_the_document() {
         let project = sample::bounce();
         assert_eq!(
-            PropertiesModel::build(&project, "bounce", STAGE, None, Some(STAGE_MAIN)),
+            PropertiesModel::build(&project, "bounce", STAGE, None, Some(STAGE_MAIN), None),
             PropertiesModel::Document(DocumentView {
                 name: "bounce".into(),
                 settings: project.settings,
@@ -1094,7 +1571,7 @@ mod tests {
         );
         let gone = backstage_core::NodeId::from_raw(1);
         assert!(matches!(
-            PropertiesModel::build(&project, "bounce", STAGE, Some(gone), None),
+            PropertiesModel::build(&project, "bounce", STAGE, Some(gone), None, None),
             PropertiesModel::Document(_)
         ));
     }
@@ -1102,21 +1579,22 @@ mod tests {
     #[test]
     fn a_node_shows_its_rest_values_and_what_the_animation_keys() {
         let project = sample::bounce();
-        let ground = node(PropertiesModel::build(&project, "", STAGE, Some(GROUND), Some(STAGE_MAIN)));
+        let ground = node(PropertiesModel::build(&project, "", STAGE, Some(GROUND), Some(STAGE_MAIN), None));
         assert_eq!((ground.name.as_str(), ground.kind.as_str()), ("ground", "Shape"));
         assert_eq!(ground.props, project.compositions[&STAGE].nodes[&GROUND].rest);
         assert!(!ground.fields.contains(&Property::Drawing), "not a flipbook");
         assert_eq!(ground.fields.len(), FIELDS.len() - 1);
         assert!(ground.animated.is_empty());
 
-        let synced = node(PropertiesModel::build(&project, "", STAGE, Some(SYNCED_BALL), Some(STAGE_MAIN)));
+        let synced =
+            node(PropertiesModel::build(&project, "", STAGE, Some(SYNCED_BALL), Some(STAGE_MAIN), None));
         assert_eq!(synced.animated, BTreeSet::from([Property::X]));
         assert_eq!(synced.animation.as_deref(), Some("main"));
         assert_eq!(synced.kind, "Instance of Ball");
-        let unanimated = node(PropertiesModel::build(&project, "", STAGE, Some(SYNCED_BALL), None));
+        let unanimated = node(PropertiesModel::build(&project, "", STAGE, Some(SYNCED_BALL), None, None));
         assert!(unanimated.animated.is_empty());
 
-        let eye = node(PropertiesModel::build(&project, "", BLINKER, Some(BLINKER_EYE), None));
+        let eye = node(PropertiesModel::build(&project, "", BLINKER, Some(BLINKER_EYE), None, None));
         assert_eq!(eye.kind, "Flipbook");
         assert!(eye.fields.contains(&Property::Drawing));
         assert!(eye.drawings > 1);
@@ -1125,11 +1603,11 @@ mod tests {
     #[test]
     fn a_locked_node_or_a_child_of_one_is_locked() {
         let mut project = sample::bounce();
-        let open = node(PropertiesModel::build(&project, "", STAGE, Some(GROUND), None));
+        let open = node(PropertiesModel::build(&project, "", STAGE, Some(GROUND), None, None));
         assert!(!open.locked);
         let stage = project.compositions.get_mut(&STAGE).unwrap();
         stage.nodes.get_mut(&STAGE_ROOT).unwrap().editor.locked = true;
-        let inherited = node(PropertiesModel::build(&project, "", STAGE, Some(GROUND), None));
+        let inherited = node(PropertiesModel::build(&project, "", STAGE, Some(GROUND), None, None));
         assert!(inherited.locked, "locked through the root group");
     }
 
@@ -1243,5 +1721,106 @@ mod tests {
         let own = apply(&project, scene_lighting_edit(&project, TITLE_SCENE, true));
         assert_eq!(own.director.states[&TITLE_SCENE].lighting, Some(default_lighting()));
         assert_eq!(own.settings.lighting, None, "the project stays unlit");
+    }
+
+    #[test]
+    fn a_shape_or_text_picks_from_the_palette() {
+        let project = sample::lit();
+        let ground = node(PropertiesModel::build(&project, "", STAGE, Some(GROUND), None, None));
+        let slot = ground.material.expect("a shape has a material slot");
+        assert_eq!(slot.pick, MaterialPick::One(GLOSS));
+        assert_eq!(slot.choices(), ["None", "glass", "gloss", "glow", "New material…"]);
+        assert_eq!(slot.choice(), Some(2));
+        assert_eq!(slot.chosen(0), Some(MaterialChoice::Use(None)));
+        assert_eq!(slot.chosen(1), Some(MaterialChoice::Use(Some(GLASS))));
+        assert_eq!(slot.chosen(4), Some(MaterialChoice::New));
+        assert_eq!(slot.chosen(5), None);
+        let shared = slot.shared.expect("its material's fields");
+        assert_eq!((shared.id, shared.users), (GLOSS, 1));
+        assert_eq!(shared.note(), "Used by 1 path or text");
+
+        let ball = node(PropertiesModel::build(&project, "", STAGE, Some(SYNCED_BALL), None, None));
+        assert_eq!(ball.material, None, "an instance's material is its art's, inside it");
+
+        // The stripes all glow: one pick, shared with the ball's body.
+        let stripes = node(PropertiesModel::build(&project, "", STAGE, Some(LIT_STRIPES), None, None));
+        let slot = stripes.material.unwrap();
+        assert_eq!(slot.pick, MaterialPick::One(GLOW));
+        assert_eq!(slot.shared.unwrap().note(), "Shared by 5 paths and texts: editing changes them all");
+    }
+
+    #[test]
+    fn paths_that_disagree_are_mixed() {
+        let mut project = sample::lit();
+        let stage = project.compositions.get_mut(&STAGE).unwrap();
+        let NodeKind::Shape(stripes) = &mut stage.nodes.get_mut(&LIT_STRIPES).unwrap().kind else { panic!() };
+        stripes.paths[1].material = None;
+        let slot = node(PropertiesModel::build(&project, "", STAGE, Some(LIT_STRIPES), None, None))
+            .material
+            .unwrap();
+        assert_eq!((slot.pick, slot.choice(), slot.shared), (MaterialPick::Mixed, None, None));
+
+        // Assigning gives every path the same one.
+        let edited = apply(&project, material_assign(&project, STAGE, LIT_STRIPES, Some(GLASS)));
+        let slot =
+            node(PropertiesModel::build(&edited, "", STAGE, Some(LIT_STRIPES), None, None)).material.unwrap();
+        assert_eq!(slot.pick, MaterialPick::One(GLASS));
+        assert_eq!(material_assign(&edited, STAGE, LIT_STRIPES, Some(GLASS)), None, "unchanged");
+        assert_eq!(material_assign(&edited, STAGE, SYNCED_BALL, Some(GLASS)), None, "an instance has none");
+    }
+
+    #[test]
+    fn a_material_picked_in_the_library_shows_over_the_selection() {
+        let project = sample::lit();
+        let PropertiesModel::Material(view) =
+            PropertiesModel::build(&project, "", STAGE, Some(GROUND), None, Some(GLASS))
+        else {
+            panic!("expected the material")
+        };
+        assert_eq!((view.id, view.material.name.as_str(), view.users), (GLASS, "glass", 2));
+        let gone = MaterialId::from_raw(1);
+        assert!(matches!(
+            PropertiesModel::build(&project, "", STAGE, Some(GROUND), None, Some(gone)),
+            PropertiesModel::Node(_)
+        ));
+    }
+
+    #[test]
+    fn materials_are_added_edited_and_removed() {
+        let project = sample::lit();
+        let id = MaterialId::from_raw(0x9100_00ff);
+        let added = apply(&project, Some(add_material(&project, id)));
+        assert_eq!(added.materials[&id], Material::new("Material"));
+        let second = apply(&added, Some(add_material(&added, MaterialId::from_raw(0x9100_00fe))));
+        assert!(second.materials.values().any(|m| m.name == "Material 2"), "a free name");
+
+        let glossy = Material { gloss: 2.0, name: "  Chrome ".into(), ..added.materials[&id].clone() };
+        let edited = apply(&added, material_edit(&added, id, glossy));
+        assert_eq!(edited.materials[&id], Material::glossy("Chrome", 2.0, Material::DEFAULT_SHININESS));
+        let unnamed = Material { name: " ".into(), ..edited.materials[&id].clone() };
+        assert_eq!(material_edit(&edited, id, unnamed), None, "a blank name keeps the old one");
+
+        let removed = apply(&edited, remove_material(&edited, id).ok());
+        assert!(!removed.materials.contains_key(&id));
+        assert_eq!(
+            remove_material(&project, GLASS),
+            Err("“glass” is used by 2 paths and texts: give them another material first".into())
+        );
+        assert!(remove_material(&project, id).is_err(), "already gone");
+    }
+
+    #[test]
+    fn a_new_material_for_a_node_is_one_undoable_entry() {
+        let project = sample::lit();
+        let id = MaterialId::from_raw(0x9100_00ff);
+        let Some(Entry::Do(cmd)) = assign_new_material(&project, STAGE, GROUND, id) else { panic!() };
+        let mut edited = project.clone();
+        let inverse = cmd.apply(&mut edited).unwrap();
+        let slot =
+            node(PropertiesModel::build(&edited, "", STAGE, Some(GROUND), None, None)).material.unwrap();
+        assert_eq!(slot.pick, MaterialPick::One(id));
+        assert_eq!(edited.materials[&id].name, "Material");
+        inverse.apply(&mut edited).unwrap();
+        assert_eq!(edited, project);
     }
 }

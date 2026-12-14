@@ -356,7 +356,7 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
 ## Editor panels (M3; roles in `docs/specs/editor-panels.md`)
 - The timeline holds the outliner (`layers.rs`, a child component of
   `timeline.rs`); there's no Layers panel. The Library lists production
-  items (compositions, bitmaps, fonts, sounds), and Imports
+  items (compositions, materials, bitmaps, fonts, sounds), and Imports
   (`imports.rs`) the files behind them. Put new UI in one of these roles
   before adding a panel.
 - Each panel is a relm4 component in `backstage_tools` with a **pure model

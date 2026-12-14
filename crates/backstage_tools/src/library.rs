@@ -1,11 +1,13 @@
 //! The Library panel: what the project is made of, the things you place
-//! or assign by name: compositions, bitmaps, fonts, and sounds. The files
+//! or assign by name: compositions, materials, bitmaps, fonts, and sounds. The files
 //! they come from are the Imports panel's ([`crate::imports`]): an
 //! imported SVG is a composition here and a source file there.
 //! Double-click (or Enter on) a composition to edit it; the one being
-//! edited is highlighted. Other items are listed but can't be opened yet.
+//! edited is highlighted. Click a material to show it in Properties; +
+//! adds one, and Delete removes an unused one. Other items are listed but
+//! can't be opened yet.
 
-use backstage_core::{AssetId, AssetKind, CompId, Project, SoundId, SoundSource};
+use backstage_core::{AssetId, AssetKind, CompId, Material, MaterialId, Project, SoundId, SoundSource};
 use gtk::prelude::*;
 use relm4::prelude::*;
 use std::cell::{Cell, RefCell};
@@ -15,6 +17,7 @@ use std::rc::Rc;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Section {
     Compositions,
+    Materials,
     Bitmaps,
     Fonts,
     Sounds,
@@ -24,6 +27,7 @@ impl Section {
     pub fn title(self) -> &'static str {
         match self {
             Section::Compositions => "Compositions",
+            Section::Materials => "Materials",
             Section::Bitmaps => "Bitmaps",
             Section::Fonts => "Fonts",
             Section::Sounds => "Sounds",
@@ -38,6 +42,7 @@ pub enum Item {
     /// A bitmap or a font: the asset itself is the item.
     Asset(AssetId),
     Sound(SoundId),
+    Material(MaterialId),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -56,6 +61,27 @@ pub struct LibraryModel {
     pub rows: Vec<LibraryRow>,
     /// The composition being edited.
     pub editing: Option<CompId>,
+    /// The material shown in Properties, highlighted in its place.
+    pub inspected: Option<MaterialId>,
+}
+
+/// What a material is, by its strongest trait, and how much it's used:
+/// "Glass · 2 uses", "Emissive · unused".
+fn material_detail(project: &Project, id: MaterialId, m: &Material) -> String {
+    let kind = if m.glass.is_some() {
+        "Glass"
+    } else if m.emission > 0.0 {
+        "Emissive"
+    } else if m.gloss > 0.0 {
+        "Glossy"
+    } else {
+        "Matte"
+    };
+    match crate::properties::material_users(project, id) {
+        0 => format!("{kind} · unused"),
+        1 => format!("{kind} · 1 use"),
+        n => format!("{kind} · {n} uses"),
+    }
 }
 
 /// The file name an asset was imported from, for "from …" details.
@@ -91,7 +117,7 @@ fn scene_detail(project: &Project, comp: CompId) -> Option<String> {
 }
 
 impl LibraryModel {
-    pub fn build(project: &Project, editing: CompId) -> Self {
+    pub fn build(project: &Project, editing: CompId, inspected: Option<MaterialId>) -> Self {
         let mut rows: Vec<_> = project
             .compositions
             .values()
@@ -127,10 +153,17 @@ impl LibraryModel {
             name: sound.name.clone(),
             detail: sound_detail(project, &sound.sources),
         }));
+        rows.extend(project.materials.iter().map(|(&id, m)| LibraryRow {
+            section: Section::Materials,
+            item: Item::Material(id),
+            name: m.name.clone(),
+            detail: material_detail(project, id, m),
+        }));
         rows.sort_by(|a, b| {
             a.section.cmp(&b.section).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
         });
-        LibraryModel { rows, editing: Some(editing) }
+        let inspected = inspected.filter(|id| project.materials.contains_key(id));
+        LibraryModel { rows, editing: Some(editing), inspected }
     }
 }
 
@@ -138,7 +171,7 @@ impl LibraryModel {
 pub fn edit_target(row: &LibraryRow) -> Option<CompId> {
     match row.item {
         Item::Composition(c) => Some(c),
-        Item::Asset(_) | Item::Sound(_) => None,
+        Item::Asset(_) | Item::Sound(_) | Item::Material(_) => None,
     }
 }
 
@@ -154,11 +187,20 @@ pub enum LibraryMsg {
     SetModel(LibraryModel),
     /// A row was double-clicked or activated with Enter.
     Activated(usize),
+    /// A row was clicked (selected).
+    Selected(usize),
+    /// Delete was pressed on a row.
+    Delete(usize),
+    NewMaterial,
 }
 
 #[derive(Debug)]
 pub enum LibraryOutput {
     Edit(CompId),
+    /// Show this material in Properties.
+    Inspect(MaterialId),
+    NewMaterial,
+    RemoveMaterial(MaterialId),
 }
 
 pub struct LibraryWidgets {
@@ -185,8 +227,17 @@ impl SimpleComponent for Library {
         let model = Library { model: LibraryModel::default(), quiet: Rc::default() };
         let heading = gtk::Label::new(Some("Library"));
         heading.set_xalign(0.0);
+        heading.set_hexpand(true);
         heading.add_css_class("backstage-panel-title");
-        root.append(&heading);
+        let add = gtk::Button::from_icon_name("list-add-symbolic");
+        add.add_css_class("flat");
+        add.set_tooltip_text(Some("New material"));
+        let s = sender.clone();
+        add.connect_clicked(move |_| s.input(LibraryMsg::NewMaterial));
+        let bar = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        bar.append(&heading);
+        bar.append(&add);
+        root.append(&bar);
 
         let list = gtk::ListBox::new();
         list.set_activate_on_single_click(false);
@@ -196,6 +247,26 @@ impl SimpleComponent for Library {
                 s.input(LibraryMsg::Activated(row.index() as usize));
             }
         });
+        let (s, quiet) = (sender.clone(), model.quiet.clone());
+        list.connect_row_selected(move |_, row| {
+            if let Some(row) = row
+                && !quiet.get()
+            {
+                s.input(LibraryMsg::Selected(row.index() as usize));
+            }
+        });
+        let keys = gtk::EventControllerKey::new();
+        let (s, l) = (sender.clone(), list.clone());
+        keys.connect_key_pressed(move |_, key, _, _| {
+            if matches!(key, gtk::gdk::Key::Delete | gtk::gdk::Key::BackSpace)
+                && let Some(row) = l.selected_row()
+            {
+                s.input(LibraryMsg::Delete(row.index() as usize));
+                return gtk::glib::Propagation::Stop;
+            }
+            gtk::glib::Propagation::Proceed
+        });
+        list.add_controller(keys);
         // A heading over the first row of each section.
         let sections: Rc<RefCell<Vec<Section>>> = Rc::default();
         let of = sections.clone();
@@ -231,6 +302,21 @@ impl SimpleComponent for Library {
                     let _ = sender.output(LibraryOutput::Edit(comp));
                 }
             }
+            LibraryMsg::Selected(i) => {
+                if let Some(Item::Material(id)) = self.model.rows.get(i).map(|r| r.item)
+                    && self.model.inspected != Some(id)
+                {
+                    let _ = sender.output(LibraryOutput::Inspect(id));
+                }
+            }
+            LibraryMsg::Delete(i) => {
+                if let Some(Item::Material(id)) = self.model.rows.get(i).map(|r| r.item) {
+                    let _ = sender.output(LibraryOutput::RemoveMaterial(id));
+                }
+            }
+            LibraryMsg::NewMaterial => {
+                let _ = sender.output(LibraryOutput::NewMaterial);
+            }
         }
     }
 
@@ -255,20 +341,25 @@ impl SimpleComponent for Library {
                 detail.add_css_class("dim-label");
                 line.append(&name);
                 line.append(&detail);
-                if edit_target(row).is_some() {
-                    line.set_tooltip_text(Some("Double-click to edit"));
+                match row.item {
+                    Item::Composition(_) => line.set_tooltip_text(Some("Double-click to edit")),
+                    Item::Material(_) => line.set_tooltip_text(Some(
+                        "Click to edit in Properties; Delete removes it if nothing uses it",
+                    )),
+                    Item::Asset(_) | Item::Sound(_) => {}
                 }
                 w.list.append(&line);
             }
             w.list.invalidate_headers();
             w.built = Some(self.model.rows.clone());
         }
-        let editing = self
-            .model
-            .rows
-            .iter()
-            .position(|r| matches!(r.item, Item::Composition(c) if Some(c) == self.model.editing));
-        match editing.and_then(|i| w.list.row_at_index(i as i32)) {
+        // The inspected material, else the edited composition.
+        let highlighted = self.model.rows.iter().position(|r| match r.item {
+            Item::Material(m) => Some(m) == self.model.inspected,
+            Item::Composition(c) => self.model.inspected.is_none() && Some(c) == self.model.editing,
+            _ => false,
+        });
+        match highlighted.and_then(|i| w.list.row_at_index(i as i32)) {
             Some(row) => w.list.select_row(Some(&row)),
             None => w.list.unselect_all(),
         }
@@ -307,7 +398,7 @@ mod tests {
             ),
         );
         project.validate().unwrap();
-        let model = LibraryModel::build(&project, BALL);
+        let model = LibraryModel::build(&project, BALL, None);
         let rows: Vec<_> =
             model.rows.iter().map(|r| (r.section, r.name.as_str(), r.detail.as_str())).collect();
         use Section::*;
@@ -335,7 +426,7 @@ mod tests {
         project.director.states.insert(StateId::from_raw(1), scene("Title", BALL));
         project.director.states.insert(StateId::from_raw(2), scene("Attract", BALL));
         project.director.states.insert(StateId::from_raw(3), scene("Bonus", STAGE));
-        let model = LibraryModel::build(&project, STAGE);
+        let model = LibraryModel::build(&project, STAGE, None);
         let detail = |name: &str| model.rows.iter().find(|r| r.name == name).unwrap().detail.clone();
         assert_eq!(detail("Ball"), "Scene: Attract, Title");
         assert_eq!(detail("Stage"), "Start scene: Stage, Bonus");
@@ -345,7 +436,7 @@ mod tests {
     #[test]
     fn only_compositions_can_be_edited() {
         let project = sample::bounce();
-        let model = LibraryModel::build(&project, STAGE);
+        let model = LibraryModel::build(&project, STAGE, None);
         let comps: Vec<_> = model.rows.iter().filter_map(edit_target).collect();
         assert_eq!(comps, [BALL, BLINKER, STAGE]);
         let asset = LibraryRow {
@@ -355,5 +446,32 @@ mod tests {
             detail: String::new(),
         };
         assert_eq!(edit_target(&asset), None);
+    }
+
+    #[test]
+    fn materials_are_listed_by_kind_and_use() {
+        let mut project = sample::lit();
+        let chrome = MaterialId::from_raw(0x9100_00ff);
+        project.materials.insert(chrome, Material::new("chrome"));
+        let model = LibraryModel::build(&project, STAGE, Some(GLASS));
+        let rows: Vec<_> = model
+            .rows
+            .iter()
+            .filter(|r| r.section == Section::Materials)
+            .map(|r| (r.item, r.name.as_str(), r.detail.as_str()))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (Item::Material(chrome), "chrome", "Matte · unused"),
+                (Item::Material(GLASS), "glass", "Glass · 2 uses"),
+                (Item::Material(GLOSS), "gloss", "Glossy · 1 use"),
+                (Item::Material(GLOW), "glow", "Emissive · 5 uses"),
+            ]
+        );
+        assert_eq!(model.inspected, Some(GLASS));
+        assert_eq!(edit_target(&model.rows[3]), None, "materials aren't opened like compositions");
+        let gone = LibraryModel::build(&project, STAGE, Some(MaterialId::from_raw(1)));
+        assert_eq!(gone.inspected, None, "a removed material isn't inspected");
     }
 }
