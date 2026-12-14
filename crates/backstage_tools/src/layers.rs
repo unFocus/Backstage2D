@@ -44,6 +44,8 @@ pub struct LayersModel {
 
 pub struct Layers {
     model: LayersModel,
+    /// Called after the rows are rebuilt: the timeline redraws its keys.
+    rebuilt: Box<dyn Fn()>,
     /// The row whose name is being edited.
     renaming: Option<usize>,
     /// Set while the list is changed from the model, so its selection
@@ -86,7 +88,8 @@ pub struct LayersWidgets {
 }
 
 impl SimpleComponent for Layers {
-    type Init = ();
+    /// What to call after the rows are rebuilt.
+    type Init = Box<dyn Fn()>;
     type Input = LayersMsg;
     type Output = LayersOutput;
     /// The bare list: the timeline puts it in its scroller, beside the keys.
@@ -101,8 +104,8 @@ impl SimpleComponent for Layers {
         list
     }
 
-    fn init(_: (), list: Self::Root, sender: ComponentSender<Self>) -> ComponentParts<Self> {
-        let model = Layers { model: LayersModel::default(), renaming: None, quiet: Rc::default() };
+    fn init(rebuilt: Box<dyn Fn()>, list: Self::Root, sender: ComponentSender<Self>) -> ComponentParts<Self> {
+        let model = Layers { model: LayersModel::default(), rebuilt, renaming: None, quiet: Rc::default() };
 
         let (s, quiet) = (sender.clone(), model.quiet.clone());
         list.connect_row_selected(move |_, row| {
@@ -184,6 +187,7 @@ impl SimpleComponent for Layers {
                 w.list.append(&row_widget(i, row, self.renaming == Some(i), &sender));
             }
             w.built = Some(key);
+            (self.rebuilt)();
         }
         let primary = self.model.selected.last().copied();
         let selected = primary.and_then(|n| self.model.rows.iter().position(|r| r.node == n));
@@ -254,7 +258,7 @@ fn row_widget(i: usize, row: &TreeRow, renaming: bool, sender: &ComponentSender<
         name.set_xalign(0.0);
         name.set_hexpand(true);
         name.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        if row.effective.hidden {
+        if row.effective.hidden || row.effective.locked {
             name.add_css_class("dim-label");
         }
         // Double-click: an instance enters its composition; anything else

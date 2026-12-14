@@ -366,7 +366,9 @@ pub struct TimelineWidgets {
     grid: gtk::DropDown,
     keys: gtk::ToggleButton,
     /// Hidden with the key area.
-    timing: [gtk::Widget; 4],
+    timing: [gtk::Widget; 5],
+    /// The outliner and the key area.
+    body: gtk::Paned,
 }
 
 /// Reports presses and drags at x on `area` as scrubs.
@@ -402,7 +404,14 @@ impl SimpleComponent for Timeline {
     }
 
     fn init(_: (), root: Self::Root, sender: ComponentSender<Self>) -> ComponentParts<Self> {
-        let layers = Layers::builder().launch(()).forward(sender.input_sender(), TimelineMsg::Layers);
+        // The key area follows the outliner's row positions, so the
+        // outliner redraws it whenever it rebuilds its rows (a rename's
+        // entry, say, can shift the rows below without resizing anything).
+        let area = gtk::DrawingArea::new();
+        let a = area.clone();
+        let layers = Layers::builder()
+            .launch(Box::new(move || a.queue_draw()))
+            .forward(sender.input_sender(), TimelineMsg::Layers);
         let model = Timeline {
             drawn: Rc::default(),
             playing: false,
@@ -475,7 +484,6 @@ impl SimpleComponent for Timeline {
         // Body: the outliner and the keys share one scroller, so their rows
         // scroll together; the keys follow the outliner's row positions.
         let list = model.layers.widget().clone();
-        let area = gtk::DrawingArea::new();
         area.set_hexpand(true);
         area.set_vexpand(true);
         let (drawn, last_width, rows) = (model.drawn.clone(), model.width.clone(), list.clone());
@@ -495,9 +503,13 @@ impl SimpleComponent for Timeline {
             paned.set_resize_start_child(false);
         }
         body.bind_property("position", &header, "position").bidirectional().build();
-        // The ruler reads the key area's width: redraw it when that changes.
-        let r = ruler.clone();
-        area.connect_resize(move |_, _, _| r.queue_draw());
+        // The ruler reads the key area's width, and paints before it: take
+        // the new width here, at layout, so both paint at it.
+        let (r, last_width) = (ruler.clone(), model.width.clone());
+        area.connect_resize(move |_, w, _| {
+            last_width.set(w as f64);
+            r.queue_draw();
+        });
         let scroller = gtk::ScrolledWindow::new();
         scroller.set_hscrollbar_policy(gtk::PolicyType::Never);
         scroller.set_child(Some(&body));
@@ -509,10 +521,11 @@ impl SimpleComponent for Timeline {
         let timing = [
             play.clone().upcast(),
             animations.clone().upcast(),
+            time.clone().upcast(),
             snap.clone().upcast(),
             grid.clone().upcast(),
         ];
-        let widgets = TimelineWidgets { ruler, area, play, animations, time, snap, grid, keys, timing };
+        let widgets = TimelineWidgets { ruler, area, play, animations, time, snap, grid, keys, timing, body };
         ComponentParts { model, widgets }
     }
 
@@ -610,9 +623,12 @@ impl SimpleComponent for Timeline {
         for w in &widgets.timing {
             w.set_visible(shown);
         }
-        widgets.time.set_label(&if !shown {
-            String::new()
-        } else if model.animation.is_some() {
+        // Hidden, the outliner keeps its column's width rather than
+        // stretching its flags across the panel, away from the names.
+        let list = self.layers.widget();
+        list.set_halign(if shown { gtk::Align::Fill } else { gtk::Align::Start });
+        list.set_width_request(if shown { -1 } else { widgets.body.position() });
+        widgets.time.set_label(&if model.animation.is_some() {
             format!("{:.2} s / {:.2} s", drawn.playhead.as_secs_f64(), model.duration.as_secs_f64())
         } else {
             "No animations".to_owned()
@@ -877,6 +893,16 @@ mod tests {
         let model = build(&project, Some(STAGE_MAIN));
         let nodes: Vec<_> = model.rows.iter().map(|r| r.node).collect();
         assert_eq!(&nodes[..2], [GROUND, EYES], "a child follows its parent");
+    }
+
+    #[test]
+    fn hiding_the_keys_follows_the_projects_prefs() {
+        let mut project = sample::bounce();
+        assert!(!build(&project, Some(STAGE_MAIN)).hide_keys, "keys show by default");
+        project.editor.hide_keys = true;
+        let model = build(&project, Some(STAGE_MAIN));
+        assert!(model.hide_keys);
+        assert!(model.rows.iter().any(|r| !r.keys.is_empty()), "the rows keep their keys");
     }
 
     #[test]

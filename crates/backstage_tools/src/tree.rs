@@ -1,5 +1,5 @@
-//! The edited composition's node tree as rows, shared by the Layers panel
-//! and the timeline so both always show the same rows. Which nodes are
+//! The edited composition's node tree as rows, shared by the timeline's
+//! outliner and its keys so both always show the same rows. Which nodes are
 //! expanded is editor session state, not part of the document.
 
 use backstage_core::{CompId, Composition, NodeFlags, NodeId, NodeKind, editor};
