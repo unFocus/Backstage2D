@@ -409,6 +409,14 @@ its milestone or "Later".
   `pid_alive`), and the tools library's tests no longer start processes.
   Done: no recurrence for a few weeks of `scripts/check.sh` runs, or, if
   it comes back, `resume` retried briefly.
+- **Flaky `runtime::tests::files_of_owners_that_are_gone_are_swept`**
+  (`backstage_protocol/src/runtime.rs`; failed once in `scripts/check.sh`
+  on 2026-12-14, then passed six reruns): after `drop(alive)`, the second
+  `sweep_in` still found `owner-42.lock` held, so it kept `owner-42.lock`
+  and `stage-42-1.frames`. It looks like the recovery flake above (an
+  `flock` outliving its `drop`), but nothing in the protocol crate's test
+  binary starts a process, so the cause isn't known. Done: the cause found
+  and fixed, or no recurrence for a few weeks of runs.
 - **Windows dark mode is read once, through `reg.exe`**
   (`appearance::follow_system`, the `cfg(windows)` one): it runs `reg query`
   and parses its text at startup, while Linux follows the portal's changes
