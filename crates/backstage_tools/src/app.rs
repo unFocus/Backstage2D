@@ -192,9 +192,10 @@ pub struct App {
     /// selected when the stage commits it.
     pending_select: Option<(u64, CompId, NodeId)>,
     library: Controller<Library>,
-    /// The material picked in the Library, shown in Properties until the
-    /// node selection changes from what it was then.
-    inspected: Option<(MaterialId, Vec<NodeId>)>,
+    /// The material picked in the Library, shown in Properties until any
+    /// pick (on the stage, in the outliner, Escape, or another Library
+    /// row), or until the edited composition or the document changes.
+    inspected: Option<MaterialId>,
     imports: Controller<Imports>,
     /// Expanded tree nodes: editor session state, for the timeline's
     /// outliner and its keys.
@@ -611,7 +612,14 @@ impl SimpleComponent for App {
             }
             AppMsg::Pointer(p) => {
                 match p {
-                    PointerEvent::Down(_) => self.stage_held = true,
+                    PointerEvent::Down(_) => {
+                        self.stage_held = true;
+                        // A press on the stage is a pick, even on empty
+                        // space with nothing selected.
+                        if self.inspected.take().is_some() {
+                            self.refresh_panels();
+                        }
+                    }
                     PointerEvent::Up(_) => self.stage_held = false,
                     _ => {}
                 }
@@ -833,6 +841,7 @@ impl App {
         self.playhead = playhead;
         self.path = path;
         self.selection.clear();
+        self.inspected = None;
         self.expand_all();
         self.send_transport();
         self.refresh_panels();
@@ -877,10 +886,11 @@ impl App {
     /// Falls back to another animation if the shown one is gone, and drops
     /// a selection whose node is gone.
     fn refresh_panels(&mut self) {
-        // With no project, the document view and the timeline's grid have
-        // nothing to edit.
+        // With no project, the document view, the timeline's grid, and the
+        // Library's + have nothing to edit.
         self.properties.widget().set_sensitive(self.copy.is_some());
         self.timeline.widget().set_sensitive(self.copy.is_some());
+        self.library.widget().set_sensitive(self.copy.is_some());
         let Some(copy) = &self.copy else {
             self.timeline.emit(TimelineMsg::SetModel(TimelineModel::default()));
             self.timeline.emit(TimelineMsg::SetLayers(LayersModel::default()));
@@ -900,10 +910,7 @@ impl App {
         self.selection.retain(exists);
         let selection = self.selection.clone();
         let primary = selection.last().copied();
-        if self.inspected.as_ref().is_some_and(|(_, at)| *at != selection) {
-            self.inspected = None;
-        }
-        let inspected = self.inspected.as_ref().map(|(m, _)| *m);
+        let inspected = self.inspected;
         self.expanded.retain(exists);
         let anim = pick_animation(project, comp, self.playhead.animation);
         let timeline = TimelineModel {
@@ -990,15 +997,18 @@ impl App {
                 self.edit_path(path::enter(&[root], comp));
             }
             LibraryOutput::Inspect(id) => {
-                self.inspected = Some((id, self.selection.clone()));
+                self.inspected = id;
                 self.refresh_panels();
             }
-            LibraryOutput::NewMaterial => {
+            // Shown once the stage commits it; until the stage is ready,
+            // nothing is submitted, so nothing is shown.
+            LibraryOutput::NewMaterial if self.stage_ready => {
                 let id = MaterialId::new();
                 let entry = properties::add_material(project, id);
-                self.inspected = Some((id, self.selection.clone()));
+                self.inspected = Some(id);
                 self.submit(entry);
             }
+            LibraryOutput::NewMaterial => {}
             LibraryOutput::RemoveMaterial(id) => match properties::remove_material(project, id) {
                 Ok(entry) => self.submit(entry),
                 Err(why) => self.status = why,
@@ -1010,6 +1020,7 @@ impl App {
         // A panel click replaces the selection. Adding to it is done on the
         // stage (Shift+click, see `StageEvent::Picked`).
         self.selection = node.into_iter().collect();
+        self.inspected = None;
         self.refresh_panels();
     }
 
@@ -1098,6 +1109,7 @@ impl App {
         self.playhead = Playhead::new(pick_animation(project, project.home(), None));
         self.path = vec![project.home()];
         self.selection.clear();
+        self.inspected = None;
         let Some(old) = self.copy.replace(copy) else {
             self.expand_all();
             // Nothing opened at startup, so no stage is running yet.
@@ -1141,6 +1153,7 @@ impl App {
         self.stage_view.clear_frame();
         self.stage_view.set_cursor_from_name(None);
         self.selection.clear();
+        self.inspected = None;
         self.selection_sync.reset();
         self.expanded.clear();
         self.path.clear();
@@ -1836,9 +1849,16 @@ impl App {
             }
             StageEvent::Picked { comp, nodes, mode } => {
                 let Some(edited) = self.edited() else { return };
-                if let Some(selection) = selection::apply_pick(&self.selection, edited, comp, &nodes, mode) {
+                let picked = selection::apply_pick(&self.selection, edited, comp, &nodes, mode);
+                let changed = picked.is_some();
+                // Any pick, even of what was already selected, leaves a
+                // Library material for the selection.
+                let inspected = self.inspected.take().is_some();
+                if let Some(selection) = picked {
                     // The refresh echoes it back to the stage, which already shows it.
                     self.selection = selection;
+                }
+                if changed || inspected {
                     self.refresh_panels();
                 }
                 if self.smoke.is_some() {
