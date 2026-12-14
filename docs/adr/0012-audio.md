@@ -1,6 +1,8 @@
 # ADR 0012: Audio: sound files, synthesis, and sequences
 
-**Status:** Proposed (2026-11-30). Settles the audio question left open by
+**Status:** Accepted (2026-12-14; proposed 2026-11-30): every stage below
+is built (files, synths, sequences, the mixer, device and Web Audio
+output). The open questions at the end stay open. Settles the audio question left open by
 [ADR 0008](0008-game-runtime.md) ("audio can follow a clock or ignore it,
 per sound"), and extends [ADR 0007](0007-movie-format.md)'s movies to carry
 asset bytes. Each stage below gets its own plan, and the open questions are

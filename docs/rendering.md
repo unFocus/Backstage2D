@@ -70,8 +70,9 @@ A project with `settings.lighting` draws through `backstage_render::lit`:
 
 ## Phase 2: options to evaluate
 - **Vello** (compute-based vector rendering on wgpu): high quality, no
-  tessellation cache. It needs compute shaders, which affects the WebGL
-  fallback.
+  tessellation cache. It needs compute shaders, which every target has
+  (WebGPU on the web; there is no WebGL fallback, see
+  [platforms](platforms.md)).
 - Analytic AA or SDF for text.
 - Declared channels, custom materials, render layers, and a final remapping
   pass: [ADR 0010](adr/0010-render-policies.md) (proposed). Lighting's first

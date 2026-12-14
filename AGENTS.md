@@ -37,7 +37,7 @@ changing anything architectural.
   (vector, bitmap, feature) + target channel + blend; heights stack before
   normals; a channel layer covers the whole composition it's in (nested
   instances too), never leaks out of it, and bakes in its own space.
-- ADR 0012 (proposed): audio. WAV, Opus, and Vorbis files; synths (sound as math)
+- ADR 0012: audio. WAV, Opus, and Vorbis files; synths (sound as math)
   baked at load; sequences whose tempo follows a clock. Sounds are named
   project data; `step` emits one-shots as events, and music is world state.
   Our own mixer on cpal, in the player only.

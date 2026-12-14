@@ -7,9 +7,9 @@
 ┌──────────────────────┐    protocol     ┌──────────────────────────────┐
 │ backstage_tools      │ ──Load───────>  │ backstage_stage              │
 │  GTK 4 + Relm4       │   (base + log)  │  document (single writer)    │
-│  timeline, layers,   │ ──Submit─────>  │  evaluate + renderer         │
-│  library, properties │ ──Transport──>  │  editor view (hide/outline)  │
-│                      │ ──Selection──>  │  mirrors of edit state       │
+│  timeline+outliner,  │ ──Submit─────>  │  evaluate + renderer         │
+│  library, imports,   │ ──Transport──>  │  editor view (hide/outline)  │
+│  properties          │ ──Selection──>  │  mirrors of edit state       │
 │  selection, playhead │ <──Loaded─────  │  on-stage edit hooks (M4):   │
 │  document copy +     │ <──Committed──  │   selection, bounds, bezier, │
 │  recovery log        │ <──frames─────  │   transform, snapping        │
@@ -44,21 +44,25 @@ how edits flow between them.
   a fixed tick with `InputFrame`s and look-ahead interpolation, the
   director (`Graph<Scene>`, format 2), the `Game`/`Cx` engine API with
   script overrides, deterministic collision queries (`collide`), the early
-  `backstage_script::subset` lint, and the in-progress brick breaker
-  template.
+  `backstage_script::subset` lint, and the brick breaker
+  template, finished with its lit look, levels, and power-ups.
 - Asset files (`AssetFiles`) beside the project, in movies, and in game
   binaries; one-line text nodes in a font asset; and sound
-  ([ADR 0012](adr/0012-audio.md)): WAV and Opus files, one-shots and music
-  from game code, and `backstage_audio`'s mixer, which only the player
-  links.
+  ([ADR 0012](adr/0012-audio.md)): WAV, Opus, and Vorbis files, synths, and
+  songs, played as one-shots and music from game code through
+  `backstage_audio`'s mixer, which only the player links.
+- Lighting's first slice ([ADR 0010](adr/0010-render-policies.md),
+  [materials and lighting](specs/materials-and-lighting.md)): light nodes,
+  materials, relief, glass, and bloom; materials and scene lighting are
+  edited in the Library and Properties.
+- SVG import (`backstage_svg`, editor only), the web player (WebGPU), and
+  the Windows 11 editor.
 
-**Still to come:** synths and sequences, and the brick breaker's finished
-look (the rest of M6); spawning, timers, and seeded RNG (M7); bitmaps,
-render policies, lighting, art with relief, state machines, and editor
-facets (M8 on, [ADR 0010](adr/0010-render-policies.md),
-[ADR 0011](adr/0011-art-with-relief.md)); and the subset checker and
-interpreter on the language track ([ADR 0009](adr/0009-game-code.md)). See
-the [roadmap](roadmap.md).
+**Still to come:** the rest of the look editor and drawing tools
+([drawing spec](specs/drawing-and-relief-editing.md)); spawning, timers,
+and seeded RNG (M7); bitmaps, render policies, state machines, and editor
+facets (M8 on); and the subset checker and interpreter on the language
+track ([ADR 0009](adr/0009-game-code.md)). See the [roadmap](roadmap.md).
 
 **Where state lives** ([ADR 0005](adr/0005-edit-state.md)):
 - **The document:** commits ordered by the stage, saved by the editor.
@@ -94,7 +98,8 @@ templates, a **world** of instances named by generational handles holds
 runtime state, and a **director** of scenes (`Project.director`) replaces
 the root composition as the entry point. Today:
 - A **Project** holds a library of **Compositions** and assets, named
-  **clocks**, named input **actions**, named **sounds**, and the
+  **clocks**, named input **actions**, named **sounds**, a palette of
+  **materials**, and the
   **director** graph. Asset bytes (fonts, sounds) travel beside it as
   `AssetFiles`, never inside it.
 - Each composition has a fixed **node tree** and named **animations** that

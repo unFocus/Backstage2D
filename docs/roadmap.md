@@ -149,77 +149,52 @@ A second round (`--scene character`) tests a vector character with a matching no
 map under warm and cool lights; see
 [its findings](adr/0010-render-policies.md#findings-round-2-a-character-with-a-matching-normal-map-2026-11-07).
 
-## Next
-
-### Loose ends
-Small gaps and follow-ups found while working on something else, so they
-aren't lost in a conversation. Each says where it is and what done looks
-like; the commit that fixes one deletes it. Bigger deferred work goes under
-its milestone or "Later".
-
-- **Flaky `recovery::tests::resume_refuses_a_directory_in_use`**
-  (`backstage_tools/src/recovery.rs`; failed once in `scripts/check.sh` on
-  2026-12-11, then passed five reruns): after `drop(live)`, `resume` still
-  found the directory "in use", so the `flock` (then on `log.ron`, now on
-  its `lock` file) outlived the drop. Likeliest
-  cause: another test thread in the same binary spawned a process
-  (`supervisor::tests::pid_alive_checks_process_existence` runs `true`)
-  while the log was open. Until `exec`, the child holds a copy of every
-  descriptor, `O_CLOEXEC` ones included, and an `flock` belongs to the
-  open file, so it outlives our `drop`. That test is gone (2026-12-11, with
-  `pid_alive`), and the tools library's tests no longer start processes.
-  Done: no recurrence for a few weeks of `scripts/check.sh` runs, or, if
-  it comes back, `resume` retried briefly.
-- **Windows dark mode is read once, through `reg.exe`**
-  (`appearance::follow_system`, the `cfg(windows)` one): it runs `reg query`
-  and parses its text at startup, while Linux follows the portal's changes
-  live. Done: the value is read directly with `windows-sys`'s registry
-  functions (already in `Cargo.lock`; no subprocess, no text parsing), and a
-  registry change notification on the key restyles a running editor when
-  Windows switches between light and dark.
-- **Nothing checks the Windows bundle on a clean machine**
-  (`scripts/bundle-windows.ps1`): it copies only the GTK DLLs its own PE
-  import reader finds, so a parsing gap shows up only as a missing DLL on
-  someone else's machine. Done: Windows CI builds the bundle and starts the
-  editor from it with GTK's folder off `PATH` (a smoke mode that exits on
-  its own), or the script copies every DLL in GTK's `bin` and the reader
-  goes.
-- **View toggles are undoable edits** (`EditorPrefs` through
-  `SetEditorPrefs`: the timeline's Keys and Snap, grid snapping): Ctrl+Z
-  can undo a view toggle instead of an edit, and toggling marks an
-  unedited project changed. Done before DE-50/DE-51 add more view
-  toggles: view-only choices are saved without entering the undo history
-  (or kept as session state beside `expanded`), and don't mark the
-  project dirty.
-- **Imports can't re-import or replace a file**
-  (`backstage_tools/src/imports.rs`): rows are listed only. Done: a
-  changed SVG can be re-imported into its composition, and any file
-  replaced with new bytes under a new asset ID (ADR 0004: an ID always
-  names the same bytes), with the editor-panels spec's open question on
-  edited compositions settled first.
-- **Scrolling Properties over a spin button edits it**
-  (`backstage_tools/src/properties.rs`): GTK spin buttons take the mouse
-  wheel, so scrolling the panel down to its lighting or material fields
-  with the pointer over a field changes that field (a headless session
-  scaled the ground this way). Done: the wheel scrolls the panel unless the
-  field has focus (an `EventControllerScroll` on each spin button passing
-  the event up), with a headless session showing a scroll over the fields
-  edits nothing.
-- **Flipbooks have no material picker** (`MaterialSlot::build` in
-  `properties.rs`): shapes and text get one; a flipbook's drawings can name
-  materials in RON but not in the editor. Done: a flipbook's picker sets
-  every drawing's paths (or the shown drawing's, decided then), with tests.
-- **Help menu is a stub** (`help_menu_sections` in
-  `backstage_tools/src/app.rs`): `app.help` is unregistered, so Help →
-  Backstage2D Help is always disabled, and there's no `app.about` or
-  `app.preferences` (ADR 0001's parity note). Done: each opens something
-  real on every platform, or the item is gone.
-
-### From here: four genre templates
-Backstage2D is now a 2D game engine ([ADR 0008](adr/0008-game-runtime.md)).
-Each milestone below ends with an original template game, shipped as a
-sample and tested by recorded input replays (a world-state hash and golden
-frames). The steps inside each milestone get planned when it starts.
+### Platforms: the Windows 11 editor and the web player
+- [x] Windows 11 editor. Steps, each portable on Linux and macOS too:
+  - [x] The stage link on loopback TCP with a token, not a Unix socket
+    (ADR 0002's "Transport"); the stage builds on Windows, and CI builds it
+  - [x] Asset paths (and the publish output) saved with `/` whatever the
+    OS (`backstage_core::portable_path`; AGENTS.md: Linux and macOS
+    conventions are canonical, and Windows converts at its edges), and
+    `asset_path_is_inside` refusing a name with `\` or `:`
+  - [x] A runtime directory on Windows (`runtime_dir` falls back to
+    `<temp_dir>/backstage2d`, alongside macOS's `<temp_dir>/bs2d`), and frame
+    rings Windows can delete while mapped (closing the `File` handle after
+    `MmapMut::map_mut` lets Rust's POSIX-semantics `remove_file` unlink an old
+    ring on resize even while the tools process still holds its mapping)
+  - [x] A recovery folder on Windows: `recovery::root_from` uses
+    `%LOCALAPPDATA%\Backstage2D\recovery` when `XDG_STATE_HOME` is unset, and
+    `Recovery` locks a dedicated `lock` file (opened read+write for Win32
+    `LockFileEx`, leaving `log.ron` readable under Windows mandatory locking),
+    truncates partial crash lines with write access, and skips Unix directory
+    `fsync` in `put_assets`
+  - [x] Stale runtime files found by owner locks (`backstage_protocol::runtime`),
+    not `kill(pid, 0)`
+  - [x] `backstage_tools` free of Unix-only code outside `cfg(unix)`: the
+    UI driver, Play's crash report (NTSTATUS names on Windows), `libc`, and
+    the Unix-only player tests; sibling `backstage_stage.exe` /
+    `backstage_player.exe` paths keep `EXE_SUFFIX`
+  - [x] Small platform bits: dark mode (`appearance.rs` reads
+    `AppsUseLightTheme` on Windows), and HiDPI / fractional scaling (GTK 4's
+    Win32 backend uses integer `surface_scale = dpi / 96` so `StageView`
+    renders 1:1 physical pixels while `gtk-xft-dpi` scales UI text at 125%,
+    150%, and 200%+)
+  - [x] GTK 4 on Windows: built from source with `gvsbuild` (MSVC, matching
+    the player), `scripts/bundle-windows.ps1` bundles its runtime DLLs, pixbuf
+    loaders, compiled GSettings schemas, and Adwaita icons, and
+    `.github/workflows/windows.yml` caches GTK 4 and builds/tests the full
+    workspace (including `stage_protocol` and `supervisor` on DX12 WARP)
+  - [x] Bring-up on a Windows machine, verified on the 4K Lenovo Yoga
+    (Windows 11, GeForce GTX 1050 Vulkan + DX12 WARP):
+    1. Built GTK 4.24.1 with `gvsbuild`, then `cargo clippy --workspace --all-targets -- -D warnings` and `cargo build --workspace`.
+    2. `cargo test -p backstage_tools --lib` (100 tests, including `play::windows_tests`).
+    3. Verified `%TEMP%\backstage2d` runtime dir and `%LOCALAPPDATA%\Backstage2D\recovery` crash recovery (all 5 self-driving `BACKSTAGE_SMOKE` modes passed with `XDG_*` and `HOME` unset).
+    4. Resized the live editor window and verified old frame rings are deleted immediately while mapped.
+    5. Passed `cargo test -p backstage_stage --test stage_protocol` (40 WARP tests + real-GPU `latency_probe` at 5.1 ms median) and `cargo test -p backstage_tools --test supervisor` (including Windows `tasklist` `pid_alive`).
+    6. Verified loopback-only `127.0.0.1` listener (no Windows Firewall prompt), dark mode, HiDPI scaling, and standalone bundle execution without `C:\gtk-build` on `PATH`.
+- [x] Web player: WebGPU (`wasm32-unknown-unknown`), `scripts/build-web.sh`
+  bundles, and the editor's File → Publish for Web…, with Ogg Opus through
+  safe, pure-Rust `symphonia-opus` (ADR 0012)
 
 ### M6: a playable game → the brick breaker template
 - [x] **The world:** an arena of instances named by generational handles;
@@ -413,6 +388,78 @@ frames). The steps inside each milestone get planned when it starts.
       costs a life. A clear stops them all. Replays re-recorded, and a new
       golden frame (`clear_multi`).
 
+## Next
+
+### Loose ends
+Small gaps and follow-ups found while working on something else, so they
+aren't lost in a conversation. Each says where it is and what done looks
+like; the commit that fixes one deletes it. Bigger deferred work goes under
+its milestone or "Later".
+
+- **Flaky `recovery::tests::resume_refuses_a_directory_in_use`**
+  (`backstage_tools/src/recovery.rs`; failed once in `scripts/check.sh` on
+  2026-12-11, then passed five reruns): after `drop(live)`, `resume` still
+  found the directory "in use", so the `flock` (then on `log.ron`, now on
+  its `lock` file) outlived the drop. Likeliest
+  cause: another test thread in the same binary spawned a process
+  (`supervisor::tests::pid_alive_checks_process_existence` runs `true`)
+  while the log was open. Until `exec`, the child holds a copy of every
+  descriptor, `O_CLOEXEC` ones included, and an `flock` belongs to the
+  open file, so it outlives our `drop`. That test is gone (2026-12-11, with
+  `pid_alive`), and the tools library's tests no longer start processes.
+  Done: no recurrence for a few weeks of `scripts/check.sh` runs, or, if
+  it comes back, `resume` retried briefly.
+- **Windows dark mode is read once, through `reg.exe`**
+  (`appearance::follow_system`, the `cfg(windows)` one): it runs `reg query`
+  and parses its text at startup, while Linux follows the portal's changes
+  live. Done: the value is read directly with `windows-sys`'s registry
+  functions (already in `Cargo.lock`; no subprocess, no text parsing), and a
+  registry change notification on the key restyles a running editor when
+  Windows switches between light and dark.
+- **Nothing checks the Windows bundle on a clean machine**
+  (`scripts/bundle-windows.ps1`): it copies only the GTK DLLs its own PE
+  import reader finds, so a parsing gap shows up only as a missing DLL on
+  someone else's machine. Done: Windows CI builds the bundle and starts the
+  editor from it with GTK's folder off `PATH` (a smoke mode that exits on
+  its own), or the script copies every DLL in GTK's `bin` and the reader
+  goes.
+- **View toggles are undoable edits** (`EditorPrefs` through
+  `SetEditorPrefs`: the timeline's Keys and Snap, grid snapping): Ctrl+Z
+  can undo a view toggle instead of an edit, and toggling marks an
+  unedited project changed. Done before DE-50/DE-51 add more view
+  toggles: view-only choices are saved without entering the undo history
+  (or kept as session state beside `expanded`), and don't mark the
+  project dirty.
+- **Imports can't re-import or replace a file**
+  (`backstage_tools/src/imports.rs`): rows are listed only. Done: a
+  changed SVG can be re-imported into its composition, and any file
+  replaced with new bytes under a new asset ID (ADR 0004: an ID always
+  names the same bytes), with the editor-panels spec's open question on
+  edited compositions settled first.
+- **Scrolling Properties over a spin button edits it**
+  (`backstage_tools/src/properties.rs`): GTK spin buttons take the mouse
+  wheel, so scrolling the panel down to its lighting or material fields
+  with the pointer over a field changes that field (a headless session
+  scaled the ground this way). Done: the wheel scrolls the panel unless the
+  field has focus (an `EventControllerScroll` on each spin button passing
+  the event up), with a headless session showing a scroll over the fields
+  edits nothing.
+- **Flipbooks have no material picker** (`MaterialSlot::build` in
+  `properties.rs`): shapes and text get one; a flipbook's drawings can name
+  materials in RON but not in the editor. Done: a flipbook's picker sets
+  every drawing's paths (or the shown drawing's, decided then), with tests.
+- **Help menu is a stub** (`help_menu_sections` in
+  `backstage_tools/src/app.rs`): `app.help` is unregistered, so Help →
+  Backstage2D Help is always disabled, and there's no `app.about` or
+  `app.preferences` (ADR 0001's parity note). Done: each opens something
+  real on every platform, or the item is gone.
+
+### From here: four genre templates
+Backstage2D is now a 2D game engine ([ADR 0008](adr/0008-game-runtime.md)).
+Each milestone below ends with an original template game, shipped as a
+sample and tested by recorded input replays (a world-state hash and golden
+frames). The steps inside each milestone get planned when it starts.
+
 ### Next: the brick breaker, made in the editor
 Before M7, the editor catches up with the engine (decided 2026-12-10). The
 guide: everything the brick breaker has, written in Rust today, can be made
@@ -574,48 +621,3 @@ rustc as the referee against a checker of our own
 - Dockable panels (libpanel)
 - Raster painting, shape tweens, masks, filters, blend modes
 - GPU compute rasterization for live vectors
-- [x] Windows 11 editor. Steps, each portable on Linux and macOS too:
-  - [x] The stage link on loopback TCP with a token, not a Unix socket
-    (ADR 0002's "Transport"); the stage builds on Windows, and CI builds it
-  - [x] Asset paths (and the publish output) saved with `/` whatever the
-    OS (`backstage_core::portable_path`; AGENTS.md: Linux and macOS
-    conventions are canonical, and Windows converts at its edges), and
-    `asset_path_is_inside` refusing a name with `\` or `:`
-  - [x] A runtime directory on Windows (`runtime_dir` falls back to
-    `<temp_dir>/backstage2d`, alongside macOS's `<temp_dir>/bs2d`), and frame
-    rings Windows can delete while mapped (closing the `File` handle after
-    `MmapMut::map_mut` lets Rust's POSIX-semantics `remove_file` unlink an old
-    ring on resize even while the tools process still holds its mapping)
-  - [x] A recovery folder on Windows: `recovery::root_from` uses
-    `%LOCALAPPDATA%\Backstage2D\recovery` when `XDG_STATE_HOME` is unset, and
-    `Recovery` locks a dedicated `lock` file (opened read+write for Win32
-    `LockFileEx`, leaving `log.ron` readable under Windows mandatory locking),
-    truncates partial crash lines with write access, and skips Unix directory
-    `fsync` in `put_assets`
-  - [x] Stale runtime files found by owner locks (`backstage_protocol::runtime`),
-    not `kill(pid, 0)`
-  - [x] `backstage_tools` free of Unix-only code outside `cfg(unix)`: the
-    UI driver, Play's crash report (NTSTATUS names on Windows), `libc`, and
-    the Unix-only player tests; sibling `backstage_stage.exe` /
-    `backstage_player.exe` paths keep `EXE_SUFFIX`
-  - [x] Small platform bits: dark mode (`appearance.rs` reads
-    `AppsUseLightTheme` on Windows), and HiDPI / fractional scaling (GTK 4's
-    Win32 backend uses integer `surface_scale = dpi / 96` so `StageView`
-    renders 1:1 physical pixels while `gtk-xft-dpi` scales UI text at 125%,
-    150%, and 200%+)
-  - [x] GTK 4 on Windows: built from source with `gvsbuild` (MSVC, matching
-    the player), `scripts/bundle-windows.ps1` bundles its runtime DLLs, pixbuf
-    loaders, compiled GSettings schemas, and Adwaita icons, and
-    `.github/workflows/windows.yml` caches GTK 4 and builds/tests the full
-    workspace (including `stage_protocol` and `supervisor` on DX12 WARP)
-  - [x] Bring-up on a Windows machine, verified on the 4K Lenovo Yoga
-    (Windows 11, GeForce GTX 1050 Vulkan + DX12 WARP):
-    1. Built GTK 4.24.1 with `gvsbuild`, then `cargo clippy --workspace --all-targets -- -D warnings` and `cargo build --workspace`.
-    2. `cargo test -p backstage_tools --lib` (100 tests, including `play::windows_tests`).
-    3. Verified `%TEMP%\backstage2d` runtime dir and `%LOCALAPPDATA%\Backstage2D\recovery` crash recovery (all 5 self-driving `BACKSTAGE_SMOKE` modes passed with `XDG_*` and `HOME` unset).
-    4. Resized the live editor window and verified old frame rings are deleted immediately while mapped.
-    5. Passed `cargo test -p backstage_stage --test stage_protocol` (40 WARP tests + real-GPU `latency_probe` at 5.1 ms median) and `cargo test -p backstage_tools --test supervisor` (including Windows `tasklist` `pid_alive`).
-    6. Verified loopback-only `127.0.0.1` listener (no Windows Firewall prompt), dark mode, HiDPI scaling, and standalone bundle execution without `C:\gtk-build` on `PATH`.
-- [x] Web player: WebGPU (`wasm32-unknown-unknown`), `scripts/build-web.sh`
-  bundles, and the editor's File → Publish for Web…, with Ogg Opus through
-  safe, pure-Rust `symphonia-opus` (ADR 0012)

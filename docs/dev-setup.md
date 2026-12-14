@@ -160,7 +160,7 @@ cargo run -p backstage_tools -- samples/bounce.bs2d
 BACKSTAGE_PROJECT=samples/bounce.bs2d cargo run -p backstage_tools
 ```
 The File menu has New (Ctrl+N, a blank untitled project), Open… (Ctrl+O),
-Save (Ctrl+S), Save As… (Ctrl+Shift+S), Play (Ctrl+Enter), Publish
+Save (Ctrl+S), Save As… (Ctrl+Shift+S), Import… (Ctrl+R), Play (Ctrl+Enter), Publish
 (Shift+F12), Publish for Web…, Close (Ctrl+W), and Quit (Ctrl+Q). New, Open,
 Close, and Quit ask to save unsaved changes first. Close leaves the window open
 with no project: the stage process stops and the panels empty until New or Open.
@@ -187,6 +187,10 @@ starts, the files of any owner whose lock is free (a process that died).
 - **Ctrl+O / Ctrl+S / Ctrl+Shift+S** (⌘ on macOS): open, save, save as (in the
   header menu on Linux, or the native File menu on macOS). Opening or closing with unsaved changes asks first.
 - **Ctrl+N / Ctrl+W / Ctrl+Q** (⌘ on macOS): new, close, quit.
+- **Ctrl+R** (`⌘R` on macOS): File → Import…: an SVG becomes a composition
+  in the Library plus an instance of it on the edited composition, in one
+  undoable step.
+- **F11:** View → Full Screen (macOS uses its own View menu).
 - **Ctrl+Enter** (`⌘Return` on macOS): Play: publish the edited project (unsaved edits included)
   to a temporary movie and run `backstage_player` on it, replacing a running
   one.

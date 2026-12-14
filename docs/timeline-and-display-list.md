@@ -5,16 +5,17 @@ replaces the original Flash-style notes: there are no frames, no keyframe
 spans, and no mutable display list.
 
 [ADR 0008](adr/0008-game-runtime.md) puts a runtime **world** of
-instances around this: handles replace instance paths at runtime (built in
-M6), and later a director of scenes replaces the root composition, and state machines and
+instances around this, named by handles, and a director of scenes in place
+of a root composition (both built in M6). Later, state machines and
 sequences join clips as controllers. The clip, mixer, and blending rules
 below stay as they are.
 
 ## Compositions
-- A **Composition** is a fixed **node tree** plus named **animations**. The
-  stage is the root composition.
-- Nodes are groups, shapes, flipbooks, bitmaps, nested composition
-  instances, and masks. Sibling order is z-order.
+- A **Composition** is a fixed **node tree** plus named **animations**. A
+  director scene names the composition it shows; the start scene's is what
+  the editor opens (`project.home()`).
+- Nodes are groups, shapes, flipbooks, bitmaps, text, lights, nested
+  composition instances, and masks. Sibling order is z-order.
 - The editor shows every composition's tree in the timeline's **outliner**, with
   editor-only hide, lock, and outline on any node (see Editor panels).
 
@@ -63,10 +64,10 @@ below stay as they are.
 ## Evaluation rules
 Implemented in `backstage_core::eval`.
 - **Clocks:**
-  - The root composition and **free** instances run on the global clock,
-    minus their player's start time (0 if there's no player). Once the
-    world lands, they read a named clock that `step` advances at its rate
-    instead ([ADR 0008's addendum](adr/0008-game-runtime.md)).
+  - The root instance and **free** instances run on their own `time`,
+    which `World::advance` accumulates in `step` from their clock (or their
+    parent's) times their rate ([ADR 0008's addendum](adr/0008-game-runtime.md)).
+    In the editor, a root-only world is evaluated at the playhead.
   - **Synced** instances run on their **parent's local animation time**
     plus `offset`. The parent's time is already looped or ping-ponged, so
     nested loops line up with the parent's loop, as Flash Graphics did.
@@ -85,17 +86,19 @@ Implemented in `backstage_core::eval`.
   - An invisible node hides its whole subtree.
 - **Painter's order:** depth-first, in child order. An instance's content
   draws before the instance node's own children.
-- **Not yet:** masks (skipped for now) and script overrides.
+- **Not yet:** masks (skipped for now).
 
 ## The scene
-- `evaluate(project, runtime_state, now)` produces the scene to draw. It's a
-  pure function, so scrubbing, seeking, and rewinding are free.
+- `evaluate(project, world, now)` produces the scene to draw. It's a pure
+  function, so scrubbing, seeking, and rewinding are free.
 - Each property is resolved in order: **script override > blended animation
-  > rest value.** The timeline and scripts never fight over a shared object.
-- Scripts see a tree of objects addressed by **instance path** (the chain of
-  instance node IDs). These are handles into the runtime state, not mutable
-  objects. Objects created by scripts live in the runtime state, under a
-  parent path, until the script removes them.
+  > rest value.** The timeline and game code never fight over a shared
+  object.
+- Game code reaches instances by **generational handle**
+  (`world::Handle`), found by a path of node names (`cx.find("hud/score")`).
+  Handles name instances in the world; they aren't references, so a stale
+  one is detected rather than dangling. Spawning from game code comes in
+  M7.
 
 ## Editor panels
 - **Structure and time are separate.** The node tree is fixed and
@@ -123,7 +126,7 @@ Implemented in `backstage_core::eval`.
   locked ones can't be edited in Properties or picked on the stage.
   Hidden and locked rows' names are dimmed.
 - **Library** lists production items in sections (compositions, the start
-  scene marked; bitmaps; fonts; sounds), each sorted by name, and
+  scene marked; materials; bitmaps; fonts; sounds), each sorted by name, and
   highlights the composition being edited. Double-clicking a composition
   edits it, straight from the root. **Imports** lists the files behind
   them.
@@ -144,8 +147,9 @@ Implemented in `backstage_core::eval`.
   Escape, a click on empty stage, or a click below the timeline's rows
   clears it. The editor owns it and the
   stage mirrors it (`ToStage::Selection`, ADR 0005).
-- **Properties** shows the selected node's *rest* values, or the document
-  settings when nothing is selected. Every change is a command (`SetRest`,
+- **Properties** shows the selected node's *rest* values (and a shape's or
+  text's material), or the document settings and lighting when nothing is
+  selected, or a material clicked in the Library (EP-6). Every change is a command (`SetRest`,
   `RenameNode`, `SetSettings`), so it's undoable. A property the shown
   animation keys is marked ◆: editing it changes the rest value, not the
   keys. (Key editing comes later.)

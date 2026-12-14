@@ -1,7 +1,8 @@
 # Spec: materials and lighting
 
 **Status:** Proposed (2026-12-04). This describes what's built through M6's
-"A look that shows off the engine", parts 1 to 3, and marks what was
+"A look that shows off the engine", parts 1 to 4, and the editing of
+materials and scene lighting (2026-12-13), and marks what was
 built quickly so it can be reviewed. Editing these things is
 [Drawing and relief editing](drawing-and-relief-editing.md).
 
@@ -33,15 +34,15 @@ writing Rust or RON.
 
 | Effect | Asked for | Engine | Editor | Seen in |
 |---|---|---|---|---|
-| Glow: colour past white blooms | M6 look | Built | No | `samples/lit.bs2d` |
-| Pulses: emission animated brighter and back | M6 look | Built (a colour transform past 1) | Partly: an animated colour transform, but no material | `samples/lit.bs2d` stripes |
+| Glow: colour past white blooms | M6 look | Built | Yes: a material's emission in Properties (whole nodes) | `samples/lit.bs2d` |
+| Pulses: emission animated brighter and back | M6 look | Built (a colour transform past 1) | Partly: an emissive material in Properties; the colour transform's keys are Rust or RON until the timeline edits keys | `samples/lit.bs2d` stripes |
 | Pulses that **travel along** a strand | M6 look (tapestry) | Not yet: needs a gradient or a mask that moves along a path | No | — |
-| A light riding a moving thing (ball, paddle) | M6 look | Built (light nodes) | No: no light tool, can't add a light node | `samples/lit.bs2d` balls |
-| Glossy surfaces (walls, paddle) | M6 look | Built | No | `samples/lit.bs2d` ground |
-| Glass blocks, tinted, showing what's behind | M6 look | Built, but glass doesn't show other glass | No | `glass_400x300_1x.png` |
+| A light riding a moving thing (ball, paddle) | M6 look | Built (light nodes) | No: no light tool, can't add a light node (DE-40) | `samples/lit.bs2d` balls |
+| Glossy surfaces (walls, paddle) | M6 look | Built | Yes: a material's gloss in Properties (whole nodes) | `samples/lit.bs2d` ground |
+| Glass blocks, tinted, showing what's behind | M6 look | Built, but glass doesn't show other glass | Partly: a glass material in Properties; the relief that bends it is Rust or RON | `glass_400x300_1x.png` |
 | A knotwork backdrop generated from a seed: interlaced strands with relief, a few self-lit groups | M6 look, part 3 | Built in game code (`brick_breaker::project::backdrop`): one weave tile instanced in a `Weave`, and two groups of white fibres (`Fibres A`, `Fibres B`), each scene placing all three turned and tinted | Partly: the tile is one composition, so editing it changes the whole weave; the tints are instance colour transforms | `cargo run -p brick_breaker`, `clear_title.png` |
-| A colour story per level, told like stage lighting: the scene's own lighting, coloured lights over the field, and tints on neutral art | M6 look, part 3 | Built: per-scene lighting (ML-5) and the brick breaker's three levels (`brick_breaker::project::levels()`: Solas, Muir, Tine) | Partly: lights, tints, and layouts show in the editor, but no light tool or lighting settings panel, and materials are Rust | `clear_mid_play.png`, `clear_muir.png`, `clear_tine.png` |
-| Brick materials: reeded glass, hammered bronze, carved stone, ogham tech inlay | M6 look, part 3 | Built in game code (`brick_breaker::project::bricks`) from glass, gloss, emission, relief, and lights | No: materials and relief are Rust | `bricks_2x.png` |
+| A colour story per level, told like stage lighting: the scene's own lighting, coloured lights over the field, and tints on neutral art | M6 look, part 3 | Built: per-scene lighting (ML-5) and the brick breaker's three levels (`brick_breaker::project::levels()`: Solas, Muir, Tine) | Partly: a scene's lighting and the materials are edited in Properties, and lights, tints, and layouts show in the editor, but there's no light tool | `clear_mid_play.png`, `clear_muir.png`, `clear_tine.png` |
+| Brick materials: reeded glass, hammered bronze, carved stone, ogham tech inlay | M6 look, part 3 | Built in game code (`brick_breaker::project::bricks`) from glass, gloss, emission, relief, and lights | Partly: the materials in the Library and Properties; relief and lights are Rust | `bricks_2x.png` |
 | A backdrop that answers game events (a tech brick's surge lights its strands) | M6 look, part 3 | Built: game code plays each fibre group's `surge` clip (a colour multiply past 1 on emissive fibres), then crossfades them to `idle` | The clips are on the timeline | `clear_surge.png` |
 | A brick that flashes and shatters | M6 look, part 3 | Built in game code (`brick_breaker::project::bricks`): a `break` clip per kind, a colour multiply past 1 for the flash, then pre-cut shards hidden at rest, kept in the brick's own footprint | The clips are on the timeline; the shards are Rust | `bricks_breaking_2x.png`, `clear_mid_play.png` |
 | A bomb's blast lighting what's around it, with the screen shaking | M6 look, part 4 | Built: the bomb brick's `break` clip shows a hidden `blast` light, scales it up (a light's reach follows its node's scale), and fades it by opacity, which reaches past the brick where its shards can't; the shake is the world's camera (ADR 0008's notes) | The clip is on the timeline; the shake is game code | `bricks_breaking_2x.png`, `clear_blast.png` |
@@ -122,7 +123,7 @@ It has no light or relief UI yet.
 | Materials palette | The Library's Materials section and Properties (DE-30): add, edit, remove unused | — |
 | Which material art uses | Properties, per shape (all its paths) or text; Rust and RON per path | A material brush over regions (DE-31) |
 | Relief | Rust, RON: layers written as coordinates | Sculpting (DE-20 to DE-27) |
-| Animated glow | Timeline keys on the colour transform (already in the editor) | — |
+| Animated glow | Keys on the colour transform, in Rust or RON (the timeline shows keys but doesn't edit them yet) | Key editing (deferred from M3) |
 
 ## Review
 These were built quickly for the brick breaker's look and should be settled

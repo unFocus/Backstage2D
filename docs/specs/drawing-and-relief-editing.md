@@ -1,9 +1,10 @@
 # Spec: drawing and relief editing
 
 **Status:** Proposed (2026-12-04; the drawing model decided 2026-12-10).
-Nothing here is built. The editor can
-select, move, scale, and rotate art, but can't draw it, sculpt relief,
-paint materials, or place lights. This is the core of the idea, and the
+Built so far: SVG import (DE-1), the material palette (DE-30), and scene
+lighting in Properties (DE-42). The editor can import, select, move,
+scale, and rotate art and give whole nodes a material, but can't draw art,
+sculpt relief, paint materials onto regions, or place lights. This is the core of the idea, and the
 drawing model (below) decides most of the rest.
 
 What the art can do when lit is [Materials and lighting](materials-and-lighting.md).
@@ -108,72 +109,72 @@ has, written in Rust today (`games/brick_breaker/src/project.rs` and its
 | Level layouts (character grids) | A level or tile painter (M9's, brought forward) | — |
 
 ## Requirements
-All **Proposed** until reviewed. "Verified by" says what kind of test would
-cover each.
+**Proposed** until reviewed, except where the status says otherwise.
+"Verified by" says what covers each, or what kind of test would.
 
 ### Drawing
-| ID | Requirement | Verified by |
-|---|---|---|
-| DE-1 | SVG import: paths, fills, strokes, gradients, and groups become a drawing (the roadmap's first step, so real art can be tested before drawing tools exist). **Built (2026-12-11):** see "SVG import" below. | Unit tests on fixtures (`crates/backstage_svg/tests/import.rs`); each fixture compared with resvg's rendering, and a golden of an artist-style file (`render.rs`, `tests/golden/brick.png`); the import smoke mode |
-| DE-2 | A pen or brush tool draws strokes and filled shapes. Pressure can set width. | Headless UI session (`backstage_uidriver`) |
-| DE-3 | Shapes on one layer **merge** where they overlap with the same fill, and **cut** where a new one is drawn over. | Core tests on the model |
-| DE-4 | **Bend an edge** by dragging it; drag a corner to move it. Neighbouring regions follow, with no gap between them. | Core tests; golden |
-| DE-5 | Select a region by clicking it, and an edge by clicking it, as well as whole drawings (today's selection). | Headless UI session |
-| DE-6 | Paint a region's fill (solid or gradient) with a bucket. | Core tests |
-| DE-7 | Something that keeps shapes from merging: drawing objects, or a stack of maps (see "both, by layer"). | Core tests |
-| DE-8 | Every drawing action is one command with an exact inverse, committed by the stage as a gesture (ADRs 0004 and 0006), and it replays the same. | Round-trip proptests, as every command has |
-| DE-9 | Pen and touch: the pen draws; two fingers pan, zoom, and rotate the canvas. Every modifier has an on-screen or pen-button equivalent. | On real hardware (untested so far) |
+| ID | Requirement | Status | Verified by |
+|---|---|---|---|
+| DE-1 | SVG import: paths, fills, strokes, gradients, and groups become a drawing (the roadmap's first step, so real art can be tested before drawing tools exist). See "SVG import" below. | Built (2026-12-11) | Unit tests on fixtures (`crates/backstage_svg/tests/import.rs`); each fixture compared with resvg's rendering, and a golden of an artist-style file (`render.rs`, `tests/golden/brick.png`); the import smoke mode |
+| DE-2 | A pen or brush tool draws strokes and filled shapes. Pressure can set width. | Proposed | Headless UI session (`backstage_uidriver`) |
+| DE-3 | Shapes on one layer **merge** where they overlap with the same fill, and **cut** where a new one is drawn over. | Proposed | Core tests on the model |
+| DE-4 | **Bend an edge** by dragging it; drag a corner to move it. Neighbouring regions follow, with no gap between them. | Proposed | Core tests; golden |
+| DE-5 | Select a region by clicking it, and an edge by clicking it, as well as whole drawings (today's selection). | Proposed | Headless UI session |
+| DE-6 | Paint a region's fill (solid or gradient) with a bucket. | Proposed | Core tests |
+| DE-7 | Something that keeps shapes from merging: drawing objects, or a stack of maps (see "both, by layer"). | Proposed | Core tests |
+| DE-8 | Every drawing action is one command with an exact inverse, committed by the stage as a gesture (ADRs 0004 and 0006), and it replays the same. | Proposed | Round-trip proptests, as every command has |
+| DE-9 | Pen and touch: the pen draws; two fingers pan, zoom, and rotate the canvas. Every modifier has an on-screen or pen-button equivalent. | Proposed | On real hardware (untested so far) |
 
 ### Sculpting relief
-| ID | Requirement | Verified by |
-|---|---|---|
-| DE-20 | Pick a region and pull it up or push it down. The drag (or pressure) sets the height, and a **profile** sets its shape: dome, soft swell, bevel. | Core tests; golden |
-| DE-21 | Draw a line as a **fold** or a **crease** (raised or grooved), and turn an existing edge into one. | Core tests; golden |
-| DE-22 | Brushes that raise, lower, smooth, and pinch, for detail the profiles can't give. On vector art they stay vector (DE-22a); on bitmap art they paint the raster (DE-80). | Golden |
-| DE-23 | Relief layers stack: a strap over a torso keeps the torso's form under it. | Core tests (built for `ReliefLayer::Over`) |
-| DE-24 | A region with no authored relief is flat; a **derived base** (from distance to the edge) can be turned on per drawing, and authored relief overrides it without being lost when the art changes. | Core tests |
-| DE-25 | Relief belongs to the drawing: each keyframe drawing has its own, and it moves and deforms with the art. | Core tests |
-| DE-26 | Editing relief re-bakes only what changed, fast enough to follow the pen (target to set: under a frame for a region's change). | Benchmark |
-| DE-27 | Import a normal map (with a per-file flip for maps whose green means down), and paint normals directly for fine detail. | Golden |
-| DE-28 | **Surface layers:** a procedural pattern over a region (ripple, pits, hammered, reeded, wavy, noise) with scale, strength, direction, and seed, adding to the relief. Textured glass bends what's behind it, and gloss puts highlights on it. | Core tests; golden |
-| DE-29 | **Shading to normals:** draw a region's shading as lit from two or four directions, as vector regions and gradients; the bake computes its normals (Sprite Lamp's idea, without bitmaps). | Core tests; golden |
-| DE-22a | Brush strokes are stored as an operation stack (path, pressure, operation) replayed at bake, so each stays editable and the result is resolution-independent. | Core tests |
-| DE-80 | Bitmap drawings have raster channel layers at their own resolution: height painted pixel by pixel (pixel mode), and normal, height, gloss, and occlusion maps imported from tools such as Sprite Lamp and SpriteIlluminator. | Core tests; golden |
-| DE-81 | Relief exports as PNG maps (height, normals), for other tools and engines. | Core tests |
+| ID | Requirement | Status | Verified by |
+|---|---|---|---|
+| DE-20 | Pick a region and pull it up or push it down. The drag (or pressure) sets the height, and a **profile** sets its shape: dome, soft swell, bevel. | Proposed | Core tests; golden |
+| DE-21 | Draw a line as a **fold** or a **crease** (raised or grooved), and turn an existing edge into one. | Proposed | Core tests; golden |
+| DE-22 | Brushes that raise, lower, smooth, and pinch, for detail the profiles can't give. On vector art they stay vector (DE-22a); on bitmap art they paint the raster (DE-80). | Proposed | Golden |
+| DE-23 | Relief layers stack: a strap over a torso keeps the torso's form under it. | Partial: layers stack in the renderer (`ReliefLayer::Over`); no editing yet | Core tests |
+| DE-24 | A region with no authored relief is flat; a **derived base** (from distance to the edge) can be turned on per drawing, and authored relief overrides it without being lost when the art changes. | Proposed | Core tests |
+| DE-25 | Relief belongs to the drawing: each keyframe drawing has its own, and it moves and deforms with the art. | Proposed | Core tests |
+| DE-26 | Editing relief re-bakes only what changed, fast enough to follow the pen (target to set: under a frame for a region's change). | Proposed | Benchmark |
+| DE-27 | Import a normal map (with a per-file flip for maps whose green means down), and paint normals directly for fine detail. | Proposed | Golden |
+| DE-28 | **Surface layers:** a procedural pattern over a region (ripple, pits, hammered, reeded, wavy, noise) with scale, strength, direction, and seed, adding to the relief. Textured glass bends what's behind it, and gloss puts highlights on it. | Proposed | Core tests; golden |
+| DE-29 | **Shading to normals:** draw a region's shading as lit from two or four directions, as vector regions and gradients; the bake computes its normals (Sprite Lamp's idea, without bitmaps). | Proposed | Core tests; golden |
+| DE-22a | Brush strokes are stored as an operation stack (path, pressure, operation) replayed at bake, so each stays editable and the result is resolution-independent. | Proposed | Core tests |
+| DE-80 | Bitmap drawings have raster channel layers at their own resolution: height painted pixel by pixel (pixel mode), and normal, height, gloss, and occlusion maps imported from tools such as Sprite Lamp and SpriteIlluminator. | Proposed | Core tests; golden |
+| DE-81 | Relief exports as PNG maps (height, normals), for other tools and engines. | Proposed | Core tests |
 
 ### Painting materials
-| ID | Requirement | Verified by |
-|---|---|---|
-| DE-30 | The **palette** (the Library's Materials section, edited in Properties, per the editor-panels spec) lists the project's materials, edits them (gloss, emission, glass, and later kinds), and adds new ones. Built 2026-12-13. | Pure model tests (`library.rs`, `properties.rs`) |
-| DE-31 | A **material brush or bucket** assigns a material to a region. | Core tests |
-| DE-32 | Emissive and glass areas can be drawn as their own shapes over the art, not only by painting regions of it: a glowing strand across a cloth, a lit window in a wall. | Core tests; golden |
+| ID | Requirement | Status | Verified by |
+|---|---|---|---|
+| DE-30 | The **palette** (the Library's Materials section, edited in Properties, per the editor-panels spec) lists the project's materials, edits them (gloss, emission, glass, and later kinds), and adds new ones. | Built (2026-12-13) | Pure model tests (`library.rs`, `properties.rs`) |
+| DE-31 | A **material brush or bucket** assigns a material to a region. | Proposed | Core tests |
+| DE-32 | Emissive and glass areas can be drawn as their own shapes over the art, not only by painting regions of it: a glowing strand across a cloth, a lit window in a wall. | Proposed | Core tests; golden |
 
 ### Lights and light shaping
-| ID | Requirement | Verified by |
-|---|---|---|
-| DE-40 | Place a light with a tool. The stage shows lights while editing (a marker, its radius, its height) and they can be picked, though they draw nothing in a published game. | Headless UI session |
-| DE-41 | **Shapes that filter or shape a light,** drawn as vectors: to define (see open questions). | — |
-| DE-42 | Edit the project's lighting (ambient, exposure, bloom) in the Properties panel's document view, or the edited scene's own. Built 2026-12-13. | Pure model tests (`properties.rs`) |
+| ID | Requirement | Status | Verified by |
+|---|---|---|---|
+| DE-40 | Place a light with a tool. The stage shows lights while editing (a marker, its radius, its height) and they can be picked, though they draw nothing in a published game. | Proposed | Headless UI session |
+| DE-41 | **Shapes that filter or shape a light,** drawn as vectors: to define (see open questions). | Proposed | — |
+| DE-42 | Edit the project's lighting (ambient, exposure, bloom) in the Properties panel's document view, or the edited scene's own. | Built (2026-12-13) | Pure model tests (`properties.rs`) |
 
 ### Views while editing
-| ID | Requirement | Verified by |
-|---|---|---|
-| DE-50 | A **preview light** follows the pen while it hovers, in addition to the scene's lights, so relief can be sculpted against a raking light. | Golden |
-| DE-51 | Views: lit (default for a lit project), unlit art, height, normals, materials. One key switches between them. | Goldens |
-| DE-52 | Side by side: the lit result next to the view being edited. | Look at it |
+| ID | Requirement | Status | Verified by |
+|---|---|---|---|
+| DE-50 | A **preview light** follows the pen while it hovers, in addition to the scene's lights, so relief can be sculpted against a raking light. | Proposed | Golden |
+| DE-51 | Views: lit (default for a lit project), unlit art, height, normals, materials. One key switches between them. | Proposed | Goldens |
+| DE-52 | Side by side: the lit result next to the view being edited. | Proposed | Look at it |
 
 ### Animation
-| ID | Requirement | Verified by |
-|---|---|---|
-| DE-60 | A drawing can be keyed as a new drawing at a key, with its relief and materials, and played stepped or held (on twos). | Core tests |
-| DE-61 | **Deformers** change a drawing without changing its structure: moving points, blend shapes, bones. They blend in state machines (ADR 0011's table). | Core tests |
-| DE-62 | A tool that builds blend shapes between two drawings, with Flash-style hints where it guesses wrong. | Core tests |
+| ID | Requirement | Status | Verified by |
+|---|---|---|---|
+| DE-60 | A drawing can be keyed as a new drawing at a key, with its relief and materials, and played stepped or held (on twos). | Proposed | Core tests |
+| DE-61 | **Deformers** change a drawing without changing its structure: moving points, blend shapes, bones. They blend in state machines (ADR 0011's table). | Proposed | Core tests |
+| DE-62 | A tool that builds blend shapes between two drawings, with Flash-style hints where it guesses wrong. | Proposed | Core tests |
 
 ### Generated art (features)
-| ID | Requirement | Verified by |
-|---|---|---|
-| DE-70 | **Features** ([ADR 0013](../adr/0013-authoring-and-runtime-graphs.md)): generators stored as data (repeat in a grid, scatter, shatter, surface patterns), pure functions of their parameters and seed, shown live in the editor and expanded by the runtime. Game code calls the same generators. | Core tests (the same output every time; a golden per feature) |
-| DE-71 | **Expand** bakes a feature into ordinary nodes for hand-editing, as one command with an exact inverse. | Core tests |
+| ID | Requirement | Status | Verified by |
+|---|---|---|---|
+| DE-70 | **Features** ([ADR 0013](../adr/0013-authoring-and-runtime-graphs.md)): generators stored as data (repeat in a grid, scatter, shatter, surface patterns), pure functions of their parameters and seed, shown live in the editor and expanded by the runtime. Game code calls the same generators. | Proposed | Core tests (the same output every time; a golden per feature) |
+| DE-71 | **Expand** bakes a feature into ordinary nodes for hand-editing, as one command with an exact inverse. | Proposed | Core tests |
 
 ## SVG import
 File → Import… (Ctrl+R) reads an SVG or SVGZ file. As Flash's Import to

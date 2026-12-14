@@ -208,7 +208,9 @@ settings**. Lighting settings were project-wide, so:
   - Transparency: normals don't blend cleanly through semi-transparent layers.
   - Memory: extra targets are multiplied by MSAA.
   - Style: this can look like a dated bevel effect. The experiment checks that.
-  - The WebGL fallback may not support everything here.
+  - ~~The WebGL fallback may not support everything here.~~ There is no
+    WebGL fallback: the web target is WebGPU only (2026-12-14,
+    [platforms](../platforms.md)).
 - Fonts become assets, embedded in published games.
 - New dependencies get a licence check (no GPL).
 
