@@ -30,6 +30,8 @@ as it checks off the roadmap. We borrowed this pattern from spec-driven tools
 - [Game runtime](game-runtime.md): the world and handles, clocks, the fixed
   tick, input, the director, game code and `Cx`, collision, the camera, and
   replays.
+- [Audio](audio.md): sounds, formats, synths and songs, the mixer, and
+  output.
 
 ## Format
 Each spec has these sections, in this order:

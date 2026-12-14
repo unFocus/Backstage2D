@@ -271,6 +271,8 @@ editor's stage (`ToStage::Load` carries them), and game binaries
   (statically linked LGPL code has to be relinkable by users); GPL isn't.
 
 ## Implementation notes
+Current behaviour: the [audio spec](../specs/audio.md). These notes are
+the dated record of how it was built, and why.
 
 ### Stage 1, part 1: sounds, decoding, and the mixer offline (2026-11-30)
 - **No Firewheel.** The spike (firewheel 0.15) found a sampler that can
