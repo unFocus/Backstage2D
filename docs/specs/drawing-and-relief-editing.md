@@ -1,10 +1,12 @@
 # Spec: drawing and relief editing
 
 **Status:** Proposed (2026-12-04; the drawing model decided 2026-12-10).
-Built so far: SVG import (DE-1), the material palette (DE-30), and scene
-lighting in Properties (DE-42). The editor can import, select, move,
-scale, and rotate art and give whole nodes a material, but can't draw art,
-sculpt relief, paint materials onto regions, or place lights. This is the core of the idea, and the
+Built so far: SVG import (DE-1), the material palette (DE-30), scene
+lighting in Properties (DE-42), and relief layers edited in Properties
+(DE-23, as numbers). The editor can import, select, move, scale, and
+rotate art, give whole nodes a material, and add and tune a shape's relief
+layers from its paths, but can't draw art, sculpt relief on the stage,
+paint materials onto regions, or place lights. This is the core of the idea, and the
 drawing model (below) decides most of the rest.
 
 What the art can do when lit is [Materials and lighting](materials-and-lighting.md).
@@ -131,7 +133,7 @@ has, written in Rust today (`games/brick_breaker/src/project.rs` and its
 | DE-20 | Pick a region and pull it up or push it down. The drag (or pressure) sets the height, and a **profile** sets its shape: dome, soft swell, bevel. | Proposed | Core tests; golden |
 | DE-21 | Draw a line as a **fold** or a **crease** (raised or grooved), and turn an existing edge into one. | Proposed | Core tests; golden |
 | DE-22 | Brushes that raise, lower, smooth, and pinch, for detail the profiles can't give. On vector art they stay vector (DE-22a); on bitmap art they paint the raster (DE-80). | Proposed | Golden |
-| DE-23 | Relief layers stack: a strap over a torso keeps the torso's form under it. | Partial: layers stack in the renderer (`ReliefLayer::Over`); no editing yet | Core tests |
+| DE-23 | Relief layers stack: a strap over a torso keeps the torso's form under it. | Partial: layers stack in the renderer (`ReliefLayer::Over`) and are edited numerically in Properties (EP-15); no sculpting yet | Core tests |
 | DE-24 | A region with no authored relief is flat; a **derived base** (from distance to the edge) can be turned on per drawing, and authored relief overrides it without being lost when the art changes. | Proposed | Core tests |
 | DE-25 | Relief belongs to the drawing: each keyframe drawing has its own, and it moves and deforms with the art. | Proposed | Core tests |
 | DE-26 | Editing relief re-bakes only what changed, fast enough to follow the pen (target to set: under a frame for a region's change). | Proposed | Benchmark |

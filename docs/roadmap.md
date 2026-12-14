@@ -509,8 +509,14 @@ on its own:
     Properties (DE-30); Properties picks a shape's or text's material and
     edits its shared fields (EP-6). Materials go on whole nodes for now;
     regions wait for the material brush (DE-31).
-  - [ ] **Relief layers in Properties**, the preview light and views
-    (DE-50, DE-51), and the light tool (DE-40).
+  - [x] **Relief layers in Properties** (EP-15): a shape's layers listed
+    in order; kind and measures edited; layers added from a path, moved,
+    and removed, each a `SetNodeKind`. Drawing new lines waits for DE-21.
+  - [ ] **The preview light and views** (DE-50, DE-51): a light that
+    follows the pointer, and the unlit, height, normals, and materials
+    views, switched by one key.
+  - [ ] **The light tool** (DE-40): place lights on the stage, see their
+    marker, radius, and height while editing, and pick them.
 - [ ] **Surface layers and shading to normals** (DE-28, DE-29): the glass
   and bronze looks become authored.
 - [ ] **Features and expand** (DE-70, DE-71): repeat, scatter, shatter;

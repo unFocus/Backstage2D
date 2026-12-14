@@ -1055,6 +1055,9 @@ impl App {
             PropertiesOutput::EditMaterial { id, material } => {
                 properties::material_edit(project, id, material)
             }
+            PropertiesOutput::EditRelief { node, edit } => {
+                crate::relief::relief_edit(project, comp, node, edit)
+            }
         };
         if let Some(entry) = entry {
             self.submit(entry);

@@ -16,6 +16,7 @@ pub mod path;
 pub mod play;
 pub mod properties;
 pub mod recovery;
+pub mod relief;
 pub mod selection;
 pub mod smoke;
 pub mod stage_view;

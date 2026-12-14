@@ -10,6 +10,7 @@
 //! The model and the edit helpers are plain data, tested without GTK. The
 //! [`Properties`] component shows them and reports changes to the app.
 
+use crate::relief::{Measure, ReliefEdit, ReliefKind, ReliefSlot};
 use backstage_core::{
     AnimId, BlendMode, Bloom, Color, Command, CompId, EditorPrefs, Entry, Glass, Lighting, Material,
     MaterialId, NodeId, NodeKind, Project, ProjectSettings, Property, Props, PublishSettings, StateId, Value,
@@ -378,6 +379,8 @@ pub struct NodeView {
     pub locked: bool,
     /// A shape's or text's material; `None` for other kinds.
     pub material: Option<MaterialSlot>,
+    /// A shape's relief layers; `None` for other kinds.
+    pub relief: Option<ReliefSlot>,
 }
 
 impl PropertiesModel {
@@ -405,6 +408,7 @@ impl PropertiesModel {
                 lighting: LightingView::build(project, comp),
             })
         };
+        let comp_id = comp;
         let Some(comp) = project.compositions.get(&comp) else { return document() };
         let Some((id, node)) = selection.and_then(|id| Some((id, comp.nodes.get(&id)?))) else {
             return document();
@@ -442,6 +446,7 @@ impl PropertiesModel {
             },
             locked: backstage_core::editor::effective(comp).get(&id).is_some_and(|f| f.locked),
             material: MaterialSlot::build(project, &node.kind),
+            relief: ReliefSlot::build(project, comp_id, &node.kind),
         })
     }
 }
@@ -557,6 +562,9 @@ struct FieldRow {
 
 pub struct Properties {
     model: Rc<RefCell<PropertiesModel>>,
+    /// The relief layer the fields edit: for which node, and its index
+    /// (clamped to the layers it has when shown). Panel state, not saved.
+    relief_layer: (Option<NodeId>, usize),
     /// Set while the widgets are being set from the model, so lists that
     /// change their entries aren't taken for picks.
     quiet: Rc<Cell<bool>>,
@@ -584,6 +592,21 @@ pub enum PropertiesMsg {
     MaterialPicked(u32),
     /// A material's fields changed: all of them.
     MaterialEdited(MaterialId, Material),
+    /// The relief dropdown chose this layer.
+    ReliefLayer(u32),
+    /// A relief field or button asked for this, for the chosen layer
+    /// (`Add` names its own path).
+    Relief(ReliefAsk),
+}
+
+/// What a relief widget asks of the chosen layer.
+#[derive(Debug, Clone, Copy)]
+pub enum ReliefAsk {
+    Add(usize),
+    Set(Measure, f64),
+    Kind(u32),
+    Move { earlier: bool },
+    Remove,
 }
 
 #[derive(Debug)]
@@ -598,6 +621,7 @@ pub enum PropertiesOutput {
     AssignMaterial { node: NodeId, material: Option<MaterialId> },
     NewMaterialFor { node: NodeId },
     EditMaterial { id: MaterialId, material: Material },
+    EditRelief { node: NodeId, edit: ReliefEdit },
 }
 
 pub struct PropertiesWidgets {
@@ -621,6 +645,7 @@ pub struct PropertiesWidgets {
     material: gtk::DropDown,
     /// The node's material's fields.
     shared: MaterialFields,
+    relief: ReliefWidgets,
     /// The material page's.
     inspected: MaterialFields,
 }
@@ -1025,6 +1050,240 @@ impl LightingWidgets {
     }
 }
 
+/// A shape's relief section: which layer, its kind and measures, and
+/// buttons to add, reorder, and remove layers.
+struct ReliefWidgets {
+    layer_row: KeyRow,
+    layers: gtk::StringList,
+    layer: gtk::DropDown,
+    none: gtk::Label,
+    earlier: gtk::Button,
+    later: gtk::Button,
+    remove: gtk::Button,
+    add: gtk::MenuButton,
+    add_list: gtk::Box,
+    /// How many paths `add_list` offers.
+    add_paths: Cell<usize>,
+    kind_row: KeyRow,
+    kind: gtk::DropDown,
+    line: gtk::Label,
+    measures: Vec<(Measure, KeyRow, gtk::SpinButton)>,
+    note: gtk::Label,
+    sender: ComponentSender<Properties>,
+}
+
+/// Decimals the relief fields show.
+const RELIEF_DIGITS: u32 = 1;
+
+/// Builds the relief section into `grid` from `row` on.
+fn relief_section(
+    grid: &gtk::Grid,
+    mut row: i32,
+    sender: &ComponentSender<Properties>,
+    quiet: &Rc<Cell<bool>>,
+) -> ReliefWidgets {
+    let mut attach = |key: &str, widget: &gtk::Widget| {
+        let key = key_label(key);
+        grid.attach(&key, 0, row, 1, 1);
+        grid.attach(widget, 1, row, 1, 1);
+        row += 1;
+        KeyRow { key, widget: widget.clone() }
+    };
+    let ask = |a: ReliefAsk| {
+        let (s, q) = (sender.clone(), quiet.clone());
+        move || {
+            if !q.get() {
+                s.input(PropertiesMsg::Relief(a));
+            }
+        }
+    };
+
+    let layers = gtk::StringList::new(&[]);
+    let layer = gtk::DropDown::new(Some(layers.clone()), None::<gtk::Expression>);
+    layer.set_hexpand(true);
+    layer.set_tooltip_text(Some(
+        "The layer the fields below edit. Layers apply in order, each over the ones before it",
+    ));
+    let (s, q) = (sender.clone(), quiet.clone());
+    layer.connect_selected_notify(move |d| {
+        if !q.get() && d.selected() != gtk::INVALID_LIST_POSITION {
+            s.input(PropertiesMsg::ReliefLayer(d.selected()));
+        }
+    });
+    let none = gtk::Label::new(Some("None"));
+    none.set_xalign(0.0);
+    none.set_hexpand(true);
+    none.add_css_class("dim-label");
+    let button = |icon: &str, tip: &str, a: ReliefAsk| {
+        let b = gtk::Button::from_icon_name(icon);
+        b.set_tooltip_text(Some(tip));
+        b.add_css_class("flat");
+        let f = ask(a);
+        b.connect_clicked(move |_| f());
+        b
+    };
+    let earlier = button(
+        "go-up-symbolic",
+        "Apply earlier, under the layer before it",
+        ReliefAsk::Move { earlier: true },
+    );
+    let later = button(
+        "go-down-symbolic",
+        "Apply later, over the layer after it",
+        ReliefAsk::Move { earlier: false },
+    );
+    let remove = button("list-remove-symbolic", "Remove this layer", ReliefAsk::Remove);
+    let add_list = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    let add_scroll = gtk::ScrolledWindow::new();
+    add_scroll.set_hscrollbar_policy(gtk::PolicyType::Never);
+    add_scroll.set_propagate_natural_height(true);
+    add_scroll.set_propagate_natural_width(true);
+    add_scroll.set_max_content_height(320);
+    add_scroll.set_child(Some(&add_list));
+    let popover = gtk::Popover::new();
+    popover.set_child(Some(&add_scroll));
+    let add = gtk::MenuButton::new();
+    add.set_icon_name("list-add-symbolic");
+    add.set_tooltip_text(Some("Add a layer on top, from one of the shape's paths"));
+    add.add_css_class("flat");
+    add.set_popover(Some(&popover));
+    let bar = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+    bar.append(&layer);
+    bar.append(&none);
+    bar.append(&earlier);
+    bar.append(&later);
+    bar.append(&remove);
+    bar.append(&add);
+    let layer_row = attach("Relief", bar.upcast_ref());
+
+    let names: Vec<&str> = ReliefKind::OUTLINED.iter().map(|k| k.name()).collect();
+    let kind = gtk::DropDown::from_strings(&names);
+    kind.set_hexpand(true);
+    let (s, q) = (sender.clone(), quiet.clone());
+    kind.connect_selected_notify(move |d| {
+        if !q.get() && d.selected() != gtk::INVALID_LIST_POSITION {
+            s.input(PropertiesMsg::Relief(ReliefAsk::Kind(d.selected())));
+        }
+    });
+    let line = gtk::Label::new(Some(ReliefKind::Line.name()));
+    line.set_xalign(0.0);
+    line.set_tooltip_text(Some(ReliefKind::Line.tooltip()));
+    let kinds = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    kinds.append(&kind);
+    kinds.append(&line);
+    let kind_row = attach("Layer kind", kinds.upcast_ref());
+
+    let measures = Measure::ALL
+        .into_iter()
+        .map(|m| {
+            let (min, max) = m.range();
+            let spin = spin(min, max, 0.5, RELIEF_DIGITS);
+            spin.set_tooltip_text(Some(m.tooltip()));
+            let (s, q) = (sender.clone(), quiet.clone());
+            spin.connect_value_changed(move |w| {
+                if !q.get() {
+                    s.input(PropertiesMsg::Relief(ReliefAsk::Set(m, w.value())));
+                }
+            });
+            let key_row = attach(m.label(), spin.upcast_ref());
+            (m, key_row, spin)
+        })
+        .collect();
+    let note = gtk::Label::new(Some(
+        "Relief shows when the project is lit (Lighting, in the document's properties)",
+    ));
+    note.set_xalign(0.0);
+    note.set_wrap(true);
+    note.add_css_class("dim-label");
+    grid.attach(&note, 1, row, 1, 1);
+
+    ReliefWidgets {
+        layer_row,
+        layers,
+        layer,
+        none,
+        earlier,
+        later,
+        remove,
+        add,
+        add_list,
+        add_paths: Cell::new(0),
+        kind_row,
+        kind,
+        line,
+        measures,
+        note,
+        sender: sender.clone(),
+    }
+}
+
+impl ReliefWidgets {
+    /// Shows `slot` (hiding the section with none), with its layer
+    /// `chosen` (already clamped) in the fields.
+    fn show(&self, slot: Option<&ReliefSlot>, chosen: usize, editable: bool) {
+        self.layer_row.set_visible(slot.is_some());
+        let layer = slot.and_then(|s| s.layers.get(chosen));
+        self.note.set_visible(slot.is_some_and(|s| !s.lit));
+        self.kind_row.set_visible(layer.is_some());
+        for (m, row, spin) in &self.measures {
+            let value = layer.and_then(|l| l.measures.iter().find(|(lm, _)| lm == m)).map(|&(_, v)| v);
+            row.set_visible(value.is_some());
+            spin.set_sensitive(editable);
+            if let Some(v) = value {
+                show_number(spin, v as f64);
+            }
+        }
+        let Some(slot) = slot else { return };
+
+        let labels: Vec<&str> = slot.layers.iter().map(|l| l.label.as_str()).collect();
+        let current: Vec<String> =
+            (0..self.layers.n_items()).filter_map(|i| self.layers.string(i).map(Into::into)).collect();
+        if current != labels {
+            self.layers.splice(0, self.layers.n_items(), &labels);
+        }
+        let any = !slot.layers.is_empty();
+        self.layer.set_visible(any);
+        self.none.set_visible(!any);
+        if any {
+            self.layer.set_selected(chosen as u32);
+        }
+        self.earlier.set_sensitive(editable && any && chosen > 0);
+        self.later.set_sensitive(editable && chosen + 1 < slot.layers.len());
+        self.remove.set_sensitive(editable && any);
+        self.add.set_sensitive(editable);
+        if self.add_paths.get() != slot.paths {
+            self.add_paths.set(slot.paths);
+            while let Some(child) = self.add_list.first_child() {
+                self.add_list.remove(&child);
+            }
+            for path in 0..slot.paths {
+                let item = gtk::Button::with_label(&format!("Soft swell from path {}", path + 1));
+                item.add_css_class("flat");
+                if let Some(label) = item.child() {
+                    label.set_halign(gtk::Align::Start);
+                }
+                let (s, add) = (self.sender.clone(), self.add.clone());
+                item.connect_clicked(move |_| {
+                    add.popdown();
+                    s.input(PropertiesMsg::Relief(ReliefAsk::Add(path)));
+                });
+                self.add_list.append(&item);
+            }
+        }
+
+        if let Some(layer) = layer {
+            let outlined = ReliefKind::OUTLINED.iter().position(|&k| k == layer.kind);
+            self.kind.set_visible(outlined.is_some());
+            self.line.set_visible(outlined.is_none());
+            self.kind.set_sensitive(editable);
+            if let Some(i) = outlined {
+                self.kind.set_selected(i as u32);
+                self.kind.set_tooltip_text(Some(layer.kind.tooltip()));
+            }
+        }
+    }
+}
+
 fn key_label(text: &str) -> gtk::Label {
     let label = gtk::Label::new(Some(text));
     label.set_xalign(1.0);
@@ -1048,6 +1307,17 @@ fn spin(min: f64, max: f64, step: f64, digits: u32) -> gtk::SpinButton {
     spin.set_digits(digits);
     spin.set_hexpand(true);
     spin
+}
+
+impl Properties {
+    /// The relief layer the fields show for `node`: the one chosen for it,
+    /// within the layers it has, else the first.
+    fn chosen_layer(&self, node: NodeId, slot: &ReliefSlot) -> usize {
+        match self.relief_layer {
+            (Some(n), i) if n == node => i.min(slot.layers.len().saturating_sub(1)),
+            _ => 0,
+        }
+    }
 }
 
 /// The node being shown, if any.
@@ -1085,8 +1355,11 @@ impl SimpleComponent for Properties {
     }
 
     fn init(_: (), root: Self::Root, sender: ComponentSender<Self>) -> ComponentParts<Self> {
-        let model =
-            Properties { model: Rc::new(RefCell::new(PropertiesModel::default())), quiet: Rc::default() };
+        let model = Properties {
+            model: Rc::new(RefCell::new(PropertiesModel::default())),
+            relief_layer: (None, 0),
+            quiet: Rc::default(),
+        };
 
         let heading = gtk::Label::new(Some("Properties"));
         heading.set_xalign(0.0);
@@ -1183,6 +1456,8 @@ impl SimpleComponent for Properties {
         let shared = material_fields(&node_grid, row + 1, &model.model, &sender, &model.quiet, node_material);
         // The shared material's name is edited here, beside the picker's.
         shared.name_row.key.set_label("Name");
+        // Under the material's seven rows.
+        let relief = relief_section(&node_grid, row + 8, &sender, &model.quiet);
 
         // Material page.
         let material_grid = grid();
@@ -1336,6 +1611,7 @@ impl SimpleComponent for Properties {
             material_choices,
             material,
             shared,
+            relief,
             inspected,
         };
         ComponentParts { model, widgets }
@@ -1416,6 +1692,62 @@ impl SimpleComponent for Properties {
                 if shown.is_some_and(|v| v.id == id && v.material != material) {
                     let _ = sender.output(PropertiesOutput::EditMaterial { id, material });
                 }
+            }
+            PropertiesMsg::ReliefLayer(index) => {
+                let node = shown_node(&model).map(|v| v.id);
+                drop(model);
+                self.relief_layer = (node, index as usize);
+            }
+            PropertiesMsg::Relief(ask) => {
+                let Some(view) = shown_node(&model) else { return };
+                let Some(slot) = &view.relief else { return };
+                if view.locked {
+                    return;
+                }
+                let index = self.chosen_layer(view.id, slot);
+                let layer = slot.layers.get(index);
+                let (edit, then) = match ask {
+                    ReliefAsk::Add(path) => {
+                        (ReliefEdit::Add { path, kind: ReliefKind::Soft }, slot.layers.len())
+                    }
+                    ReliefAsk::Set(measure, value) => {
+                        let Some(&(_, old)) =
+                            layer.and_then(|l| l.measures.iter().find(|(m, _)| *m == measure))
+                        else {
+                            return;
+                        };
+                        // Only a visible change: focusing a field never edits it.
+                        if !moved(old, value, RELIEF_DIGITS) {
+                            return;
+                        }
+                        (ReliefEdit::Set { index, measure, value: value as f32 }, index)
+                    }
+                    ReliefAsk::Kind(i) => {
+                        let Some(&kind) = ReliefKind::OUTLINED.get(i as usize) else { return };
+                        if layer.is_none_or(|l| l.kind == kind) {
+                            return;
+                        }
+                        (ReliefEdit::Kind { index, kind }, index)
+                    }
+                    ReliefAsk::Move { earlier } => {
+                        let to = if earlier { index.checked_sub(1) } else { Some(index + 1) };
+                        let Some(to) = to.filter(|&t| t < slot.layers.len() && layer.is_some()) else {
+                            return;
+                        };
+                        (ReliefEdit::Move { index, earlier }, to)
+                    }
+                    ReliefAsk::Remove => {
+                        if layer.is_none() {
+                            return;
+                        }
+                        (ReliefEdit::Remove { index }, index.saturating_sub(1))
+                    }
+                };
+                let node = view.id;
+                drop(model);
+                // The fields follow the layer the edit made or moved.
+                self.relief_layer = (Some(node), then);
+                let _ = sender.output(PropertiesOutput::EditRelief { node, edit });
             }
             PropertiesMsg::OwnLighting(own) => {
                 if let PropertiesModel::Document(doc) = &*model
@@ -1522,6 +1854,9 @@ impl SimpleComponent for Properties {
                     w.material.set_selected(slot.choice().unwrap_or(gtk::INVALID_LIST_POSITION));
                 }
                 w.shared.show(slot.and_then(|s| s.shared.as_ref()), !view.locked);
+                let relief = view.relief.as_ref();
+                let chosen = relief.map_or(0, |r| self.chosen_layer(view.id, r));
+                w.relief.show(relief, chosen, !view.locked);
             }
             PropertiesModel::Material(view) => {
                 w.stack.set_visible_child_name("material");
