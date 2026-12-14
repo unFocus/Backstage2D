@@ -442,8 +442,9 @@ on its own:
     Library lists production items (compositions, bitmaps, fonts, sounds);
     a new Imports panel lists the files behind them, what ships, and what
     uses each.
-  - [ ] **Materials and scene lighting:** `SetMaterial` (refused while in
-    use) and `SetShape` commands; a Materials section in the Library;
+  - [ ] **Materials and scene lighting:** `SetMaterial` (removal refused
+    while in use), `SetNodeKind` (a node's art, never its kind), and
+    `SetSceneLighting` commands (done); a Materials section in the Library;
     Properties picks a shape's or text's material and edits its fields
     (EP-6); scene lighting in the document view (DE-42).
   - [ ] **Relief layers in Properties**, the preview light and views
