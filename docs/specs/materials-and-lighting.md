@@ -79,7 +79,7 @@ writing Rust or RON.
 | ML-22 | **Gloss:** highlights of a strength and a tightness. | Built | `lit_400x300_1x.png` |
 | ML-23 | **Emission:** the art shines on its own, unlit; past 1 it glows. It lights nothing else (add a light for that). | Built | `lit_400x300_1x.png` |
 | ML-24 | **Glass:** shows the lit backdrop, bent by its relief and filtered by its fill (white is clear), with its own highlights and emission. | Built | `glass_400x300_1x.png` |
-| ML-25 | Glass shows glass behind it. | Not built: glass shows only what was drawn before the first glass item. Render layers (M8) would make the backdrop "the layers below". | — |
+| ML-25 | Glass shows glass behind it. | Partial: glass shows only what was drawn before the first glass item. Render layers (M8) would make the backdrop "the layers below". | — |
 | ML-26 | A material can be a **custom shader** with parameters (water, heat shimmer), visual only. | Planned (M8, ADR 0010) | — |
 | ML-27 | Further surface kinds: metal, cloth sheen, soft skin, reflective (ADR 0011). | Proposed | — |
 

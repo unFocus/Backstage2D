@@ -63,6 +63,12 @@ Each spec has these sections, in this order:
 - **Dropped:** kept a short while with the reason, then removed.
 
 ### Rules
+- **Names in backticks in a Verifies cell must exist:** a path names a file
+  in the repo, and anything else (a test, a function) appears in the source.
+  Statuses start with one of the five above. `spec_references` in
+  `backstage_core` checks both, so renaming a test means updating the spec
+  in the same commit. Prose ("director tests") isn't checked, so prefer
+  names.
 - **Requirements describe behaviour, not code.** "A glass pane shows what's
   behind it, bent by its relief" belongs here. A struct's fields belong in
   the code's doc comments.
