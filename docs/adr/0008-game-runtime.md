@@ -167,6 +167,8 @@ and run in `step`.
   blocks, M8 platformer, M9 top-down adventure.
 
 ## Implementation notes
+Current behaviour: the [game runtime spec](../specs/game-runtime.md). These
+notes are the dated record of how it was built, and why.
 
 ### The world (2026-11-26, M6)
 `backstage_core::world` replaces `RuntimeState` and `InstancePath`.

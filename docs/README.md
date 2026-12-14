@@ -13,6 +13,7 @@
   - [Drawing and relief editing](specs/drawing-and-relief-editing.md) (proposed)
   - [Editor panels](specs/editor-panels.md) (proposed)
   - [Compositions and animation](specs/compositions-and-animation.md)
+  - [Game runtime](specs/game-runtime.md)
 - [adr/](adr/): architecture decision records (one file per decision)
   - [0001: GUI framework](adr/0001-gui-framework.md)
   - [0002: Stage process isolation](adr/0002-stage-process-isolation.md)
