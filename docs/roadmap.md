@@ -431,13 +431,12 @@ its milestone or "Later".
   editor from it with GTK's folder off `PATH` (a smoke mode that exits on
   its own), or the script copies every DLL in GTK's `bin` and the reader
   goes.
-- **View toggles are undoable edits** (`EditorPrefs` through
-  `SetEditorPrefs`: the timeline's Keys and Snap, grid snapping): Ctrl+Z
-  can undo a view toggle instead of an edit, and toggling marks an
-  unedited project changed. Done before DE-50/DE-51 add more view
-  toggles: view-only choices are saved without entering the undo history
-  (or kept as session state beside `expanded`), and don't mark the
-  project dirty.
+- **Ctrl+Z with nothing to undo is sent anyway** (`AppMsg::Undo` and
+  `AppMsg::Redo` in `backstage_tools/src/app.rs`): the stage rejects it and
+  the status line says "Edit rejected: nothing to undo", although the
+  buttons are disabled. Easier to hit now that view toggles aren't
+  undoable. Done: the editor sends neither when the document can't
+  (`Document::can_undo`, and its redo counterpart), with a test.
 - **Imports can't re-import or replace a file**
   (`backstage_tools/src/imports.rs`): rows are listed only. Done: a
   changed SVG can be re-imported into its composition, and any file

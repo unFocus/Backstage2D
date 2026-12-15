@@ -41,7 +41,7 @@ use backstage_core::{
     SongNote, Sound, SoundId, StateId, Stroke, StyledPath, Synth, Text, TimeMode, Track, Transition, Trigger,
     Value, Vec2, Vibrato, Voice, Wave,
 };
-use backstage_core::{EditorPrefs, ProjectSettings, PublishSettings, Time};
+use backstage_core::{ProjectSettings, PublishSettings, Time};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -821,7 +821,6 @@ pub fn project() -> Project {
             lighting: Some(level_lighting(0)),
             ..ProjectSettings::default()
         },
-        editor: EditorPrefs::default(),
         publish: PublishSettings { title: "Brick Breaker".into(), ..PublishSettings::default() },
         director,
         compositions,

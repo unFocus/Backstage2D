@@ -8,7 +8,7 @@
 //! `docs/adr/0004-commands-and-document-authority.md`.
 
 use crate::recovery::{self, Recovery, RecoveryMeta};
-use backstage_core::{AssetFiles, Document, Entry, Project, SaveError};
+use backstage_core::{AssetFiles, Document, EditorPrefs, Entry, Project, SaveError};
 use backstage_protocol::{AssetBytes, Snapshot, ToStage};
 use std::fs;
 use std::io;
@@ -66,6 +66,9 @@ pub struct WorkingCopy {
     path: Option<PathBuf>,
     /// The project as last opened or saved.
     saved: Project,
+    /// Editor view state saved beside the project (ADR 0005): never logged,
+    /// never undone, and no part of [`is_dirty`](Self::is_dirty).
+    prefs: EditorPrefs,
     /// A `Load` was sent and its `Loaded` hasn't been checked yet. Commits
     /// arriving meanwhile belong to the stage's previous document.
     awaiting_load: bool,
@@ -75,7 +78,7 @@ pub struct WorkingCopy {
 
 impl WorkingCopy {
     /// `path` is where `project` (with its asset files) was loaded from, if
-    /// anywhere.
+    /// anywhere; the editor prefs saved there come with it.
     pub fn new(
         project: Project,
         assets: AssetFiles,
@@ -86,6 +89,7 @@ impl WorkingCopy {
             base: Snapshot::of(&project)?,
             assets,
             saved: project.clone(),
+            prefs: saved_prefs(path.as_deref()),
             doc: Document::new(project),
             log: Vec::new(),
             path,
@@ -119,6 +123,7 @@ impl WorkingCopy {
             assets,
             doc,
             log: recovered.log,
+            prefs: saved_prefs(recovered.meta.source.as_deref()),
             path: recovered.meta.source,
             saved,
             awaiting_load: false,
@@ -148,6 +153,27 @@ impl WorkingCopy {
     /// to the saved state makes it clean again.
     pub fn is_dirty(&self) -> bool {
         self.doc.project() != &self.saved
+    }
+
+    /// The editor prefs: the time and spatial grids, snapping, hidden keys.
+    pub fn prefs(&self) -> &EditorPrefs {
+        &self.prefs
+    }
+
+    /// Changes the editor prefs, which aren't an edit: no entry, no undo,
+    /// and the project doesn't become dirty (they're saved with the next
+    /// Save). Returns the message that tells the stage, or `None` if
+    /// nothing changed.
+    pub fn set_prefs(&mut self, prefs: EditorPrefs) -> Option<ToStage> {
+        (prefs != self.prefs).then(|| {
+            self.prefs = prefs;
+            self.prefs_message()
+        })
+    }
+
+    /// The prefs as the stage mirrors them, sent after every `Load`.
+    pub fn prefs_message(&self) -> ToStage {
+        ToStage::Prefs { prefs: self.prefs }
     }
 
     /// The directory the log is autosaved to, if autosave is on.
@@ -239,7 +265,7 @@ impl WorkingCopy {
         // The asset files first: `project.ron`, written last, never names a
         // file that isn't there yet.
         backstage_core::save_asset_files(self.doc.project(), &self.assets, dir)?;
-        backstage_core::save(self.doc.project(), dir)?;
+        backstage_core::save_with_prefs(self.doc.project(), &self.prefs, dir)?;
         self.path = Some(dir.to_owned());
         self.saved = self.doc.project().clone();
         let meta = RecoveryMeta { source: self.path.clone(), saved_seq: self.doc.seq() };
@@ -282,6 +308,12 @@ fn read_available_assets(project: &Project, dir: &Path) -> AssetFiles {
         }
     }
     files
+}
+
+/// The editor prefs saved in the project at `path`, or the defaults if
+/// there's none or it can't be read (the project itself was read already).
+fn saved_prefs(path: Option<&Path>) -> EditorPrefs {
+    path.and_then(|dir| backstage_core::load_editor_prefs(dir).ok()).unwrap_or_default()
 }
 
 /// Where Save As should write, given the path the user picked: `.bs2d` is
@@ -471,6 +503,27 @@ mod tests {
         copy.committed(1, &nudge(1.0)).unwrap();
         copy.discard();
         assert!(!dir.exists(), "discard drops unsaved edits");
+    }
+
+    #[test]
+    fn prefs_are_saved_with_the_project_but_are_never_edits() {
+        let (mut copy, dir) = with_recovery();
+        let snap = EditorPrefs { spatial_snap: true, hide_keys: true, ..Default::default() };
+        assert_eq!(copy.set_prefs(*copy.prefs()), None, "unchanged: nothing to tell the stage");
+        assert_eq!(copy.set_prefs(snap), Some(ToStage::Prefs { prefs: snap }));
+        assert!(!copy.is_dirty(), "a view change isn't an edit");
+        assert!(!copy.document().can_undo(), "nothing to undo");
+        assert_eq!(copy.document().seq(), 0);
+        assert_eq!(log_text(&dir), "", "nothing logged");
+
+        let target = tempdir().join("prefs.bs2d");
+        copy.save_to(&target).unwrap();
+        assert_eq!(backstage_core::load_editor_prefs(&target).unwrap(), snap);
+        let project = backstage_core::load(&target).unwrap();
+        let reopened = WorkingCopy::new(project, AssetFiles::new(), Some(target.clone()), None).unwrap();
+        assert_eq!(reopened.prefs(), &snap, "opening reads them back");
+        copy.discard();
+        fs::remove_dir_all(target).unwrap();
     }
 
     #[test]

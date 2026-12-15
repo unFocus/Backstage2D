@@ -22,7 +22,6 @@ pub const FORMAT_VERSION: u32 = 2;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Project {
     pub settings: ProjectSettings,
-    pub editor: EditorPrefs,
     pub publish: PublishSettings,
     /// The entry point: a graph of scenes, starting at `director.start`
     /// (ADR 0008). Its start scene's composition is the project's home.
@@ -58,7 +57,6 @@ impl Project {
         };
         Self {
             settings: ProjectSettings::default(),
-            editor: EditorPrefs::default(),
             publish: PublishSettings::default(),
             director: Graph::single(StateId::new(), Scene::new("Main", comp)),
             compositions: BTreeMap::from([(comp, stage)]),
@@ -172,7 +170,9 @@ impl ProjectSettings {
     }
 }
 
-/// Editing aids stored with the project. None of these affect playback.
+/// Editing aids saved in `project.ron` but not part of the [`Project`]:
+/// editor view state (ADR 0005), so changing them is never an edit. None
+/// of these affect playback.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EditorPrefs {

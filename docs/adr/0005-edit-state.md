@@ -127,4 +127,27 @@ change.
   boxes. Hover is stage state: a lighter box around what a click would pick.
 - The arrangement matches `Transport`. Both are mirrors of edit state, so
   a restarted stage needs nothing beyond `Load`, `Transport`, and
-  `Selection`.
+  `Selection` (and `Prefs`, below).
+
+## Addendum (2026-12-15): editor prefs are view state, not edits
+`EditorPrefs` (the time grid and its snap, the spatial grid and snapping,
+the timeline's hidden keys) were a field of `Project`, changed through a
+logged `SetEditorPrefs` command. So Ctrl+Z could undo a view toggle instead
+of an edit, and a toggle marked an unedited project as changed. DE-50 and
+DE-51 add more view toggles, so this was settled first.
+
+- **The editor owns the prefs**, beside the document in its `WorkingCopy`,
+  not in it: `Project` has no `editor` field, and `SetEditorPrefs` is gone.
+  Changing them takes no sequence number, adds nothing to undo, and doesn't
+  make the project dirty.
+- **The stage mirrors them** with `ToStage::Prefs` (protocol v14), sent on
+  every change and after every `Load`, like `Selection`. The stage uses
+  them for the grid it draws and the spacing drags snap to.
+- **They're still saved in `project.ron`**, so the file format doesn't
+  change. `save_with_prefs` writes them and `load_editor_prefs` reads them,
+  while `save` and `load` deal only in the document (and `to_files`, which
+  the document hash covers, writes the defaults). A change to prefs alone
+  is saved by the next Save; closing without saving drops it, with no
+  prompt.
+- Old recovery logs holding a `SetEditorPrefs` entry no longer replay.
+  Accepted: they're local and short-lived.

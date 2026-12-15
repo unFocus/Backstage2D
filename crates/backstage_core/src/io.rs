@@ -1,7 +1,8 @@
 //! Project directories (`name.bs2d/`):
 //!
 //! ```text
-//! project.ron               format version, settings, editor prefs, root,
+//! project.ron               format version, settings, editor prefs (not
+//!                           part of `Project`), director,
 //!                           composition list, assets
 //! compositions/<id>.ron     one composition each
 //! assets/                   bitmaps, fonts, audio (referenced by path)
@@ -120,9 +121,18 @@ fn write_atomic(path: &Path, contents: &str) -> Result<(), SaveError> {
 }
 
 /// The project's files as `(path relative to the project directory,
-/// contents)`, in a fixed order with `project.ron` last. The bytes are
-/// canonical: equal projects give equal files.
+/// contents)`, in a fixed order with `project.ron` last, with default
+/// editor prefs. The bytes are canonical: equal projects give equal files.
 pub fn to_files(project: &Project) -> Result<Vec<(PathBuf, String)>, SaveError> {
+    to_files_with_prefs(project, &EditorPrefs::default())
+}
+
+/// [`to_files`], with `prefs` written into `project.ron`. Editor prefs are
+/// editor state saved beside the document, not part of it (ADR 0005).
+pub fn to_files_with_prefs(
+    project: &Project,
+    prefs: &EditorPrefs,
+) -> Result<Vec<(PathBuf, String)>, SaveError> {
     let mut files = Vec::with_capacity(project.compositions.len() + 1);
     for comp in project.compositions.values() {
         files.push((composition_file(Path::new(""), comp.id), to_ron(comp, &comp.id.to_string())?));
@@ -130,7 +140,7 @@ pub fn to_files(project: &Project) -> Result<Vec<(PathBuf, String)>, SaveError> 
     let file = ProjectFile {
         format_version: FORMAT_VERSION,
         settings: project.settings,
-        editor: project.editor,
+        editor: *prefs,
         publish: project.publish.clone(),
         director: Some(project.director.clone()),
         root: None,
@@ -145,11 +155,16 @@ pub fn to_files(project: &Project) -> Result<Vec<(PathBuf, String)>, SaveError> 
     Ok(files)
 }
 
-/// Saves `project` into `dir` (created if needed). Composition files that
-/// are no longer in the project are removed. Does not validate; callers
-/// should only save valid projects.
+/// Saves `project` into `dir` (created if needed), with default editor
+/// prefs. Composition files that are no longer in the project are removed.
+/// Does not validate; callers should only save valid projects.
 pub fn save(project: &Project, dir: &Path) -> Result<(), SaveError> {
-    let files = to_files(project)?;
+    save_with_prefs(project, &EditorPrefs::default(), dir)
+}
+
+/// [`save`], with `prefs` written into `project.ron` (what the editor saves).
+pub fn save_with_prefs(project: &Project, prefs: &EditorPrefs, dir: &Path) -> Result<(), SaveError> {
+    let files = to_files_with_prefs(project, prefs)?;
     let comps_dir = dir.join(COMPOSITIONS_DIR);
     fs::create_dir_all(&comps_dir).map_err(|source| SaveError::Io { path: comps_dir.clone(), source })?;
 
@@ -210,6 +225,19 @@ pub fn load(dir: &Path) -> Result<Project, LoadError> {
     load_with(dir, read)
 }
 
+/// The editor prefs saved in the project in `dir` (the defaults if it has
+/// none). They aren't part of the [`Project`] [`load`] returns.
+pub fn load_editor_prefs(dir: &Path) -> Result<EditorPrefs, LoadError> {
+    #[derive(Deserialize)]
+    struct PrefsOnly {
+        #[serde(default)]
+        editor: EditorPrefs,
+    }
+    let path = dir.join(PROJECT_FILE);
+    let file: PrefsOnly = parse(&path, &read(&path)?)?;
+    Ok(file.editor)
+}
+
 /// Loads and validates a project from files made by [`to_files`].
 pub fn from_files(files: &[(PathBuf, String)]) -> Result<Project, LoadError> {
     load_with(Path::new(""), |path| {
@@ -257,7 +285,6 @@ fn load_with(dir: &Path, read: impl Fn(&Path) -> Result<String, LoadError>) -> R
     let director = director.unwrap_or_else(|root| Project::director_for(root, &compositions));
     let project = Project {
         settings: file.settings,
-        editor: file.editor,
         publish: file.publish,
         director,
         compositions,
@@ -424,12 +451,30 @@ mod tests {
 
     #[test]
     fn hidden_keys_are_saved_only_when_set() {
-        let text = |p: &Project| to_files(p).unwrap().pop().unwrap().1;
-        let mut project = sample::bounce();
-        assert!(!text(&project).contains("hide_keys"), "shown keys aren't written");
-        project.editor.hide_keys = true;
-        assert!(text(&project).contains("hide_keys: true,"), "{}", text(&project));
-        assert_eq!(from_files(&to_files(&project).unwrap()).unwrap(), project);
+        let project = sample::bounce();
+        let text = |p: &EditorPrefs| to_files_with_prefs(&project, p).unwrap().pop().unwrap().1;
+        assert!(!text(&EditorPrefs::default()).contains("hide_keys"), "shown keys aren't written");
+        let hidden = EditorPrefs { hide_keys: true, ..Default::default() };
+        assert!(text(&hidden).contains("hide_keys: true,"), "{}", text(&hidden));
+    }
+
+    #[test]
+    fn editor_prefs_are_saved_beside_the_project() {
+        let project = sample::bounce();
+        let prefs = EditorPrefs {
+            time_grid: crate::time::TimeGrid::new(24),
+            time_snap: false,
+            spatial_grid: 25.0,
+            spatial_snap: true,
+            hide_keys: true,
+        };
+        let dir = tempdir("prefs");
+        save_with_prefs(&project, &prefs, &dir).unwrap();
+        assert_eq!(load(&dir).unwrap(), project, "the document is the same");
+        assert_eq!(load_editor_prefs(&dir).unwrap(), prefs);
+        save(&project, &dir).unwrap();
+        assert_eq!(load_editor_prefs(&dir).unwrap(), EditorPrefs::default());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

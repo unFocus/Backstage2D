@@ -387,10 +387,12 @@ impl PropertiesModel {
     /// The material picked in the Library (`inspected`), else the selected
     /// node of `comp`, else the document settings if nothing (or a node
     /// that no longer exists) is selected. `name` is the document's display
-    /// name; `anim` is the animation the timeline shows.
+    /// name and `prefs` the editor's; `anim` is the animation the timeline
+    /// shows.
     pub fn build(
         project: &Project,
         name: &str,
+        prefs: &EditorPrefs,
         comp: CompId,
         selection: Option<NodeId>,
         anim: Option<AnimId>,
@@ -403,7 +405,7 @@ impl PropertiesModel {
             PropertiesModel::Document(DocumentView {
                 name: name.to_owned(),
                 settings: project.settings,
-                prefs: project.editor,
+                prefs: *prefs,
                 publish: project.publish.clone(),
                 lighting: LightingView::build(project, comp),
             })
@@ -472,11 +474,6 @@ pub fn rename(project: &Project, comp: CompId, node: NodeId, name: &str) -> Opti
     let name = name.trim();
     (!name.is_empty() && name != current)
         .then(|| Entry::Do(Command::RenameNode { comp, node, name: name.to_owned() }))
-}
-
-/// A `SetEditorPrefs`, or `None` if nothing changed.
-pub fn prefs_edit(project: &Project, prefs: EditorPrefs) -> Option<Entry> {
-    (prefs != project.editor).then_some(Entry::Do(Command::SetEditorPrefs(prefs)))
 }
 
 /// A `SetPublishSettings` for a new title and/or movie file (`None` keeps
@@ -1886,14 +1883,6 @@ mod tests {
     }
 
     #[test]
-    fn grid_edits_skip_unchanged_prefs() {
-        let project = sample::bounce();
-        assert_eq!(prefs_edit(&project, project.editor), None, "unchanged");
-        let on = backstage_core::EditorPrefs { spatial_snap: true, ..project.editor };
-        assert_eq!(prefs_edit(&project, on), Some(Entry::Do(Command::SetEditorPrefs(on))));
-    }
-
-    #[test]
     fn publish_edits_trim_default_and_skip_no_ops() {
         let mut project = sample::bounce();
         let set = |title: &str, output: Option<&str>| {
@@ -1924,18 +1913,34 @@ mod tests {
     fn nothing_selected_shows_the_document() {
         let project = sample::bounce();
         assert_eq!(
-            PropertiesModel::build(&project, "bounce", STAGE, None, Some(STAGE_MAIN), None),
+            PropertiesModel::build(
+                &project,
+                "bounce",
+                &EditorPrefs::default(),
+                STAGE,
+                None,
+                Some(STAGE_MAIN),
+                None
+            ),
             PropertiesModel::Document(DocumentView {
                 name: "bounce".into(),
                 settings: project.settings,
-                prefs: project.editor,
+                prefs: EditorPrefs::default(),
                 publish: project.publish.clone(),
                 lighting: LightingView::build(&project, STAGE),
             })
         );
         let gone = backstage_core::NodeId::from_raw(1);
         assert!(matches!(
-            PropertiesModel::build(&project, "bounce", STAGE, Some(gone), None, None),
+            PropertiesModel::build(
+                &project,
+                "bounce",
+                &EditorPrefs::default(),
+                STAGE,
+                Some(gone),
+                None,
+                None
+            ),
             PropertiesModel::Document(_)
         ));
     }
@@ -1943,22 +1948,53 @@ mod tests {
     #[test]
     fn a_node_shows_its_rest_values_and_what_the_animation_keys() {
         let project = sample::bounce();
-        let ground = node(PropertiesModel::build(&project, "", STAGE, Some(GROUND), Some(STAGE_MAIN), None));
+        let ground = node(PropertiesModel::build(
+            &project,
+            "",
+            &EditorPrefs::default(),
+            STAGE,
+            Some(GROUND),
+            Some(STAGE_MAIN),
+            None,
+        ));
         assert_eq!((ground.name.as_str(), ground.kind.as_str()), ("ground", "Shape"));
         assert_eq!(ground.props, project.compositions[&STAGE].nodes[&GROUND].rest);
         assert!(!ground.fields.contains(&Property::Drawing), "not a flipbook");
         assert_eq!(ground.fields.len(), FIELDS.len() - 1);
         assert!(ground.animated.is_empty());
 
-        let synced =
-            node(PropertiesModel::build(&project, "", STAGE, Some(SYNCED_BALL), Some(STAGE_MAIN), None));
+        let synced = node(PropertiesModel::build(
+            &project,
+            "",
+            &EditorPrefs::default(),
+            STAGE,
+            Some(SYNCED_BALL),
+            Some(STAGE_MAIN),
+            None,
+        ));
         assert_eq!(synced.animated, BTreeSet::from([Property::X]));
         assert_eq!(synced.animation.as_deref(), Some("main"));
         assert_eq!(synced.kind, "Instance of Ball");
-        let unanimated = node(PropertiesModel::build(&project, "", STAGE, Some(SYNCED_BALL), None, None));
+        let unanimated = node(PropertiesModel::build(
+            &project,
+            "",
+            &EditorPrefs::default(),
+            STAGE,
+            Some(SYNCED_BALL),
+            None,
+            None,
+        ));
         assert!(unanimated.animated.is_empty());
 
-        let eye = node(PropertiesModel::build(&project, "", BLINKER, Some(BLINKER_EYE), None, None));
+        let eye = node(PropertiesModel::build(
+            &project,
+            "",
+            &EditorPrefs::default(),
+            BLINKER,
+            Some(BLINKER_EYE),
+            None,
+            None,
+        ));
         assert_eq!(eye.kind, "Flipbook");
         assert!(eye.fields.contains(&Property::Drawing));
         assert!(eye.drawings > 1);
@@ -1967,11 +2003,27 @@ mod tests {
     #[test]
     fn a_locked_node_or_a_child_of_one_is_locked() {
         let mut project = sample::bounce();
-        let open = node(PropertiesModel::build(&project, "", STAGE, Some(GROUND), None, None));
+        let open = node(PropertiesModel::build(
+            &project,
+            "",
+            &EditorPrefs::default(),
+            STAGE,
+            Some(GROUND),
+            None,
+            None,
+        ));
         assert!(!open.locked);
         let stage = project.compositions.get_mut(&STAGE).unwrap();
         stage.nodes.get_mut(&STAGE_ROOT).unwrap().editor.locked = true;
-        let inherited = node(PropertiesModel::build(&project, "", STAGE, Some(GROUND), None, None));
+        let inherited = node(PropertiesModel::build(
+            &project,
+            "",
+            &EditorPrefs::default(),
+            STAGE,
+            Some(GROUND),
+            None,
+            None,
+        ));
         assert!(inherited.locked, "locked through the root group");
     }
 
@@ -2103,7 +2155,15 @@ mod tests {
     #[test]
     fn a_shape_or_text_picks_from_the_palette() {
         let project = sample::lit();
-        let ground = node(PropertiesModel::build(&project, "", STAGE, Some(GROUND), None, None));
+        let ground = node(PropertiesModel::build(
+            &project,
+            "",
+            &EditorPrefs::default(),
+            STAGE,
+            Some(GROUND),
+            None,
+            None,
+        ));
         let slot = ground.material.expect("a shape has a material slot");
         assert_eq!(slot.pick, MaterialPick::One(GLOSS));
         assert_eq!(slot.choices(), ["None", "glass", "gloss", "glow", "New material…"]);
@@ -2116,11 +2176,27 @@ mod tests {
         assert_eq!((shared.id, shared.users), (GLOSS, 1));
         assert_eq!(shared.note(), "Used by 1 path or text");
 
-        let ball = node(PropertiesModel::build(&project, "", STAGE, Some(SYNCED_BALL), None, None));
+        let ball = node(PropertiesModel::build(
+            &project,
+            "",
+            &EditorPrefs::default(),
+            STAGE,
+            Some(SYNCED_BALL),
+            None,
+            None,
+        ));
         assert_eq!(ball.material, None, "an instance's material is its art's, inside it");
 
         // The stripes all glow: one pick, shared with the ball's body.
-        let stripes = node(PropertiesModel::build(&project, "", STAGE, Some(LIT_STRIPES), None, None));
+        let stripes = node(PropertiesModel::build(
+            &project,
+            "",
+            &EditorPrefs::default(),
+            STAGE,
+            Some(LIT_STRIPES),
+            None,
+            None,
+        ));
         let slot = stripes.material.unwrap();
         assert_eq!(slot.pick, MaterialPick::One(GLOW));
         assert_eq!(slot.shared.unwrap().note(), "Shared by 5 paths and texts: editing changes them all");
@@ -2132,15 +2208,32 @@ mod tests {
         let stage = project.compositions.get_mut(&STAGE).unwrap();
         let NodeKind::Shape(stripes) = &mut stage.nodes.get_mut(&LIT_STRIPES).unwrap().kind else { panic!() };
         stripes.paths[1].material = None;
-        let slot = node(PropertiesModel::build(&project, "", STAGE, Some(LIT_STRIPES), None, None))
-            .material
-            .unwrap();
+        let slot = node(PropertiesModel::build(
+            &project,
+            "",
+            &EditorPrefs::default(),
+            STAGE,
+            Some(LIT_STRIPES),
+            None,
+            None,
+        ))
+        .material
+        .unwrap();
         assert_eq!((slot.pick, slot.choice(), slot.shared), (MaterialPick::Mixed, None, None));
 
         // Assigning gives every path the same one.
         let edited = apply(&project, material_assign(&project, STAGE, LIT_STRIPES, Some(GLASS)));
-        let slot =
-            node(PropertiesModel::build(&edited, "", STAGE, Some(LIT_STRIPES), None, None)).material.unwrap();
+        let slot = node(PropertiesModel::build(
+            &edited,
+            "",
+            &EditorPrefs::default(),
+            STAGE,
+            Some(LIT_STRIPES),
+            None,
+            None,
+        ))
+        .material
+        .unwrap();
         assert_eq!(slot.pick, MaterialPick::One(GLASS));
         assert_eq!(material_assign(&edited, STAGE, LIT_STRIPES, Some(GLASS)), None, "unchanged");
         assert_eq!(material_assign(&edited, STAGE, SYNCED_BALL, Some(GLASS)), None, "an instance has none");
@@ -2149,15 +2242,29 @@ mod tests {
     #[test]
     fn a_material_picked_in_the_library_shows_over_the_selection() {
         let project = sample::lit();
-        let PropertiesModel::Material(view) =
-            PropertiesModel::build(&project, "", STAGE, Some(GROUND), None, Some(GLASS))
-        else {
+        let PropertiesModel::Material(view) = PropertiesModel::build(
+            &project,
+            "",
+            &EditorPrefs::default(),
+            STAGE,
+            Some(GROUND),
+            None,
+            Some(GLASS),
+        ) else {
             panic!("expected the material")
         };
         assert_eq!((view.id, view.material.name.as_str(), view.users), (GLASS, "glass", 2));
         let gone = MaterialId::from_raw(1);
         assert!(matches!(
-            PropertiesModel::build(&project, "", STAGE, Some(GROUND), None, Some(gone)),
+            PropertiesModel::build(
+                &project,
+                "",
+                &EditorPrefs::default(),
+                STAGE,
+                Some(GROUND),
+                None,
+                Some(gone)
+            ),
             PropertiesModel::Node(_)
         ));
     }
@@ -2193,8 +2300,17 @@ mod tests {
         let Some(Entry::Do(cmd)) = assign_new_material(&project, STAGE, GROUND, id) else { panic!() };
         let mut edited = project.clone();
         let inverse = cmd.apply(&mut edited).unwrap();
-        let slot =
-            node(PropertiesModel::build(&edited, "", STAGE, Some(GROUND), None, None)).material.unwrap();
+        let slot = node(PropertiesModel::build(
+            &edited,
+            "",
+            &EditorPrefs::default(),
+            STAGE,
+            Some(GROUND),
+            None,
+            None,
+        ))
+        .material
+        .unwrap();
         assert_eq!(slot.pick, MaterialPick::One(id));
         assert_eq!(edited.materials[&id].name, "Material");
         inverse.apply(&mut edited).unwrap();
@@ -2208,7 +2324,15 @@ mod tests {
         let NodeKind::Shape(ground) = &mut stage.nodes.get_mut(&GROUND).unwrap().kind else { panic!() };
         ground.paths.clear();
         project.validate().unwrap();
-        let view = node(PropertiesModel::build(&project, "", STAGE, Some(GROUND), None, None));
+        let view = node(PropertiesModel::build(
+            &project,
+            "",
+            &EditorPrefs::default(),
+            STAGE,
+            Some(GROUND),
+            None,
+            None,
+        ));
         assert_eq!(view.material, None, "nothing to paint");
         assert_eq!(material_assign(&project, STAGE, GROUND, Some(GLASS)), None);
         let id = MaterialId::from_raw(0x9100_00ff);

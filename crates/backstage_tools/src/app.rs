@@ -20,8 +20,8 @@ use crate::web_publish;
 use crate::working_copy::{self, CommitError, PutError, SaveToError, WorkingCopy};
 use backstage_core::edit::{self, At};
 use backstage_core::{
-    Animation, AssetFiles, AssetId, Command, CompId, EditorPrefs, Entry, MaterialId, NodeId, NodeKind,
-    Project, Time, TimeGrid, Vec2,
+    Animation, AssetFiles, AssetId, CompId, EditorPrefs, Entry, MaterialId, NodeId, NodeKind, Project, Time,
+    TimeGrid, Vec2,
 };
 use backstage_protocol::{CursorKind, Modifiers, PointerAt, PointerEvent, ToStage};
 use gtk::{gdk, gio, glib, prelude::*};
@@ -915,7 +915,7 @@ impl App {
         let anim = pick_animation(project, comp, self.playhead.animation);
         let timeline = TimelineModel {
             selected: selection.clone(),
-            ..TimelineModel::build(project, comp, anim, &self.expanded)
+            ..TimelineModel::build(project, copy.prefs(), comp, anim, &self.expanded)
         };
         let rows = project
             .compositions
@@ -923,8 +923,15 @@ impl App {
             .map(|c| tree::visible_rows(c, &self.expanded))
             .unwrap_or_default();
         let layers = LayersModel { rows, selected: selection.clone() };
-        let properties =
-            PropertiesModel::build(project, &copy.display_name(), comp, primary, anim, inspected);
+        let properties = PropertiesModel::build(
+            project,
+            &copy.display_name(),
+            copy.prefs(),
+            comp,
+            primary,
+            anim,
+            inspected,
+        );
         if let Some(msg) = self.selection_sync.update(comp, &selection) {
             self.supervisor.send(&msg);
         }
@@ -1024,9 +1031,12 @@ impl App {
         self.refresh_panels();
     }
 
-    /// Turns a properties change into an entry for the stage. Nothing is
-    /// sent if it wouldn't change anything.
+    /// Turns a properties change into an entry for the stage (or, for the
+    /// grid, a prefs change). Nothing is sent if it wouldn't change anything.
     fn on_properties(&mut self, out: PropertiesOutput) {
+        if let PropertiesOutput::EditPrefs(prefs) = out {
+            return self.set_prefs(|p| *p = prefs);
+        }
         let Some(copy) = &self.copy else { return };
         let project = copy.document().project();
         let comp = self.path.last().copied().unwrap_or(project.home());
@@ -1036,7 +1046,7 @@ impl App {
             }
             PropertiesOutput::Rename { node, name } => properties::rename(project, comp, node, &name),
             PropertiesOutput::EditSettings(settings) => properties::settings_edit(project, settings),
-            PropertiesOutput::EditPrefs(prefs) => properties::prefs_edit(project, prefs),
+            PropertiesOutput::EditPrefs(_) => None,
             PropertiesOutput::EditPublish { title, output } => {
                 properties::publish_edit(project, title.as_deref(), output.as_deref())
             }
@@ -1093,12 +1103,16 @@ impl App {
         self.show_playhead();
     }
 
-    /// Editor prefs live in the project, so changing them is an edit.
+    /// Editor prefs are view state (ADR 0005), not edits: the stage
+    /// mirrors them, and they're saved with the project on Save.
     fn set_prefs(&mut self, change: impl FnOnce(&mut EditorPrefs)) {
-        let Some(copy) = &self.copy else { return };
-        let mut prefs = copy.document().project().editor;
+        let Some(copy) = self.copy.as_mut() else { return };
+        let mut prefs = *copy.prefs();
         change(&mut prefs);
-        self.submit(Entry::Do(Command::SetEditorPrefs(prefs)));
+        if let Some(msg) = copy.set_prefs(prefs) {
+            self.supervisor.send(&msg);
+            self.refresh_panels();
+        }
     }
 
     /// Makes `copy` the document, keeping the running stage if it can: the
@@ -1135,6 +1149,9 @@ impl App {
             // Commits for the old document may still arrive; the new copy
             // ignores them until the stage reports this load.
             self.supervisor.send(&load);
+            if let Some(copy) = &self.copy {
+                self.supervisor.send(&copy.prefs_message());
+            }
             self.send_transport();
         }
     }
@@ -1762,6 +1779,7 @@ impl App {
                 // the current view state.
                 if let Some(copy) = self.copy.as_mut() {
                     self.supervisor.send(&copy.load_message());
+                    self.supervisor.send(&copy.prefs_message());
                 }
                 self.send_transport();
                 // The selection too: the next refresh sends it again.

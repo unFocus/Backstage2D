@@ -146,7 +146,8 @@ commit, and cancellation.
 - **One switch:** `EditorPrefs.spatial_snap` turns snapping on and shows
   the grid. `spatial_grid` is the spacing. The Properties panel's document
   view edits both, and Ctrl+' toggles snapping. They're saved with the
-  project, like the time grid.
+  project, like the time grid. (Since 2026-12-15 they're editor view
+  state that the stage mirrors, not edits: ADR 0005's addendum.)
 - **Where the grid sits:** through the edited composition's origin. That's
   the stage's corner for the root, and the stage centre for an entered
   composition.

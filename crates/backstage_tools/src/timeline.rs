@@ -11,7 +11,9 @@
 use crate::layers::{Layers, LayersModel, LayersMsg, LayersOutput};
 use crate::tree::{subtree, visible_rows};
 use backstage_core::eval::clock::local_time;
-use backstage_core::{AnimId, Animation, CompId, LoopMode, NodeId, Project, Repeat, Time, TimeGrid};
+use backstage_core::{
+    AnimId, Animation, CompId, EditorPrefs, LoopMode, NodeId, Project, Repeat, Time, TimeGrid,
+};
 use backstage_protocol::ToStage;
 use gtk::prelude::*;
 use relm4::prelude::*;
@@ -80,17 +82,19 @@ impl Default for TimelineModel {
 
 impl TimelineModel {
     /// Composition `comp` with `animation` shown, with the same rows as the
-    /// outliner ([`visible_rows`]).
+    /// outliner ([`visible_rows`]), and the time grid and hidden keys of the
+    /// editor's `prefs`.
     pub fn build(
         project: &Project,
+        prefs: &EditorPrefs,
         comp: CompId,
         animation: Option<AnimId>,
         expanded: &BTreeSet<NodeId>,
     ) -> Self {
         let mut model = TimelineModel {
-            grid: project.editor.time_grid,
-            snap: project.editor.time_snap,
-            hide_keys: project.editor.hide_keys,
+            grid: prefs.time_grid,
+            snap: prefs.time_snap,
+            hide_keys: prefs.hide_keys,
             ..Self::default()
         };
         let Some(comp) = project.compositions.get(&comp) else { return model };
@@ -324,6 +328,10 @@ pub struct Timeline {
     /// ruler uses it too, so a scrollbar beside the keys can't skew it).
     width: Rc<Cell<f64>>,
     layers: Controller<Layers>,
+    /// Set while the view refreshes its widgets, so the signals that
+    /// refresh emits (a replaced list resets its dropdown to the first
+    /// item) never become edits.
+    quiet: Rc<Cell<bool>>,
 }
 
 #[derive(Debug)]
@@ -418,6 +426,7 @@ impl SimpleComponent for Timeline {
             grids: GRID_CHOICES.to_vec(),
             width: Rc::default(),
             layers,
+            quiet: Rc::default(),
         };
 
         let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
@@ -429,28 +438,45 @@ impl SimpleComponent for Timeline {
         title.add_css_class("backstage-panel-title");
         let keys = gtk::ToggleButton::with_label("Keys");
         keys.set_tooltip_text(Some("Show the keys beside the layers"));
-        let s = sender.clone();
-        keys.connect_toggled(move |b| s.input(TimelineMsg::KeysToggled(b.is_active())));
+        // Each widget's signal is dropped while the view refreshes it.
+        let (s, q) = (sender.clone(), model.quiet.clone());
+        keys.connect_toggled(move |b| {
+            if !q.get() {
+                s.input(TimelineMsg::KeysToggled(b.is_active()))
+            }
+        });
         let play = gtk::Button::from_icon_name("media-playback-start-symbolic");
         play.set_tooltip_text(Some("Play (Enter)"));
         let s = sender.clone();
         play.connect_clicked(move |_| s.input(TimelineMsg::PlayClicked));
         let animations = gtk::DropDown::from_strings(&[]);
         animations.set_tooltip_text(Some("Animation"));
-        let s = sender.clone();
-        animations.connect_selected_notify(move |d| s.input(TimelineMsg::AnimationSelected(d.selected())));
+        let (s, q) = (sender.clone(), model.quiet.clone());
+        animations.connect_selected_notify(move |d| {
+            if !q.get() {
+                s.input(TimelineMsg::AnimationSelected(d.selected()))
+            }
+        });
         let time = gtk::Label::new(None);
         time.add_css_class("backstage-timeline-time");
         time.set_hexpand(true);
         time.set_xalign(0.0);
         let snap = gtk::ToggleButton::with_label("Snap");
         snap.set_tooltip_text(Some("Snap the playhead to the time grid"));
-        let s = sender.clone();
-        snap.connect_toggled(move |b| s.input(TimelineMsg::SnapToggled(b.is_active())));
+        let (s, q) = (sender.clone(), model.quiet.clone());
+        snap.connect_toggled(move |b| {
+            if !q.get() {
+                s.input(TimelineMsg::SnapToggled(b.is_active()))
+            }
+        });
         let grid = gtk::DropDown::from_strings(&[]);
         grid.set_tooltip_text(Some("Time grid"));
-        let s = sender.clone();
-        grid.connect_selected_notify(move |d| s.input(TimelineMsg::GridSelected(d.selected())));
+        let (s, q) = (sender.clone(), model.quiet.clone());
+        grid.connect_selected_notify(move |d| {
+            if !q.get() {
+                s.input(TimelineMsg::GridSelected(d.selected()))
+            }
+        });
         for w in [
             title.upcast_ref::<gtk::Widget>(),
             keys.upcast_ref(),
@@ -587,6 +613,7 @@ impl SimpleComponent for Timeline {
     fn update_view(&self, widgets: &mut Self::Widgets, _sender: ComponentSender<Self>) {
         let drawn = self.drawn.borrow();
         let model = &drawn.model;
+        self.quiet.set(true);
 
         widgets.play.set_icon_name(if self.playing {
             "media-playback-pause-symbolic"
@@ -596,8 +623,7 @@ impl SimpleComponent for Timeline {
         widgets.play.set_tooltip_text(Some(if self.playing { "Pause (Enter)" } else { "Play (Enter)" }));
         widgets.play.set_sensitive(model.animation.is_some());
 
-        // Rebuilding the lists re-selects, which the handlers above ignore
-        // when nothing changed.
+        // Rebuilding the lists re-selects: `quiet` keeps that from editing.
         let names: Vec<&str> = model.animations.iter().map(|(_, n)| n.as_str()).collect();
         if list_strings(&widgets.animations) != names {
             widgets.animations.set_model(Some(&gtk::StringList::new(&names)));
@@ -635,6 +661,7 @@ impl SimpleComponent for Timeline {
         });
         widgets.ruler.queue_draw();
         widgets.area.queue_draw();
+        self.quiet.set(false);
     }
 }
 
@@ -828,10 +855,15 @@ mod tests {
     use backstage_core::sample::{self, ids::*};
     use std::time::Duration;
 
-    /// Everything expanded, as a document starts.
+    /// Everything expanded, as a document starts, with default prefs.
     fn build(project: &Project, anim: Option<AnimId>) -> TimelineModel {
+        build_with(project, &EditorPrefs::default(), anim)
+    }
+
+    fn build_with(project: &Project, prefs: &EditorPrefs, anim: Option<AnimId>) -> TimelineModel {
         TimelineModel::build(
             project,
+            prefs,
             project.home(),
             anim,
             &crate::tree::expandable(project.home_composition().unwrap()),
@@ -896,11 +928,11 @@ mod tests {
     }
 
     #[test]
-    fn hiding_the_keys_follows_the_projects_prefs() {
-        let mut project = sample::bounce();
+    fn hiding_the_keys_follows_the_editors_prefs() {
+        let project = sample::bounce();
         assert!(!build(&project, Some(STAGE_MAIN)).hide_keys, "keys show by default");
-        project.editor.hide_keys = true;
-        let model = build(&project, Some(STAGE_MAIN));
+        let prefs = EditorPrefs { hide_keys: true, ..Default::default() };
+        let model = build_with(&project, &prefs, Some(STAGE_MAIN));
         assert!(model.hide_keys);
         assert!(model.rows.iter().any(|r| !r.keys.is_empty()), "the rows keep their keys");
     }
@@ -909,7 +941,13 @@ mod tests {
     fn any_composition_can_be_shown() {
         let project = sample::bounce();
         let ball = &project.compositions[&BALL];
-        let model = TimelineModel::build(&project, BALL, Some(BALL_SQUASH), &crate::tree::expandable(ball));
+        let model = TimelineModel::build(
+            &project,
+            &EditorPrefs::default(),
+            BALL,
+            Some(BALL_SQUASH),
+            &crate::tree::expandable(ball),
+        );
         assert_eq!(model.animations.len(), 2);
         assert_eq!(model.rows.iter().map(|r| r.node).collect::<Vec<_>>(), [BALL_BODY]);
         assert_eq!(model.duration, ball.animations[&BALL_SQUASH].duration);
@@ -943,7 +981,13 @@ mod tests {
         use crate::tree::tests::{GROUP, grouped};
         let project = grouped();
         let comp = &project.compositions[&STAGE];
-        let open = TimelineModel::build(&project, STAGE, Some(STAGE_MAIN), &BTreeSet::from([GROUP]));
+        let open = TimelineModel::build(
+            &project,
+            &EditorPrefs::default(),
+            STAGE,
+            Some(STAGE_MAIN),
+            &BTreeSet::from([GROUP]),
+        );
         let rows = visible_rows(comp, &BTreeSet::from([GROUP]));
         assert_eq!(
             open.rows.iter().map(|r| (r.node, r.summary)).collect::<Vec<_>>(),
@@ -964,7 +1008,13 @@ mod tests {
                 Default::default(),
             )],
         });
-        let closed = TimelineModel::build(&project, STAGE, Some(STAGE_MAIN), &BTreeSet::new());
+        let closed = TimelineModel::build(
+            &project,
+            &EditorPrefs::default(),
+            STAGE,
+            Some(STAGE_MAIN),
+            &BTreeSet::new(),
+        );
         assert_eq!(closed.rows.len(), 3);
         assert_eq!((closed.rows[0].node, closed.rows[0].summary), (GROUP, true));
         assert_eq!(closed.rows[0].keys, [secs(1, 2)]);

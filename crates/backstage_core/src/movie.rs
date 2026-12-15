@@ -32,8 +32,7 @@ use crate::io::ron_options;
 use crate::lighting::Material;
 use crate::node::NodeFlags;
 use crate::project::{
-    Asset, ClockDef, Composition, EditorPrefs, FORMAT_VERSION, Project, ProjectSettings, PublishSettings,
-    Scene,
+    Asset, ClockDef, Composition, FORMAT_VERSION, Project, ProjectSettings, PublishSettings, Scene,
 };
 use crate::sound::Sound;
 use crate::validate::ValidationError;
@@ -140,12 +139,11 @@ struct MovieIn {
     materials: BTreeMap<MaterialId, Material>,
 }
 
-/// `project` as a movie plays it: no editor preferences, no publish output
-/// path, and no node editor flags. Everything that affects playback, and
+/// `project` as a movie plays it: no publish output path, no node editor
+/// flags, and no source assets. (Editor prefs aren't in a `Project`.) Everything that affects playback, and
 /// the title, is unchanged.
 pub fn strip_for_publishing(project: &Project) -> Project {
     let mut stripped = project.clone();
-    stripped.editor = EditorPrefs::default();
     stripped.publish.output = None;
     // Source files stay with the project.
     stripped.assets.retain(|_, asset| asset.kind.ships());
@@ -383,7 +381,6 @@ pub fn read_movie(bytes: &[u8]) -> Result<Movie, MovieError> {
     };
     let project = Project {
         settings: data.settings,
-        editor: EditorPrefs::default(),
         publish: PublishSettings { title: data.title, output: None },
         director,
         compositions,
@@ -415,12 +412,10 @@ mod tests {
     use proptest::prelude::*;
     use std::path::PathBuf;
 
-    /// The sample with editor-only data set: prefs, and flags on a top-level
-    /// node and on a node inside another composition.
+    /// The sample with editor-only data set: flags on a top-level node and
+    /// on a node inside another composition.
     fn flagged() -> Project {
         let mut project = sample::bounce();
-        project.editor.spatial_snap = true;
-        project.editor.spatial_grid = 25.0;
         project.compositions.get_mut(&STAGE).unwrap().nodes.get_mut(&GROUND).unwrap().editor =
             NodeFlags { hidden: true, locked: true, outline: true };
         let ball = project.compositions.get_mut(&BALL).unwrap();
@@ -461,11 +456,10 @@ mod tests {
     }
 
     #[test]
-    fn publishing_drops_editor_prefs_and_node_flags() {
+    fn publishing_drops_node_flags() {
         let project = flagged();
         let read = read_movie(&publish(&project, &none()).unwrap()).unwrap().project;
         assert_eq!(read, strip_for_publishing(&project));
-        assert_eq!(read.editor, EditorPrefs::default());
         assert!(
             read.compositions
                 .values()

@@ -11,7 +11,7 @@ use crate::animation::{Key, LoopMode, Property, Track};
 use crate::id::{AnimId, AssetId, CompId, MaterialId, NodeId, StateId};
 use crate::lighting::{Lighting, Material};
 use crate::node::{Node, NodeFlags, NodeKind, Props};
-use crate::project::{Asset, Composition, EditorPrefs, Project, ProjectSettings, PublishSettings};
+use crate::project::{Asset, Composition, Project, ProjectSettings, PublishSettings};
 use crate::sound::SoundSource;
 use crate::time::Time;
 use crate::validate::ValidationError;
@@ -104,7 +104,6 @@ pub enum Command {
         step: Option<Time>,
     },
     SetSettings(ProjectSettings),
-    SetEditorPrefs(EditorPrefs),
     SetPublishSettings(PublishSettings),
     /// Adds a composition to the library. Its `id` is the key.
     AddComposition(Box<Composition>),
@@ -245,7 +244,7 @@ impl Command {
             SetMaterial { .. } => project.validate_materials(),
             // Rare, and they touch references across the whole project.
             AddComposition(_) | RemoveComposition(_) | AddAsset { .. } | RemoveAsset(_) => project.validate(),
-            SetEditorPrefs(_) | SetPublishSettings(_) | Batch(_) => Ok(()),
+            SetPublishSettings(_) | Batch(_) => Ok(()),
         }
     }
 
@@ -416,7 +415,6 @@ impl Command {
                 }
             }
             SetSettings(settings) => SetSettings(std::mem::replace(&mut project.settings, *settings)),
-            SetEditorPrefs(prefs) => SetEditorPrefs(std::mem::replace(&mut project.editor, *prefs)),
             SetPublishSettings(publish) => {
                 SetPublishSettings(std::mem::replace(&mut project.publish, publish.clone()))
             }
@@ -669,12 +667,10 @@ mod tests {
     use crate::id::{AnimId, AssetId, CompId, MaterialId, NodeId, SoundId};
     use crate::lighting::{Lighting, Material};
     use crate::node::{Instance, Node, NodeFlags, NodeKind, Props, Text, TimeMode};
-    use crate::project::{
-        Asset, AssetKind, Composition, EditorPrefs, Project, ProjectSettings, PublishSettings,
-    };
+    use crate::project::{Asset, AssetKind, Composition, Project, ProjectSettings, PublishSettings};
     use crate::sample::{self, ids::*};
     use crate::sound::Sound;
-    use crate::time::{Time, TimeGrid};
+    use crate::time::Time;
     use crate::validate::ValidationError;
 
     const NEW: NodeId = NodeId::from_raw(0x00ee_0001);
@@ -904,16 +900,6 @@ mod tests {
         };
         let (p, _) = round_trip(SetSettings(settings));
         assert_eq!(p.settings, settings);
-
-        let prefs = EditorPrefs {
-            time_grid: TimeGrid::new(30),
-            time_snap: false,
-            spatial_grid: 8.0,
-            spatial_snap: true,
-            hide_keys: true,
-        };
-        let (p, _) = round_trip(SetEditorPrefs(prefs));
-        assert_eq!(p.editor, prefs);
     }
 
     #[test]

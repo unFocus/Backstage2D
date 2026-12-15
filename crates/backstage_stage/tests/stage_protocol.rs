@@ -1094,7 +1094,22 @@ fn past_a_shared_corner_turns_several_nodes_together() {
 /// Turns spatial snapping on (or off) with a 10 px grid.
 fn snapping(stage: &mut StageHarness, on: bool) {
     let prefs = backstage_core::EditorPrefs { spatial_snap: on, spatial_grid: 10.0, ..Default::default() };
-    assert!(matches!(stage.submit(77, Entry::Do(Command::SetEditorPrefs(prefs))), ToTools::Committed { .. }));
+    stage.send(&ToStage::Prefs { prefs });
+}
+
+/// Prefs are editor state the stage mirrors (ADR 0005), not edits: they
+/// take no sequence number and leave nothing to undo.
+#[test]
+fn prefs_are_not_edits() {
+    let mut stage = ready_to_click();
+    snapping(&mut stage, true);
+    assert!(matches!(stage.submit(1, Entry::Undo), ToTools::Rejected { request: 1, .. }), "nothing to undo");
+    let hide = Entry::Do(Command::SetNodeFlags {
+        comp: ids::STAGE,
+        node: ids::GROUND,
+        flags: backstage_core::NodeFlags { hidden: true, ..Default::default() },
+    });
+    assert!(matches!(stage.submit(2, hide), ToTools::Committed { seq: 1, .. }), "the first edit");
 }
 
 #[test]

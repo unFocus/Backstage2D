@@ -24,7 +24,8 @@ and that undo inverts them. This ADR records how that was built.
 - `MoveNode`
 - `RenameNode`, `RenameAnimation`
 - `SetAnimationTiming`
-- `SetSettings`, `SetEditorPrefs`
+- `SetSettings`, `SetEditorPrefs` (gone since 2026-12-15: editor prefs
+  are view state, not edits; [ADR 0005's addendum](0005-edit-state.md))
 - `SetNodeFlags` (editor-only hide/lock/outline, added in M3)
 - `Batch`
 

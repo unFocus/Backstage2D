@@ -41,7 +41,7 @@ fn render_project(
     outline: impl Fn(&backstage_core::DrawItem) -> Option<backstage_core::Color>,
     overlay: impl Fn(&backstage_core::Scene) -> Vec<Overlay>,
 ) -> RgbaImage {
-    render_project_with(project, &AssetFiles::new(), presentation, size, at, scale, outline, overlay)
+    render_project_with(project, &AssetFiles::new(), presentation, size, at, scale, outline, overlay, None)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -54,6 +54,7 @@ fn render_project_with(
     scale: f32,
     outline: impl Fn(&backstage_core::DrawItem) -> Option<backstage_core::Color>,
     overlay: impl Fn(&backstage_core::Scene) -> Vec<Overlay>,
+    grid: Option<backstage_render::Grid>,
 ) -> RgbaImage {
     let scene = evaluate(project, &World::default(), at);
     let outlines: Vec<_> = scene.items.iter().map(outline).collect();
@@ -67,7 +68,7 @@ fn render_project_with(
         outlines: &outlines,
         origin_marker: None,
         overlay: &overlay,
-        grid: grid_for(project),
+        grid,
     };
     golden::render(&frame, size)
 }
@@ -144,21 +145,21 @@ fn marquee() {
     check("sample_t0_marquee_550x400_1x", image);
 }
 
-/// The grid the editor shows for `project`, if snapping is on.
-fn grid_for(project: &backstage_core::Project) -> Option<backstage_render::Grid> {
-    let prefs = project.editor;
-    prefs
-        .spatial_snap
-        .then_some(backstage_render::Grid { spacing: prefs.spatial_grid, origin: backstage_core::Vec2::ZERO })
-}
-
+/// The grid the editor shows with spatial snapping on, every 25 px.
 #[test]
 fn grid() {
-    let mut project = sample::bounce();
-    project.editor.spatial_snap = true;
-    project.editor.spatial_grid = 25.0;
-    let image =
-        render_project(&project, Presentation::Editor, (550, 400), Time::ZERO, 1.0, |_| None, |_| Vec::new());
+    let grid = backstage_render::Grid { spacing: 25.0, origin: backstage_core::Vec2::ZERO };
+    let image = render_project_with(
+        &sample::bounce(),
+        &AssetFiles::new(),
+        Presentation::Editor,
+        (550, 400),
+        Time::ZERO,
+        1.0,
+        |_| None,
+        |_| Vec::new(),
+        Some(grid),
+    );
     check("sample_t0_grid_550x400_1x", image);
 }
 
@@ -341,6 +342,7 @@ fn text() {
         1.0,
         |item| (item.node == outlined).then_some(Color::rgb8(0x2f, 0x7d, 0xff)),
         |_| Vec::new(),
+        None,
     );
     check("text_550x400_1x", image);
 }

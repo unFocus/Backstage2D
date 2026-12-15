@@ -34,7 +34,7 @@ one panel only to save showing the tree twice.
 | ID | Requirement | Status | Verifies |
 |---|---|---|---|
 | EP-1 | The **timeline holds the outliner.** Its left column is the edited composition's node tree: select, expand and collapse, rename (F2 or a double-click), hide, lock, outline, and double-click an instance to edit its composition. Each row's keys sit beside it, scrolling with it. There is no separate Layers panel. | Built | `timeline.rs` and `layers.rs` unit tests; headless session |
-| EP-2 | The timeline's **key area can be hidden** (Keys in its bar), which leaves just the outliner at its column's width, for scenes you don't animate. The choice is saved with the project (`EditorPrefs::hide_keys`, written only when set). | Built | `timeline.rs` and `io.rs` tests; headless session |
+| EP-2 | The timeline's **key area can be hidden** (Keys in its bar), which leaves just the outliner at its column's width, for scenes you don't animate. The choice is saved with the project (`EditorPrefs::hide_keys`, written only when set), but it's a view choice, not an edit: it can't be undone and doesn't mark the project changed (ADR 0005's addendum). | Built | `timeline.rs` and `io.rs` tests; `prefs_are_saved_with_the_project_but_are_never_edits`; headless session |
 | EP-3 | The **Library lists production items** in sections: compositions (scenes marked), materials, bitmaps, fonts, and sounds. Each row says where its item came from ("from paddle.svg") or what it is ("Synth", "2 animations", "Glass · 2 uses"). Double-clicking a composition edits it. Clicking a material shows it in Properties; + adds a material, and Delete removes one that nothing uses (otherwise the status line says what uses it). | Built | `library.rs` tests; headless session |
 | EP-4 | **Imports lists files**, one row per asset file: its path, its kind and size, whether published games carry it ("ships") or only the editor keeps it ("source"), and what uses it ("Brick (composition)", "Zap (sound)", "unused"). | Built | `imports.rs` tests |
 | EP-5 | **Importing makes both:** a file in Imports, and an item in the Library made from it. File → Import… (Ctrl+R) does this for SVGs today. | Partial: SVG only | `import.rs` tests |
@@ -45,7 +45,7 @@ one panel only to save showing the tree twice.
 | EP-10 | **Selection** is an ordered list of the edited composition's nodes, the last primary; Properties shows the primary. Panels set one node; on the stage, Shift+click and the marquee select several. Escape, a click on empty stage, or a click below the timeline's rows clears it. The editor owns it and the stage mirrors it ([ADR 0005](../adr/0005-edit-state.md)). | Built | `sends_changes_once_and_again_after_a_reset`, `picks_apply_only_to_the_edited_composition`; stage integration tests |
 | EP-11 | **Properties edits rest values.** A property the shown animation keys is marked ◆: editing it changes the rest value, not the keys. Every change is a command, so it's undoable. Keying at the playhead from Properties comes later. | Partial: rest values only | `properties.rs` tests |
 | EP-12 | **The playhead:** the editor owns the transport (the edited composition, its animation, its clock, playing or not) and resends it whenever a stage connects. The stage starts paused at 0, as in Flash; Enter plays and pauses, and scrubbing pauses. Seeking just evaluates another moment, so free-running nested instances move with it. | Built | `the_playhead_pauses_plays_and_loops_like_the_stage`, `scrubbing_snaps_to_the_grid_and_stays_in_the_animation`; stage integration tests |
-| EP-13 | **Grids are editing aids, not playback:** the time grid snaps the playhead (and later keys) to N ticks a second (60 by default); with spatial snapping on (Ctrl+'), moves put the primary node's pivot on the grid and scale handles the dragged corner, and the grid shows. Both are `EditorPrefs`. | Built | `scrubbing_snaps_to_the_grid_and_stays_in_the_animation`; golden `sample_t0_grid_550x400_1x.png`; stage integration tests |
+| EP-13 | **Grids are editing aids, not playback:** the time grid snaps the playhead (and later keys) to N ticks a second (60 by default); with spatial snapping on (Ctrl+'), moves put the primary node's pivot on the grid and scale handles the dragged corner, and the grid shows. Both are `EditorPrefs`: editor view state the stage mirrors (`ToStage::Prefs`), saved with the project but never undone and never marking it changed. | Built | `scrubbing_snaps_to_the_grid_and_stays_in_the_animation`; golden `sample_t0_grid_550x400_1x.png`; stage integration tests (`prefs_are_not_edits`) |
 | EP-14 | **Keys step aside:** window shortcuts (Enter, Escape, arrows, Ctrl+Z) yield to a focused text field or spin button, or an open popover. | Built | `keys_belong_to_focus` in `app.rs`; headless session |
 | EP-15 | **Relief in Properties:** a shape's relief layers (DE-23), in the order they apply. A dropdown picks the layer the fields edit, and its kind (Solid, Over, Soft; a Line stays a line) and measures (level, lift, dome, width, amount) are edited there. Buttons move a layer earlier or later, remove it, or add a soft swell from one of the shape's paths, sized to it; the fields follow the layer an edit makes or moves. Each change is one `SetNodeKind`, so it undoes exactly. An unlit project shows a note, since relief draws only when lit. Flipbooks wait for per-drawing relief (DE-25). | Built (2026-12-14) | `relief.rs` tests (`setting_a_measure_changes_only_it`, `layers_move_and_go_within_the_stack`); headless session |
 
@@ -53,11 +53,10 @@ one panel only to save showing the tree twice.
 Not applicable: this spec is the authoring surface.
 
 ## Review
-- **Hiding the keys is an undoable edit, and it marks the project
-  changed.** It's stored in `EditorPrefs` like the time grid's snap, which
-  also goes through `SetEditorPrefs`. Kept for now (one way to change the
-  document); before the look editor's view toggles (DE-50, DE-51) arrive,
-  view-only choices should leave the undo history (a roadmap loose end).
+- ~~Hiding the keys is an undoable edit, and it marks the project
+  changed.~~ Settled (2026-12-15): editor prefs are view state the editor
+  owns and the stage mirrors, saved with the project but outside the undo
+  history ([ADR 0005's addendum](../adr/0005-edit-state.md)).
 
 ## Open questions
 - Re-importing and replacing a file from Imports: what a changed SVG does

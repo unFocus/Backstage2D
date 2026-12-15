@@ -10,7 +10,7 @@ use crate::id::{AnimId, CompId, DrawingId, MaterialId, NodeId, StateId};
 use crate::input::{Binding, Key as InputKey, PointerButton};
 use crate::lighting::{Bloom, Light, Lighting, Material};
 use crate::node::{Drawing, Instance, Node, NodeKind, Props, Repeat, TimeMode};
-use crate::project::{Composition, EditorPrefs, Project, ProjectSettings, PublishSettings, Scene};
+use crate::project::{Composition, Project, ProjectSettings, PublishSettings, Scene};
 use crate::shape::{Paint, ReliefLayer, Shape, Stroke, StyledPath, rect_path};
 use crate::time::Time;
 use std::collections::BTreeMap;
@@ -76,7 +76,6 @@ pub fn bounce() -> Project {
     let compositions = [stage(), ball(), blinker()].into_iter().map(|c| (c.id, c)).collect();
     Project {
         settings: ProjectSettings::default(),
-        editor: EditorPrefs::default(),
         publish: PublishSettings::default(),
         // One scene, the stage: exactly what its format 1 file converts to.
         director: Project::director_for(STAGE, &compositions),

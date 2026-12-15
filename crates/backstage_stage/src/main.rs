@@ -17,7 +17,7 @@ mod view;
 use anyhow::{Context, Result, bail};
 use backstage_core::edit::{self, At};
 use backstage_core::{
-    AssetFiles, Color, Command, CompId, Entry, NodeId, Project, Scene, Vec2, evaluate_from,
+    AssetFiles, Color, Command, CompId, EditorPrefs, Entry, NodeId, Project, Scene, Vec2, evaluate_from,
 };
 use backstage_protocol::{
     CursorKind, FRAME_SLOTS, FrameRing, Modifiers, PROTOCOL_VERSION, PickMode, PointerAt, PointerEvent,
@@ -171,6 +171,8 @@ struct Stage {
     transport: transport::Transport,
     /// The editor's selection (ADR 0005), changed here first by picks.
     selection: selection::Selection,
+    /// The editor's prefs (ADR 0005): the spatial grid drawn and snapped to.
+    prefs: EditorPrefs,
     /// Something shown changed since the last frame.
     dirty: bool,
     /// The last `ToTools::Framing` sent, to send it again only on a change.
@@ -196,6 +198,7 @@ impl Stage {
             cursor: CursorKind::Default,
             transport: transport::Transport::new(Instant::now()),
             selection: selection::Selection::default(),
+            prefs: EditorPrefs::default(),
             dirty: true,
             framing_sent: None,
         }
@@ -288,6 +291,10 @@ impl Stage {
                     bail!(e);
                 }
                 self.renderer.typesetter().set_files(&self.assets);
+            }
+            ToStage::Prefs { prefs } => {
+                self.prefs = prefs;
+                self.dirty = true;
             }
             ToStage::Shutdown => return Ok(Flow::Exit),
         }
@@ -389,7 +396,7 @@ impl Stage {
                             drag.at = Some(self.transport.at(Instant::now()));
                         }
                         if let Some(document) = self.host.project() {
-                            drag.update(document, hit.point, at.modifiers);
+                            drag.update(document, snap_spacing(&self.prefs), hit.point, at.modifiers);
                         }
                     }
                     None => {}
@@ -613,8 +620,8 @@ impl Stage {
             outlines: &shown.outlines,
             origin_marker: shown.origin,
             overlay: &overlay,
-            grid: project.editor.spatial_snap.then_some(backstage_render::Grid {
-                spacing: project.editor.spatial_grid,
+            grid: self.prefs.spatial_snap.then_some(backstage_render::Grid {
+                spacing: self.prefs.spatial_grid,
                 origin: shown.origin.unwrap_or(Vec2::ZERO),
             }),
         };
@@ -701,15 +708,18 @@ enum DragKind {
     SharedRotate { centre: Vec2 },
 }
 
+/// The grid drags snap to, or 0 when snapping is off.
+fn snap_spacing(prefs: &EditorPrefs) -> f32 {
+    if prefs.spatial_snap { prefs.spatial_grid } else { 0.0 }
+}
+
 impl EditDrag {
     /// The pointer is at `to` with `modifiers` held: rebuilds the command
-    /// against `document` and the preview, once live.
-    fn update(&mut self, document: &Project, to: Vec2, modifiers: Modifiers) {
+    /// against `document` and the preview, once live. `spacing` is the
+    /// grid to snap to, in the composition's own space (0: no snapping).
+    fn update(&mut self, document: &Project, spacing: f32, to: Vec2, modifiers: Modifiers) {
         let Some(at) = self.at else { return };
         let (from, to_local) = (self.from - self.origin, to - self.origin);
-        // The grid, in the composition's own space, when snapping is on.
-        let prefs = document.editor;
-        let spacing = if prefs.spatial_snap { prefs.spatial_grid } else { 0.0 };
         self.command = match self.kind {
             DragKind::Move => {
                 let mut delta = to - self.from;
