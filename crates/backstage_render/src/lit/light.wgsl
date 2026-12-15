@@ -20,6 +20,32 @@ struct Lighting {
     exposure: f32,
     // Linear.
     ambient: vec4<f32>,
+    // What to write (DE-51): 0 light; 1 height, 2 normals, 3 materials, as
+    // they are (the final pass leaves them be).
+    view: u32,
+}
+
+// Heights at or above this many stage units show as white in the height view.
+const HEIGHT_RANGE: f32 = 32.0;
+
+// A channel view's colour, as display values (encoded back by the final pass).
+fn channel_view(albedo: vec3<f32>, normal_height: vec4<f32>, surface: vec4<f32>, glass: f32) -> vec3<f32> {
+    switch lighting.view {
+        case 1u: {
+            return vec3(clamp(normal_height.z / HEIGHT_RANGE, 0.0, 1.0));
+        }
+        case 2u: {
+            let tilt = normal_height.xy;
+            let z = sqrt(max(1.0 - dot(tilt, tilt), 0.0));
+            return vec3(tilt * 0.5 + 0.5, z);
+        }
+        default: {
+            // Emission red, gloss green, glass blue, over the art in grey.
+            let grey = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
+            let marks = clamp(vec3(surface.x, surface.y, glass), vec3(0.0), vec3(1.0));
+            return vec3(grey * 0.4) + marks * 0.6;
+        }
+    }
 }
 
 @group(0) @binding(0) var<uniform> lighting: Lighting;
@@ -47,6 +73,12 @@ fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let emission = albedo * surface.x;
     let gloss = surface.y;
     let shininess = max(surface.z, 1.0);
+    if lighting.view != 0u {
+        let albedo_shown = textureLoad(albedo_channel, pixel, 0).rgb;
+        let glass_amount = textureLoad(glass_channel, pixel, 0).r;
+        let shown = channel_view(albedo_shown, normal_height, surface, glass_amount);
+        return vec4(to_linear(shown), 1.0);
+    }
 
     let p = lighting.inverse0 * position.x + lighting.inverse1 * position.y + lighting.inverse2;
     let tilt = normal_height.xy;

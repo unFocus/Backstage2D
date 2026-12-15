@@ -519,9 +519,11 @@ on its own:
   - [x] **Relief layers in Properties** (EP-15): a shape's layers listed
     in order; kind and measures edited; layers added from a path, moved,
     and removed, each a `SetNodeKind`. Drawing new lines waits for DE-21.
-  - [ ] **The preview light and views** (DE-50, DE-51): a light that
-    follows the pointer, and the unlit, height, normals, and materials
-    views, switched by one key.
+  - [x] **The preview light and views** (DE-50, DE-51): a light that
+    follows the pointer (Ctrl+Shift+L), and the unlit, height, normals,
+    and materials views, stepped through with Ctrl+L. Both are editor
+    prefs mirrored to the stage (protocol v15); the renderer's light pass
+    writes a channel instead of light for the channel views.
   - [ ] **The light tool** (DE-40): place lights on the stage, see their
     marker, radius, and height while editing, and pick them.
 - [ ] **Surface layers and shading to normals** (DE-28, DE-29): the glass

@@ -22,7 +22,7 @@
 //! the final pass.
 
 use crate::relief::Relief;
-use backstage_core::{Color, LightItem, Lighting, MaterialId, Project};
+use backstage_core::{Color, LightItem, Lighting, MaterialId, Project, ViewMode};
 use bytemuck::{Pod, Zeroable};
 use glam::{Affine2, Mat2, Vec2};
 use wgpu::util::DeviceExt;
@@ -150,6 +150,26 @@ impl GpuLight {
             color: [r, g, b, 0.0],
         }
     }
+
+    /// The editor's preview light (DE-50) at stage point `at`, for a stage
+    /// `stage` units across: white, low enough to rake across relief, and
+    /// reaching about half the stage.
+    fn preview(at: Vec2, stage: Vec2) -> Self {
+        let p = preview_light(stage);
+        Self {
+            position: at.to_array(),
+            height: p.height,
+            radius: p.radius,
+            color: [p.intensity, p.intensity, p.intensity, 0.0],
+        }
+    }
+}
+
+/// The preview light's measures for a stage `stage` units across (DE-50):
+/// it hangs an eighth of the stage's shorter side up, so it rakes across
+/// relief, and dims to half at half the stage's diagonal.
+pub fn preview_light(stage: Vec2) -> backstage_core::Light {
+    backstage_core::Light::new(Color::WHITE, 1.0, (stage.length() / 2.0).max(1.0), stage.min_element() / 8.0)
 }
 
 #[repr(C)]
@@ -161,6 +181,20 @@ struct LightingUniform {
     count: u32,
     exposure: f32,
     ambient: [f32; 4],
+    /// [`view_code`]: what the pass writes.
+    view: u32,
+    _pad: [u32; 3],
+}
+
+/// `light.wgsl`'s code for a view mode: 0 lights the frame; the others show
+/// a channel as it is.
+fn view_code(mode: ViewMode) -> u32 {
+    match mode {
+        ViewMode::Lit | ViewMode::Unlit => 0,
+        ViewMode::Height => 1,
+        ViewMode::Normals => 2,
+        ViewMode::Materials => 3,
+    }
 }
 
 #[repr(C)]
@@ -433,6 +467,12 @@ pub(crate) struct LitFrame<'a> {
     pub lights: &'a [LightItem],
     /// Stage → physical pixels.
     pub view: Affine2,
+    /// What the frame shows (DE-51).
+    pub mode: ViewMode,
+    /// The editor's preview light, at a stage point (DE-50).
+    pub preview: Option<Vec2>,
+    /// The stage's size, in stage units.
+    pub stage: Vec2,
     pub instances: &'a [LitInstance],
 }
 
@@ -731,7 +771,8 @@ impl Lit {
     ) {
         // Lights first: the lighting bind group holds their buffer, so a
         // bigger one means new targets.
-        let lights: Vec<GpuLight> = frame.lights.iter().map(GpuLight::of).collect();
+        let preview = frame.preview.map(|at| GpuLight::preview(at, frame.stage));
+        let lights: Vec<GpuLight> = frame.lights.iter().map(GpuLight::of).chain(preview).collect();
         let old_lights = self.lights.as_ref().map(|(s, _)| *s);
         write_growing(
             &mut self.lights,
@@ -744,7 +785,9 @@ impl Lit {
         if self.lights.as_ref().map(|(s, _)| *s) != old_lights {
             self.targets = None;
         }
-        let bloom = frame.lighting.bloom.filter(|b| b.strength > 0.0);
+        // Channel views show values as they are: no glow, no tone map.
+        let shows_light = view_code(frame.mode) == 0;
+        let bloom = frame.lighting.bloom.filter(|b| shows_light && b.strength > 0.0);
         let fit = frame.view.matrix2.x_axis.length();
         let levels = bloom.map_or(0, |b| bloom_levels(b.radius * fit, size));
         self.targets(device, size, levels, samples);
@@ -758,12 +801,15 @@ impl Lit {
             count: lights.len() as u32,
             exposure: frame.lighting.exposure,
             ambient: [r, g, b, 0.0],
+            view: view_code(frame.mode),
+            _pad: [0; 3],
         };
         queue.write_buffer(&self.lighting, 0, bytemuck::bytes_of(&uniform));
         let threshold = bloom.map_or(1.0, |b| b.threshold);
         queue.write_buffer(&self.bloom_params, 0, bytemuck::cast_slice(&[threshold, 0.0, 0.0, 0.0]));
         let strength = bloom.map_or(0.0, |b| b.strength);
-        queue.write_buffer(&self.final_params, 0, bytemuck::cast_slice(&[strength, 0.0, 0.0, 0.0]));
+        let as_is = if shows_light { 0.0 } else { 1.0 };
+        queue.write_buffer(&self.final_params, 0, bytemuck::cast_slice(&[strength, as_is, 0.0, 0.0]));
         write_growing(
             &mut self.instances,
             device,

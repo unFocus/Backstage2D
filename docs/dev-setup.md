@@ -207,6 +207,10 @@ starts, the files of any owner whose lock is free (a process that died).
   properties get a key at the playhead, as stage drags do).
 - **Ctrl+'** (`⌘'` on macOS): grid snapping on or off (the grid shows while it's on; set
   the spacing in the Properties panel's document view).
+- **Ctrl+L** (`⌘L` on macOS): View → Next View: a lit project's stage
+  shows it lit, unlit, as heights, as normals, or by material, in turn.
+- **Ctrl+Shift+L** (`⇧⌘L` on macOS): View → Preview Light: a light follows
+  the pointer over a lit stage, to judge relief against.
 
 On the stage:
 - **Click** selects the outermost group under the pointer, **Ctrl+click**

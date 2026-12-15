@@ -69,6 +69,8 @@ fn render_project_with(
         origin_marker: None,
         overlay: &overlay,
         grid,
+        view: backstage_core::ViewMode::Lit,
+        preview_light: None,
     };
     golden::render(&frame, size)
 }
@@ -567,4 +569,74 @@ fn lit_sample() {
     let image =
         render_project(&project, Presentation::Player, (550, 400), secs(5, 4), 1.0, |_| None, |_| Vec::new());
     check("lit_sample_550x400_1x", image);
+}
+
+/// A lit project as the editor's stage shows it in `view` (DE-51), with the
+/// preview light at `preview` (DE-50).
+fn render_view(
+    project: &backstage_core::Project,
+    view: backstage_core::ViewMode,
+    preview: Option<backstage_core::Vec2>,
+) -> RgbaImage {
+    let scene = evaluate(project, &World::default(), Time::ZERO);
+    let frame = Frame {
+        project,
+        assets: &AssetFiles::new(),
+        scene: &scene,
+        scale: 1.0,
+        presentation: Presentation::Player,
+        outlines: &[],
+        origin_marker: None,
+        overlay: &[],
+        grid: None,
+        view,
+        preview_light: preview,
+    };
+    golden::render(&frame, (400, 300))
+}
+
+/// Unlit (DE-51): the art in its own colours, as if the project had no
+/// lighting.
+#[test]
+fn the_unlit_view_draws_as_without_lighting() {
+    let project = lit_project();
+    let mut unlit = project.clone();
+    unlit.settings.lighting = None;
+    let image = render_view(&project, backstage_core::ViewMode::Unlit, None);
+    assert!(image == render_view(&unlit, backstage_core::ViewMode::Lit, None), "unlit is the art alone");
+    assert!(image != render_view(&project, backstage_core::ViewMode::Lit, None), "and lit isn't");
+}
+
+/// The height view (DE-51): the plates' pillows and groove, the disc's dome,
+/// in grey; the flat stripe and background black.
+#[test]
+fn height_view() {
+    check("view_height_400x300", render_view(&lit_project(), backstage_core::ViewMode::Height, None));
+}
+
+/// The normals view (DE-51): a normal map's colours, flat as lavender, the
+/// plates' edges tilting red and green both ways (one plate turned).
+#[test]
+fn normals_view() {
+    check("view_normals_400x300", render_view(&lit_project(), backstage_core::ViewMode::Normals, None));
+}
+
+/// The materials view (DE-51): glossy plates green, the glowing stripe red,
+/// the matte disc grey; in the glass project, panes cyan (glass and gloss).
+#[test]
+fn materials_view() {
+    use backstage_core::ViewMode::Materials;
+    check("view_materials_400x300", render_view(&lit_project(), Materials, None));
+    check("view_materials_glass_400x300", render_view(&glass_project(), Materials, None));
+}
+
+/// The preview light (DE-50): a low white light at the pointer, beside the
+/// lamp, rakes across the disc's dome from its lower left.
+#[test]
+fn preview_light() {
+    let project = lit_project();
+    let at = backstage_core::Vec2::new(250.0, 170.0);
+    let image = render_view(&project, backstage_core::ViewMode::Lit, Some(at));
+    assert!(image != render_view(&project, backstage_core::ViewMode::Lit, None), "the light shows");
+    check("preview_light_400x300", image);
 }

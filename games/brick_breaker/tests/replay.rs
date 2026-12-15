@@ -108,6 +108,8 @@ impl Replay {
             origin_marker: None,
             overlay: &[],
             grid: None,
+            view: backstage_core::ViewMode::Lit,
+            preview_light: None,
         };
         golden::render(&frame, (STAGE_W as u32 * zoom, STAGE_H as u32 * zoom))
     }

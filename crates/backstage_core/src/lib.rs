@@ -63,7 +63,7 @@ pub use node::{
 };
 pub use project::{
     Asset, AssetKind, ClockDef, Composition, DEFAULT_TICK_RATE, EditorPrefs, FORMAT_VERSION, Project,
-    ProjectSettings, PublishSettings,
+    ProjectSettings, PublishSettings, ViewMode,
 };
 pub use rate::{Accumulator, ParseRateError, Rate};
 pub use shape::{

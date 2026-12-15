@@ -164,6 +164,9 @@ struct Stage {
     held: bool,
     /// The node a click would pick right now (stage state, ADR 0005).
     hover: Option<NodeId>,
+    /// Where the pointer is over the view, in physical pixels; `None` once
+    /// it leaves. The preview light follows it (DE-50).
+    pointer: Option<Vec2>,
     /// The press-drag-release in progress, if any (stage state).
     gesture: Option<Gesture>,
     /// The cursor the editor was last asked for.
@@ -194,6 +197,7 @@ impl Stage {
             scale: 1.0,
             held: false,
             hover: None,
+            pointer: None,
             gesture: None,
             cursor: CursorKind::Default,
             transport: transport::Transport::new(Instant::now()),
@@ -303,6 +307,10 @@ impl Stage {
 
     fn on_pointer(&mut self, event: PointerEvent) -> Result<()> {
         self.dirty = true;
+        self.pointer = match event {
+            PointerEvent::Down(at) | PointerEvent::Move(at) | PointerEvent::Up(at) => Some(self.screen(at)),
+            PointerEvent::Leave => None,
+        };
         match event {
             PointerEvent::Down(at) => {
                 self.held = true;
@@ -624,6 +632,11 @@ impl Stage {
                 spacing: self.prefs.spatial_grid,
                 origin: shown.origin.unwrap_or(Vec2::ZERO),
             }),
+            view: self.prefs.view,
+            preview_light: self
+                .pointer
+                .filter(|_| self.prefs.preview_light)
+                .map(|p| view.inverse().transform_point2(p)),
         };
         self.seq += 1;
         let slot = (self.seq % FRAME_SLOTS as u64) as u32;

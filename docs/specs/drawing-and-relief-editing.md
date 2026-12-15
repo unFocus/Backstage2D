@@ -2,8 +2,8 @@
 
 **Status:** Proposed (2026-12-04; the drawing model decided 2026-12-10).
 Built so far: SVG import (DE-1), the material palette (DE-30), scene
-lighting in Properties (DE-42), and relief layers edited in Properties
-(DE-23, as numbers). The editor can import, select, move, scale, and
+lighting in Properties (DE-42), relief layers edited in Properties
+(DE-23, as numbers), and the preview light and views (DE-50, DE-51). The editor can import, select, move, scale, and
 rotate art, give whole nodes a material, and add and tune a shape's relief
 layers from its paths, but can't draw art, sculpt relief on the stage,
 paint materials onto regions, or place lights. This is the core of the idea, and the
@@ -161,8 +161,8 @@ has, written in Rust today (`games/brick_breaker/src/project.rs` and its
 ### Views while editing
 | ID | Requirement | Status | Verified by |
 |---|---|---|---|
-| DE-50 | A **preview light** follows the pen while it hovers, in addition to the scene's lights, so relief can be sculpted against a raking light. | Proposed | Golden |
-| DE-51 | Views: lit (default for a lit project), unlit art, height, normals, materials. One key switches between them. | Proposed | Goldens |
+| DE-50 | A **preview light** follows the pen while it hovers, in addition to the scene's lights, so relief can be sculpted against a raking light. View → Preview Light (Ctrl+Shift+L) turns it on or off: white, an eighth of the stage's shorter side up (low enough to rake), dimming to half at half the stage's diagonal. It goes when the pointer leaves the stage, and never reaches the player. | Built (2026-12-15) | Golden (`preview_light` in `crates/backstage_render/tests/golden.rs`); `the_preview_light_follows_the_pointer_and_the_view_switches` (stage protocol); headless session |
+| DE-51 | Views: lit (default for a lit project), unlit art, height, normals, materials. One key switches between them: View → Next View (Ctrl+L) steps Lit, Unlit, Height, Normals, Materials, and round again, and the status line names the view. Height is grey (white at 32 stage units up); normals are a normal map's colours (flat is lavender, y down); materials show emission red, gloss green, and glass blue over the art in grey. Channel views skip glow and the tone map. An unlit composition shows its art in every view. Like the grid, the view and the preview light are editor prefs (ADR 0005's addendum), saved beside the project. | Built (2026-12-15) | Goldens (`height_view`, `normals_view`, `materials_view`, `the_unlit_view_draws_as_without_lighting`); `view_keys_say_what_they_changed_and_when_nothing_shows`; headless session |
 | DE-52 | Side by side: the lit result next to the view being edited. | Proposed | Look at it |
 
 ### Animation

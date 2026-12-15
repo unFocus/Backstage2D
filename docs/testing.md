@@ -42,7 +42,7 @@ checks.
 | Audio | `crates/backstage_audio/` (unit tests and `tests/`) | Decoding WAV, Opus (exact frame counts, pre-skip trimmed), and Vorbis, and damaged files never panicking; RFC 8251's Opus conformance vectors (ignored; CI fetches them into `OPUS_TESTVECTORS_DIR`); synths and songs against their formulas; the mixer offline (`tests/mixer.rs`: clocks changing speed and pitch, songs keeping pitch); the feed from `step`; the device adapter's resampling; and `tests/no_alloc.rs`, a counting allocator proving the mixer never allocates |
 | Regression: golden audio | `crates/backstage_audio/tests/golden.rs`, `tests/golden/scene.wav`, `song.wav` | Scripted games rendered offline through `step`, the feed, and the mixer; each sample within 2/1000 |
 | SVG import | `crates/backstage_svg/tests/` (`import.rs`, `render.rs`; fixtures in `tests/fixtures/`) | Each fixture's tree, styles, transforms, and gradients, and every dropped feature counted. Every fixture drawn by our renderer and by resvg must match (`BACKSTAGE_SVG_KEEP=1` keeps both images in `target/golden-failures/`); the artist-style `brick.svg` has a golden (`tests/golden/brick.png`) |
-| Regression: golden images | `crates/backstage_render/tests/golden.rs`, `tests/golden/*.png` | The sample project on lavapipe at fixed times, the editor's overlays (outlines, selection, handles, marquee, grid), text, lighting, and glass |
+| Regression: golden images | `crates/backstage_render/tests/golden.rs`, `tests/golden/*.png` | The sample project on lavapipe at fixed times, the editor's overlays (outlines, selection, handles, marquee, grid), text, lighting, glass, and the editor's views and preview light |
 | Regression: project format | `samples/bounce.bs2d/` + `sample_matches_checked_in_files` in `backstage_core`; `samples/compat/` | The on-disk project format, byte for byte. `samples/compat/bounce-v1.bs2d` and `.bs2m` are the sample in format 1 (before the director): both must keep loading as today's sample |
 | Regression: movie format | `crates/backstage_core/src/snapshots/` (insta) + `samples/bounce.bs2m` + `samples/compat/bounce-movie-v1.bs2m` | The movie header, payload text, and asset section (ADR 0007), and the checked-in sample movie, which every build must read (compared by decoded payload, not bytes). The version 1 container (before asset files) must keep loading |
 | Regression: wire format | `crates/backstage_protocol/src/snapshots/` (insta) | Byte encoding of every protocol message |
@@ -144,7 +144,7 @@ env -u WAYLAND_DISPLAY WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO
 - **Commands:** `move X Y`, `down`, `up`, `scroll N` (wheel notches,
   positive down), `click X Y [shift] [ctrl] [alt]`,
   `key NAME down|up` (shift, ctrl, alt, escape, enter, delete, the arrows,
-  n, w, z, apostrophe, f12), `shot PATH`, and `wait MS`.
+  n, w, z, l, apostrophe, f12), `shot PATH`, and `wait MS`.
 - **From the app:** without `--script`, the app gets a socket in
   `BACKSTAGE_UI_DRIVER` and sends the same commands itself. The smoke test
   does this. It finds its targets from `ToTools::Framing`, which tells the

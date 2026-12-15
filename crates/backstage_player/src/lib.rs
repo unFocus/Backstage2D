@@ -702,6 +702,8 @@ impl<G: Game> App<G> {
             origin_marker: None,
             overlay: &[],
             grid: None,
+            view: backstage_core::ViewMode::Lit,
+            preview_light: None,
         };
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         let size = (gpu.config.width, gpu.config.height);

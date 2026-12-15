@@ -19,7 +19,7 @@ pub mod text;
 pub use offscreen::{Error, HeadlessGpu, OFFSCREEN_FORMAT, OffscreenTarget};
 pub use offscreen::{FALLBACK_ENV, adapter_options};
 
-use backstage_core::{AssetFiles, AssetId, Color, DrawContent, MaterialId, Project, Scene, Shape};
+use backstage_core::{AssetFiles, AssetId, Color, DrawContent, MaterialId, Project, Scene, Shape, ViewMode};
 use bytemuck::{Pod, Zeroable};
 use glam::{Affine2, Vec2};
 use std::collections::HashMap;
@@ -67,6 +67,12 @@ pub struct Frame<'a> {
     /// The editor's spatial grid, drawn behind the items. `None` for the
     /// player, or with snapping off.
     pub grid: Option<Grid>,
+    /// What a lit project shows (DE-51): the player's is always `Lit`, and
+    /// an unlit project draws the same in every mode.
+    pub view: ViewMode,
+    /// The editor's preview light (DE-50), at a stage point: lights a lit
+    /// project besides its own lights. `None` for the player.
+    pub preview_light: Option<Vec2>,
 }
 
 /// A grid of `spacing` stage units through stage point `origin` (where the
@@ -519,7 +525,7 @@ impl Renderer {
 
         // Background quads (shadow, stage), then items, then the crosshair.
         let (quads, under) = overlay_quads(&framing, frame, settings.background);
-        let lighting = frame.scene.lighting;
+        let lighting = frame.scene.lighting.filter(|_| frame.view != ViewMode::Unlit);
         let mut instances = Vec::with_capacity(frame.scene.items.len());
         let mut lit_instances = Vec::new();
         let mut draws = Vec::with_capacity(frame.scene.items.len());
@@ -611,6 +617,9 @@ impl Renderer {
                 lighting,
                 lights: &frame.scene.lights,
                 view: framing.view,
+                mode: frame.view,
+                preview: frame.preview_light,
+                stage: Vec2::new(settings.stage_width as f32, settings.stage_height as f32),
                 instances: &lit_instances,
             };
             let meshes = &self.meshes;

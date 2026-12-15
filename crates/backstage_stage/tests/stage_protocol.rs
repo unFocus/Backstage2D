@@ -1172,3 +1172,48 @@ fn the_grid_shows_while_snapping_is_on() {
     );
     assert!(color_close(at(&frame, between), white), "white between lines");
 }
+
+/// Waits (up to 5 s of frames) for the stage interior to satisfy `ok`, and
+/// returns it.
+fn interior_shows(stage: &mut StageHarness, ok: impl Fn([u8; 4]) -> bool) -> Option<[u8; 4]> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        let p = stage_interior(stage);
+        if ok(p) {
+            return Some(p);
+        }
+    }
+    None
+}
+
+fn brightness(p: [u8; 4]) -> u32 {
+    p[..3].iter().map(|&c| c as u32).sum()
+}
+
+/// The preview light (DE-50) follows the pointer over a lit stage and goes
+/// when it leaves; the unlit view (DE-51) shows the art's own colours. Both
+/// are prefs the stage mirrors.
+#[test]
+fn the_preview_light_follows_the_pointer_and_the_view_switches() {
+    let mut stage = ready_to_click();
+    let unlit = stage_interior(&mut stage);
+    let lighting = backstage_core::Lighting::new(Color::rgb8(0x30, 0x30, 0x30));
+    let settings = ProjectSettings { lighting: Some(lighting), ..sample::bounce().settings };
+    assert!(matches!(stage.submit(1, Entry::Do(Command::SetSettings(settings))), ToTools::Committed { .. }));
+    let dark = interior_shows(&mut stage, |p| brightness(p) < brightness(unlit) / 2).expect("lit dimly");
+
+    let prefs = |view, preview_light| ToStage::Prefs {
+        prefs: backstage_core::EditorPrefs { view, preview_light, ..Default::default() },
+    };
+    stage.send(&prefs(backstage_core::ViewMode::Lit, true));
+    stage.send(&move_to(60.0, 45.0));
+    assert!(
+        interior_shows(&mut stage, |p| brightness(p) > brightness(dark) + 30).is_some(),
+        "the light is at the pointer"
+    );
+    stage.send(&ToStage::Pointer(PointerEvent::Leave));
+    assert!(interior_shows(&mut stage, |p| p == dark).is_some(), "and goes when it leaves");
+
+    stage.send(&prefs(backstage_core::ViewMode::Unlit, false));
+    assert!(interior_shows(&mut stage, |p| p == unlit).is_some(), "unlit shows the art's own colours");
+}

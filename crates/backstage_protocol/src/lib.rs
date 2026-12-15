@@ -27,7 +27,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
 /// Bumped on any incompatible change to the messages below.
-pub const PROTOCOL_VERSION: u32 = 14;
+pub const PROTOCOL_VERSION: u32 = 15;
 
 /// Upper bound on a single control message, to reject garbage early. Big
 /// enough for a project snapshot.
@@ -417,17 +417,28 @@ mod tests {
                     nodes: nodes.into_iter().map(backstage_core::NodeId::from_raw).collect(),
                 }
             }),
-            (1u32..240, any::<bool>(), 0.0f32..1e4, any::<(bool, bool)>()).prop_map(
-                |(tps, time_snap, spatial_grid, (spatial_snap, hide_keys))| ToStage::Prefs {
-                    prefs: EditorPrefs {
-                        time_grid: backstage_core::TimeGrid::new(tps),
-                        time_snap,
-                        spatial_grid,
-                        spatial_snap,
-                        hide_keys,
-                    },
-                }
-            ),
+            (
+                1u32..240,
+                any::<bool>(),
+                0.0f32..1e4,
+                any::<(bool, bool, bool)>(),
+                proptest::sample::select(backstage_core::ViewMode::ALL.to_vec()),
+            )
+                .prop_map(
+                    |(tps, time_snap, spatial_grid, (spatial_snap, hide_keys, preview_light), view)| {
+                        ToStage::Prefs {
+                            prefs: EditorPrefs {
+                                time_grid: backstage_core::TimeGrid::new(tps),
+                                time_snap,
+                                spatial_grid,
+                                spatial_snap,
+                                hide_keys,
+                                view,
+                                preview_light,
+                            },
+                        }
+                    }
+                ),
         ]
     }
 
@@ -665,7 +676,13 @@ mod tests {
             ToStage::Selection { comp: ids::STAGE, nodes: vec![ids::GROUND, ids::EYES] },
             ToStage::PutAssets(AssetBytes { files: vec![(6, vec![0xef])] }),
             ToStage::Prefs {
-                prefs: EditorPrefs { spatial_snap: true, hide_keys: true, ..Default::default() },
+                prefs: EditorPrefs {
+                    spatial_snap: true,
+                    hide_keys: true,
+                    view: backstage_core::ViewMode::Normals,
+                    preview_light: true,
+                    ..Default::default()
+                },
             },
             ToStage::Transport {
                 composition: None,

@@ -185,6 +185,58 @@ pub struct EditorPrefs {
     /// The timeline shows only its outliner, without the key area.
     #[serde(skip_serializing_if = "is_false")]
     pub hide_keys: bool,
+    /// What the stage shows of a lit project (DE-51).
+    #[serde(skip_serializing_if = "ViewMode::is_lit")]
+    pub view: ViewMode,
+    /// A light follows the pointer over a lit stage (DE-50), besides the
+    /// scene's own.
+    #[serde(skip_serializing_if = "is_false")]
+    pub preview_light: bool,
+}
+
+/// What the editor's stage shows of a lit project (DE-51). The player always
+/// shows `Lit`; an unlit project draws its art as `Unlit` in every mode.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ViewMode {
+    /// As it plays.
+    #[default]
+    Lit,
+    /// The art's own colours, without light.
+    Unlit,
+    /// The height field, as grey: higher is lighter.
+    Height,
+    /// The surface's normals, as a normal map's colours.
+    Normals,
+    /// The materials: emission red, gloss green, glass blue, over the art in
+    /// grey.
+    Materials,
+}
+
+impl ViewMode {
+    /// Every mode, in the order one key steps through them.
+    pub const ALL: [ViewMode; 5] =
+        [ViewMode::Lit, ViewMode::Unlit, ViewMode::Height, ViewMode::Normals, ViewMode::Materials];
+
+    /// The next mode, wrapping around.
+    pub fn next(self) -> ViewMode {
+        let i = Self::ALL.iter().position(|&m| m == self).unwrap_or(0);
+        Self::ALL[(i + 1) % Self::ALL.len()]
+    }
+
+    /// A name for menus and the status line.
+    pub fn label(self) -> &'static str {
+        match self {
+            ViewMode::Lit => "Lit",
+            ViewMode::Unlit => "Unlit",
+            ViewMode::Height => "Height",
+            ViewMode::Normals => "Normals",
+            ViewMode::Materials => "Materials",
+        }
+    }
+
+    fn is_lit(&self) -> bool {
+        *self == ViewMode::Lit
+    }
 }
 
 impl Default for EditorPrefs {
@@ -195,6 +247,8 @@ impl Default for EditorPrefs {
             spatial_grid: 10.0,
             spatial_snap: false,
             hide_keys: false,
+            view: ViewMode::Lit,
+            preview_light: false,
         }
     }
 }

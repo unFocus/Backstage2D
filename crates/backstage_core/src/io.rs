@@ -459,6 +459,30 @@ mod tests {
     }
 
     #[test]
+    fn view_modes_and_the_preview_light_are_saved_only_when_set() {
+        let project = sample::bounce();
+        let text = |p: &EditorPrefs| to_files_with_prefs(&project, p).unwrap().pop().unwrap().1;
+        let default = text(&EditorPrefs::default());
+        assert!(!default.contains("view") && !default.contains("preview_light"), "{default}");
+        let set = EditorPrefs { view: crate::ViewMode::Normals, preview_light: true, ..Default::default() };
+        assert!(text(&set).contains("view: Normals,"), "{}", text(&set));
+        assert!(text(&set).contains("preview_light: true,"), "{}", text(&set));
+    }
+
+    #[test]
+    fn view_modes_step_through_all_and_wrap() {
+        use crate::ViewMode;
+        let mut mode = ViewMode::Lit;
+        let mut seen = vec![];
+        for _ in 0..ViewMode::ALL.len() {
+            seen.push(mode);
+            mode = mode.next();
+        }
+        assert_eq!(seen, ViewMode::ALL);
+        assert_eq!(mode, ViewMode::Lit, "it wraps");
+    }
+
+    #[test]
     fn editor_prefs_are_saved_beside_the_project() {
         let project = sample::bounce();
         let prefs = EditorPrefs {
@@ -467,6 +491,8 @@ mod tests {
             spatial_grid: 25.0,
             spatial_snap: true,
             hide_keys: true,
+            view: crate::ViewMode::Height,
+            preview_light: true,
         };
         let dir = tempdir("prefs");
         save_with_prefs(&project, &prefs, &dir).unwrap();

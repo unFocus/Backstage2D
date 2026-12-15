@@ -53,6 +53,8 @@ fn ours(project: &Project) -> RgbaImage {
         origin_marker: None,
         overlay: &[],
         grid: None,
+        view: backstage_core::ViewMode::Lit,
+        preview_light: None,
     };
     golden::render(&frame, size)
 }

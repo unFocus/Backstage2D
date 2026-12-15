@@ -21,7 +21,7 @@ use crate::working_copy::{self, CommitError, PutError, SaveToError, WorkingCopy}
 use backstage_core::edit::{self, At};
 use backstage_core::{
     Animation, AssetFiles, AssetId, CompId, EditorPrefs, Entry, MaterialId, NodeId, NodeKind, Project, Time,
-    TimeGrid, Vec2,
+    TimeGrid, Vec2, ViewMode,
 };
 use backstage_protocol::{CursorKind, Modifiers, PointerAt, PointerEvent, ToStage};
 use gtk::{gdk, gio, glib, prelude::*};
@@ -139,6 +139,8 @@ relm4::new_stateless_action!(PublishAction, WinActions, "publish");
 relm4::new_stateless_action!(PublishWebAction, WinActions, "publish-web");
 relm4::new_stateless_action!(CloseAction, WinActions, "close");
 relm4::new_stateless_action!(ToggleGridSnapAction, WinActions, "toggle-grid-snap");
+relm4::new_stateless_action!(NextViewAction, WinActions, "next-view");
+relm4::new_stateless_action!(TogglePreviewLightAction, WinActions, "toggle-preview-light");
 relm4::new_stateless_action!(UndoAction, WinActions, "undo");
 relm4::new_stateless_action!(RedoAction, WinActions, "redo");
 relm4::new_stateless_action!(FullscreenAction, WinActions, "fullscreen");
@@ -237,6 +239,10 @@ pub enum AppMsg {
     Redo,
     /// Ctrl+': snap to the spatial grid (and show it), or stop.
     ToggleGridSnap,
+    /// Ctrl+L: the stage's next view of a lit project (DE-51).
+    NextView,
+    /// Ctrl+Shift+L: the preview light on or off (DE-50).
+    TogglePreviewLight,
     /// Arrow keys: move the selection by this many stage pixels.
     Nudge(f32, f32),
     Timeline(TimelineOutput),
@@ -641,6 +647,14 @@ impl SimpleComponent for App {
             AppMsg::Escape if self.stage_held => self.supervisor.send(&ToStage::CancelGesture),
             AppMsg::Escape => self.select(None),
             AppMsg::ToggleGridSnap => self.set_prefs(|p| p.spatial_snap = !p.spatial_snap),
+            AppMsg::NextView => {
+                self.set_prefs(|p| p.view = p.view.next());
+                self.status_view_change(false);
+            }
+            AppMsg::TogglePreviewLight => {
+                self.set_prefs(|p| p.preview_light = !p.preview_light);
+                self.status_view_change(true);
+            }
             AppMsg::SmokeShot(name, step) => {
                 self.smoke_shot(name);
                 self.run_smoke_step(step, &sender);
@@ -1107,6 +1121,15 @@ impl App {
 
     /// Editor prefs are view state (ADR 0005), not edits: the stage
     /// mirrors them, and they're saved with the project on Save.
+    /// Says on the status line what a view key changed: the view, or the
+    /// preview light.
+    fn status_view_change(&mut self, light: bool) {
+        let Some(copy) = self.copy.as_ref() else { return };
+        let Some(comp) = self.edited() else { return };
+        let lit = copy.document().project().lighting_for(None, comp).is_some();
+        self.status = view_status(copy.prefs(), lit, light);
+    }
+
     fn set_prefs(&mut self, change: impl FnOnce(&mut EditorPrefs)) {
         let Some(copy) = self.copy.as_mut() else { return };
         let mut prefs = *copy.prefs();
@@ -1935,6 +1958,8 @@ fn shortcuts(sender: &ComponentSender<App>) -> gtk::ShortcutController {
         TogglePlay,
         Escape,
         ToggleGridSnap,
+        NextView,
+        TogglePreviewLight,
     }
     let mut bindings =
         vec![(primary_accel(false, "z"), Action::Undo), (primary_accel(true, "z"), Action::Redo)];
@@ -1943,6 +1968,8 @@ fn shortcuts(sender: &ComponentSender<App>) -> gtk::ShortcutController {
     }
     bindings.push(("Escape".to_owned(), Action::Escape));
     bindings.push((primary_accel(false, "apostrophe"), Action::ToggleGridSnap));
+    bindings.push((primary_accel(false, "l"), Action::NextView));
+    bindings.push((primary_accel(true, "l"), Action::TogglePreviewLight));
     for (key, dx, dy) in [("Left", -1.0, 0.0), ("Right", 1.0, 0.0), ("Up", 0.0, -1.0), ("Down", 0.0, 1.0)] {
         bindings.push((key.to_owned(), Action::Nudge(dx, dy)));
         bindings.push((format!("<Shift>{key}"), Action::Nudge(dx * 10.0, dy * 10.0)));
@@ -1963,6 +1990,8 @@ fn shortcuts(sender: &ComponentSender<App>) -> gtk::ShortcutController {
                 Action::TogglePlay => AppMsg::TogglePlay,
                 Action::Escape => AppMsg::Escape,
                 Action::ToggleGridSnap => AppMsg::ToggleGridSnap,
+                Action::NextView => AppMsg::NextView,
+                Action::TogglePreviewLight => AppMsg::TogglePreviewLight,
             });
             glib::Propagation::Stop
         });
@@ -2056,10 +2085,25 @@ fn edit_menu_sections(macos: bool) -> Vec<Vec<(&'static str, &'static str)>> {
     sections
 }
 
+/// The status line after a view key: the view, or (`light`) the preview
+/// light, and why it shows no light when the composition is unlit.
+fn view_status(prefs: &EditorPrefs, lit: bool, light: bool) -> String {
+    let said = if light {
+        format!("Preview light {}", if prefs.preview_light { "on" } else { "off" })
+    } else {
+        format!("View: {}", prefs.view.label())
+    };
+    let matters = if light { prefs.preview_light } else { prefs.view != ViewMode::Lit };
+    if lit || !matters { said } else { format!("{said} (this composition isn't lit, so it shows its art)") }
+}
+
 /// The View menu's sections. macOS appends its native full-screen item to a
 /// top-level View menu by itself; elsewhere we add our own (F11).
 fn view_menu_sections(macos: bool) -> Vec<Vec<(&'static str, &'static str)>> {
-    let mut sections = vec![vec![("Snap to Grid", "win.toggle-grid-snap")]];
+    let mut sections = vec![
+        vec![("Snap to Grid", "win.toggle-grid-snap")],
+        vec![("Next View", "win.next-view"), ("Preview Light", "win.toggle-preview-light")],
+    ];
     if !macos {
         sections.push(vec![("Full Screen", "win.fullscreen")]);
     }
@@ -2153,6 +2197,8 @@ fn register_file_actions(window: &gtk::ApplicationWindow, sender: &ComponentSend
     add_stateless::<PublishWebAction>(window, sender, || AppMsg::PublishWeb);
     add_stateless::<CloseAction>(window, sender, || AppMsg::Close);
     add_stateless::<ToggleGridSnapAction>(window, sender, || AppMsg::ToggleGridSnap);
+    add_stateless::<NextViewAction>(window, sender, || AppMsg::NextView);
+    add_stateless::<TogglePreviewLightAction>(window, sender, || AppMsg::TogglePreviewLight);
     window.add_action(&undo_action(window, sender, false));
     window.add_action(&undo_action(window, sender, true));
     // Undo and Redo follow the focus into and out of text fields.
@@ -2265,8 +2311,9 @@ const CSS: &str = "
 mod tests {
     use super::{
         cursor_name, file_menu, file_menu_sections, frame_rate, menubar, primary_accel, primary_accel_for,
-        primary_shortcut_for, uses_native_menubar,
+        primary_shortcut_for, uses_native_menubar, view_status,
     };
+    use backstage_core::{EditorPrefs, ViewMode};
     use backstage_protocol::CursorKind;
     use gtk::gio::prelude::MenuModelExt;
 
@@ -2311,6 +2358,18 @@ mod tests {
         assert_eq!(primary_shortcut_for(true, "Z", false), "Ctrl+Shift+Z");
         assert_eq!(primary_shortcut_for(false, "Z", true), "⌘Z");
         assert_eq!(primary_shortcut_for(true, "Z", true), "⇧⌘Z");
+    }
+
+    #[test]
+    fn view_keys_say_what_they_changed_and_when_nothing_shows() {
+        let prefs = EditorPrefs { view: ViewMode::Height, preview_light: true, ..Default::default() };
+        assert_eq!(view_status(&prefs, true, false), "View: Height");
+        assert_eq!(view_status(&prefs, true, true), "Preview light on");
+        assert!(view_status(&prefs, false, false).contains("isn't lit"));
+        assert!(view_status(&prefs, false, true).contains("isn't lit"));
+        let plain = EditorPrefs::default();
+        assert_eq!(view_status(&plain, false, false), "View: Lit", "lit is the art anyway");
+        assert_eq!(view_status(&plain, false, true), "Preview light off");
     }
 
     #[test]
@@ -2394,7 +2453,13 @@ mod tests {
         let view = bar.item_link(2, "submenu").expect("View submenu");
         assert_eq!(
             collect_sections(&view),
-            vec![vec![("Snap to Grid".into(), "win.toggle-grid-snap".into())]]
+            vec![
+                vec![("Snap to Grid".into(), "win.toggle-grid-snap".into())],
+                vec![
+                    ("Next View".into(), "win.next-view".into()),
+                    ("Preview Light".into(), "win.toggle-preview-light".into())
+                ]
+            ]
         );
 
         assert!(bar.item_link(3, "submenu").is_some());
@@ -2439,6 +2504,7 @@ mod tests {
             collect_sections(&view),
             strings(&[
                 vec![("Snap to Grid", "win.toggle-grid-snap")],
+                vec![("Next View", "win.next-view"), ("Preview Light", "win.toggle-preview-light")],
                 vec![("Full Screen", "win.fullscreen")]
             ])
         );

@@ -4,7 +4,8 @@
 @group(0) @binding(0) var lit: texture_2d<f32>;
 @group(0) @binding(1) var bloom: texture_2d<f32>;
 @group(0) @binding(2) var smooth_sampler: sampler;
-// x: bloom's strength.
+// x: bloom's strength; y: 1 shows the light pass's values as they are
+// (a channel view), without glow or the tone map.
 @group(0) @binding(3) var<uniform> params: vec4<f32>;
 
 @vertex
@@ -35,6 +36,9 @@ fn to_srgb(c: vec3<f32>) -> vec3<f32> {
 fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let size = vec2<f32>(textureDimensions(lit));
     let light = textureLoad(lit, vec2<i32>(position.xy), 0).rgb;
+    if params.y > 0.0 {
+        return vec4(to_srgb(clamp(light, vec3(0.0), vec3(1.0))), 1.0);
+    }
     let glow = textureSampleLevel(bloom, smooth_sampler, position.xy / size, 0.0).rgb * params.x;
     return vec4(to_srgb(clamp(tone_map(light + glow), vec3(0.0), vec3(1.0))), 1.0);
 }
