@@ -268,7 +268,8 @@ fn apply(shape: &mut Shape, edit: ReliefEdit) -> Option<()> {
 /// quarter of the way across the outline's narrower side.
 fn new_layer(outline: Vec<PathCmd>, kind: ReliefKind) -> Option<ReliefLayer> {
     let size = control_size(&outline);
-    let reach = (size.x.min(size.y) / 4.0).max(1.0);
+    // To the tenth Properties shows, so the field shows it exactly.
+    let reach = ((size.x.min(size.y) / 4.0 * 10.0).round() / 10.0).max(1.0);
     Some(match kind {
         ReliefKind::Solid => ReliefLayer::Solid { path: outline, level: 0.0, lift: 4.0, dome: reach },
         ReliefKind::Over => ReliefLayer::Over { path: outline, lift: 4.0, dome: reach },
@@ -280,16 +281,18 @@ fn new_layer(outline: Vec<PathCmd>, kind: ReliefKind) -> Option<ReliefLayer> {
 /// The size of the box around a path's points, control points included:
 /// close enough for picking a default.
 fn control_size(path: &[PathCmd]) -> Vec2 {
-    let points = path.iter().flat_map(|cmd| match *cmd {
-        PathCmd::MoveTo(p) | PathCmd::LineTo(p) => vec![p],
-        PathCmd::QuadTo(c, p) => vec![c, p],
-        PathCmd::CubicTo(a, b, p) => vec![a, b, p],
-        PathCmd::Close => vec![],
-    });
     let (mut lo, mut hi) = (Vec2::new(f32::MAX, f32::MAX), Vec2::new(f32::MIN, f32::MIN));
-    for p in points {
+    let mut see = |p: Vec2| {
         lo = Vec2::new(lo.x.min(p.x), lo.y.min(p.y));
         hi = Vec2::new(hi.x.max(p.x), hi.y.max(p.y));
+    };
+    for cmd in path {
+        match *cmd {
+            PathCmd::MoveTo(p) | PathCmd::LineTo(p) => see(p),
+            PathCmd::QuadTo(c, p) => [c, p].into_iter().for_each(&mut see),
+            PathCmd::CubicTo(a, b, p) => [a, b, p].into_iter().for_each(&mut see),
+            PathCmd::Close => {}
+        }
     }
     if lo.x > hi.x { Vec2::new(0.0, 0.0) } else { Vec2::new(hi.x - lo.x, hi.y - lo.y) }
 }
@@ -389,6 +392,16 @@ mod tests {
         );
         let line = ReliefEdit::Add { path: 0, kind: ReliefKind::Line };
         assert_eq!(relief_edit(&project, STAGE, GROUND, line), None, "a line needs points");
+    }
+
+    #[test]
+    fn a_new_layers_reach_is_what_its_field_shows() {
+        let outline = backstage_core::shape::rect_path(Vec2::new(0.0, 0.0), Vec2::new(45.0, 80.0));
+        let Some(ReliefLayer::Soft { width, .. }) = new_layer(outline, ReliefKind::Soft) else { panic!() };
+        assert_eq!(width, 11.3, "45 / 4 is 11.25, which a one-decimal field can't show");
+        let dot = vec![PathCmd::MoveTo(Vec2::new(3.0, 3.0))];
+        let Some(ReliefLayer::Over { dome, .. }) = new_layer(dot, ReliefKind::Over) else { panic!() };
+        assert_eq!(dome, 1.0, "at least 1");
     }
 
     #[test]

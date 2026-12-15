@@ -669,7 +669,7 @@ struct MaterialFields {
 /// material with its change.
 fn material_fields(
     grid: &gtk::Grid,
-    mut row: i32,
+    row: &mut i32,
     model: &Rc<RefCell<PropertiesModel>>,
     sender: &ComponentSender<Properties>,
     quiet: &Rc<Cell<bool>>,
@@ -677,9 +677,9 @@ fn material_fields(
 ) -> MaterialFields {
     let mut attach = |key: &str, widget: &gtk::Widget| {
         let key = key_label(key);
-        grid.attach(&key, 0, row, 1, 1);
-        grid.attach(widget, 1, row, 1, 1);
-        row += 1;
+        grid.attach(&key, 0, *row, 1, 1);
+        grid.attach(widget, 1, *row, 1, 1);
+        *row += 1;
         KeyRow { key, widget: widget.clone() }
     };
     let name = gtk::Entry::new();
@@ -707,7 +707,8 @@ fn material_fields(
     note.set_xalign(0.0);
     note.set_wrap(true);
     note.add_css_class("dim-label");
-    grid.attach(&note, 1, row, 1, 1);
+    grid.attach(&note, 1, *row, 1, 1);
+    *row += 1;
 
     // Nothing while the panel shows the model: setting a widget isn't an
     // edit, even when it can't show the value exactly.
@@ -849,8 +850,11 @@ struct LightingWidgets {
 
 /// Whether a spin button showing `digits` decimals moved visibly from
 /// `old`: setting one to a value it can't show exactly isn't an edit.
+/// Compared as the text each shows (Rust rounds as GTK's printf does), so
+/// leaving a field showing 11.2 for 11.25 doesn't count as a change.
 fn moved(old: f32, new: f64, digits: u32) -> bool {
-    (old as f64 - new).abs() >= 0.5 * 10f64.powi(-(digits as i32))
+    let digits = digits as usize;
+    format!("{:.digits$}", old as f64) != format!("{new:.digits$}")
 }
 
 /// Shows `value` in `spin`, widening its range first if it lies outside:
@@ -1453,16 +1457,17 @@ impl SimpleComponent for Properties {
         node_grid.attach(&material_key, 0, row, 1, 1);
         node_grid.attach(&material, 1, row, 1, 1);
         let material_row = KeyRow { key: material_key, widget: material.clone().upcast() };
-        let shared = material_fields(&node_grid, row + 1, &model.model, &sender, &model.quiet, node_material);
+        let mut next = row + 1;
+        let shared =
+            material_fields(&node_grid, &mut next, &model.model, &sender, &model.quiet, node_material);
         // The shared material's name is edited here, beside the picker's.
         shared.name_row.key.set_label("Name");
-        // Under the material's seven rows.
-        let relief = relief_section(&node_grid, row + 8, &sender, &model.quiet);
+        let relief = relief_section(&node_grid, next, &sender, &model.quiet);
 
         // Material page.
         let material_grid = grid();
         let inspected =
-            material_fields(&material_grid, 0, &model.model, &sender, &model.quiet, inspected_material);
+            material_fields(&material_grid, &mut 0, &model.model, &sender, &model.quiet, inspected_material);
 
         // Document page.
         let doc_grid = grid();
@@ -1630,7 +1635,7 @@ impl SimpleComponent for Properties {
                 // counts, so focusing a field never edits it.
                 let changed = match (view.props.get(property), value, number_spec(property)) {
                     (Value::Number(old), Value::Number(new), Some(spec)) => {
-                        (old as f64 - new as f64).abs() >= 0.5 * 10f64.powi(-(spec.digits as i32))
+                        moved(old, new as f64, spec.digits)
                     }
                     (old, new, _) => old != new,
                 };
@@ -2018,6 +2023,19 @@ mod tests {
         let mut edited = project.clone();
         cmd.apply(&mut edited).unwrap();
         assert_eq!(edited.settings, settings);
+    }
+
+    #[test]
+    fn a_field_moves_only_when_what_it_shows_changes() {
+        // 11.25 shows as 11.2 (rounded half to even, as GTK's printf does);
+        // leaving the field sets it to 11.2, which isn't an edit.
+        assert!(!moved(11.25, 11.2, 1));
+        assert!(!moved(0.35, 0.3, 1), "0.35 is a little under, so it shows 0.3");
+        assert!(!moved(14.0, 14.0, 1));
+        assert!(moved(11.25, 11.3, 1));
+        assert!(moved(14.0, 14.1, 1));
+        assert!(!moved(48.4, 48.0, 0), "whole numbers");
+        assert!(moved(48.6, 48.0, 0));
     }
 
     #[test]
