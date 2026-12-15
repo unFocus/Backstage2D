@@ -1034,8 +1034,10 @@ impl App {
     /// Turns a properties change into an entry for the stage (or, for the
     /// grid, a prefs change). Nothing is sent if it wouldn't change anything.
     fn on_properties(&mut self, out: PropertiesOutput) {
-        if let PropertiesOutput::EditPrefs(prefs) = out {
-            return self.set_prefs(|p| *p = prefs);
+        if let PropertiesOutput::EditGrid(edit) = out {
+            // Applied to the prefs as they are now, not as Properties last
+            // showed them.
+            return self.set_prefs(|p| *p = properties::grid_edit(p, edit).unwrap_or(*p));
         }
         let Some(copy) = &self.copy else { return };
         let project = copy.document().project();
@@ -1046,7 +1048,7 @@ impl App {
             }
             PropertiesOutput::Rename { node, name } => properties::rename(project, comp, node, &name),
             PropertiesOutput::EditSettings(settings) => properties::settings_edit(project, settings),
-            PropertiesOutput::EditPrefs(_) => None,
+            PropertiesOutput::EditGrid(_) => unreachable!("handled above: prefs aren't entries"),
             PropertiesOutput::EditPublish { title, output } => {
                 properties::publish_edit(project, title.as_deref(), output.as_deref())
             }

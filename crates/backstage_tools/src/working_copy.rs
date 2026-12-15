@@ -693,6 +693,8 @@ mod tests {
     #[test]
     fn restore_reads_the_asset_files_again() {
         let (project, files, opened) = with_font();
+        let snap = EditorPrefs { spatial_snap: true, ..Default::default() };
+        backstage_core::save_with_prefs(&project, &snap, &opened).unwrap();
         let rdir = tempdir();
         let recovery = Recovery::create(rdir.clone(), &project, Some(&opened)).unwrap();
         let mut copy =
@@ -701,6 +703,7 @@ mod tests {
         drop(copy);
         let restored = WorkingCopy::restore(&rdir).unwrap();
         assert_eq!(restored.assets(), &files);
+        assert_eq!(restored.prefs(), &snap, "the saved prefs come back too");
         drop(restored);
 
         // A file gone since is left out; the rest of the document comes back.

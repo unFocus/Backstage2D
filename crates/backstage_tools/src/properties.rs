@@ -575,7 +575,7 @@ pub enum PropertiesMsg {
     Edited(Property, Value),
     Renamed(String),
     SettingsEdited(ProjectSettings),
-    PrefsEdited(EditorPrefs),
+    GridEdited(GridEdit),
     /// The publish title or movie file entry was committed.
     PublishEdited {
         title: Option<String>,
@@ -606,12 +606,32 @@ pub enum ReliefAsk {
     Remove,
 }
 
+/// A change to one of the document view's grid fields (editor prefs, not
+/// an edit: `PropertiesOutput::EditGrid`). Only the field the widget shows
+/// travels, so a stale copy of the other prefs (the timeline's,
+/// changed meanwhile) can't be written back.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum GridEdit {
+    Spacing(f32),
+    Snap(bool),
+}
+
+/// `prefs` with `edit` applied, or `None` if nothing would change.
+pub fn grid_edit(prefs: &EditorPrefs, edit: GridEdit) -> Option<EditorPrefs> {
+    let mut next = *prefs;
+    match edit {
+        GridEdit::Spacing(spacing) => next.spatial_grid = spacing,
+        GridEdit::Snap(on) => next.spatial_snap = on,
+    }
+    (next != *prefs).then_some(next)
+}
+
 #[derive(Debug)]
 pub enum PropertiesOutput {
     EditRest { node: NodeId, property: Property, value: Value },
     Rename { node: NodeId, name: String },
     EditSettings(ProjectSettings),
-    EditPrefs(EditorPrefs),
+    EditGrid(GridEdit),
     EditPublish { title: Option<String>, output: Option<String> },
     EditLighting { owner: LightingOwner, lighting: Option<Lighting> },
     OwnLighting { scene: StateId, own: bool },
@@ -1558,25 +1578,28 @@ impl SimpleComponent for Properties {
             }
         });
 
-        // The grid's two fields report the whole editor prefs likewise.
+        // The grid's two fields are editor prefs, not settings: each reports
+        // only its own field, and never while the view shows the prefs (a
+        // fractional spacing shown in a whole-number field mustn't round).
         let prefs_now = {
-            let model = model.model.clone();
+            let (model, quiet) = (model.model.clone(), model.quiet.clone());
             move || match &*model.borrow() {
-                PropertiesModel::Document(doc) => Some(doc.prefs),
+                PropertiesModel::Document(doc) if !quiet.get() => Some(doc.prefs),
                 _ => None,
             }
         };
         let (s, now) = (sender.clone(), prefs_now.clone());
         grid_spacing.connect_value_changed(move |w| {
-            if let Some(prefs) = now() {
-                let spatial_grid = w.value().round() as f32;
-                s.input(PropertiesMsg::PrefsEdited(EditorPrefs { spatial_grid, ..prefs }));
+            if let Some(prefs) = now()
+                && moved(prefs.spatial_grid, w.value(), 0)
+            {
+                s.input(PropertiesMsg::GridEdited(GridEdit::Spacing(w.value().round() as f32)));
             }
         });
         let (s, now) = (sender.clone(), prefs_now);
         grid_snap.connect_active_notify(move |w| {
-            if let Some(prefs) = now() {
-                s.input(PropertiesMsg::PrefsEdited(EditorPrefs { spatial_snap: w.is_active(), ..prefs }));
+            if now().is_some_and(|prefs| prefs.spatial_snap != w.is_active()) {
+                s.input(PropertiesMsg::GridEdited(GridEdit::Snap(w.is_active())));
             }
         });
 
@@ -1653,11 +1676,9 @@ impl SimpleComponent for Properties {
                     let _ = sender.output(PropertiesOutput::EditSettings(settings));
                 }
             }
-            PropertiesMsg::PrefsEdited(prefs) => {
-                if let PropertiesModel::Document(doc) = &*model
-                    && prefs != doc.prefs
-                {
-                    let _ = sender.output(PropertiesOutput::EditPrefs(prefs));
+            PropertiesMsg::GridEdited(edit) => {
+                if matches!(&*model, PropertiesModel::Document(_)) {
+                    let _ = sender.output(PropertiesOutput::EditGrid(edit));
                 }
             }
             PropertiesMsg::PublishEdited { title, output } => {
@@ -2063,6 +2084,23 @@ mod tests {
         let mut edited = project.clone();
         cmd.apply(&mut edited).unwrap();
         assert_eq!(edited.compositions[&STAGE].nodes[&GROUND].name, "floor");
+    }
+
+    #[test]
+    fn grid_edits_change_only_their_field() {
+        // The timeline hid its keys and changed the time grid since
+        // Properties last showed the prefs: a grid edit keeps both.
+        let now = EditorPrefs {
+            hide_keys: true,
+            time_grid: backstage_core::TimeGrid::new(24),
+            ..Default::default()
+        };
+        let spaced = grid_edit(&now, GridEdit::Spacing(25.0)).unwrap();
+        assert_eq!(spaced, EditorPrefs { spatial_grid: 25.0, ..now });
+        let snapped = grid_edit(&now, GridEdit::Snap(true)).unwrap();
+        assert_eq!(snapped, EditorPrefs { spatial_snap: true, ..now });
+        assert_eq!(grid_edit(&now, GridEdit::Spacing(now.spatial_grid)), None, "unchanged");
+        assert_eq!(grid_edit(&now, GridEdit::Snap(now.spatial_snap)), None, "unchanged");
     }
 
     #[test]

@@ -862,7 +862,7 @@ mod tests {
     }
 
     #[test]
-    fn renames_timing_settings_and_prefs() {
+    fn renames_timing_and_settings() {
         let (p, _) = round_trip(RenameNode { comp: STAGE, node: GROUND, name: "floor".into() });
         assert_eq!(p.compositions[&STAGE].nodes[&GROUND].name, "floor");
 
