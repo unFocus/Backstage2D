@@ -8,8 +8,12 @@
 //! - Content inside an instance always picks the instance; it belongs to
 //!   another composition.
 //! - Locked nodes are skipped, so the click reaches what's under them.
+//! - Lights draw nothing, so they're picked by their markers (DE-40),
+//!   which the stage draws over all the art: a click near one picks it
+//!   first, a marquee takes it when its centre is inside, and its marker
+//!   is its box.
 
-use backstage_core::{Composition, DrawItem, NodeFlags, NodeId, Scene, Vec2};
+use backstage_core::{Composition, DrawItem, LightItem, NodeFlags, NodeId, Scene, Vec2};
 use backstage_render::pick::{Rect, hit_item, item_bounds, item_bounds_in};
 use backstage_render::text::Typesetter;
 use std::collections::BTreeMap;
@@ -21,13 +25,29 @@ pub struct Picker<'c> {
     typesetter: &'c Typesetter,
     flags: BTreeMap<NodeId, NodeFlags>,
     parents: BTreeMap<NodeId, NodeId>,
+    /// How far a light's marker reaches from its centre, in stage units.
+    marker: f32,
 }
 
 impl<'c> Picker<'c> {
-    pub fn new(comp: &'c Composition, typesetter: &'c Typesetter) -> Self {
+    /// `marker`: how far a light's marker reaches from its centre, in stage
+    /// units (it's a fixed size on screen, so this follows the zoom).
+    pub fn new(comp: &'c Composition, typesetter: &'c Typesetter, marker: f32) -> Self {
         let parents =
             comp.nodes.iter().flat_map(|(&id, node)| node.children.iter().map(move |&c| (c, id))).collect();
-        Self { comp, typesetter, flags: backstage_core::editor::effective(comp), parents }
+        Self { comp, typesetter, flags: backstage_core::editor::effective(comp), parents, marker }
+    }
+
+    fn is_locked(&self, owner: NodeId) -> bool {
+        self.flags.get(&owner).is_some_and(|f| f.locked)
+    }
+
+    /// The stage box of a light's marker.
+    fn marker_rect(&self, light: &LightItem) -> Rect {
+        Rect {
+            min: light.position - Vec2::splat(self.marker),
+            max: light.position + Vec2::splat(self.marker),
+        }
     }
 
     /// The node of this composition that drew `item`: itself, or the
@@ -53,29 +73,48 @@ impl<'c> Picker<'c> {
 
     /// The node a click at stage point `at` selects, if any: the topmost
     /// unlocked item hit, within `slop` stage units of a stroke.
+    /// Light markers are over the art, so they come first: the nearest
+    /// unlocked one within reach.
     pub fn pick(&self, scene: &Scene, at: Vec2, deep: bool, slop: f32) -> Option<NodeId> {
-        scene
-            .items
+        let light = scene
+            .lights
             .iter()
-            .rev()
-            .filter(|item| !self.flags.get(&Self::owner(item)).is_some_and(|f| f.locked))
-            .find(|item| hit_item(item, at, slop, self.typesetter))
-            .map(|item| self.target(Self::owner(item), deep))
+            .filter(|light| !self.is_locked(light.top))
+            .map(|light| (light, light.position.distance(at)))
+            .filter(|(_, d)| *d <= self.marker)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(light, _)| light.top);
+        light
+            .or_else(|| {
+                scene
+                    .items
+                    .iter()
+                    .rev()
+                    .filter(|item| !self.is_locked(Self::owner(item)))
+                    .find(|item| hit_item(item, at, slop, self.typesetter))
+                    .map(Self::owner)
+            })
+            .map(|owner| self.target(owner, deep))
     }
 
     /// What a marquee over stage rect `rect` selects: every unlocked node
     /// whose items' bounds touch it, picked by the same rule as a click
     /// (`deep`: Ctrl), each once, bottom to top.
     pub fn in_rect(&self, scene: &Scene, rect: Rect, deep: bool) -> Vec<NodeId> {
+        let items = scene
+            .items
+            .iter()
+            .filter(|item| item_bounds(item, self.typesetter).is_some_and(|b| b.intersects(rect)))
+            .map(Self::owner);
+        // Lights' markers are drawn over everything; a light counts when
+        // its centre is inside.
+        let lights = scene.lights.iter().filter(|light| rect.contains(light.position)).map(|light| light.top);
         let mut nodes = Vec::new();
-        for item in &scene.items {
-            if self.flags.get(&Self::owner(item)).is_some_and(|f| f.locked) {
+        for owner in items.chain(lights) {
+            if self.is_locked(owner) {
                 continue;
             }
-            if !item_bounds(item, self.typesetter).is_some_and(|b| b.intersects(rect)) {
-                continue;
-            }
-            let node = self.target(Self::owner(item), deep);
+            let node = self.target(owner, deep);
             // Painter's order: a node drawn again higher up moves up.
             nodes.retain(|n| *n != node);
             nodes.push(node);
@@ -86,12 +125,25 @@ impl<'c> Picker<'c> {
     /// Bounds on the stage of everything `node` draws (its whole subtree),
     /// or `None` if it draws nothing.
     pub fn bounds(&self, scene: &Scene, node: NodeId) -> Option<Rect> {
-        scene
+        let items = scene
             .items
             .iter()
             .filter(|item| self.is_within(Self::owner(item), node))
-            .filter_map(|item| item_bounds(item, self.typesetter))
-            .reduce(Rect::union)
+            .filter_map(|item| item_bounds(item, self.typesetter));
+        let lights = self.lights_within(scene, node).map(|light| self.marker_rect(light));
+        items.chain(lights).reduce(Rect::union)
+    }
+
+    /// Whether `node`'s subtree draws nothing but holds lights: a light, or
+    /// a group of them.
+    pub fn draws_only_lights(&self, scene: &Scene, node: NodeId) -> bool {
+        self.lights_within(scene, node).next().is_some()
+            && !scene.items.iter().any(|item| self.is_within(Self::owner(item), node))
+    }
+
+    /// The lights `node`'s subtree holds (or, for an instance, shows).
+    fn lights_within<'s>(&'s self, scene: &'s Scene, node: NodeId) -> impl Iterator<Item = &'s LightItem> {
+        scene.lights.iter().filter(move |light| self.is_within(light.top, node))
     }
 
     /// The box around everything `node` draws, in the node's own space
@@ -102,12 +154,18 @@ impl<'c> Picker<'c> {
             return None;
         }
         let into_node = world.inverse();
-        scene
+        let items = scene
             .items
             .iter()
             .filter(|item| self.is_within(Self::owner(item), node))
-            .filter_map(|item| item_bounds_in(item, into_node, self.typesetter))
-            .reduce(Rect::union)
+            .filter_map(|item| item_bounds_in(item, into_node, self.typesetter));
+        // A marker is square on screen; in the node's space, the box around it.
+        let lights = self.lights_within(scene, node).filter_map(|light| {
+            let r = self.marker_rect(light);
+            let corners = [r.min, Vec2::new(r.max.x, r.min.y), r.max, Vec2::new(r.min.x, r.max.y)];
+            Rect::around(corners.map(|c| into_node.transform_point2(c)))
+        });
+        items.chain(lights).reduce(Rect::union)
     }
 
     /// Whether `node` is `ancestor` or below it.
@@ -157,13 +215,14 @@ mod tests {
     /// The centre of what `node` draws.
     fn centre(project: &Project, node: NodeId) -> Vec2 {
         let scene = scene(project);
-        let b = Picker::new(&project.compositions[&STAGE], &Typesetter::new()).bounds(&scene, node).unwrap();
+        let b =
+            Picker::new(&project.compositions[&STAGE], &Typesetter::new(), 0.0).bounds(&scene, node).unwrap();
         (b.min + b.max) / 2.0
     }
 
     fn pick(project: &Project, at: Vec2, deep: bool) -> Option<NodeId> {
         let scene = scene(project);
-        Picker::new(&project.compositions[&STAGE], &Typesetter::new()).pick(&scene, at, deep, 0.0)
+        Picker::new(&project.compositions[&STAGE], &Typesetter::new(), 0.0).pick(&scene, at, deep, 0.0)
     }
 
     #[test]
@@ -207,7 +266,7 @@ mod tests {
         Command::Batch(vec![top, Command::SetRest { comp: STAGE, node: GROUND, rest: over }])
             .apply(&mut project)
             .unwrap();
-        let ground = Picker::new(&project.compositions[&STAGE], &Typesetter::new())
+        let ground = Picker::new(&project.compositions[&STAGE], &Typesetter::new(), 0.0)
             .bounds(&scene(&project), GROUND)
             .unwrap();
         assert!(ground.min.y <= ball.y && ball.y <= ground.max.y, "the ground now covers the ball");
@@ -218,7 +277,7 @@ mod tests {
 
     fn marquee(project: &Project, min: Vec2, max: Vec2, deep: bool) -> Vec<NodeId> {
         let scene = scene(project);
-        Picker::new(&project.compositions[&STAGE], &Typesetter::new()).in_rect(
+        Picker::new(&project.compositions[&STAGE], &Typesetter::new(), 0.0).in_rect(
             &scene,
             backstage_render::pick::Rect { min, max },
             deep,
@@ -259,7 +318,7 @@ mod tests {
         ground.rest.transform.rotation = 30.0;
         ground.rest.transform.position = Vec2::new(5.0, 7.0);
         let scene = scene(&project);
-        let local = Picker::new(&project.compositions[&STAGE], &Typesetter::new())
+        let local = Picker::new(&project.compositions[&STAGE], &Typesetter::new(), 0.0)
             .local_bounds(&scene, GROUND)
             .unwrap();
         // The rect as drawn in its shape, whatever the node's transform.
@@ -267,12 +326,114 @@ mod tests {
         assert!(local.max.abs_diff_eq(Vec2::new(550.0, 400.0), 1e-3), "{local:?}");
     }
 
+    const LAMP: NodeId = NodeId::from_raw(0x1a3b);
+    const LAMP_AT: Vec2 = Vec2::new(60.0, 50.0);
+    /// Markers reach this far, in stage units.
+    const MARKER: f32 = 10.0;
+
+    /// The sample with a light on top at `LAMP_AT`, in a new group if
+    /// `grouped`.
+    fn with_lamp(grouped: bool) -> Project {
+        let mut project = if grouped { self::grouped() } else { sample::bounce() };
+        let light = backstage_core::edit::new_light(Vec2::new(550.0, 400.0));
+        backstage_core::edit::place_light(&project, STAGE, LAMP, LAMP_AT, light)
+            .unwrap()
+            .apply(&mut project)
+            .unwrap();
+        if grouped {
+            Command::MoveNode { comp: STAGE, node: LAMP, parent: GROUP, index: 1 }
+                .apply(&mut project)
+                .unwrap();
+        }
+        project
+    }
+
+    fn picker<'a>(project: &'a Project, typesetter: &'a Typesetter) -> Picker<'a> {
+        Picker::new(&project.compositions[&STAGE], typesetter, MARKER)
+    }
+
+    #[test]
+    fn a_light_is_picked_by_its_marker_over_the_art() {
+        let ts = Typesetter::new();
+        let mut project = with_lamp(false);
+        let scene = scene(&project);
+        let picker = picker(&project, &ts);
+        assert_eq!(picker.pick(&scene, LAMP_AT + Vec2::new(6.0, -6.0), false, 0.0), Some(LAMP));
+        assert_eq!(picker.pick(&scene, LAMP_AT + Vec2::new(11.0, 0.0), false, 0.0), None, "out of reach");
+        // Over the ground, the marker still wins: it's drawn on top.
+        let ground = centre(&project, GROUND);
+        Command::SetRest { comp: STAGE, node: LAMP, rest: backstage_core::Props::at(ground.x, ground.y) }
+            .apply(&mut project)
+            .unwrap();
+        let scene = self::scene(&project);
+        let picker = self::picker(&project, &ts);
+        assert_eq!(picker.pick(&scene, ground, false, 0.0), Some(LAMP));
+        let lock = NodeFlags { locked: true, ..Default::default() };
+        Command::SetNodeFlags { comp: STAGE, node: LAMP, flags: lock }.apply(&mut project).unwrap();
+        let scene = self::scene(&project);
+        assert_eq!(
+            self::picker(&project, &ts).pick(&scene, ground, false, 0.0),
+            Some(GROUND),
+            "locked: through it"
+        );
+    }
+
+    #[test]
+    fn a_light_in_a_group_picks_the_group_unless_deep() {
+        let ts = Typesetter::new();
+        let project = with_lamp(true);
+        let scene = scene(&project);
+        let picker = picker(&project, &ts);
+        assert_eq!(picker.pick(&scene, LAMP_AT, false, 0.0), Some(GROUP));
+        assert_eq!(picker.pick(&scene, LAMP_AT, true, 0.0), Some(LAMP));
+    }
+
+    #[test]
+    fn a_light_inside_an_instance_picks_the_instance() {
+        let ts = Typesetter::new();
+        let project = sample::lit();
+        let scene = scene(&project);
+        let light = scene.lights.first().expect("the lit sample's balls carry lights");
+        assert_ne!(light.top, light.node, "inside an instance");
+        let picker = picker(&project, &ts);
+        assert_eq!(picker.pick(&scene, light.position, true, 0.0), Some(light.top));
+    }
+
+    #[test]
+    fn a_marquee_takes_a_light_by_its_centre() {
+        let ts = Typesetter::new();
+        let project = with_lamp(false);
+        let scene = scene(&project);
+        let picker = picker(&project, &ts);
+        let around =
+            |min: Vec2, max: Vec2| picker.in_rect(&scene, backstage_render::pick::Rect { min, max }, false);
+        assert_eq!(around(LAMP_AT - 1.0, LAMP_AT + 1.0), [LAMP]);
+        assert_eq!(around(LAMP_AT + 2.0, LAMP_AT + 8.0), [], "over its marker but not its centre");
+    }
+
+    #[test]
+    fn a_lights_box_is_its_marker() {
+        let ts = Typesetter::new();
+        let project = with_lamp(true);
+        let scene = scene(&project);
+        let picker = picker(&project, &ts);
+        let b = picker.bounds(&scene, LAMP).unwrap();
+        assert_eq!((b.min, b.max), (LAMP_AT - MARKER, LAMP_AT + MARKER));
+        let local = picker.local_bounds(&scene, LAMP).unwrap();
+        assert_eq!((local.min, local.max), (Vec2::splat(-MARKER), Vec2::splat(MARKER)), "around its origin");
+        let group = picker.bounds(&scene, GROUP).unwrap();
+        assert!(
+            group.min.cmple(b.min).all() && group.max.cmpge(b.max).all(),
+            "a group's box holds its lights"
+        );
+    }
+
     #[test]
     fn bounds_cover_a_nodes_whole_subtree() {
         let project = grouped();
         let scene = scene(&project);
         let typesetter = Typesetter::new();
-        let picker = Picker::new(&project.compositions[&STAGE], &typesetter);
+        let picker = Picker::new(&project.compositions[&STAGE], &typesetter, 0.0);
         let ground = scene
             .items
             .iter()

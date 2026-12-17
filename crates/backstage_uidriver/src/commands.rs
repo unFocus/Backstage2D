@@ -32,8 +32,11 @@ pub enum Key {
     Z,
     /// With ctrl: grid snapping.
     Apostrophe,
-    /// With ctrl: the stage's next view; with shift too, the preview light.
+    /// Alone: the light tool. With ctrl: the stage's next view; with shift
+    /// too, the preview light.
     L,
+    /// The select tool.
+    V,
     /// With shift: File → Publish.
     F12,
 }
@@ -56,6 +59,7 @@ impl Key {
             "z" => Key::Z,
             "apostrophe" => Key::Apostrophe,
             "l" => Key::L,
+            "v" => Key::V,
             "f12" => Key::F12,
             _ => bail!("unknown key {name:?}"),
         })
@@ -80,6 +84,7 @@ impl Key {
             Key::Z => 44,
             Key::Apostrophe => 40,
             Key::L => 38,
+            Key::V => 47,
             Key::F12 => 88,
         }
     }
@@ -212,6 +217,7 @@ mod tests {
         assert_eq!(parse("key n down").unwrap(), Some(Command::Key { key: Key::N, pressed: true }));
         assert_eq!(parse("key w up").unwrap(), Some(Command::Key { key: Key::W, pressed: false }));
         assert_eq!(parse("key l down").unwrap(), Some(Command::Key { key: Key::L, pressed: true }));
+        assert_eq!(parse("key v up").unwrap(), Some(Command::Key { key: Key::V, pressed: false }));
         assert_eq!(parse("scroll -3").unwrap(), Some(Command::Scroll(-3)));
         assert!(parse("scroll").is_err());
         assert_eq!(parse("shot /tmp/a.png").unwrap(), Some(Command::Shot("/tmp/a.png".into())));

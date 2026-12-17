@@ -34,6 +34,11 @@ impl Rect {
         Rect { min: self.min.min(other.min), max: self.max.max(other.max) }
     }
 
+    /// Whether `point` is inside or on the edge.
+    pub fn contains(self, point: Vec2) -> bool {
+        self.min.cmple(point).all() && point.cmple(self.max).all()
+    }
+
     /// Whether the two overlap or touch.
     pub fn intersects(self, other: Rect) -> bool {
         self.min.cmple(other.max).all() && other.min.cmple(self.max).all()

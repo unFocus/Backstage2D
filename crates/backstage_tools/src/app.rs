@@ -14,6 +14,7 @@ use crate::smoke::{self, SmokeStep, SmokeTest};
 use crate::stage_view::StageView;
 use crate::supervisor::{StageEvent, Supervisor};
 use crate::timeline::{Playhead, Timeline, TimelineModel, TimelineMsg, TimelineOutput, pick_animation};
+use crate::tools::{self, ToolState, ToolStrip, ToolStripMsg, ToolStripOutput};
 use crate::tree;
 use crate::ui_driver::UiDriver;
 use crate::web_publish;
@@ -23,7 +24,7 @@ use backstage_core::{
     Animation, AssetFiles, AssetId, CompId, EditorPrefs, Entry, MaterialId, NodeId, NodeKind, Project, Time,
     TimeGrid, Vec2, ViewMode,
 };
-use backstage_protocol::{CursorKind, Modifiers, PointerAt, PointerEvent, ToStage};
+use backstage_protocol::{CursorKind, Modifiers, PointerAt, PointerEvent, ToStage, Tool};
 use gtk::{gdk, gio, glib, prelude::*};
 use relm4::actions::{AccelsPlus, ActionName, RelmAction};
 use relm4::prelude::*;
@@ -51,7 +52,7 @@ fn cursor_name(cursor: CursorKind) -> &'static str {
         CursorKind::ResizeEw => "ew-resize",
         CursorKind::ResizeNwse => "nwse-resize",
         CursorKind::ResizeNesw => "nesw-resize",
-        CursorKind::Rotate => "crosshair",
+        CursorKind::Rotate | CursorKind::Crosshair => "crosshair",
     }
 }
 
@@ -186,6 +187,10 @@ pub struct App {
     /// The edited composition's animation and clock; the stage mirrors it.
     playhead: Playhead,
     properties: Controller<Properties>,
+    /// The tool strip at the stage's left edge.
+    tool_strip: Controller<ToolStrip>,
+    /// The tool: the editor's, which the stage mirrors (ADR 0005).
+    tools: ToolState,
     /// The selected nodes of the edited composition, in order, the last
     /// one primary. The editor owns it; the stage mirrors it (ADR 0005).
     selection: Vec<NodeId>,
@@ -243,6 +248,8 @@ pub enum AppMsg {
     NextView,
     /// Ctrl+Shift+L: the preview light on or off (DE-50).
     TogglePreviewLight,
+    /// V, L, or the tool strip: what a press on the stage does.
+    SetTool(Tool),
     /// Arrow keys: move the selection by this many stage pixels.
     Nudge(f32, f32),
     Timeline(TimelineOutput),
@@ -406,66 +413,71 @@ impl SimpleComponent for App {
                         set_resize_end_child: false,
 
                         #[wrap(Some)]
-                        set_start_child = &gtk::Overlay {
-                            #[local_ref]
-                            stage_view -> StageView {
-                                add_controller = gtk::EventControllerMotion {
-                                    connect_motion[sender] => move |c, x, y| {
-                                        let state = c.current_event_state();
-                                        // Held: the drag gesture below reports moves.
-                                        if !state.contains(gdk::ModifierType::BUTTON1_MASK) {
-                                            sender.input(AppMsg::Pointer(PointerEvent::Move(pointer_at(state, x, y))));
-                                        }
+                        set_start_child = &gtk::Box {
+                            set_orientation: gtk::Orientation::Horizontal,
+                            append: &tool_strip_widget,
+                            gtk::Overlay {
+                                set_hexpand: true,
+                                #[local_ref]
+                                stage_view -> StageView {
+                                    add_controller = gtk::EventControllerMotion {
+                                        connect_motion[sender] => move |c, x, y| {
+                                            let state = c.current_event_state();
+                                            // Held: the drag gesture below reports moves.
+                                            if !state.contains(gdk::ModifierType::BUTTON1_MASK) {
+                                                sender.input(AppMsg::Pointer(PointerEvent::Move(pointer_at(state, x, y))));
+                                            }
+                                        },
+                                        connect_leave[sender] => move |c| {
+                                            // While held, the stage keeps getting moves (the
+                                            // press grabs the pointer); it hasn't really left.
+                                            if !c.current_event_state().contains(gdk::ModifierType::BUTTON1_MASK) {
+                                                sender.input(AppMsg::Pointer(PointerEvent::Leave));
+                                            }
+                                        },
                                     },
-                                    connect_leave[sender] => move |c| {
-                                        // While held, the stage keeps getting moves (the
-                                        // press grabs the pointer); it hasn't really left.
-                                        if !c.current_event_state().contains(gdk::ModifierType::BUTTON1_MASK) {
-                                            sender.input(AppMsg::Pointer(PointerEvent::Leave));
-                                        }
+                                    // The primary button, and moves while it's held (also
+                                    // outside the stage section: the press grabs the pointer).
+                                    add_controller = gtk::GestureDrag {
+                                        connect_drag_begin[sender] => move |g, x, y| {
+                                            let at = pointer_at(g.current_event_state(), x, y);
+                                            sender.input(AppMsg::Pointer(PointerEvent::Down(at)));
+                                        },
+                                        connect_drag_update[sender] => move |g, dx, dy| {
+                                            let Some((x, y)) = g.start_point() else { return };
+                                            let at = pointer_at(g.current_event_state(), x + dx, y + dy);
+                                            sender.input(AppMsg::Pointer(PointerEvent::Move(at)));
+                                        },
+                                        connect_drag_end[sender] => move |g, dx, dy| {
+                                            let Some((x, y)) = g.start_point() else { return };
+                                            let at = pointer_at(g.current_event_state(), x + dx, y + dy);
+                                            sender.input(AppMsg::Pointer(PointerEvent::Up(at)));
+                                        },
                                     },
                                 },
-                                // The primary button, and moves while it's held (also
-                                // outside the stage section: the press grabs the pointer).
-                                add_controller = gtk::GestureDrag {
-                                    connect_drag_begin[sender] => move |g, x, y| {
-                                        let at = pointer_at(g.current_event_state(), x, y);
-                                        sender.input(AppMsg::Pointer(PointerEvent::Down(at)));
-                                    },
-                                    connect_drag_update[sender] => move |g, dx, dy| {
-                                        let Some((x, y)) = g.start_point() else { return };
-                                        let at = pointer_at(g.current_event_state(), x + dx, y + dy);
-                                        sender.input(AppMsg::Pointer(PointerEvent::Move(at)));
-                                    },
-                                    connect_drag_end[sender] => move |g, dx, dy| {
-                                        let Some((x, y)) = g.start_point() else { return };
-                                        let at = pointer_at(g.current_event_state(), x + dx, y + dy);
-                                        sender.input(AppMsg::Pointer(PointerEvent::Up(at)));
-                                    },
+                                add_overlay: crumbs_widget,
+                                add_overlay = &gtk::Label {
+                                    add_css_class: "backstage-stage-status",
+                                    set_halign: gtk::Align::Start,
+                                    set_valign: gtk::Align::End,
+                                    set_margin_all: 8,
+                                    #[watch]
+                                    set_label: &format!("{} · {}", model.status, frame_rate(model.fps)),
                                 },
-                            },
-                            add_overlay: crumbs_widget,
-                            add_overlay = &gtk::Label {
-                                add_css_class: "backstage-stage-status",
-                                set_halign: gtk::Align::Start,
-                                set_valign: gtk::Align::End,
-                                set_margin_all: 8,
-                                #[watch]
-                                set_label: &format!("{} · {}", model.status, frame_rate(model.fps)),
-                            },
-                            add_overlay = &gtk::Label {
-                                add_css_class: "backstage-stage-banner",
-                                set_halign: gtk::Align::Center,
-                                set_valign: gtk::Align::Center,
-                                set_margin_all: 16,
-                                set_justify: gtk::Justification::Center,
-                                set_wrap: true,
-                                set_wrap_mode: gtk::pango::WrapMode::WordChar,
-                                set_max_width_chars: 56,
-                                #[watch]
-                                set_visible: model.banner.is_some(),
-                                #[watch]
-                                set_label: model.banner.as_deref().unwrap_or_default(),
+                                add_overlay = &gtk::Label {
+                                    add_css_class: "backstage-stage-banner",
+                                    set_halign: gtk::Align::Center,
+                                    set_valign: gtk::Align::Center,
+                                    set_margin_all: 16,
+                                    set_justify: gtk::Justification::Center,
+                                    set_wrap: true,
+                                    set_wrap_mode: gtk::pango::WrapMode::WordChar,
+                                    set_max_width_chars: 56,
+                                    #[watch]
+                                    set_visible: model.banner.is_some(),
+                                    #[watch]
+                                    set_label: model.banner.as_deref().unwrap_or_default(),
+                                },
                             },
                         },
                         set_end_child: Some(&properties_widget),
@@ -508,6 +520,10 @@ impl SimpleComponent for App {
             timeline: Timeline::builder().launch(()).forward(sender.input_sender(), AppMsg::Timeline),
             playhead: Playhead::new(None),
             properties: Properties::builder().launch(()).forward(sender.input_sender(), AppMsg::Properties),
+            tool_strip: ToolStrip::builder().launch(()).forward(sender.input_sender(), |out| match out {
+                ToolStripOutput::Chose(tool) => AppMsg::SetTool(tool),
+            }),
+            tools: ToolState::default(),
             selection: Vec::new(),
             selection_sync: SelectionSync::default(),
             pending_select: None,
@@ -534,6 +550,7 @@ impl SimpleComponent for App {
         let properties_widget = model.properties.widget().clone();
         let imports_widget = model.imports.widget().clone();
         let library_widget = model.library.widget().clone();
+        let tool_strip_widget = model.tool_strip.widget().clone();
         let crumbs_widget = &model.crumbs;
         crumbs_widget.add_css_class("backstage-crumbs");
         crumbs_widget.set_halign(gtk::Align::Start);
@@ -639,6 +656,7 @@ impl SimpleComponent for App {
             AppMsg::KillStage => self.supervisor.kill(),
             AppMsg::Undo => self.submit(Entry::Undo),
             AppMsg::Redo => self.submit(Entry::Redo),
+            AppMsg::SetTool(tool) => self.set_tool(tool),
             AppMsg::Nudge(dx, dy) => self.update_nudge(dx, dy),
             AppMsg::Timeline(out) => self.on_timeline(out),
             AppMsg::TogglePlay => self.toggle_play(),
@@ -1084,6 +1102,7 @@ impl App {
             PropertiesOutput::EditRelief { node, edit } => {
                 crate::relief::relief_edit(project, comp, node, edit)
             }
+            PropertiesOutput::EditLight { node, light } => properties::light_edit(project, comp, node, light),
         };
         if let Some(entry) = entry {
             self.submit(entry);
@@ -1128,6 +1147,16 @@ impl App {
         let Some(comp) = self.edited() else { return };
         let lit = copy.document().project().lighting_for(None, comp).is_some();
         self.status = view_status(copy.prefs(), lit, light);
+    }
+
+    /// Switches the tool, which the stage mirrors, and shows it in the
+    /// strip and the status line.
+    fn set_tool(&mut self, tool: Tool) {
+        self.tool_strip.emit(ToolStripMsg::Show(tool));
+        if let Some(msg) = self.tools.set(tool) {
+            self.supervisor.send(&msg);
+            self.status = tool_status(tool).to_owned();
+        }
     }
 
     fn set_prefs(&mut self, change: impl FnOnce(&mut EditorPrefs)) {
@@ -1177,6 +1206,7 @@ impl App {
             if let Some(copy) = &self.copy {
                 self.supervisor.send(&copy.prefs_message());
             }
+            self.supervisor.send(&self.tools.message());
             self.send_transport();
         }
     }
@@ -1806,6 +1836,7 @@ impl App {
                     self.supervisor.send(&copy.load_message());
                     self.supervisor.send(&copy.prefs_message());
                 }
+                self.supervisor.send(&self.tools.message());
                 self.send_transport();
                 // The selection too: the next refresh sends it again.
                 self.selection_sync.reset();
@@ -1944,7 +1975,7 @@ impl App {
 }
 
 /// Ctrl+Z / Ctrl+Shift+Z, Enter to play or pause, Escape to cancel a stage
-/// drag or deselect, Ctrl+' for grid snapping, and the arrow keys to nudge
+/// drag or deselect, Ctrl+' for grid snapping, the tools' keys (V, L), and the arrow keys to nudge
 /// the selection (1 px, or 10 px with Shift). Capture
 /// phase, so focused buttons don't swallow the arrows; but a text field or
 /// spin button being typed in, or an open popover (a dropdown's list),
@@ -1960,6 +1991,7 @@ fn shortcuts(sender: &ComponentSender<App>) -> gtk::ShortcutController {
         ToggleGridSnap,
         NextView,
         TogglePreviewLight,
+        Tool(Tool),
     }
     let mut bindings =
         vec![(primary_accel(false, "z"), Action::Undo), (primary_accel(true, "z"), Action::Redo)];
@@ -1970,6 +2002,9 @@ fn shortcuts(sender: &ComponentSender<App>) -> gtk::ShortcutController {
     bindings.push((primary_accel(false, "apostrophe"), Action::ToggleGridSnap));
     bindings.push((primary_accel(false, "l"), Action::NextView));
     bindings.push((primary_accel(true, "l"), Action::TogglePreviewLight));
+    for info in tools::strip() {
+        bindings.push((info.key.to_owned(), Action::Tool(info.tool)));
+    }
     for (key, dx, dy) in [("Left", -1.0, 0.0), ("Right", 1.0, 0.0), ("Up", 0.0, -1.0), ("Down", 0.0, 1.0)] {
         bindings.push((key.to_owned(), Action::Nudge(dx, dy)));
         bindings.push((format!("<Shift>{key}"), Action::Nudge(dx * 10.0, dy * 10.0)));
@@ -1992,6 +2027,7 @@ fn shortcuts(sender: &ComponentSender<App>) -> gtk::ShortcutController {
                 Action::ToggleGridSnap => AppMsg::ToggleGridSnap,
                 Action::NextView => AppMsg::NextView,
                 Action::TogglePreviewLight => AppMsg::TogglePreviewLight,
+                Action::Tool(tool) => AppMsg::SetTool(tool),
             });
             glib::Propagation::Stop
         });
@@ -2095,6 +2131,14 @@ fn view_status(prefs: &EditorPrefs, lit: bool, light: bool) -> String {
     };
     let matters = if light { prefs.preview_light } else { prefs.view != ViewMode::Lit };
     if lit || !matters { said } else { format!("{said} (this composition isn't lit, so it shows its art)") }
+}
+
+/// The status line after switching to `tool`: what a press does now.
+fn tool_status(tool: Tool) -> &'static str {
+    match tool {
+        Tool::Select => "Select: click to pick, drag to move",
+        Tool::Light => "Light: click to place a light, or drag to set its radius",
+    }
 }
 
 /// The View menu's sections. macOS appends its native full-screen item to a

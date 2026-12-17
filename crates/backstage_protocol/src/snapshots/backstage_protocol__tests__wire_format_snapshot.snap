@@ -2,8 +2,8 @@
 source: crates/backstage_protocol/src/lib.rs
 expression: out
 ---
-PROTOCOL_VERSION = 15
-Hello { version: 15 } => 000f
+PROTOCOL_VERSION = 16
+Hello { version: 16 } => 0010
 Resize { width: 1920, height: 1080, scale: 1.25 } => 01800fb808000000000000f43f
 Pointer(Move(PointerAt { x: 10.5, y: 20.0, modifiers: Modifiers { shift: false, ctrl: false, alt: false } })) => 0200000028410000a041000000
 Pointer(Down(PointerAt { x: 1.0, y: 2.0, modifiers: Modifiers { shift: true, ctrl: false, alt: true } })) => 02010000803f00000040010001
@@ -18,7 +18,9 @@ Selection { comp: comp_0000001bme001, nodes: [node_0000001bme401, node_0000001bm
 PutAssets(AssetBytes { files: [(6, [239])] }) => 09010601ef
 Prefs { prefs: EditorPrefs { time_grid: TimeGrid { ticks_per_second: 60 }, time_snap: true, spatial_grid: 10.0, spatial_snap: true, hide_keys: true, view: Normals, preview_light: true } } => 0a702874696d655f677269643a36302c74696d655f736e61703a747275652c7370617469616c5f677269643a31302e302c7370617469616c5f736e61703a747275652c686964655f6b6579733a747275652c766965773a4e6f726d616c732c707265766965775f6c696768743a7472756529
 Transport { composition: None, animation: None, time: 0s, playing: false } => 07000002307300
-Hello { version: 15, pid: 4242, adapter: "gpu" } => 000f922103677075
+Tool(Select) => 0b00
+Tool(Light) => 0b01
+Hello { version: 16, pid: 4242, adapter: "gpu" } => 0010922103677075
 Surface { generation: 2, path: "/run/x", width: 640, height: 480, stride: 2560 } => 0102062f72756e2f788005e0038014
 FrameReady { generation: 2, slot: 1, seq: 300 } => 020201ac02
 Log("hi") => 03026869
@@ -34,3 +36,4 @@ Framing { origin: (24.0, 31.5), scale: 0.88 } => 090000c0410000fc41ae47613f
 Cursor(Default) => 0a00
 Cursor(ResizeNwse) => 0a05
 Cursor(Rotate) => 0a07
+Cursor(Crosshair) => 0a08

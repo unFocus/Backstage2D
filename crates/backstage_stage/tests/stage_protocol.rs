@@ -1217,3 +1217,56 @@ fn the_preview_light_follows_the_pointer_and_the_view_switches() {
     stage.send(&prefs(backstage_core::ViewMode::Unlit, false));
     assert!(interior_shows(&mut stage, |p| p == unlit).is_some(), "unlit shows the art's own colours");
 }
+
+/// The light tool (DE-40): a press-drag places a light whose radius is the
+/// drag, a click one of the default radius, each one entry the stage
+/// commits and selects; with the select tool, the same press adds nothing.
+#[test]
+fn the_light_tool_places_a_light_and_selects_it() {
+    use backstage_core::{Light, Vec2};
+    use backstage_protocol::{CursorKind, Modifiers, PickMode, Tool};
+    let mut stage = ready_to_click();
+    let spot = Vec2::new(60.0, 60.0);
+    click(&mut stage, spot, Modifiers::default());
+    assert_eq!(edits(&mut stage), [], "the select tool adds nothing on empty stage");
+
+    stage.send(&ToStage::Tool(Tool::Light));
+    let (x, y) = stage_to_view(VIEW, spot);
+    stage.send(&move_to(x, y));
+    stage.recv_until(|m| matches!(m, ToTools::Cursor(CursorKind::Crosshair)).then_some(()));
+
+    let placed = |edits: &[ToTools]| -> (NodeId, Node) {
+        match drag_commit(edits) {
+            Command::AddNode { comp, parent, id, node, .. } => {
+                assert_eq!((comp, parent), (ids::STAGE, ids::STAGE_ROOT));
+                assert_eq!(edits.last(), Some(&picked(vec![id], PickMode::Replace)[0]), "then selected");
+                (id, *node)
+            }
+            other => panic!("not a new node: {other:?}"),
+        }
+    };
+    drag(&mut stage, spot, spot + Vec2::new(30.0, 40.0), Modifiers::default());
+    let (first, node) = placed(&edits(&mut stage));
+    let NodeKind::Light(Light { radius, color, intensity, .. }) = node.kind else { panic!("{node:?}") };
+    assert!((radius - 50.0).abs() < 1e-3, "the drag's length: {radius}");
+    assert_eq!((color, intensity), (Color::WHITE, 1.0));
+    assert!(node.rest.transform.position.abs_diff_eq(spot, 1e-3), "{:?}", node.rest.transform.position);
+    assert_eq!(node.name, "Light");
+
+    // Its marker shows, dark-ringed, where it was put.
+    // Its marker shows where it was put: the ray below its centre is dark
+    // (7 to 9 logical pixels down, whatever the zoom).
+    let (x, y) = stage_to_view(VIEW, spot);
+    let frame = stage.next_frame();
+    let ray = (7..=9).map(|dy| frame.pixel(x as u32, y as u32 + dy));
+    assert!(ray.clone().all(|p| p[0] < 0x60), "the marker's ray: {:?}", ray.collect::<Vec<_>>());
+
+    click(&mut stage, Vec2::new(200.0, 60.0), Modifiers::default());
+    let (second, node) = placed(&edits(&mut stage));
+    assert_ne!(second, first);
+    let NodeKind::Light(light) = node.kind else { panic!("{node:?}") };
+    assert_eq!((light.radius, light.height), (100.0, 50.0), "a quarter and an eighth of the stage's height");
+    assert_eq!(node.name, "Light 2");
+
+    assert!(matches!(stage.submit(1, Entry::Undo), ToTools::Committed { .. }), "one entry, undone");
+}

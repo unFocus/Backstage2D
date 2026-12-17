@@ -10,9 +10,10 @@ use crate::animation::{Animation, Key, Property, Value};
 use crate::command::Command;
 use crate::eval::clock::local_time;
 use crate::eval::evaluate_from;
-use crate::geom::Vec2;
+use crate::geom::{Color, Vec2};
 use crate::id::{AnimId, CompId, NodeId};
-use crate::node::Repeat;
+use crate::lighting::Light;
+use crate::node::{Node, NodeKind, Props, Repeat};
 use crate::project::{Composition, Project};
 use crate::time::Time;
 use crate::world::{Mixer, World};
@@ -320,6 +321,39 @@ pub fn snapped_move(
     snap(pivot + delta, spacing) - pivot
 }
 
+/// A light as the light tool first places it (DE-40) on a stage `stage`
+/// units across: white, at intensity 1, dimming to half at a quarter of
+/// the stage's shorter side, and hanging an eighth of it up, as the
+/// preview light does (DE-50).
+pub fn new_light(stage: Vec2) -> Light {
+    let short = stage.min_element().max(1.0);
+    Light::new(Color::WHITE, 1.0, short / 4.0, short / 8.0)
+}
+
+/// The name for a new light in `comp`: "Light", or "Light 2", "Light 3", …
+/// whichever no node there has yet.
+pub fn light_name(comp: &Composition) -> String {
+    let taken = |name: &str| comp.nodes.values().any(|n| n.name == name);
+    (1..)
+        .map(|n| if n == 1 { "Light".to_owned() } else { format!("Light {n}") })
+        .find(|name| !taken(name))
+        .expect("some name is free")
+}
+
+/// Places `light` as new node `id` of `comp` (the light tool, DE-40): on
+/// top of the root's children, at `at` in the root's own space, named by
+/// [`light_name`]. `None` without that composition, or if `id` is taken.
+pub fn place_light(project: &Project, comp: CompId, id: NodeId, at: Vec2, light: Light) -> Option<Command> {
+    let c = project.compositions.get(&comp)?;
+    if c.nodes.contains_key(&id) {
+        return None;
+    }
+    let mut node = Node::new(light_name(c), NodeKind::Light(light));
+    node.rest = Props::at(at.x, at.y);
+    let index = c.nodes.get(&c.root)?.children.len();
+    Some(Command::AddNode { comp, parent: c.root, index, id, node: Box::new(node) })
+}
+
 /// One command for several: `None` for none, the command itself for one.
 fn batch(mut commands: Vec<Command>) -> Option<Command> {
     match commands.len() {
@@ -352,6 +386,42 @@ mod tests {
 
     fn rest(project: &Project, node: NodeId) -> Vec2 {
         project.compositions[&STAGE].nodes[&node].rest.transform.position
+    }
+
+    #[test]
+    fn a_placed_light_goes_on_top_of_the_root_where_it_was_put() {
+        let project = sample::bounce();
+        let id = NodeId::from_raw(0x11647);
+        let light = new_light(Vec2::new(550.0, 400.0));
+        assert_eq!((light.radius, light.height, light.intensity), (100.0, 50.0, 1.0));
+        let command = place_light(&project, STAGE, id, Vec2::new(30.0, 40.0), light).unwrap();
+        let edited = applied(&project, &command);
+        let stage = &edited.compositions[&STAGE];
+        assert_eq!(stage.nodes[&stage.root].children.last(), Some(&id), "on top");
+        let node = &stage.nodes[&id];
+        assert_eq!(node.name, "Light");
+        assert_eq!(node.kind, NodeKind::Light(light));
+        assert_eq!(rest(&edited, id), Vec2::new(30.0, 40.0));
+        assert_eq!(place_light(&edited, STAGE, id, Vec2::ZERO, light), None, "the id is taken");
+        assert_eq!(place_light(&edited, CompId::from_raw(1), NodeId::from_raw(2), Vec2::ZERO, light), None);
+    }
+
+    #[test]
+    fn new_lights_get_names_no_node_has() {
+        let mut project = sample::bounce();
+        let light = new_light(Vec2::splat(100.0));
+        for (n, expected) in [(1, "Light"), (2, "Light 2"), (3, "Light 3")] {
+            let command =
+                place_light(&project, STAGE, NodeId::from_raw(0x11640 + n), Vec2::ZERO, light).unwrap();
+            command.apply(&mut project).unwrap();
+            let names: Vec<_> =
+                project.compositions[&STAGE].nodes.values().map(|n| n.name.as_str()).collect();
+            assert!(names.contains(&expected), "{names:?}");
+        }
+        // A gap is filled first.
+        let stage = project.compositions.get_mut(&STAGE).unwrap();
+        stage.nodes.get_mut(&NodeId::from_raw(0x11642)).unwrap().name = "Lamp".into();
+        assert_eq!(light_name(&project.compositions[&STAGE]), "Light 2");
     }
 
     #[test]

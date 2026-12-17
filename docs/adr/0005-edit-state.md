@@ -151,3 +151,11 @@ DE-51 add more view toggles, so this was settled first.
   prompt.
 - Old recovery logs holding a `SetEditorPrefs` entry no longer replay.
   Accepted: they're local and short-lived.
+
+## Addendum (2026-12-17): the tool is edit state too
+The tool strip's tool (Select, Light; DE-40) decides what a press on the
+stage does, so the stage needs it, like the selection. The editor owns it
+and the stage mirrors it with `ToStage::Tool` (protocol v16), sent on each
+change and after every `Load`. Unlike prefs it's session state: never
+saved, and every session starts with Select. A gesture belongs to the tool
+that started it: switching tools drops one in progress.

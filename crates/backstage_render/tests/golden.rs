@@ -640,3 +640,28 @@ fn preview_light() {
     assert!(image != render_view(&project, backstage_core::ViewMode::Lit, None), "the light shows");
     check("preview_light_400x300", image);
 }
+
+/// Lights on the editor's stage (DE-40): a white light hovered, with its
+/// radius ring and its height as a fainter dashed ring, and an orange one
+/// unmarked but for its sun; at 2x the marks keep their size on screen.
+#[test]
+fn light_markers() {
+    use backstage_core::Vec2;
+    let marks = |_: &backstage_core::Scene| {
+        let at = Vec2::new(150.0, 120.0);
+        vec![
+            Overlay::Circle { center: at, radius: 90.0, color: SELECTION, dashed: false },
+            Overlay::Circle { center: at, radius: 40.0, color: HOVER, dashed: true },
+            Overlay::LightMarker { at, color: [1.0, 1.0, 1.0, 1.0] },
+            Overlay::LightMarker { at: Vec2::new(420.0, 300.0), color: [1.0, 0.6, 0.2, 1.0] },
+        ]
+    };
+    check(
+        "light_markers_550x400_1x",
+        render_with(Presentation::Editor, (550, 400), Time::ZERO, 1.0, |_| None, marks),
+    );
+    check(
+        "light_markers_1100x800_2x",
+        render_with(Presentation::Editor, (1100, 800), Time::ZERO, 2.0, |_| None, marks),
+    );
+}

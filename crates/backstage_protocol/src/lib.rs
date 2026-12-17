@@ -27,7 +27,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
 /// Bumped on any incompatible change to the messages below.
-pub const PROTOCOL_VERSION: u32 = 15;
+pub const PROTOCOL_VERSION: u32 = 16;
 
 /// Upper bound on a single control message, to reject garbage early. Big
 /// enough for a project snapshot.
@@ -141,6 +141,25 @@ pub enum ToStage {
         #[serde(with = "ron_text")]
         prefs: EditorPrefs,
     },
+    /// The editor's current tool, which the stage mirrors (ADR 0005): what
+    /// a press on the stage does. Session state, never saved. Sent on every
+    /// change and after every `Load`.
+    Tool(Tool),
+}
+
+/// What a press on the stage does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash, Serialize, Deserialize)]
+pub enum Tool {
+    /// Select, move, scale, and rotate what's there.
+    #[default]
+    Select,
+    /// Place a light (DE-40): a click puts one there, and a drag sets its
+    /// radius.
+    Light,
+}
+
+impl Tool {
+    pub const ALL: [Tool; 2] = [Tool::Select, Tool::Light];
 }
 
 /// Pointer input over the stage section, in logical pixels. Only the
@@ -268,6 +287,8 @@ pub enum CursorKind {
     ResizeNesw,
     /// Just outside a corner: a press rotates.
     Rotate,
+    /// A press places something (the light tool).
+    Crosshair,
 }
 
 /// How a pick changes the selection. Shared by the stage (its mirror) and
@@ -439,6 +460,7 @@ mod tests {
                         }
                     }
                 ),
+            proptest::sample::select(Tool::ALL.to_vec()).prop_map(ToStage::Tool),
         ]
     }
 
@@ -518,6 +540,7 @@ mod tests {
                 Just(CursorKind::ResizeNwse),
                 Just(CursorKind::ResizeNesw),
                 Just(CursorKind::Rotate),
+                Just(CursorKind::Crosshair),
             ]
             .prop_map(ToTools::Cursor),
         ]
@@ -690,6 +713,8 @@ mod tests {
                 time: backstage_core::Time::ZERO,
                 playing: false,
             },
+            ToStage::Tool(Tool::Select),
+            ToStage::Tool(Tool::Light),
         ] {
             out += &format!("{msg:?} => {}\n", hex(&msg));
         }
@@ -710,6 +735,7 @@ mod tests {
             ToTools::Cursor(CursorKind::Default),
             ToTools::Cursor(CursorKind::ResizeNwse),
             ToTools::Cursor(CursorKind::Rotate),
+            ToTools::Cursor(CursorKind::Crosshair),
         ] {
             out += &format!("{msg:?} => {}\n", hex(&msg));
         }

@@ -455,6 +455,10 @@ its milestone or "Later".
   `properties.rs`): shapes and text get one; a flipbook's drawings can name
   materials in RON but not in the editor. Done: a flipbook's picker sets
   every drawing's paths (or the shown drawing's, decided then), with tests.
+- **A light's rings can't be dragged** (`backstage_stage/src/main.rs`,
+  DE-40): radius and height are set by the placing drag or in Properties.
+  Done: dragging a selected light's ring sets its radius (and the dashed
+  one its height), as one committed entry, with a stage protocol test.
 - **Help menu is a stub** (`help_menu_sections` in
   `backstage_tools/src/app.rs`): `app.help` is unregistered, so Help →
   Backstage2D Help is always disabled, and there's no `app.about` or
@@ -524,8 +528,13 @@ on its own:
     and materials views, stepped through with Ctrl+L. Both are editor
     prefs mirrored to the stage (protocol v15); the renderer's light pass
     writes a channel instead of light for the channel views.
-  - [ ] **The light tool** (DE-40): place lights on the stage, see their
-    marker, radius, and height while editing, and pick them.
+  - [x] **The light tool** (DE-40): the editor's first tool, in a tool
+    strip at the stage's left edge (V, L; mirrored as `ToStage::Tool`,
+    protocol v16). A click places a light, a drag sets its radius; lights
+    show as suns with their radius and height as rings, pick over the art,
+    and are edited in Properties.
+  - [ ] **The check:** remake a brick and the paddle in the editor (the
+    drawing spec's acceptance table), and list here what it can't do yet.
 - [ ] **Surface layers and shading to normals** (DE-28, DE-29): the glass
   and bronze looks become authored.
 - [ ] **Features and expand** (DE-70, DE-71): repeat, scatter, shatter;

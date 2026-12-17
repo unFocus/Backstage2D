@@ -12,7 +12,7 @@
 
 use crate::relief::{Measure, ReliefEdit, ReliefKind, ReliefSlot};
 use backstage_core::{
-    AnimId, BlendMode, Bloom, Color, Command, CompId, EditorPrefs, Entry, Glass, Lighting, Material,
+    AnimId, BlendMode, Bloom, Color, Command, CompId, EditorPrefs, Entry, Glass, Light, Lighting, Material,
     MaterialId, NodeId, NodeKind, Project, ProjectSettings, Property, Props, PublishSettings, StateId, Value,
 };
 use gtk::{gdk, prelude::*};
@@ -381,6 +381,69 @@ pub struct NodeView {
     pub material: Option<MaterialSlot>,
     /// A shape's relief layers; `None` for other kinds.
     pub relief: Option<ReliefSlot>,
+    /// A light's own fields; `None` for other kinds.
+    pub light: Option<LightSlot>,
+}
+
+/// One of a light's fields, as its widget shows it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum LightField {
+    Color(Color),
+    Intensity(f64),
+    Radius(f64),
+    Height(f64),
+}
+
+/// `light` with `field` set, or `None` if the field already shows that
+/// (numbers compare as their fields show them, so focusing one edits nothing).
+pub fn light_with(light: Light, field: LightField) -> Option<Light> {
+    let mut next = light;
+    let changed = match field {
+        LightField::Color(c) => {
+            next.color = Color { a: 1.0, ..c };
+            next.color != light.color
+        }
+        LightField::Intensity(v) => {
+            next.intensity = v as f32;
+            moved(light.intensity, v, LIGHT_DIGITS.0)
+        }
+        LightField::Radius(v) => {
+            next.radius = v as f32;
+            moved(light.radius, v, LIGHT_DIGITS.1)
+        }
+        LightField::Height(v) => {
+            next.height = v as f32;
+            moved(light.height, v, LIGHT_DIGITS.1)
+        }
+    };
+    changed.then_some(next)
+}
+
+/// Decimals the light's fields show: intensity, then lengths.
+const LIGHT_DIGITS: (u32, u32) = (2, 1);
+
+/// A light's fields in Properties (DE-40).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LightSlot {
+    pub light: Light,
+    /// Whether the edited composition is drawn lit; unlit, lights don't show.
+    pub lit: bool,
+}
+
+impl LightSlot {
+    pub fn build(project: &Project, comp: CompId, kind: &NodeKind) -> Option<Self> {
+        let NodeKind::Light(light) = kind else { return None };
+        Some(LightSlot { light: *light, lit: project.lighting_for(None, comp).is_some() })
+    }
+}
+
+/// A `SetNodeKind` giving light `node` these fields, or `None` if it has
+/// them already (or isn't a light).
+pub fn light_edit(project: &Project, comp: CompId, node: NodeId, light: Light) -> Option<Entry> {
+    let current = &project.compositions.get(&comp)?.nodes.get(&node)?.kind;
+    let NodeKind::Light(old) = current else { return None };
+    (*old != light)
+        .then(|| Entry::Do(Command::SetNodeKind { comp, node, kind: Box::new(NodeKind::Light(light)) }))
 }
 
 impl PropertiesModel {
@@ -449,6 +512,7 @@ impl PropertiesModel {
             locked: backstage_core::editor::effective(comp).get(&id).is_some_and(|f| f.locked),
             material: MaterialSlot::build(project, &node.kind),
             relief: ReliefSlot::build(project, comp_id, &node.kind),
+            light: LightSlot::build(project, comp_id, &node.kind),
         })
     }
 }
@@ -594,6 +658,8 @@ pub enum PropertiesMsg {
     /// A relief field or button asked for this, for the chosen layer
     /// (`Add` names its own path).
     Relief(ReliefAsk),
+    /// One of a light's fields changed.
+    LightEdited(LightField),
 }
 
 /// What a relief widget asks of the chosen layer.
@@ -639,6 +705,7 @@ pub enum PropertiesOutput {
     NewMaterialFor { node: NodeId },
     EditMaterial { id: MaterialId, material: Material },
     EditRelief { node: NodeId, edit: ReliefEdit },
+    EditLight { node: NodeId, light: Light },
 }
 
 pub struct PropertiesWidgets {
@@ -663,6 +730,7 @@ pub struct PropertiesWidgets {
     /// The node's material's fields.
     shared: MaterialFields,
     relief: ReliefWidgets,
+    light: LightWidgets,
     /// The material page's.
     inspected: MaterialFields,
 }
@@ -1071,6 +1139,100 @@ impl LightingWidgets {
     }
 }
 
+/// A light's fields (DE-40).
+struct LightWidgets {
+    heading: gtk::Label,
+    rows: Vec<KeyRow>,
+    color: gtk::ColorDialogButton,
+    intensity: gtk::SpinButton,
+    radius: gtk::SpinButton,
+    height: gtk::SpinButton,
+    note: gtk::Label,
+}
+
+/// Builds a light's section into `grid` from `row` on. Each field reports
+/// the light's fields with its change.
+fn light_section(
+    grid: &gtk::Grid,
+    mut row: i32,
+    sender: &ComponentSender<Properties>,
+    quiet: &Rc<Cell<bool>>,
+) -> LightWidgets {
+    let heading = gtk::Label::new(Some("Light"));
+    heading.set_xalign(0.0);
+    heading.add_css_class("heading");
+    heading.set_margin_top(8);
+    grid.attach(&heading, 0, row, 2, 1);
+    row += 1;
+    let mut rows = Vec::new();
+    let mut attach = |key: &str, widget: &gtk::Widget| {
+        let key = key_label(key);
+        grid.attach(&key, 0, row, 1, 1);
+        grid.attach(widget, 1, row, 1, 1);
+        row += 1;
+        rows.push(KeyRow { key, widget: widget.clone() });
+    };
+    // A light's colour has no alpha: the lighting pass reads only its colour.
+    let color = gtk::ColorDialogButton::new(Some(gtk::ColorDialog::builder().with_alpha(false).build()));
+    color.set_halign(gtk::Align::Start);
+    color.set_tooltip_text(Some("The light's colour; the node's colour transform tints it"));
+    attach("Colour", color.upcast_ref());
+    let intensity = spin(0.0, 16.0, 0.05, LIGHT_DIGITS.0);
+    intensity.set_tooltip_text(Some("How bright: past 1 is brighter than white, which bloom shows"));
+    attach("Intensity", intensity.upcast_ref());
+    let radius = spin(1.0, 4096.0, 1.0, LIGHT_DIGITS.1);
+    radius.set_tooltip_text(Some("Where it has dimmed to half, in the node's units (the outer ring)"));
+    attach("Radius", radius.upcast_ref());
+    let height = spin(0.0, 4096.0, 1.0, LIGHT_DIGITS.1);
+    height.set_tooltip_text(Some(
+        "How far above the stage it hangs (the dashed ring): low lights rake across relief",
+    ));
+    attach("Height", height.upcast_ref());
+    let note = gtk::Label::new(Some("Lights show only when the scene is lit (the document's Lighting)"));
+    note.set_xalign(0.0);
+    note.set_wrap(true);
+    note.add_css_class("dim-label");
+    grid.attach(&note, 1, row, 1, 1);
+
+    // Each field sends only its own value, and nothing while shown.
+    let (s, q) = (sender.clone(), quiet.clone());
+    color.connect_rgba_notify(move |w| {
+        if !q.get() {
+            s.input(PropertiesMsg::LightEdited(LightField::Color(from_rgba(w.rgba()))));
+        }
+    });
+    for (w, field) in [
+        (&intensity, LightField::Intensity as fn(f64) -> LightField),
+        (&radius, LightField::Radius),
+        (&height, LightField::Height),
+    ] {
+        let (s, q) = (sender.clone(), quiet.clone());
+        w.connect_value_changed(move |w| {
+            if !q.get() {
+                s.input(PropertiesMsg::LightEdited(field(w.value())));
+            }
+        });
+    }
+    LightWidgets { heading, rows, color, intensity, radius, height, note }
+}
+
+impl LightWidgets {
+    fn show(&self, slot: Option<&LightSlot>, editable: bool) {
+        self.heading.set_visible(slot.is_some());
+        for row in &self.rows {
+            row.set_visible(slot.is_some());
+            row.widget.set_sensitive(editable);
+        }
+        self.note.set_visible(slot.is_some_and(|s| !s.lit));
+        let Some(slot) = slot else { return };
+        let l = slot.light;
+        show_color(&self.color, Color { a: 1.0, ..l.color });
+        show_number(&self.intensity, l.intensity as f64);
+        show_number(&self.radius, l.radius as f64);
+        show_number(&self.height, l.height as f64);
+    }
+}
+
 /// A shape's relief section: which layer, its kind and measures, and
 /// buttons to add, reorder, and remove layers.
 struct ReliefWidgets {
@@ -1099,15 +1261,15 @@ const RELIEF_DIGITS: u32 = 1;
 /// Builds the relief section into `grid` from `row` on.
 fn relief_section(
     grid: &gtk::Grid,
-    mut row: i32,
+    row: &mut i32,
     sender: &ComponentSender<Properties>,
     quiet: &Rc<Cell<bool>>,
 ) -> ReliefWidgets {
     let mut attach = |key: &str, widget: &gtk::Widget| {
         let key = key_label(key);
-        grid.attach(&key, 0, row, 1, 1);
-        grid.attach(widget, 1, row, 1, 1);
-        row += 1;
+        grid.attach(&key, 0, *row, 1, 1);
+        grid.attach(widget, 1, *row, 1, 1);
+        *row += 1;
         KeyRow { key, widget: widget.clone() }
     };
     let ask = |a: ReliefAsk| {
@@ -1216,7 +1378,8 @@ fn relief_section(
     note.set_xalign(0.0);
     note.set_wrap(true);
     note.add_css_class("dim-label");
-    grid.attach(&note, 1, row, 1, 1);
+    grid.attach(&note, 1, *row, 1, 1);
+    *row += 1;
 
     ReliefWidgets {
         layer_row,
@@ -1479,7 +1642,8 @@ impl SimpleComponent for Properties {
             material_fields(&node_grid, &mut next, &model.model, &sender, &model.quiet, node_material);
         // The shared material's name is edited here, beside the picker's.
         shared.name_row.key.set_label("Name");
-        let relief = relief_section(&node_grid, next, &sender, &model.quiet);
+        let relief = relief_section(&node_grid, &mut next, &sender, &model.quiet);
+        let light = light_section(&node_grid, next, &sender, &model.quiet);
 
         // Material page.
         let material_grid = grid();
@@ -1637,6 +1801,7 @@ impl SimpleComponent for Properties {
             material,
             shared,
             relief,
+            light,
             inspected,
         };
         ComponentParts { model, widgets }
@@ -1772,6 +1937,14 @@ impl SimpleComponent for Properties {
                 self.relief_layer = (Some(node), then);
                 let _ = sender.output(PropertiesOutput::EditRelief { node, edit });
             }
+            PropertiesMsg::LightEdited(field) => {
+                if let Some(view) = shown_node(&model)
+                    && !view.locked
+                    && let Some(light) = view.light.and_then(|slot| light_with(slot.light, field))
+                {
+                    let _ = sender.output(PropertiesOutput::EditLight { node: view.id, light });
+                }
+            }
             PropertiesMsg::OwnLighting(own) => {
                 if let PropertiesModel::Document(doc) = &*model
                     && let Some((scene, _)) = doc.lighting.scene
@@ -1880,6 +2053,7 @@ impl SimpleComponent for Properties {
                 let relief = view.relief.as_ref();
                 let chosen = relief.map_or(0, |r| self.chosen_layer(view.id, r));
                 w.relief.show(relief, chosen, !view.locked);
+                w.light.show(view.light.as_ref(), !view.locked);
             }
             PropertiesModel::Material(view) => {
                 w.stack.set_visible_child_name("material");
@@ -1901,6 +2075,64 @@ mod tests {
             PropertiesModel::Node(view) => view,
             other => panic!("expected a node, got {other:?}"),
         }
+    }
+
+    /// The lit sample's lamp, inside the ball.
+    fn lamp(project: &Project) -> NodeView {
+        let prefs = EditorPrefs::default();
+        node(PropertiesModel::build(project, "lit", &prefs, BALL, Some(LIT_LAMP), None, None))
+    }
+
+    #[test]
+    fn a_light_shows_its_fields_and_only_lights_do() {
+        let project = sample::lit();
+        let view = lamp(&project);
+        assert_eq!(view.kind, "Light");
+        let slot = view.light.unwrap();
+        assert_eq!(slot.light, Light::new(Color::rgb8(0xff, 0xb0, 0x60), 3.0, 150.0, 50.0));
+        assert!(slot.lit);
+        assert_eq!(view.material, None);
+        assert_eq!(view.relief, None);
+        let prefs = EditorPrefs::default();
+        let body = node(PropertiesModel::build(&project, "lit", &prefs, BALL, Some(BALL_BODY), None, None));
+        assert_eq!(body.light, None, "a shape");
+
+        let mut unlit = project.clone();
+        unlit.settings.lighting = None;
+        assert!(!lamp(&unlit).light.unwrap().lit, "the note says lights need lighting");
+    }
+
+    #[test]
+    fn a_light_field_changes_only_itself_and_only_when_it_shows_a_change() {
+        let light = Light::new(Color::WHITE, 1.0, 33.333, 12.25);
+        let radius = light_with(light, LightField::Radius(40.0)).unwrap();
+        assert_eq!(radius, Light { radius: 40.0, ..light }, "the others keep their exact values");
+        assert_eq!(light_with(light, LightField::Radius(33.3)), None, "what the field shows of 33.333");
+        assert_eq!(
+            light_with(light, LightField::Height(12.2)),
+            None,
+            "12.25 shows as 12.2, as printf rounds"
+        );
+        assert_eq!(light_with(light, LightField::Intensity(1.0)), None);
+        assert_eq!(light_with(light, LightField::Intensity(2.5)), Some(Light { intensity: 2.5, ..light }));
+        let red = Color::rgb8(0xff, 0, 0);
+        assert_eq!(light_with(light, LightField::Color(red)), Some(Light { color: red, ..light }));
+        assert_eq!(light_with(light, LightField::Color(Color::WHITE)), None);
+    }
+
+    #[test]
+    fn light_edits_set_the_nodes_light_and_undo_exactly() {
+        let project = sample::lit();
+        let old = lamp(&project).light.unwrap().light;
+        assert_eq!(light_edit(&project, BALL, LIT_LAMP, old), None, "no change");
+        assert_eq!(light_edit(&project, BALL, BALL_BODY, old), None, "not a light");
+        let brighter = Light { intensity: 5.0, ..old };
+        let Some(Entry::Do(command)) = light_edit(&project, BALL, LIT_LAMP, brighter) else { panic!() };
+        let mut edited = project.clone();
+        let undo = command.apply(&mut edited).unwrap();
+        assert_eq!(lamp(&edited).light.unwrap().light, brighter);
+        undo.apply(&mut edited).unwrap();
+        assert_eq!(edited, project);
     }
 
     #[test]

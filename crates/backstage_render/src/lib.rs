@@ -98,6 +98,13 @@ pub enum Overlay {
     /// A transform handle at a stage point, the same size on screen at any
     /// zoom.
     Handle { at: Vec2, kind: HandleKind },
+    /// A 1 px circle around stage point `center`, `radius` stage units
+    /// across (so it scales with the zoom), solid or dashed.
+    Circle { center: Vec2, radius: f32, color: [f32; 4], dashed: bool },
+    /// Where a light is (DE-40): a small sun in the light's colour, ringed
+    /// dark and haloed light so it shows on any art, the same size on
+    /// screen at any zoom. `color` is opaque.
+    LightMarker { at: Vec2, color: [f32; 4] },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,6 +117,10 @@ pub enum HandleKind {
 
 /// Half a scale handle's side, in logical pixels.
 pub const HANDLE_HALF: f32 = 3.5;
+
+/// A light marker's reach from its centre, rays included, in logical
+/// pixels: what picking it allows.
+pub const LIGHT_MARKER_RADIUS: f32 = 10.0;
 
 /// How the stage is framed in the viewport.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -798,6 +809,10 @@ fn overlay_quads(framing: &Framing, frame: &Frame, background: backstage_core::C
                     quads.push(Quad { center: c, half_size: [ring, ring], angle: 0.0, color: SELECTION });
                 }
             }
+            Overlay::Circle { center, radius, color, dashed } => {
+                circle_quads(&mut quads, framing, center, radius, scale, color, dashed)
+            }
+            Overlay::LightMarker { at, color } => light_marker_quads(&mut quads, framing, at, scale, color),
             Overlay::Fill { rect, color } => {
                 let a = framing.view.transform_point2(rect.min);
                 let b = framing.view.transform_point2(rect.max);
@@ -875,6 +890,89 @@ fn box_quads(
     for x in [x0, x1] {
         quads.push(Quad { center: [x, cy], half_size: [t, (hh - t).max(0.0)], angle: 0.0, color });
     }
+}
+
+/// A 1 px (logical) circle of `radius` stage units around stage point
+/// `center`, as short straight segments about 6 px long on screen; dashed
+/// draws every other one.
+fn circle_quads(
+    quads: &mut Vec<Quad>,
+    framing: &Framing,
+    center: Vec2,
+    radius: f32,
+    scale: f32,
+    color: [f32; 4],
+    dashed: bool,
+) {
+    let c = framing.view.transform_point2(center);
+    let r = radius * framing.view.matrix2.x_axis.x;
+    if !(r.is_finite() && r >= 1.0) {
+        return;
+    }
+    // An even count, so dashes alternate all the way round.
+    let n = ((std::f32::consts::TAU * r / (6.0 * scale)).ceil() as u32).clamp(16, 512).next_multiple_of(2);
+    let t = scale.max(1.0) / 2.0;
+    let point = |i: u32| {
+        let a = std::f32::consts::TAU * i as f32 / n as f32;
+        c + Vec2::new(a.cos(), a.sin()) * r
+    };
+    for i in (0..n).step_by(if dashed { 2 } else { 1 }) {
+        let (a, b) = (point(i), point(i + 1));
+        let d = b - a;
+        // Solid segments overlap a little so the joins don't show gaps.
+        let reach = if dashed { 0.0 } else { t };
+        quads.push(Quad {
+            center: ((a + b) / 2.0).to_array(),
+            half_size: [d.length() / 2.0 + reach, t],
+            angle: d.y.atan2(d.x),
+            color,
+        });
+    }
+}
+
+/// A disc of `radius` physical pixels around `c`, as one horizontal strip
+/// per pixel row (multisampling rounds its edge). `color` should be opaque.
+fn disc_quads(quads: &mut Vec<Quad>, c: [f32; 2], radius: f32, color: [f32; 4]) {
+    let rows = radius.ceil() as i32;
+    for row in -rows..rows {
+        // Each strip's width at the middle of its row.
+        let y = row as f32 + 0.5;
+        if y.abs() >= radius {
+            continue;
+        }
+        let half = (radius * radius - y * y).sqrt();
+        quads.push(Quad { center: [c[0], c[1] + y], half_size: [half, 0.5], angle: 0.0, color });
+    }
+}
+
+/// A light's marker at stage point `at`: a pale halo, a dark ring, the
+/// light's colour inside, and eight short rays.
+fn light_marker_quads(quads: &mut Vec<Quad>, framing: &Framing, at: Vec2, scale: f32, color: [f32; 4]) {
+    const HALO: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
+    // Opaque: the disc's squares overlap.
+    const DARK: [f32; 4] = [ORIGIN_MARKER[0], ORIGIN_MARKER[1], ORIGIN_MARKER[2], 1.0];
+    let p = framing.view.transform_point2(at);
+    let c = [p.x.floor() + 0.5, p.y.floor() + 0.5];
+    let centre = Vec2::from(c);
+    let s = scale.max(1.0);
+    let rays = |quads: &mut Vec<Quad>, width: f32, from: f32, to: f32, color| {
+        for k in 0..8 {
+            let a = k as f32 * std::f32::consts::FRAC_PI_4;
+            let dir = Vec2::new(a.cos(), a.sin());
+            let mid = centre + dir * (from + to) / 2.0 * scale;
+            quads.push(Quad {
+                center: mid.to_array(),
+                half_size: [(to - from) / 2.0 * scale, width / 2.0 * s],
+                angle: a,
+                color,
+            });
+        }
+    };
+    rays(quads, 3.0, 6.0, LIGHT_MARKER_RADIUS, HALO);
+    disc_quads(quads, c, 6.5 * scale, HALO);
+    rays(quads, 1.0, 6.5, LIGHT_MARKER_RADIUS - 0.5, DARK);
+    disc_quads(quads, c, 5.0 * scale, DARK);
+    disc_quads(quads, c, 4.0 * scale, [color[0], color[1], color[2], 1.0]);
 }
 
 /// A GPU buffer that grows (never shrinks) to fit what's written.

@@ -37,7 +37,7 @@ writing Rust or RON.
 | Glow: colour past white blooms | M6 look | Built | Yes: a material's emission in Properties (whole nodes) | `samples/lit.bs2d` |
 | Pulses: emission animated brighter and back | M6 look | Built (a colour transform past 1) | Partly: an emissive material in Properties; the colour transform's keys are Rust or RON until the timeline edits keys | `samples/lit.bs2d` stripes |
 | Pulses that **travel along** a strand | M6 look (tapestry) | Not yet: needs a gradient or a mask that moves along a path | No | — |
-| A light riding a moving thing (ball, paddle) | M6 look | Built (light nodes) | No: no light tool, can't add a light node (DE-40) | `samples/lit.bs2d` balls |
+| A light riding a moving thing (ball, paddle) | M6 look | Built (light nodes) | Yes: the Light tool places one (DE-40), Properties edits it, and the outliner moves it under what it rides | `samples/lit.bs2d` balls |
 | Glossy surfaces (walls, paddle) | M6 look | Built | Yes: a material's gloss in Properties (whole nodes) | `samples/lit.bs2d` ground |
 | Glass blocks, tinted, showing what's behind | M6 look | Built, but glass doesn't show other glass | Partly: a glass material in Properties; the relief that bends it is Rust or RON | `glass_400x300_1x.png` |
 | A knotwork backdrop generated from a seed: interlaced strands with relief, a few self-lit groups | M6 look, part 3 | Built in game code (`brick_breaker::project::backdrop`): one weave tile instanced in a `Weave`, and two groups of white fibres (`Fibres A`, `Fibres B`), each scene placing all three turned and tinted | Partly: the tile is one composition, so editing it changes the whole weave; the tints are instance colour transforms | `cargo run -p brick_breaker`, `clear_title.png` |
@@ -68,7 +68,7 @@ writing Rust or RON.
 | ML-11 | A light moves, scales, and animates with its node. Opacity scales its intensity, the colour transform tints it, and hiding its subtree turns it off. | Built | Core tests |
 | ML-12 | Game code moves a light by moving its instance (code parity). | Built: lights are ordinary nodes | Core tests (lights riding their nodes); the brick breaker: the ball's light, and the tech bricks' lights going out when game code hides a broken brick |
 | ML-13 | A low light rakes across relief and a high one lights it evenly. | Built | `lit_400x300_1x.png` |
-| ML-14 | Lights draw nothing and can't be picked on the stage. | Built | Core tests. **Review:** the editor needs some way to see and select them (DE-40). |
+| ML-14 | Lights draw nothing in a game. On the editor's stage they show as markers, with their radius and height as rings, and pick like art (DE-40). | Built | Core tests; golden `light_markers`; `a_light_is_picked_by_its_marker_over_the_art` |
 | ML-15 | Lights cast shadows from relief (self-shadowing) or from other art. | Proposed | — |
 
 ### Materials
@@ -114,15 +114,17 @@ breaker's `project.rs`) or **by hand in RON**. The editor shows lit projects
 correctly. Its Properties panel turns lighting on and edits it, for the
 project or for the edited scene (DE-42), edits the material palette, and
 gives a shape's paths or a text a material (whole nodes, not yet regions).
-It has no light or relief UI yet.
+Its Light tool places lights, which Properties edits (DE-40), and
+Properties edits a shape's relief layers (EP-15); sculpting relief by
+drawing comes later.
 
 | Feature | Today | Planned |
 |---|---|---|
 | Lighting settings | The Properties panel's document view: the project's, or the edited scene's own (ML-5) | — |
-| Lights | Rust, RON | A light tool and properties (DE-40) |
+| Lights | The Light tool places them; Properties edits colour, intensity, radius, and height (DE-40) | Shapes that filter or shape a light (DE-41) |
 | Materials palette | The Library's Materials section and Properties (DE-30): add, edit, remove unused | — |
 | Which material art uses | Properties, per shape (all its paths) or text; Rust and RON per path | A material brush over regions (DE-31) |
-| Relief | Rust, RON: layers written as coordinates | Sculpting (DE-20 to DE-27) |
+| Relief | Properties edits a shape's layers, adding them from its paths (EP-15); Rust, RON | Sculpting (DE-20 to DE-27) |
 | Animated glow | Keys on the colour transform, in Rust or RON (the timeline shows keys but doesn't edit them yet) | Key editing (deferred from M3) |
 
 ## Review

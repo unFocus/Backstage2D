@@ -13,7 +13,9 @@ question, and no two panels show the same thing:
   assign by name.
 - **Imports:** which files the project was given.
 - **Properties:** what the selected thing is, and how to change it.
-- **Stage:** what it looks like. You edit here directly.
+- **Stage:** what it looks like. You edit here directly, with the tool
+  chosen in the strip at its left edge (Flash's Tools panel, part of the
+  stage rather than a panel).
 
 The line that matters most runs between **imported** and
 **production-ready**. Imports holds files: an SVG, a PNG, a WAV, a font
@@ -48,6 +50,8 @@ one panel only to save showing the tree twice.
 | EP-13 | **Grids are editing aids, not playback:** the time grid snaps the playhead (and later keys) to N ticks a second (60 by default); with spatial snapping on (Ctrl+'), moves put the primary node's pivot on the grid and scale handles the dragged corner, and the grid shows. Both are `EditorPrefs`: editor view state the stage mirrors (`ToStage::Prefs`), saved with the project but never undone and never marking it changed. | Built | `scrubbing_snaps_to_the_grid_and_stays_in_the_animation`; golden `sample_t0_grid_550x400_1x.png`; stage integration tests (`prefs_are_not_edits`); `grid_edits_change_only_their_field` |
 | EP-14 | **Keys step aside:** window shortcuts (Enter, Escape, arrows, Ctrl+Z) yield to a focused text field or spin button, or an open popover. | Built | `keys_belong_to_focus` in `app.rs`; headless session |
 | EP-15 | **Relief in Properties:** a shape's relief layers (DE-23), in the order they apply. A dropdown picks the layer the fields edit, and its kind (Solid, Over, Soft; a Line stays a line) and measures (level, lift, dome, width, amount) are edited there. Buttons move a layer earlier or later, remove it, or add a soft swell from one of the shape's paths, sized to it; the fields follow the layer an edit makes or moves. Each change is one `SetNodeKind`, so it undoes exactly. An unlit project shows a note, since relief draws only when lit. Flipbooks wait for per-drawing relief (DE-25). | Built (2026-12-14) | `relief.rs` tests (`setting_a_measure_changes_only_it`, `layers_move_and_go_within_the_stack`); headless session |
+| EP-16 | **The tool strip** at the stage's left edge chooses what a press on the stage does: Select (V) or Light (L, DE-40). The tool stays until another is chosen, the status line says what the new one does, and the stage mirrors it (`ToStage::Tool`, [ADR 0005's addendum](../adr/0005-edit-state.md)). It's session state: never saved, starting with Select. Drawing tools join it later. | Built (2026-12-17) | `the_stage_hears_of_a_tool_only_when_it_changes`, `the_strip_lists_each_tool_once_with_its_own_key` (`tools.rs`); headless session |
+| EP-17 | **A light in Properties:** colour, intensity, radius, and height, each one `SetNodeKind`. A field sends only its own value, compared as it shows it, so focusing one edits nothing. Unlit, a note says lights need lighting. | Built (2026-12-17) | `a_light_shows_its_fields_and_only_lights_do`, `light_edits_set_the_nodes_light_and_undo_exactly` (`properties.rs`) |
 
 ## Authoring
 Not applicable: this spec is the authoring surface.

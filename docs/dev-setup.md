@@ -211,6 +211,7 @@ starts, the files of any owner whose lock is free (a process that died).
   shows it lit, unlit, as heights, as normals, or by material, in turn.
 - **Ctrl+Shift+L** (`⇧⌘L` on macOS): View → Preview Light: a light follows
   the pointer over a lit stage, to judge relief against.
+- **V / L:** the tool strip at the stage's left edge: Select, or Light.
 
 On the stage:
 - **Click** selects the outermost group under the pointer, **Ctrl+click**
@@ -222,6 +223,13 @@ On the stage:
 - **Handles:** one selected node gets scale handles (Shift keeps the
   ratio, Alt scales about the pivot) and rotate zones just outside the
   corners (Shift snaps to 15°). Several share one box with corner handles.
+  A light on its own gets none: drag it to move it, and set its reach in
+  Properties.
+- **Lights** show as small suns, which pick like art drawn over everything;
+  one selected or hovered shows its radius as a ring and its height as a
+  dashed ring inside. With the **Light tool** (L), a click places a light
+  on top of the edited composition, and a drag sets its radius; the tool
+  stays until V.
 
 These step aside while a text field or spin button has focus, or a popover
 is open (`keys_belong_to_focus` in `app.rs`).
