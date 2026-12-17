@@ -2,7 +2,7 @@
 name = "backstage_uidriver"
 version.workspace = true
 edition.workspace = true
-license-file.workspace = true
+license = "MIT OR Apache-2.0"
 publish.workspace = true
 repository.workspace = true
 description = "Test tool: real pointer and keyboard input, and screenshots, in a headless wlroots compositor (cage)"

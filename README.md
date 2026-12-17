@@ -76,5 +76,23 @@ otherwise follows the display).
 
 ## License
 
-Copyright (c) 2026 Kevin Newman. **All rights reserved.** The code is public
-for reference only; no license is granted yet. See [LICENSE](LICENSE).
+Copyright (c) 2026 Kevin Newman.
+
+Backstage2D uses a split license ([LICENSE](LICENSE),
+[ADR 0014](docs/adr/0014-licensing-and-cla.md)):
+
+- **Runtime, templates, samples, test tooling, scripts, and docs**
+  (`backstage_core`, `backstage_render`, `backstage_audio`,
+  `backstage_player`, `backstage_web`, `backstage_script`,
+  `backstage_protocol`, `backstage_uidriver`, `games/`, `samples/`):
+  dual-licensed under **MIT OR Apache-2.0** ([LICENSE-MIT](LICENSE-MIT),
+  [LICENSE-APACHE](LICENSE-APACHE)). No CLA required.
+- **Visual editor** (`backstage_tools`, `backstage_stage`, `backstage_svg`):
+  licensed under **GPL-3.0-only** ([LICENSE-GPL-3.0](LICENSE-GPL-3.0)).
+  Contributions to these crates require signing [CLA.md](CLA.md) (checked
+  automatically on PRs only when editor crates are modified).
+
+**Your games and art are 100% yours.** Using the GPL-licensed editor does not
+place your projects, `.bs2m` movies, assets, or compiled games under the GPL,
+and there are no royalties. See [CONTRIBUTING.md](CONTRIBUTING.md) for
+contribution details.

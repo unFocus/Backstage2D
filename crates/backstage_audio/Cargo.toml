@@ -2,7 +2,7 @@
 name = "backstage_audio"
 version.workspace = true
 edition.workspace = true
-license-file.workspace = true
+license = "MIT OR Apache-2.0"
 publish.workspace = true
 repository.workspace = true
 

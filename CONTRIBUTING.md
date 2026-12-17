@@ -1,0 +1,41 @@
+# Contributing to Backstage2D
+
+Thanks for your interest in Backstage2D.
+
+## Licensing & Contributor License Agreement (CLA)
+
+Backstage2D uses a split license (see [LICENSE](LICENSE) and
+[ADR 0014](docs/adr/0014-licensing-and-cla.md)):
+
+| Area | Paths | License | CLA required? |
+|---|---|---|---|
+| Runtime, templates, samples, test tooling, docs | `crates/backstage_core`, `backstage_render`, `backstage_audio`, `backstage_player`, `backstage_web`, `backstage_script`, `backstage_protocol`, `backstage_uidriver`, `games/`, `samples/`, `docs/`, `scripts/` | `MIT OR Apache-2.0` | **No** |
+| Visual editor | `crates/backstage_tools`, `crates/backstage_stage`, `crates/backstage_svg` | `GPL-3.0-only` | **Yes** ([CLA.md](CLA.md)) |
+
+### How the CLA check works
+- **Runtime / template / docs PRs:** No CLA is needed. Your contribution is
+  accepted under `MIT OR Apache-2.0` (with Apache-2.0 Section 5 applying).
+  The automated CLA check detects that no editor crates were touched and
+  passes automatically.
+- **Editor PRs:** If your PR modifies files under `crates/backstage_tools/`,
+  `crates/backstage_stage/`, or `crates/backstage_svg/`, the PR check asks
+  you to sign [CLA.md](CLA.md) by leaving a confirmation comment on the PR.
+  You retain copyright ownership of your code; the CLA grants Kevin Newman
+  the right to distribute the editor under GPLv3 as well as alternative or
+  commercial licenses (for example, app store packaging or commercial
+  dual-licensing).
+- **Mixed PRs:** If a PR touches both runtime and editor crates, the editor
+  CLA check applies. If you only wish to contribute under `MIT OR Apache-2.0`
+  without signing the CLA, split the runtime changes into a separate PR.
+
+## Before opening a pull request
+
+1. Read [docs/architecture.md](docs/architecture.md), the relevant spec in
+   `docs/specs/`, and any relevant ADRs in `docs/adr/`.
+2. Run the full check suite locally (requires GTK 4 dev files; see
+   [docs/dev-setup.md](docs/dev-setup.md)):
+   ```sh
+   scripts/check.sh
+   ```
+3. Keep tests in the right tier ([docs/testing.md](docs/testing.md)) and keep
+   docs current with behavior changes.

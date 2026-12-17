@@ -8,6 +8,8 @@ use std::collections::{BTreeSet, HashMap};
 
 struct Graph {
     names: HashMap<String, String>,
+    licenses: HashMap<String, Option<String>>,
+    workspace: BTreeSet<String>,
     deps: HashMap<String, Vec<String>>,
 }
 
@@ -21,12 +23,19 @@ impl Graph {
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let meta: Value = serde_json::from_slice(&out.stdout).unwrap();
 
-        let names = meta["packages"]
+        let workspace = meta["workspace_members"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|p| (p["id"].as_str().unwrap().to_owned(), p["name"].as_str().unwrap().to_owned()))
+            .map(|id| id.as_str().unwrap().to_owned())
             .collect();
+        let mut names = HashMap::new();
+        let mut licenses = HashMap::new();
+        for p in meta["packages"].as_array().unwrap() {
+            let id = p["id"].as_str().unwrap().to_owned();
+            names.insert(id.clone(), p["name"].as_str().unwrap().to_owned());
+            licenses.insert(id, p["license"].as_str().map(str::to_owned));
+        }
         let mut deps = HashMap::new();
         for node in meta["resolve"]["nodes"].as_array().unwrap() {
             let shipped = node["deps"]
@@ -40,22 +49,27 @@ impl Graph {
                 .collect();
             deps.insert(node["id"].as_str().unwrap().to_owned(), shipped);
         }
-        Self { names, deps }
+        Self { names, licenses, workspace, deps }
     }
 
-    /// Names of all packages `root` depends on, transitively.
-    fn closure(&self, root: &str) -> BTreeSet<String> {
+    /// Package IDs of all packages `root` depends on, transitively.
+    fn closure_ids(&self, root: &str) -> BTreeSet<String> {
         let start = self.names.iter().find(|(_, n)| *n == root).map(|(id, _)| id.clone());
         let mut stack = vec![start.unwrap_or_else(|| panic!("no package {root}"))];
         let mut seen = BTreeSet::new();
         while let Some(id) = stack.pop() {
             for dep in &self.deps[&id] {
-                if seen.insert(self.names[dep].clone()) {
+                if seen.insert(dep.clone()) {
                     stack.push(dep.clone());
                 }
             }
         }
         seen
+    }
+
+    /// Names of all packages `root` depends on, transitively.
+    fn closure(&self, root: &str) -> BTreeSet<String> {
+        self.closure_ids(root).into_iter().map(|id| self.names[&id].clone()).collect()
     }
 }
 
@@ -192,4 +206,60 @@ fn games_are_runtime_crates() {
         "brick_breaker",
         &["gtk4", "relm4", "backstage_tools", "backstage_uidriver", "backstage_script"],
     );
+}
+
+const EDITOR_GPL_CRATES: &[&str] = &["backstage_tools", "backstage_stage", "backstage_svg"];
+
+/// True when an SPDX license string has no non-GPL option (disjunctive `OR`
+/// licenses such as `MIT OR GPL-2.0` or `MIT OR LGPL-2.1` are allowed).
+fn requires_gpl(expr: &str) -> bool {
+    expr.split(" OR ").all(|branch| {
+        let upper = branch.to_ascii_uppercase();
+        // Match GPL / AGPL without matching LGPL.
+        upper
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+            .any(|tok| tok.starts_with("GPL") || tok.starts_with("AGPL"))
+    })
+}
+
+#[test]
+fn workspace_licenses_match_the_split() {
+    // ADR 0014: the editor crates are GPL-3.0-only; every runtime crate,
+    // test tool, and template game is MIT OR Apache-2.0.
+    let graph = Graph::load();
+    for id in &graph.workspace {
+        let name = &graph.names[id];
+        let license = graph.licenses[id].as_deref();
+        let expected = if EDITOR_GPL_CRATES.contains(&name.as_str()) {
+            Some("GPL-3.0-only")
+        } else {
+            Some("MIT OR Apache-2.0")
+        };
+        assert_eq!(
+            license, expected,
+            "workspace crate {name} has unexpected license {license:?} (expected {expected:?})"
+        );
+    }
+}
+
+#[test]
+fn permissive_crates_never_depend_on_gpl_crates() {
+    // ADR 0014: MIT OR Apache-2.0 crates (runtime, games, protocol, test
+    // tooling) must never pull a GPL-only crate into their shipped closure.
+    let graph = Graph::load();
+    for id in &graph.workspace {
+        let name = &graph.names[id];
+        if EDITOR_GPL_CRATES.contains(&name.as_str()) {
+            continue;
+        }
+        let gpl_deps: Vec<_> = graph
+            .closure_ids(name)
+            .into_iter()
+            .filter_map(|dep_id| {
+                let lic = graph.licenses[&dep_id].as_deref()?;
+                requires_gpl(lic).then(|| format!("{} ({lic})", graph.names[&dep_id]))
+            })
+            .collect();
+        assert!(gpl_deps.is_empty(), "permissive crate {name} must not depend on GPL crates: {gpl_deps:?}");
+    }
 }

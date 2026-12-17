@@ -30,3 +30,4 @@
   - [0011: Art with relief: drawings, depth, materials, and animation](adr/0011-art-with-relief.md) (proposed)
   - [0012: Audio: sound files, synthesis, and sequences](adr/0012-audio.md)
   - [0013: The authoring graph and the runtime graph](adr/0013-authoring-and-runtime-graphs.md) (proposed)
+  - [0014: Split licensing and an editor-only CLA](adr/0014-licensing-and-cla.md)

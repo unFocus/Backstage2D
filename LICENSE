@@ -1,9 +1,64 @@
-Copyright (c) 2026 Kevin Newman. All rights reserved.
+# Backstage2D Licensing
 
-This source code is made publicly visible for reference only. No license is
-granted to use, copy, modify, merge, publish, distribute, sublicense, or sell
-copies of it, in whole or in part, without prior written permission from the
-copyright holder.
+Copyright (c) 2026 Kevin Newman.
 
-A licensing decision for this project has not been made yet; this notice will
-be replaced when it is.
+Backstage2D uses a split license so that games and interactive works shipped
+with the engine have permissive, royalty-free terms, while the visual editor
+remains copyleft.
+
+## 1. Runtime, Templates, Samples, and Test Tooling — MIT OR Apache-2.0
+
+The following parts of this repository are dual-licensed under the MIT License
+or the Apache License, Version 2.0, at your option:
+
+- `crates/backstage_core`
+- `crates/backstage_render`
+- `crates/backstage_audio`
+- `crates/backstage_player`
+- `crates/backstage_web`
+- `crates/backstage_script`
+- `crates/backstage_protocol`
+- `crates/backstage_uidriver`
+- `games/` (including `games/brick_breaker`)
+- `samples/`
+- `docs/` and `scripts/`
+
+See [LICENSE-MIT](LICENSE-MIT) and [LICENSE-APACHE](LICENSE-APACHE) for the
+full texts.
+
+## 2. Editor — GNU GPL v3.0 (GPL-3.0-only)
+
+The following editor crates are licensed under the GNU General Public License,
+Version 3.0 only (`GPL-3.0-only`):
+
+- `crates/backstage_tools`
+- `crates/backstage_stage`
+- `crates/backstage_svg`
+
+See [LICENSE-GPL-3.0](LICENSE-GPL-3.0) for the full text. Commercial
+dual-licensing inquiries for the editor may be directed to Kevin Newman.
+
+## 3. Your Content and Shipped Games
+
+What you create with Backstage2D—your artwork, `.bs2d` project files, `.bs2m`
+published movies, game code, and compiled desktop or web builds using the
+runtime crates—belongs 100% to you. Using the GPL-licensed editor does not
+place your projects, assets, or shipped games under the GPL, and there are no
+royalties.
+
+## 4. Third-Party Assets
+
+Third-party assets included in this repository carry their own licenses. In
+particular, the Atkinson Hyperlegible Next font in
+`assets/fonts/atkinson-hyperlegible-next/` is licensed under the SIL Open Font
+License 1.1 (`assets/fonts/atkinson-hyperlegible-next/OFL.txt`).
+
+## 5. Contributions
+
+- Contributions to the **MIT OR Apache-2.0** crates, games, samples, scripts,
+  and docs do not require a Contributor License Agreement and are accepted
+  under the same `MIT OR Apache-2.0` terms (with Apache-2.0 Section 5 applying).
+- Contributions to the **GPL-3.0-only** editor crates (`backstage_tools`,
+  `backstage_stage`, `backstage_svg`) require signing [CLA.md](CLA.md).
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for details.

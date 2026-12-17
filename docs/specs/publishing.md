@@ -56,8 +56,6 @@ same way. Editor-only data stays behind.
   open question on transcoding WAV).
 
 ## Open questions
-- **Licensing** before handing anyone a player or a projector (`LICENSE`
-  is all rights reserved).
 - **Baked output** (ADR 0013): published games ship compiled runtime graphs
   and baked relief, rather than doing that work at load.
 

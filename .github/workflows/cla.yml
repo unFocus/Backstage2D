@@ -1,0 +1,69 @@
+# Path-scoped CLA check for the GPL-3.0-only editor crates (ADR 0014).
+#
+# Why this always runs instead of using `on.pull_request.paths`:
+# if this job is made a Required Status Check in branch protection, a
+# path-filtered workflow would be skipped on runtime-only PRs and leave them
+# blocked waiting for a status. Instead, we inspect the PR's changed files via
+# the GitHub API and pass immediately when no editor crates are touched.
+#
+# Security: because `pull_request_target` runs with repository write
+# permissions for fork PRs, this workflow NEVER checks out or executes PR code.
+#
+# One-time setup after merging to `main`:
+#   Create an unprotected `cla-signatures` branch (e.g. an empty orphan branch)
+#   so CLA Assistant Lite can commit `cla/signatures.json` without cluttering
+#   `main`.
+
+name: Editor CLA
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize]
+  issue_comment:
+    types: [created]
+
+permissions:
+  actions: write
+  contents: write
+  pull-requests: write
+  statuses: write
+
+jobs:
+  cla:
+    name: Editor CLA check
+    runs-on: ubuntu-latest
+    # Ignore comments on plain issues; run on PR events and PR comments only.
+    if: github.event_name == 'pull_request_target' || github.event.issue.pull_request
+    steps:
+      - name: Check whether PR touches GPL-3.0-only editor crates
+        id: paths
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
+        run: |
+          files=$(gh api --paginate "repos/${{ github.repository }}/pulls/${PR_NUMBER}/files" --jq '.[].filename')
+          if printf '%s\n' "$files" | grep -Eq '^crates/(backstage_tools|backstage_stage|backstage_svg)/'; then
+            echo "needs_cla=true" >> "$GITHUB_OUTPUT"
+            echo "Editor crate changes detected; CLA signature required."
+          else
+            echo "needs_cla=false" >> "$GITHUB_OUTPUT"
+            echo "No editor crates touched; MIT OR Apache-2.0 PR requires no CLA."
+          fi
+
+      - name: Verify Editor CLA
+        if: >-
+          steps.paths.outputs.needs_cla == 'true' && (
+            github.event_name == 'pull_request_target' ||
+            github.event.comment.body == 'recheck' ||
+            contains(github.event.comment.body, 'I have read the CLA Document and I hereby sign the CLA')
+          )
+        uses: contributor-assistant/github-action@v2.6.1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          path-to-signatures: 'cla/signatures.json'
+          path-to-document: 'https://github.com/unFocus/Backstage2D/blob/main/CLA.md'
+          branch: 'cla-signatures'
+          allowlist: 'unFocus,dependabot[bot]'
+          lock-pullrequest-aftermerge: false
+          use-dco-flag: false

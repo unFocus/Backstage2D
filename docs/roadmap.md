@@ -128,8 +128,8 @@ Open questions:
   drawings, embedded assets) or load time matters, a new movie version can
   switch to CBOR or a postcard-safe form; the version header keeps old files
   readable.
-- **Licensing** before handing anyone a projector or player (`LICENSE` is
-  still all rights reserved).
+- **Licensing:** decided in [ADR 0014](adr/0014-licensing-and-cla.md)
+  (`MIT OR Apache-2.0` runtime, `GPL-3.0-only` editor with an editor-only CLA).
 - **Assets:** bitmaps aren't drawn yet, so embedding them waits; the ADR
   should leave room in the container.
 

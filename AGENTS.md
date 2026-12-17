@@ -37,6 +37,10 @@ changing anything architectural.
 - ADR 0013 (proposed): the authoring graph is compiled at publish into a
   runtime graph: identity opt-in, static subtrees fold, features expand.
   Games never get renderer APIs for performance.
+- ADR 0014: split licensing (`MIT OR Apache-2.0` for runtime crates, games,
+  samples, and test tooling; `GPL-3.0-only` for editor crates
+  `backstage_tools`, `backstage_stage`, `backstage_svg`) and a path-scoped
+  Harmony-style inbound CLA for editor contributions only.
 
 ## Environment
 - **Dev host:** Bazzite (immutable Fedora 44), KDE on Wayland, AMD RX 6800.
@@ -120,9 +124,12 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   endings. Windows code converts on the way in and out, so a project saved
   on Windows is byte-for-byte what Linux would save. Supporting Windows is
   the Windows port's job: don't complicate Linux or macOS code for it.
-- **Licensing is undecided:** `LICENSE` says all rights reserved, and every
-  crate has `publish = false`. Don't add license headers or change that
-  without the user deciding.
+- **Split licensing (ADR 0014):** runtime crates, template games, samples,
+  and `backstage_uidriver` are `MIT OR Apache-2.0`; editor crates
+  (`backstage_tools`, `backstage_stage`, `backstage_svg`) are `GPL-3.0-only`
+  (with [CLA.md](CLA.md) for editor contributions). Every crate still has
+  `publish = false` for now, and `dependency_boundaries.rs` verifies that no
+  permissive crate depends on a GPL crate.
 
 ## Game runtime conventions (ADRs 0008, 0009)
 What the runtime does is in the specs: [game runtime](docs/specs/game-runtime.md)
