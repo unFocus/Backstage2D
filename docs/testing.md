@@ -176,18 +176,18 @@ env -u WAYLAND_DISPLAY WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO
 
 ## CI
 Three workflows:
-- **`ci.yml`, `scripts/check.sh` (`fedora:45` container):** runs on every
-  push to `main`, on pull requests, and on demand. It matches the primary dev
+- **`ci.yml`, `scripts/check.sh` (`fedora:45` container):** runs on every push
+  to `main`, on pull requests, and on demand. It matches the primary dev
   host's GTK 4, `cage`, and Mesa lavapipe, so golden images rendered on
   lavapipe match. When the dev host moves to a new Fedora, change the
-  container and the build cache's key together. The workflow is named Linux, and `check.sh`'s three parts
-  run as parallel jobs (`Linux: lint`, `Linux: test`, `Linux: smoke`), each
-  with its own build cache, and the Opus conformance
-  vectors run in the `test` job. Changes to Markdown or `docs/` alone skip
-  it, except `docs/specs/`, which `spec_references.rs` checks against the
-  code (and `LICENSE`, which isn't Markdown, still runs it). If CI ever
-  becomes a required check, a skipped run never reports, so docs-only pull
-  requests would need a stand-in job that passes.
+  container and the build cache's key together. The workflow is named Linux,
+  and `check.sh`'s three parts run as parallel jobs (`Linux: lint`, `Linux:
+  test`, `Linux: smoke`), each with its own build cache, and the Opus
+  conformance vectors run in the `test` job. Changes to Markdown or `docs/`
+  alone skip it, except `docs/specs/`, which `spec_references.rs` checks
+  against the code (and `LICENSE`, which isn't Markdown, still runs it). If CI
+  ever becomes a required check, a skipped run never reports, so docs-only
+  pull requests would need a stand-in job that passes.
 - **`macos.yml` (`macos-15`):** installs `gtk4` and `pkgconf` via
   Homebrew and runs `cargo clippy --workspace --all-targets --locked`
   (`macOS: lint`) in parallel with `cargo build --workspace --locked` and
