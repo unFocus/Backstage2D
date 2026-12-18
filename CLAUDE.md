@@ -6,8 +6,9 @@
 (Claude Code, Antigravity, OpenCode). Put shared rules there; this file
 is for notes that only apply to Claude Code.
 
-- **Planning:** "plan each step first" means plan mode (`EnterPlanMode`),
-  then `ExitPlanMode` for approval, for anything bigger than a small fix.
+- **Planning:** "plan each step first" means plan mode (`EnterPlanMode`,
+  then `ExitPlanMode` for approval), or the plan sidebar in sessions that
+  have one instead.
 - **Long runs:** run `gh run watch`, `scripts/check.sh`, and slow
   `cargo test` runs in the background and wait for the notification
   rather than polling.

@@ -237,14 +237,15 @@ What the runtime does is in the specs: [game runtime](docs/specs/game-runtime.md
   `None` when nothing would change, so refreshing widgets never submits an
   edit (`properties::rest_edit`, `layers::flags_edit`, …).
 - Panels work on the **edited composition** (the end of the breadcrumb,
-  `App::edited()`), never on `project.root` directly.
+  `App::edited()`), never on `project.home()` directly.
 
 ## How we work
 - **Prefer adding a capability** (a format, an option) to making authors
   convert around its absence, and put what costs a shipped game size or
   dependencies behind a Cargo feature it can compile out (`docs/vision.md`).
 - **Plan each step first** (plan mode, where your tool has one), get
-  approval, then build. Keep steps small: roughly one roadmap bullet each.
+  approval, then build. Small fixes don't need a plan. Keep steps small:
+  roughly one roadmap bullet each.
 - **Every change comes with tests in the right tier** (see
   `docs/testing.md`). Temporarily break the code once to prove a new
   regression test fails.
