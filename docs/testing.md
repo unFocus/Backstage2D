@@ -227,3 +227,22 @@ Three workflows:
   artifact.
 - **If lavapipe output differs between CI and local:** re-bless from CI's
   `*.actual.png` files, after reviewing them.
+
+## Merging
+The usual way is a fast-forward: rebase the branch onto `main` into a logical
+number of commits (folding in review fixes), let the checks pass, then move
+`main` to it. The commits stay the ones that were tested, with any signatures
+they have, and GitHub marks the pull request merged.
+
+```sh
+git fetch && git rebase origin/main && git push --force-with-lease   # on the branch
+gh pr checks --watch
+git switch main && git merge --ff-only origin/main
+git merge --ff-only <branch> && git push
+```
+
+Merge commits and squashes are fine where they suit the change better. The one
+to avoid is GitHub's "Rebase and merge" button, which recreates the commits
+without signatures. Rebasing a contributor's branch for them also replaces
+their signatures, so ask them to do it if that matters. `main` refuses force
+pushes; nothing else is enforced.
