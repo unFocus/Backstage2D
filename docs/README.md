@@ -16,6 +16,8 @@
   - [Game runtime](specs/game-runtime.md)
   - [Audio](specs/audio.md)
   - [Publishing](specs/publishing.md)
+- [musings/](musings/): exploratory notes, not decisions or plans
+  - [Mobile and tablet platforms](musings/mobile.md)
 - [adr/](adr/): architecture decision records (one file per decision)
   - [0001: GUI framework](adr/0001-gui-framework.md)
   - [0002: Stage process isolation](adr/0002-stage-process-isolation.md)

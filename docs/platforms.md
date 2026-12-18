@@ -10,6 +10,7 @@ the editor.
 | Windows 11 | Yes | Yes | Editor, stage, player, runtime crates, and games build natively with MSVC ([dev setup](dev-setup.md#windows-11)); GTK 4 is built with `gvsbuild` and bundled by `scripts/bundle-windows.ps1`; wgpu picks Vulkan or DX12 (with DX12 WARP for software-adapter tests). Headless `cage` smoke tests and lavapipe golden pixel diffs remain Linux-only. |
 | Web (WebGPU) | No | Yes | Player and compiled Rust games (`wasm32-unknown-unknown`, WebGPU only — no WebGL2 fallback). WAV, Ogg Opus (safe, pure-Rust `symphonia-opus`), Ogg Vorbis (Symphonia), synths, and songs all play over Web Audio (ADR 0012). |
 | X11, Windows 10, older macOS | No | Not planned | |
+| Android, iOS, iPadOS | No | Not planned | Explored in [musings/mobile.md](musings/mobile.md). |
 
 ## What this lets us assume
 - Vulkan 1.3 / Metal 3 / DX12-class GPUs. We can require compute shaders.
