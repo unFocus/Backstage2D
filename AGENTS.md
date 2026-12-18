@@ -43,7 +43,7 @@ changing anything architectural.
   inbound CLA (Harmony's HA-CLA-I, verbatim) for editor contributions only.
 
 ## Environment
-- **Dev host:** Bazzite (immutable Fedora 44), KDE on Wayland, AMD RX 6800.
+- **Dev host:** Bazzite (immutable Fedora 45), KDE on Wayland, AMD RX 6800.
   macOS (Apple Silicon / Metal) is also supported via Homebrew (`gtk4`,
   `pkgconf`; no `alsa-lib` needed, since cpal uses Core Audio).
   The runtime crates also target **WebGPU** (`rustup target add
@@ -61,7 +61,8 @@ changing anything architectural.
 - **Building the GTK crate:** export
   `PKG_CONFIG=/home/linuxbrew/.linuxbrew/bin/pkgconf` first (the system
   pkg-config can't see brew's GTK). `scripts/check.sh` does this for you.
-- GTK is built against brew's 4.24 headers but runs on the system's 4.22.
+- GTK is built against brew's headers but runs on the system's library (both
+  4.24 now; either can move first).
   Keep gtk4-rs's `v4_14` feature; don't raise it without revisiting
   `docs/dev-setup.md`.
 
@@ -265,7 +266,7 @@ What the runtime does is in the specs: [game runtime](docs/specs/game-runtime.md
   done looks like. Delete the entry in the commit that fixes it. Mention
   it to the user too, but the roadmap is the record.
 - **Commits go to `main`** (solo project) with a descriptive message, then
-  get pushed. CI (`.github/workflows/ci.yml`, Fedora 44 container) runs
+  get pushed. CI (`.github/workflows/ci.yml`, Fedora 45 container) runs
   `scripts/check.sh`. Watch it with `gh run watch`. macOS and Windows CI
   run on the same changes; docs-only changes skip all three
   (`docs/testing.md#ci`).

@@ -90,7 +90,7 @@ GNOME) first, then macOS and Windows 11. The criteria are now:
   subclasses (`#[glib::object_subclass]`). The `glib::Properties` and
   `CompositeTemplate` macros can reduce that code where it grows.
 - **API level:** we build with gtk4-rs's `v4_14` feature. That limits us to
-  GTK 4.14 APIs, so the binary runs on the system GTK (4.22 on the dev host)
+  GTK 4.14 APIs, so the binary runs on the system GTK (4.24 on the dev host)
   even when it's built against newer headers.
 - **Light and dark:** without libadwaita, GTK goes dark only through
   `gtk-interface-color-scheme` (GTK 4.20+), `gtk-application-prefer-dark-theme`,

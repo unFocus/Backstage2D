@@ -127,8 +127,8 @@ uses `%TEMP%\backstage2d\` for runtime files and
 ## Build time vs run time
 - **Build time:** brew's GTK (4.24 when this was written) provides the
   headers and `.pc` files.
-- **Run time:** the binary loads the **system** GTK stack (4.22 on
-  Bazzite 44). There's no rpath into brew, so brew and system libraries
+- **Run time:** the binary loads the **system** GTK stack (4.24 on
+  Bazzite 45). There's no rpath into brew, so brew and system libraries
   are never mixed.
 - This works because we compile with gtk4-rs's `v4_14` feature, which
   limits us to APIs that exist in GTK 4.14. Check with:

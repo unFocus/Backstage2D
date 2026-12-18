@@ -33,9 +33,9 @@ jobs:
       matrix:
         part: [lint, test, smoke]
     runs-on: ubuntu-latest
-    # Fedora 44 matches the dev host (Bazzite 44): same GTK 4, cage, and Mesa
+    # Fedora 45 matches the dev host (Bazzite 45): same GTK 4, cage, and Mesa
     # lavapipe, so golden images rendered on lavapipe match. See docs/testing.md.
-    container: fedora:44
+    container: fedora:45
     timeout-minutes: 30
     env:
       CARGO_TERM_COLOR: always
@@ -64,7 +64,9 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.part }}
+          # The Fedora release is in the key because build scripts' output
+          # depends on its libraries. Change it with the container.
+          key: fedora45-${{ matrix.part }}
           # Only main saves: pull requests restore its cache, and the
           # repository's 10 GB of Actions cache isn't spent on branches.
           save-if: ${{ github.ref == 'refs/heads/main' }}
