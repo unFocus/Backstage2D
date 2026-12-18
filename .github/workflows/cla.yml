@@ -64,6 +64,6 @@ jobs:
           path-to-signatures: 'cla/signatures.json'
           path-to-document: 'https://github.com/unFocus/Backstage2D/blob/main/CLA.md'
           branch: 'cla-signatures'
-          allowlist: 'unFocus,dependabot[bot]'
+          allowlist: 'CaptainN,dependabot[bot]'
           lock-pullrequest-aftermerge: false
           use-dco-flag: false

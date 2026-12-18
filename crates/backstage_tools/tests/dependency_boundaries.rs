@@ -263,3 +263,60 @@ fn permissive_crates_never_depend_on_gpl_crates() {
         assert!(gpl_deps.is_empty(), "permissive crate {name} must not depend on GPL crates: {gpl_deps:?}");
     }
 }
+
+#[test]
+fn no_crate_depends_on_third_party_gpl_code() {
+    // AGENTS.md: no GPL or AGPL dependencies anywhere, the GPL editor
+    // included, so the editor can also be licensed commercially (ADR 0014's
+    // CLA). A dependency without an SPDX `license` can't be checked, so it
+    // fails too.
+    let graph = Graph::load();
+    for id in &graph.workspace {
+        let name = &graph.names[id];
+        let bad: Vec<_> = graph
+            .closure_ids(name)
+            .into_iter()
+            .filter(|dep_id| !graph.workspace.contains(dep_id))
+            .filter_map(|dep_id| match graph.licenses[&dep_id].as_deref() {
+                None => Some(format!("{} (no SPDX license)", graph.names[&dep_id])),
+                Some(lic) if requires_gpl(lic) => Some(format!("{} ({lic})", graph.names[&dep_id])),
+                Some(_) => None,
+            })
+            .collect();
+        assert!(bad.is_empty(), "{name} depends on third-party code that is GPL or unchecked: {bad:?}");
+    }
+}
+
+/// The repository's root directory.
+fn repo_root() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+#[test]
+fn license_and_cla_workflow_name_the_editor_crates() {
+    // ADR 0014: the GPL crates are listed in LICENSE (section 2), in the
+    // CLA workflow's path check, and in EDITOR_GPL_CRATES. A crate added to
+    // one but not the others would be licensed or checked wrongly.
+    let expected: BTreeSet<String> = EDITOR_GPL_CRATES.iter().map(|s| (*s).to_owned()).collect();
+
+    let license = std::fs::read_to_string(repo_root().join("LICENSE")).unwrap();
+    let section = license
+        .split("\n## 2.")
+        .nth(1)
+        .and_then(|rest| rest.split("\n## 3.").next())
+        .expect("LICENSE has sections 2 and 3");
+    let listed: BTreeSet<String> = section
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("- `crates/")?.strip_suffix('`').map(str::to_owned))
+        .collect();
+    assert_eq!(listed, expected, "LICENSE section 2's crates");
+
+    let workflow = std::fs::read_to_string(repo_root().join(".github/workflows/cla.yml")).unwrap();
+    let pattern = workflow
+        .split("^crates/(")
+        .nth(1)
+        .and_then(|rest| rest.split(")/").next())
+        .expect("cla.yml matches editor paths with ^crates/(a|b)/");
+    let checked: BTreeSet<String> = pattern.split('|').map(str::to_owned).collect();
+    assert_eq!(checked, expected, "cla.yml's editor path check");
+}

@@ -28,6 +28,31 @@ Backstage2D uses a split license (see [LICENSE](LICENSE) and
   CLA check applies. If you only wish to contribute under `MIT OR Apache-2.0`
   without signing the CLA, split the runtime changes into a separate PR.
 
+### Signing the editor CLA
+When a pull request touches an editor crate, the **Editor CLA check** posts
+a comment asking you to sign. Read [CLA.md](CLA.md), then reply on the pull
+request with exactly:
+
+> I have read the CLA Document and I hereby sign the CLA
+
+The check records your GitHub account and the date, and passes. You sign
+once; later pull requests find your signature. To run the check again
+without signing, comment `recheck`. If you contribute as part of your job,
+ask first for the entity version of the agreement.
+
+### Work you didn't write
+If a contribution includes anything you didn't write yourself (code, art,
+fonts, or text copied or adapted from elsewhere, including generated code
+you can't vouch for):
+- say so in the pull request description, naming the source, its author,
+  and its license, plus any patents, trademarks, or other restrictions you
+  know of;
+- mark it in the files themselves where it lives (a comment naming the
+  source and license, or the license file beside an asset); and
+- use only work whose license fits the part it goes into: `MIT OR
+  Apache-2.0`-compatible terms anywhere, and no GPL or AGPL code anywhere
+  (LGPL and MPL dependencies are fine).
+
 ## Before opening a pull request
 
 1. Read [docs/architecture.md](docs/architecture.md), the relevant spec in

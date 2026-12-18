@@ -8,8 +8,9 @@ remains copyleft.
 
 ## 1. Runtime, Templates, Samples, and Test Tooling — MIT OR Apache-2.0
 
-The following parts of this repository are dual-licensed under the MIT License
-or the Apache License, Version 2.0, at your option:
+Everything in this repository except the editor crates listed in section 2
+and the third-party assets in section 4 is dual-licensed under the MIT
+License or the Apache License, Version 2.0, at your option. That includes:
 
 - `crates/backstage_core`
 - `crates/backstage_render`
@@ -21,7 +22,10 @@ or the Apache License, Version 2.0, at your option:
 - `crates/backstage_uidriver`
 - `games/` (including `games/brick_breaker`)
 - `samples/`
+- `web/` (the HTML pages copied into published web bundles)
 - `docs/` and `scripts/`
+- everything else not listed in section 2, such as the workspace's
+  configuration files and `.github/`
 
 See [LICENSE-MIT](LICENSE-MIT) and [LICENSE-APACHE](LICENSE-APACHE) for the
 full texts.
@@ -45,6 +49,11 @@ published movies, game code, and compiled desktop or web builds using the
 runtime crates—belongs 100% to you. Using the GPL-licensed editor does not
 place your projects, assets, or shipped games under the GPL, and there are no
 royalties.
+
+Anything the editor itself writes into your projects or published output
+(project files, starter templates, generated code, the web player's pages)
+is licensed to you under the same `MIT OR Apache-2.0` terms as the runtime,
+never under the GPL.
 
 ## 4. Third-Party Assets
 

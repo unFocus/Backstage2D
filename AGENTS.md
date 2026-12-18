@@ -40,7 +40,7 @@ changing anything architectural.
 - ADR 0014: split licensing (`MIT OR Apache-2.0` for runtime crates, games,
   samples, and test tooling; `GPL-3.0-only` for editor crates
   `backstage_tools`, `backstage_stage`, `backstage_svg`) and a path-scoped
-  Harmony-style inbound CLA for editor contributions only.
+  inbound CLA (Harmony's HA-CLA-I, verbatim) for editor contributions only.
 
 ## Environment
 - **Dev host:** Bazzite (immutable Fedora 44), KDE on Wayland, AMD RX 6800.
@@ -116,7 +116,9 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   itself.
 - Platforms are Wayland, macOS, Windows 11, and WebGPU (`wasm32-unknown-unknown`,
   player/runtime only — no WebGL2 fallback). No X11 (winit is built
-  Wayland-only). No GPL dependencies. LGPL and MPL are fine (statically
+  Wayland-only). No GPL or AGPL dependencies in any crate, the GPL editor
+  included: the editor's CLA lets it be licensed commercially too (ADR 0014),
+  which one GPL dependency would rule out. LGPL and MPL are fine (statically
   linked LGPL code must stay relinkable by users).
 - **Linux and macOS conventions are canonical; Windows adapts at its
   edges.** Anything written to disk or the wire (project files, movies,
@@ -128,8 +130,11 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   and `backstage_uidriver` are `MIT OR Apache-2.0`; editor crates
   (`backstage_tools`, `backstage_stage`, `backstage_svg`) are `GPL-3.0-only`
   (with [CLA.md](CLA.md) for editor contributions). Every crate still has
-  `publish = false` for now, and `dependency_boundaries.rs` verifies that no
-  permissive crate depends on a GPL crate.
+  `publish = false` for now. `dependency_boundaries.rs` verifies each
+  crate's license, that no permissive crate depends on a GPL crate, that no
+  crate depends on a third-party GPL crate, and that `LICENSE` and the CLA
+  workflow name the same editor crates. A new editor crate goes in all of
+  them.
 
 ## Game runtime conventions (ADRs 0008, 0009)
 What the runtime does is in the specs: [game runtime](docs/specs/game-runtime.md)
