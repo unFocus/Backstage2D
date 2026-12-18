@@ -269,10 +269,11 @@ What the runtime does is in the specs: [game runtime](docs/specs/game-runtime.md
   docs included. Branch from an up-to-date `main`, and keep each PR to one
   change. Say in the PR what changed and how it was checked. The user
   merges, or tells you to; being asked to build something isn't that.
-- **Merging is usually a fast-forward** of a branch rebased onto `main` into
-  a logical number of commits (`docs/testing.md#merging`). A merge commit or
-  a squash is fine when the user prefers one. Avoid GitHub's "Rebase and
-  merge" button: it recreates the commits without their signatures.
+- **Choose how to merge by judgement**, for the history someone will want to
+  read later. By default, rebase onto `main` into a logical set of commits
+  and fast-forward. Squash when the PR is really one change. Use a merge
+  commit when you'd want to revert the PR's commits as a set. How, and what
+  to watch for: `CONTRIBUTING.md#merging`.
 - **CI must pass before a merge.** Linux (`.github/workflows/ci.yml`, Fedora
   45 container) runs `scripts/check.sh`, and macOS and Windows CI run on the
   same changes; docs-only changes skip all three (`docs/testing.md#ci`).

@@ -64,3 +64,30 @@ you can't vouch for):
    ```
 3. Keep tests in the right tier ([docs/testing.md](docs/testing.md)) and keep
    docs current with behavior changes.
+
+## Merging
+
+This is a guide for whoever merges, person or coding agent. It asks for
+judgement: pick what leaves the history most useful to the next reader.
+
+- **Usually, rebase and fast-forward.** Rebase the branch onto `main`, and
+  tidy it into a logical set of commits where that's reasonable: review fixes
+  folded into the commits they fix, each commit making sense on its own.
+- **Squash** when the pull request is really one change, and its separate
+  commits only show how it got there.
+- **Use a merge commit** when you want to be able to revert a larger set of
+  commits from a pull request easily, as one.
+
+To fast-forward, once the checks pass on the rebased branch:
+
+```sh
+git fetch && git rebase origin/main && git push --force-with-lease   # on the branch
+gh pr checks --watch
+git switch main && git merge --ff-only origin/main
+git merge --ff-only <branch> && git push
+```
+
+GitHub then marks the pull request merged. Its own "Rebase and merge" button
+recreates the commits without their signatures, so fast-forward locally
+instead. Rebasing a contributor's branch for them also replaces their
+signatures; ask them to do it if that matters.
