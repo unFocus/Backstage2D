@@ -265,11 +265,16 @@ What the runtime does is in the specs: [game runtime](docs/specs/game-runtime.md
   in `docs/roadmap.md` in the same commit, saying where it is and what
   done looks like. Delete the entry in the commit that fixes it. Mention
   it to the user too, but the roadmap is the record.
-- **Commits go to `main`** (solo project) with a descriptive message, then
-  get pushed. CI (`.github/workflows/ci.yml`, Fedora 45 container) runs
-  `scripts/check.sh`. Watch it with `gh run watch`. macOS and Windows CI
-  run on the same changes; docs-only changes skip all three
-  (`docs/testing.md#ci`).
+- **Every change reaches `main` through a pull request**, small fixes and
+  docs included; never push to `main` directly. Branch from an up-to-date
+  `main`, keep each PR to one change, and write descriptive commit messages
+  (they land on `main` as they are: merge by rebase). Say in the PR what
+  changed and how it was checked. The user merges, or tells you to; being
+  asked to build something isn't that. Delete the branch once it's merged.
+- **CI must pass before a merge.** Linux (`.github/workflows/ci.yml`, Fedora
+  45 container) runs `scripts/check.sh`, and macOS and Windows CI run on the
+  same changes; docs-only changes skip all three (`docs/testing.md#ci`).
+  Watch them with `gh pr checks --watch`, and fix failures on the branch.
 - **To check interactive states (hover, clicks, drags), use a headless
   session:** `cage -- backstage_uidriver --script s.txt -- backstage_tools`.
   The script can move, click (with modifiers), press keys, and take
