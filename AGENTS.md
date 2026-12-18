@@ -73,6 +73,7 @@ cargo run -p backstage_tools [-- project.bs2d]     # editor (builds, then starts
 cargo run -p backstage_player -- samples/bounce.bs2m      # a movie, or a project folder
 cargo run -p backstage_player -- samples/scenes.bs2d --input-log   # the director: Enter or click starts; back after 10 s
 cargo run -p backstage_player -- samples/lit.bs2d          # lighting: glowing balls, relief, bloom, glass panes (also opens in the editor)
+cargo run -p backstage_player -- samples/remade.bs2d       # the game's paddle and stone brick, remade in the editor
 scripts/build-web.sh player [out-dir] [--movie samples/bounce.bs2m]  # generic .bs2m WebGPU web player bundle
 scripts/build-web.sh game brick_breaker [out-dir]                    # static WebGPU web bundle for a Rust game crate
 powershell -ExecutionPolicy Bypass -File scripts/bundle-windows.ps1  # Windows x64 editor + stage + player bundle (target/windows/editor)

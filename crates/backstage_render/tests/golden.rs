@@ -571,6 +571,28 @@ fn lit_sample() {
     check("lit_sample_550x400_1x", image);
 }
 
+/// The brick breaker's paddle and stone brick, remade by hand in the editor
+/// from SVGs (`samples/remade.bs2d`, the drawing spec's acceptance check):
+/// the art, its materials, and its relief all come from the saved files.
+#[test]
+fn remade_sample() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples/remade.bs2d");
+    let project = backstage_core::io::load(&dir).unwrap();
+    let assets = backstage_core::io::load_asset_files(&project, &dir).unwrap();
+    let image = render_project_with(
+        &project,
+        &assets,
+        Presentation::Player,
+        (550, 400),
+        Time::ZERO,
+        1.0,
+        |_| None,
+        |_| Vec::new(),
+        None,
+    );
+    check("remade_sample_550x400_1x", image);
+}
+
 /// A lit project as the editor's stage shows it in `view` (DE-51), with the
 /// preview light at `preview` (DE-50).
 fn render_view(

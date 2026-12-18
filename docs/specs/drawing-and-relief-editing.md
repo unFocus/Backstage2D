@@ -3,10 +3,10 @@
 **Status:** Proposed (2026-12-04; the drawing model decided 2026-12-10).
 Built so far: SVG import (DE-1), the material palette (DE-30), scene
 lighting in Properties (DE-42), relief layers edited in Properties
-(DE-23, as numbers), and the preview light and views (DE-50, DE-51). The editor can import, select, move, scale, and
+(DE-23, as numbers), the light tool (DE-40), and the preview light and views (DE-50, DE-51). The editor can import, select, move, scale, and
 rotate art, give whole nodes a material, and add and tune a shape's relief
 layers from its paths, but can't draw art, sculpt relief on the stage,
-paint materials onto regions, or place lights. This is the core of the idea, and the
+or paint materials onto regions. This is the core of the idea, and the
 drawing model (below) decides most of the rest.
 
 What the art can do when lit is [Materials and lighting](materials-and-lighting.md).
@@ -109,6 +109,18 @@ has, written in Rust today (`games/brick_breaker/src/project.rs` and its
 | Break clips: shards cut by a seed, a flash, a fall | Shatter and scatter features, the timeline, expand | DE-70, DE-71 |
 | A light per ball and per tech brick; each level's lighting | The light tool; scene lighting in Properties | DE-40, DE-42 |
 | Level layouts (character grids) | A level or tile painter (M9's, brought forward) | — |
+| Colours chosen per part | Fills and strokes in Properties | EP-19 |
+| Clips (breaks, the ball's squash), scenes and transitions, actions, clocks, synths and songs, text | Keys on the timeline, and an editor for each kind of data (the roadmap's steps) | — |
+
+**Checked 2026-12-18** (the table's first two rows): the paddle and the
+stone brick were remade from SVGs in the editor alone
+(`samples/remade.bs2d`, the `remade_sample` golden). The paddle matches the
+game's. The brick's body, bevel, and material do too, but its scroll isn't
+carved into the body: the editor can't make a Line layer, and relief starts
+only from a node's own paths. The sample's scroll is a filled shape with a
+sunken swell of its own, which shades the groove but not the stone around
+it. The roadmap's "The brick breaker, made in the editor" lists what
+follows, in order.
 
 ## Requirements
 **Proposed** until reviewed, except where the status says otherwise.

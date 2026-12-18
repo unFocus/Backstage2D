@@ -1,0 +1,65 @@
+#![enable(implicit_some)]
+#![enable(unwrap_variant_newtypes)]
+(
+    id: "comp_1y4a5wb12xjxz",
+    name: "Stage",
+    root: "node_37kn90ky04kt7",
+    nodes: {
+        "node_2exr9h7wxxh4a": (
+            name: "stone",
+            kind: Instance(
+                comp: "comp_9xrp0kss3d9ha",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (150.0, 70.0),
+                    scale: (4.0, 4.0),
+                ),
+            ),
+        ),
+        "node_37kn90ky04kt7": (
+            name: "stage",
+            kind: Group,
+            children: [
+                "node_2exr9h7wxxh4a",
+                "node_ag7h8vt7tbegh",
+                "node_5qgqe2b6kfeb2",
+            ],
+        ),
+        "node_5qgqe2b6kfeb2": (
+            name: "Light",
+            kind: Light(
+                color: "#ffffff",
+                radius: 317.18106,
+                height: 50.0,
+            ),
+            rest: (
+                transform: (
+                    position: (109.285706, 30.129871),
+                ),
+            ),
+        ),
+        "node_ag7h8vt7tbegh": (
+            name: "paddle",
+            kind: Instance(
+                comp: "comp_14kg0y2m1zm0e",
+                time: Free(),
+            ),
+            rest: (
+                transform: (
+                    position: (115.0, 220.0),
+                    scale: (4.0, 4.0),
+                ),
+            ),
+        ),
+    },
+    animations: {
+        "anim_cwg7fekg89bkp": (
+            name: "main",
+            duration: "1s",
+            looping: Loop,
+        ),
+    },
+    default_animation: "anim_cwg7fekg89bkp",
+)

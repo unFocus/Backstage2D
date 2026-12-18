@@ -440,6 +440,11 @@ impl SimpleComponent for App {
                                     // outside the stage section: the press grabs the pointer).
                                     add_controller = gtk::GestureDrag {
                                         connect_drag_begin[sender] => move |g, x, y| {
+                                            // A field being edited commits and lets the
+                                            // keys go: V is a tool again, not a letter.
+                                            if let Some(stage) = g.widget() {
+                                                stage.grab_focus();
+                                            }
                                             let at = pointer_at(g.current_event_state(), x, y);
                                             sender.input(AppMsg::Pointer(PointerEvent::Down(at)));
                                         },
@@ -1939,7 +1944,8 @@ impl App {
                     self.refresh_panels();
                 }
                 if self.smoke.is_some() {
-                    let step = self.smoke.as_mut().and_then(|s| s.picked(&self.selection));
+                    let focused = self.stage_view.has_focus();
+                    let step = self.smoke.as_mut().and_then(|s| s.picked(&self.selection, focused));
                     if self.shots.is_some() {
                         // Give the stage and GTK time to show the pick first.
                         let input = self.input.clone();

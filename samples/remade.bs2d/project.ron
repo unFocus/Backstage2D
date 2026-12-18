@@ -1,0 +1,66 @@
+#![enable(implicit_some)]
+#![enable(unwrap_variant_newtypes)]
+(
+    format_version: 2,
+    settings: (
+        stage_width: 550,
+        stage_height: 400,
+        background: "#15171d",
+        lighting: (
+            ambient: "#9a98a8",
+            bloom: (
+                threshold: 1.0,
+                strength: 0.8,
+                radius: 20.0,
+            ),
+        ),
+    ),
+    editor: (
+        time_grid: 60,
+        time_snap: true,
+        spatial_grid: 10.0,
+        spatial_snap: false,
+    ),
+    director: (
+        start: "state_fmp5wtsn6cyw1",
+        states: {
+            "state_fmp5wtsn6cyw1": (
+                name: "Main",
+                comp: "comp_1y4a5wb12xjxz",
+            ),
+        },
+    ),
+    compositions: [
+        "comp_14kg0y2m1zm0e",
+        "comp_1y4a5wb12xjxz",
+        "comp_9xrp0kss3d9ha",
+    ],
+    assets: {
+        "asset_9ckqxftjjada1": (
+            name: "paddle.svg",
+            path: "sources/paddle.svg",
+            kind: Svg,
+        ),
+        "asset_bwpt442rz8qkv": (
+            name: "stone.svg",
+            path: "sources/stone.svg",
+            kind: Svg,
+        ),
+    },
+    materials: {
+        "mat_1ahed1tmpayhx": (
+            name: "stone",
+            gloss: 0.12,
+            shininess: 8.0,
+        ),
+        "mat_1hffy6g9pcv8v": (
+            name: "inlay",
+            emission: 2.2,
+        ),
+        "mat_chgqp2jyga4nm": (
+            name: "lacquer",
+            gloss: 1.0,
+            shininess: 40.0,
+        ),
+    },
+)

@@ -1,0 +1,90 @@
+#![enable(implicit_some)]
+#![enable(unwrap_variant_newtypes)]
+(
+    id: "comp_14kg0y2m1zm0e",
+    name: "paddle",
+    root: "node_1vre2bxqqq8gz",
+    nodes: {
+        "node_1vre2bxqqq8gz": (
+            name: "paddle",
+            kind: Group,
+            children: [
+                "node_5n7j0aj1re0h0",
+                "node_e5zyab0pbqc6s",
+                "node_bkynqywn7e0yf",
+            ],
+        ),
+        "node_5n7j0aj1re0h0": (
+            name: "body",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(0.0, 0.0),
+                            LineTo(80.0, 0.0),
+                            LineTo(80.0, 12.0),
+                            LineTo(0.0, 12.0),
+                            Close,
+                        ],
+                        fill: Solid("#8a93a8"),
+                        material: "mat_chgqp2jyga4nm",
+                    ),
+                ],
+                relief: [
+                    Soft(
+                        path: [
+                            MoveTo(0.0, 0.0),
+                            LineTo(80.0, 0.0),
+                            LineTo(80.0, 12.0),
+                            LineTo(0.0, 12.0),
+                            Close,
+                        ],
+                        lift: 4.0,
+                        width: 4.0,
+                    ),
+                ],
+            ),
+        ),
+        "node_bkynqywn7e0yf": (
+            name: "outline",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(0.0, 0.0),
+                            LineTo(80.0, 0.0),
+                            LineTo(80.0, 12.0),
+                            LineTo(0.0, 12.0),
+                            Close,
+                        ],
+                        stroke: (
+                            paint: Solid("#1d2433"),
+                            width: 2.0,
+                            cap: Butt,
+                            join: Miter,
+                        ),
+                    ),
+                ],
+            ),
+        ),
+        "node_e5zyab0pbqc6s": (
+            name: "strip",
+            kind: Shape(
+                paths: [
+                    (
+                        path: [
+                            MoveTo(6.0, 1.5),
+                            LineTo(74.0, 1.5),
+                            LineTo(74.0, 3.5),
+                            LineTo(6.0, 3.5),
+                            Close,
+                        ],
+                        fill: Solid("#5ee6e0"),
+                        material: "mat_1hffy6g9pcv8v",
+                    ),
+                ],
+            ),
+        ),
+    },
+    source: "asset_9ckqxftjjada1",
+)

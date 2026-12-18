@@ -265,8 +265,9 @@ impl SmokeTest {
         SmokeStep::StageInput { target, drag_to, shift }
     }
 
-    /// A pick on the stage was applied; `selection` is the editor's now.
-    pub fn picked(&mut self, selection: &[NodeId]) -> Option<SmokeStep> {
+    /// A pick on the stage was applied; `selection` is the editor's now,
+    /// and `focused` whether the press gave the stage the focus.
+    pub fn picked(&mut self, selection: &[NodeId], focused: bool) -> Option<SmokeStep> {
         if self.phase == Phase::AwaitNudge {
             return None; // The drag's press selects what it drags.
         }
@@ -279,6 +280,9 @@ impl SmokeTest {
                 "{}: selection {selection:?}, expected {:?}",
                 pick.what, pick.expected
             )));
+        }
+        if !focused {
+            return Some(SmokeStep::Fail(format!("{}: the stage didn't take the focus", pick.what)));
         }
         eprintln!("smoke: {} on stage", pick.what);
         if i + 1 < PICKS.len() {
@@ -594,22 +598,31 @@ mod tests {
         let clicks = frames(&mut smoke, 1, FRAMES_PER_PHASE);
         let ground = SmokeStep::StageInput { target: ClickTarget::Node(GROUND), drag_to: None, shift: false };
         assert_eq!(clicks, [ground]);
-        assert!(matches!(smoke.picked(&[GROUND]), Some(SmokeStep::StageInput { shift: true, .. })));
+        assert!(matches!(smoke.picked(&[GROUND], true), Some(SmokeStep::StageInput { shift: true, .. })));
         assert!(matches!(
-            smoke.picked(&[GROUND, FREE_BALL]),
+            smoke.picked(&[GROUND, FREE_BALL], true),
             Some(SmokeStep::StageInput { shift: false, drag_to: None, .. })
         ));
         assert!(
-            matches!(smoke.picked(&[]), Some(SmokeStep::StageInput { drag_to: Some(_), .. })),
+            matches!(smoke.picked(&[], true), Some(SmokeStep::StageInput { drag_to: Some(_), .. })),
             "a marquee"
         );
-        assert_eq!(smoke.picked(&[EYES, FREE_BALL, SYNCED_BALL]), Some(SmokeStep::Scrub(Time::from_secs(1))));
+        assert_eq!(
+            smoke.picked(&[EYES, FREE_BALL, SYNCED_BALL], true),
+            Some(SmokeStep::Scrub(Time::from_secs(1)))
+        );
         assert_eq!(smoke.scrubbed(), Some(SmokeStep::Select));
 
         let mut smoke = SmokeTest::new(true);
         frames(&mut smoke, 1, FRAMES_PER_PHASE);
-        assert!(matches!(smoke.picked(&[FREE_BALL]), Some(SmokeStep::Fail(_))), "the wrong node");
-        assert!(matches!(SmokeTest::new(true).picked(&[]), Some(SmokeStep::Fail(_))), "before any click");
+        assert!(matches!(smoke.picked(&[FREE_BALL], true), Some(SmokeStep::Fail(_))), "the wrong node");
+        let mut smoke = SmokeTest::new(true);
+        frames(&mut smoke, 1, FRAMES_PER_PHASE);
+        assert!(matches!(smoke.picked(&[GROUND], false), Some(SmokeStep::Fail(_))), "focus left elsewhere");
+        assert!(
+            matches!(SmokeTest::new(true).picked(&[], true), Some(SmokeStep::Fail(_))),
+            "before any click"
+        );
     }
 
     #[test]
@@ -667,7 +680,7 @@ mod tests {
         assert_eq!(smoke.scrubbed(), Some(SmokeStep::Select));
         assert_eq!(smoke.selected(true), Some(SmokeStep::Enter));
         assert_eq!(smoke.entered(true), Some(SmokeStep::Nudge));
-        assert_eq!(smoke.picked(&[GROUND]), None, "a drag's press may pick");
+        assert_eq!(smoke.picked(&[GROUND], true), None, "a drag's press may pick");
         assert_eq!(smoke.committed(1), Some(SmokeStep::Kill));
         // Frames still in flight from the killed stage don't count.
         assert_eq!(frames(&mut smoke, 1, FRAMES_PER_PHASE), []);

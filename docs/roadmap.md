@@ -459,6 +459,21 @@ its milestone or "Later".
   DE-40): radius and height are set by the placing drag or in Properties.
   Done: dragging a selected light's ring sets its radius (and the dashed
   one its height), as one committed entry, with a stage protocol test.
+- **An import's origin is the file's corner** (`backstage_svg`,
+  `backstage_tools/src/import.rs`): the composition's (0, 0) is the SVG's
+  top left, so a piece turns and scales about its corner, where the game's
+  art is centred. Moving every node by hand is the only way round it. Done:
+  an imported composition's origin can be put at its art's middle, at
+  import or after, as one undoable entry.
+- **The breadcrumb can't be read over a dark stage**
+  (`crumbs` in `backstage_tools/src/app.rs`, and its CSS): "Stage ›" is
+  dark text with nothing behind it. Done: it has a backing, as the status
+  line has, seen in a headless session over dark and light stages.
+- **A field keeps the keys after Enter** (`keys_belong_to_focus` in
+  `backstage_tools/src/app.rs`): once a number is entered, V and L type
+  into the field until the stage is pressed, and Escape doesn't leave it
+  either. Done: Enter or Escape in a Properties field commits and gives the
+  stage the focus, with a smoke check.
 - **Help menu is a stub** (`help_menu_sections` in
   `backstage_tools/src/app.rs`): `app.help` is unregistered, so Help →
   Backstage2D Help is always disabled, and there's no `app.about` or
@@ -534,11 +549,48 @@ on its own:
     show as suns with their radius and height as rings, pick over the art,
     and are edited in Properties.
   - [ ] **The check:** remake a brick and the paddle in the editor (the
-    drawing spec's acceptance table), and list here what it can't do yet.
+    drawing spec's acceptance table). Tried 2026-12-18 with the paddle and
+    the stone brick: two SVGs, then everything else through the editor's
+    own panels and tools, saved as `samples/remade.bs2d` (a golden image
+    guards it). Beside the game's own under the same lighting, **the paddle
+    matches**; **the brick matches but for its scroll**, which shades only
+    its own pixels where the game's groove dents the stone around it. What
+    stood in the way is the next three steps. Done when the scroll is
+    carved as the game's is, and the sample is updated.
+- [ ] **Grooves and ridges from lines** (DE-21's second half): a relief
+  Line can't be made in the editor at all, and since an import makes each
+  path its own node, a body's relief can only start from its own outline.
+  Done: a line becomes a Line layer on the art beneath it, also when the
+  two are different nodes (by combining them into one drawing, or by naming
+  the other node: decided then), starting at its stroke's width. The fields
+  take hundredths (the scroll's 0.55 became 0.6). Then the scroll, the
+  ogham, the triskele, and the glass's reeds can all be carved.
+- [ ] **Stage zoom and pan** (EP-18): a 50 × 18 brick is edited at its
+  size in the game, thumbnail small, its handles covering it. Done: zoom at
+  the pointer, pan, fit, and 100%, with entering a composition framing its
+  art. Needed before any drawing tool. A composition on its own also has
+  none of its scene's lights, so decide here whether entering a lit one
+  turns on the preview light.
+- [ ] **Fills and strokes in Properties** (EP-19): a shape's colours,
+  gradients, and stroke width come only from its SVG, so a new colour means
+  a new import. Done: each path's paint and stroke edited in Properties, as
+  one `SetNodeKind` each.
 - [ ] **Surface layers and shading to normals** (DE-28, DE-29): the glass
   and bronze looks become authored.
 - [ ] **Features and expand** (DE-70, DE-71): repeat, scatter, shatter;
   the backdrop and the break clips.
+- [ ] **Keys on the timeline** (moved up from "Later", 2026-12-18): the
+  break clips, the ball's squash, and the backdrop's surge are animations,
+  and the editor can only key a transform by dragging on the stage. Done:
+  animations added, named, and timed; keys of any property (colour and
+  opacity included) added, moved, eased, and removed.
+- [ ] **Level layouts:** a grid painter that places instances, brought
+  forward from M9's tile painter for the brick breaker's levels.
+- [ ] **The rest of the game's data:** what `project.rs` sets that no panel
+  edits. New scenes and their transitions, input actions, clocks, synths
+  and songs, and placing text. Each is planned on its own. Done when
+  everything in `samples/brick_breaker.bs2d` could have been made in the
+  editor, or something better in its place; its game code stays Rust.
 - [ ] **The planar experiment** (pen pressure in the protocol, tried on a
   pen laptop), then planar drawing tools and vector brush stacks (DE-2 to
   DE-9, DE-22a).
@@ -742,7 +794,7 @@ taken so far are in it.
 - [ ] Sorting by y; room transitions (camera snaps and scene changes).
 - [ ] Persistent world state and saves.
 - [ ] Dialogue and menus (text layout, UI listeners).
-- [ ] A tile painter in the editor.
+- [ ] A tile painter in the editor, from the brick breaker's level painter.
 - [ ] Perception modes (ADR 0008's addendum), as a candidate mechanic.
 - [ ] The template.
 
@@ -773,7 +825,8 @@ rustc as the referee against a checker of our own
 - Projector: the player with a game appended, as one executable (Linux
   first)
 - **Deferred from M3:**
-  - Timeline: zoom and scrolling, one row per property, and editing keys
+  - Timeline: zoom and scrolling, and one row per property (editing keys
+    moved up to "the brick breaker, made in the editor")
   - The outliner: reordering and grouping by drag (`MoveNode` exists), and
     highlighting every selected row, not just the primary
   - Editing a composition in place, with its parent shown around it, and

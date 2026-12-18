@@ -24,19 +24,11 @@ pub enum Key {
     Down,
     Left,
     Right,
-    /// With ctrl: File → New.
-    N,
-    /// With ctrl: File → Close.
-    W,
-    /// With ctrl: undo, and with shift too, redo.
-    Z,
-    /// With ctrl: grid snapping.
-    Apostrophe,
-    /// Alone: the light tool. With ctrl: the stage's next view; with shift
-    /// too, the preview light.
-    L,
-    /// The select tool.
-    V,
+    Tab,
+    Backspace,
+    /// A letter, digit, or unshifted punctuation key, by what it types.
+    /// With ctrl, the editor's shortcuts.
+    Char(char),
     /// With shift: File → Publish.
     F12,
 }
@@ -54,14 +46,14 @@ impl Key {
             "down" => Key::Down,
             "left" => Key::Left,
             "right" => Key::Right,
-            "n" => Key::N,
-            "w" => Key::W,
-            "z" => Key::Z,
-            "apostrophe" => Key::Apostrophe,
-            "l" => Key::L,
-            "v" => Key::V,
+            "tab" => Key::Tab,
+            "backspace" => Key::Backspace,
+            "apostrophe" => Key::Char('\''),
             "f12" => Key::F12,
-            _ => bail!("unknown key {name:?}"),
+            _ => match name.as_bytes() {
+                [c @ (b'a'..=b'z' | b'0'..=b'9')] => Key::Char(*c as char),
+                _ => bail!("unknown key {name:?}"),
+            },
         })
     }
 
@@ -79,12 +71,9 @@ impl Key {
             Key::Right => 106,
             Key::Down => 108,
             Key::Delete => 111,
-            Key::N => 49,
-            Key::W => 17,
-            Key::Z => 44,
-            Key::Apostrophe => 40,
-            Key::L => 38,
-            Key::V => 47,
+            Key::Backspace => 14,
+            Key::Tab => 15,
+            Key::Char(c) => char_code(c).expect("parsing only makes keys in the layout"),
             Key::F12 => 88,
         }
     }
@@ -99,6 +88,29 @@ impl Key {
             _ => 0,
         }
     }
+}
+
+/// The evdev code of the US layout's key that types `c` without shift.
+fn char_code(c: char) -> Option<u32> {
+    // Each row of keys, from its first one's code.
+    [(2, "1234567890-="), (16, "qwertyuiop[]"), (30, "asdfghjkl;'`"), (43, "\\zxcvbnm,./"), (57, " ")]
+        .into_iter()
+        .find_map(|(first, row)| Some(first + row.find(c)? as u32))
+}
+
+/// The key that types `c` in the US layout, and whether it needs shift.
+fn typed(c: char) -> Option<(Key, bool)> {
+    const SHIFTED: &str = "!@#$%^&*()_+{}:\"~|<>?";
+    const PLAIN: &str = "1234567890-=[];'`\\,./";
+    if char_code(c).is_some() {
+        return Some((Key::Char(c), false));
+    }
+    let plain = match SHIFTED.find(c) {
+        Some(i) => PLAIN.as_bytes()[i] as char,
+        None if c.is_ascii_uppercase() => c.to_ascii_lowercase(),
+        None => return None,
+    };
+    Some((Key::Char(plain), true))
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -124,14 +136,22 @@ pub enum Command {
         key: Key,
         pressed: bool,
     },
+    /// Type text into whatever has the focus: each key, and whether shift
+    /// is held for it.
+    Type(Vec<(Key, bool)>),
     /// Capture the output as a PNG.
     Shot(PathBuf),
     /// Pause (scripts only).
     Wait(u64),
 }
 
-/// Parses one line. Blank lines and `#` comments are `None`.
+/// Parses one line. Blank lines and `#` comments are `None`; `type` takes
+/// the rest of its line as it is, `#` included (a colour).
 pub fn parse(line: &str) -> Result<Option<Command>> {
+    if let Some(text) = line.trim_start().strip_prefix("type ") {
+        let keys = text.chars().map(|c| typed(c).with_context(|| format!("type: no key types {c:?}")));
+        return Ok(Some(Command::Type(keys.collect::<Result<_>>()?)));
+    }
     let line = line.split('#').next().unwrap_or_default().trim();
     let mut words = line.split_whitespace();
     let Some(verb) = words.next() else { return Ok(None) };
@@ -175,6 +195,7 @@ pub fn parse(line: &str) -> Result<Option<Command>> {
         Command::Button { .. } => 0,
         Command::Click { .. } => rest.len(), // modifiers checked above
         Command::Key { .. } => 2,
+        Command::Type(_) => unreachable!("parsed above"),
         Command::Shot(_) | Command::Wait(_) | Command::Scroll(_) => 1,
     };
     if rest.len() != expected {
@@ -213,17 +234,59 @@ mod tests {
             Some(Command::Click { x: 1.0, y: 2.0, mods: Mods::default() })
         );
         assert_eq!(parse("key escape down").unwrap(), Some(Command::Key { key: Key::Escape, pressed: true }));
-        assert_eq!(parse("key z up").unwrap(), Some(Command::Key { key: Key::Z, pressed: false }));
-        assert_eq!(parse("key n down").unwrap(), Some(Command::Key { key: Key::N, pressed: true }));
-        assert_eq!(parse("key w up").unwrap(), Some(Command::Key { key: Key::W, pressed: false }));
-        assert_eq!(parse("key l down").unwrap(), Some(Command::Key { key: Key::L, pressed: true }));
-        assert_eq!(parse("key v up").unwrap(), Some(Command::Key { key: Key::V, pressed: false }));
+        assert_eq!(parse("key z up").unwrap(), Some(Command::Key { key: Key::Char('z'), pressed: false }));
+        assert_eq!(parse("key n down").unwrap(), Some(Command::Key { key: Key::Char('n'), pressed: true }));
+        assert_eq!(parse("key w up").unwrap(), Some(Command::Key { key: Key::Char('w'), pressed: false }));
+        assert_eq!(parse("key l down").unwrap(), Some(Command::Key { key: Key::Char('l'), pressed: true }));
+        assert_eq!(parse("key v up").unwrap(), Some(Command::Key { key: Key::Char('v'), pressed: false }));
         assert_eq!(parse("scroll -3").unwrap(), Some(Command::Scroll(-3)));
         assert!(parse("scroll").is_err());
         assert_eq!(parse("shot /tmp/a.png").unwrap(), Some(Command::Shot("/tmp/a.png".into())));
         assert_eq!(parse("  wait 250  # settle").unwrap(), Some(Command::Wait(250)));
         assert_eq!(parse("").unwrap(), None);
         assert_eq!(parse("# just a comment").unwrap(), None);
+    }
+
+    #[test]
+    fn typing_takes_the_line_as_it_is() {
+        let key = |c, shift| (Key::Char(c), shift);
+        assert_eq!(
+            parse("type -2.5 #Af").unwrap(),
+            Some(Command::Type(vec![
+                key('-', false),
+                key('2', false),
+                key('.', false),
+                key('5', false),
+                key(' ', false),
+                key('3', true),
+                key('a', true),
+                key('f', false),
+            ]))
+        );
+        assert!(parse("type é").is_err());
+        assert!(parse("type").is_err());
+    }
+
+    /// Codes from `linux/input-event-codes.h`, one or two from each row.
+    #[test]
+    fn characters_have_their_us_layout_keys() {
+        for (c, code) in [
+            ('1', 2),
+            ('0', 11),
+            ('-', 12),
+            ('q', 16),
+            ('p', 25),
+            ('a', 30),
+            ('\'', 40),
+            ('z', 44),
+            ('/', 53),
+            (' ', 57),
+        ] {
+            assert_eq!(char_code(c), Some(code), "{c:?}");
+        }
+        for c in ' '..='~' {
+            assert!(typed(c).is_some(), "{c:?}");
+        }
     }
 
     #[test]

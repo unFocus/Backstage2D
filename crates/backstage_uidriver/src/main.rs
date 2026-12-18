@@ -17,7 +17,8 @@
 //! - `click X Y [shift] [ctrl] [alt]`: move, press, and release, holding the
 //!   modifiers.
 //! - `key NAME down|up`: shift, ctrl, alt, escape, enter, delete, up, down,
-//!   left, right, n, w, z, apostrophe, f12.
+//!   left, right, tab, backspace, apostrophe, f12, a letter, or a digit.
+//! - `type TEXT`: type the rest of the line (printable ASCII, US layout).
 //! - `shot PATH`: capture the output as a PNG.
 //! - `wait MS`: pause (scripts).
 //!
@@ -197,6 +198,19 @@ fn execute(driver: &mut wayland::Driver, command: Command) -> Result<()> {
             Ok(())
         }
         Command::Key { key, pressed } => driver.key(key, pressed),
+        Command::Type(keys) => {
+            for (key, shift) in keys {
+                if shift {
+                    driver.key(Key::Shift, true)?;
+                }
+                driver.key(key, true)?;
+                driver.key(key, false)?;
+                if shift {
+                    driver.key(Key::Shift, false)?;
+                }
+            }
+            Ok(())
+        }
         Command::Shot(path) => driver.screenshot(&path),
         Command::Wait(ms) => {
             std::thread::sleep(Duration::from_millis(ms));
