@@ -68,6 +68,7 @@ changing anything architectural.
 ## Commands
 ```sh
 scripts/check.sh                                   # everything CI runs; must pass before committing
+scripts/check.sh lint|test|smoke                   # one part of it (CI runs the three in parallel)
 cargo run -p backstage_tools [-- project.bs2d]     # editor (builds, then starts, backstage_stage and backstage_player)
 cargo run -p backstage_player -- samples/bounce.bs2m      # a movie, or a project folder
 cargo run -p backstage_player -- samples/scenes.bs2d --input-log   # the director: Enter or click starts; back after 10 s

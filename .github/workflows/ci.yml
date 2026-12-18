@@ -1,9 +1,23 @@
 name: CI
 
+# Docs-only changes skip CI: nothing builds from Markdown. Two exceptions run
+# it: docs/specs/ (spec_references.rs checks it against the code) and
+# LICENSE (dependency_boundaries.rs reads it). Later patterns override
+# earlier ones.
 on:
   push:
     branches: [main]
+    paths:
+      - "**"
+      - "!docs/**"
+      - "!**/*.md"
+      - "docs/specs/**"
   pull_request:
+    paths:
+      - "**"
+      - "!docs/**"
+      - "!**/*.md"
+      - "docs/specs/**"
   workflow_dispatch:
 
 concurrency:
@@ -12,7 +26,12 @@ concurrency:
 
 jobs:
   check:
-    name: scripts/check.sh
+    # scripts/check.sh's parts run as parallel jobs, each with its own cache.
+    name: scripts/check.sh ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [lint, test, smoke]
     runs-on: ubuntu-latest
     # Fedora 44 matches the dev host (Bazzite 44): same GTK 4, cage, and Mesa
     # lavapipe, so golden images rendered on lavapipe match. See docs/testing.md.
@@ -39,9 +58,13 @@ jobs:
         run: |
           curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          "$HOME/.cargo/bin/rustup" target add wasm32-unknown-unknown
+          if [ "${{ matrix.part }}" = lint ]; then
+            "$HOME/.cargo/bin/rustup" target add wasm32-unknown-unknown
+          fi
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.part }}
 
       - name: Show environment
         run: |
@@ -50,17 +73,19 @@ jobs:
           pkg-config --modversion alsa
           cage -v
 
-      - name: Run all checks
-        run: scripts/check.sh
+      - name: Run scripts/check.sh ${{ matrix.part }}
+        run: scripts/check.sh ${{ matrix.part }}
 
       # The Opus decoder against RFC 8251's conformance vectors (ADR 0012).
       - name: Cache the RFC 8251 Opus test vectors
+        if: matrix.part == 'test'
         uses: actions/cache@v6
         with:
           path: opus-testvectors
           key: opus-testvectors-rfc8251
 
       - name: Opus conformance (RFC 8251 vectors)
+        if: matrix.part == 'test'
         run: |
           if [ ! -f opus-testvectors/testvector01.bit ]; then
             mkdir -p opus-testvectors
@@ -72,7 +97,7 @@ jobs:
             cargo test -p backstage_audio --lib --locked rfc8251 -- --ignored --nocapture
 
       - name: Upload golden-image failures
-        if: failure()
+        if: failure() && matrix.part == 'test'
         uses: actions/upload-artifact@v7
         with:
           name: golden-failures

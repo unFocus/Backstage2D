@@ -258,8 +258,9 @@ See [ADR 0004](adr/0004-commands-and-document-authority.md) §5.
 ## Checks
 `scripts/check.sh` runs formatting, clippy (native, plus `wasm32-unknown-unknown`
 for the runtime crates when that rustup target is installed; always on in CI),
-all tests, and the headless smoke tests for the editor and the player. See
-[testing.md](testing.md).
+all tests, and the headless smoke tests for the editor and the player. Name
+parts to run only those: `scripts/check.sh lint` (formatting and clippy),
+`test`, or `smoke`. See [testing.md](testing.md).
 
 ## Manual crash-recovery checks
 - **Kill Stage** button, or `pkill -9 -x backstage_stage`: the restart
