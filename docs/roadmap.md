@@ -655,6 +655,23 @@ taken so far are in it.
   before publishing. Each release links the tagged source, which the GPL
   editor's downloads need (ADR 0014). Done: a tag produces a draft release
   that installs and starts on all three platforms.
+- [ ] **An update check:** the editor tells you when a newer release is
+  out, with a link to its page, and never downloads or installs anything
+  itself. It reads a small JSON file on `backstage2d.org` (say
+  `releases/latest.json`: the version, the release page, the notes'
+  summary, the oldest project format it still opens) that the release
+  workflow writes when a release is published. GitHub's
+  `/repos/unFocus/Backstage2D/releases/latest` API could serve too, but it
+  allows only 60 unauthenticated calls an hour per IP address, and the site
+  file keeps the editor off GitHub's API. Checking costs the editor an HTTPS
+  client (`ureq` with rustls, say): the only network code it has, so this
+  bullet's ADR or spec revises "the editor needs no network code" above.
+  The check runs at most once a day, sends nothing but the request, can be
+  turned off in the editor's prefs (and is asked about on first run), and
+  stays quiet when offline. Packages with their own updates turn it off:
+  the Flatpak (Flathub updates it). An AppImage could later carry update
+  information for in-place updates (`gh-releases-zsync`), which would
+  replace the check there.
 - [ ] **Game code from a downloaded editor** (later than the rest, and
   decided with PB-14): until then, downloads author projects and publish
   movies (File → Publish, Publish for Web…), which needs no Rust. Game code
