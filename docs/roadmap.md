@@ -554,7 +554,7 @@ on its own:
 Once the brick breaker can be made start to finish in the editor, the
 editor ships as downloads built on tags (planned 2026-12-17). Each bullet is
 planned on its own; the decisions taken so far are in it.
-- [ ] **Licensing lands first** (PR #32, ADR 0014): downloads need a
+- [x] **Licensing lands first** (PR #32, ADR 0014): downloads need a
   license, and the About dialog below declares it.
 - [ ] **App identity:** the app ID `org.backstage2d.Backstage2D` (we own
   `backstage2d.org`, which Flathub verification needs). The icon comes from
