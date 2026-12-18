@@ -182,18 +182,24 @@ Three workflows:
 - **`macos.yml` (`macos-15`):** installs `gtk4` and `pkgconf` via
   Homebrew and runs `cargo clippy --workspace --all-targets --locked`,
   `cargo build --workspace --locked`, and all non-GPU test crates. Hosted
-  macOS minutes count 10× against the free allowance, so it runs only on pull
-  requests that touch Cargo files or the platform-sensitive crates (its
-  `paths` list), or by hand: Actions → macOS → Run workflow, or
-  `gh workflow run macos.yml --ref <branch>`. Pushes straight to `main` don't
-  run it. Hosted macOS VMs have no Metal GPU, so the GPU, stage, and golden
-  tests need `scripts/check.sh` on Mac hardware.
+  macOS VMs have no Metal GPU, so the GPU, stage, and golden tests need
+  `scripts/check.sh` on Mac hardware.
 - **`windows.yml`:** builds and tests the whole workspace with MSVC,
-  including `stage_protocol` and `supervisor` on DX12 WARP. Hosted Windows
-  minutes count 2×, so it runs on the same pull request paths as macOS, by
-  hand, and on pushes to `main` touching them: only a cache saved on `main`
-  (GTK 4 built with `gvsbuild`) reaches every pull request. A weekly job
-  restores that cache so it isn't evicted.
+  including `stage_protocol` and `supervisor` on DX12 WARP. GTK 4 is built
+  with `gvsbuild` (about an hour) and cached; only a cache saved on `main`
+  reaches every pull request, and a weekly job restores it so it isn't
+  evicted.
+- **When they run:** all three run on every push to `main` and every pull
+  request, except changes to Markdown or `docs/` alone (outside
+  `docs/specs/`), and by hand (Actions → the workflow → Run workflow, or
+  `gh workflow run <file> --ref <branch>`). Standard runners are free for
+  public repositories, so macOS and Windows no longer wait for changes to
+  their own crates (they did while the repository was private).
+- **Caches:** a repository gets 10 GB of Actions cache, and GitHub evicts
+  the least recently used past that. Only `main` saves build caches
+  (`rust-cache`'s `save-if`); pull requests restore main's. Otherwise each
+  branch's Linux, macOS, and Windows caches (about 0.4 to 1.1 GB each) would
+  push out the ones every pull request needs, the GTK 4 build among them.
 - **Toolchain:** `rust-toolchain.toml` says `stable`, so CI gets the newest
   stable Rust while a local rustup may lag behind. Rust 1.100 moved test
   binaries under `target/<profile>/build/`, which broke a test helper that

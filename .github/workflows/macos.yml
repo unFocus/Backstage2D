@@ -1,27 +1,23 @@
 name: macOS
 
-# Hosted macOS minutes count 10x against the free 2,000 a month, so this job
-# runs only on pull requests that touch Cargo files or the platform-sensitive
-# crates, or by hand (Actions -> macOS -> Run workflow). Pure logic
-# (backstage_core, backstage_script), games, and docs don't trigger it. Hosted
-# VMs have no Metal GPU: run scripts/check.sh on a Mac for the GPU, stage, and
-# golden tests (docs/testing.md).
+# Runs on the same changes as ci.yml: every push to main and pull request
+# except docs-only ones (standard runners are free for public repositories).
+# Hosted VMs have no Metal GPU: run scripts/check.sh on a Mac for the GPU,
+# stage, and golden tests (docs/testing.md).
 on:
+  push:
+    branches: [main]
+    paths:
+      - "**"
+      - "!docs/**"
+      - "!**/*.md"
+      - "docs/specs/**"
   pull_request:
     paths:
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - "**/Cargo.toml"
-      - "crates/backstage_tools/**"
-      - "crates/backstage_player/**"
-      - "crates/backstage_protocol/**"
-      - "crates/backstage_stage/**"
-      - "crates/backstage_render/**"
-      - "crates/backstage_audio/**"
-      - "crates/backstage_uidriver/**"
-      - "scripts/check.sh"
-      - ".github/workflows/macos.yml"
+      - "**"
+      - "!docs/**"
+      - "!**/*.md"
+      - "docs/specs/**"
   workflow_dispatch:
 
 concurrency:
@@ -50,6 +46,9 @@ jobs:
           rustup component add rustfmt clippy
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          # Only main saves: pull requests restore its cache (docs/testing.md).
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Show environment
         run: |

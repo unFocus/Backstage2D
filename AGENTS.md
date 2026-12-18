@@ -265,8 +265,8 @@ What the runtime does is in the specs: [game runtime](docs/specs/game-runtime.md
 - **Commits go to `main`** (solo project) with a descriptive message, then
   get pushed. CI (`.github/workflows/ci.yml`, Fedora 44 container) runs
   `scripts/check.sh`. Watch it with `gh run watch`. macOS and Windows CI
-  run only on matching pull requests or by hand, since they cost more of
-  the free allowance (`docs/testing.md#ci`).
+  run on the same changes; docs-only changes skip all three
+  (`docs/testing.md#ci`).
 - **To check interactive states (hover, clicks, drags), use a headless
   session:** `cage -- backstage_uidriver --script s.txt -- backstage_tools`.
   The script can move, click (with modifiers), press keys, and take

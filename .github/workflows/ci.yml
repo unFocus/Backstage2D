@@ -65,6 +65,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.part }}
+          # Only main saves: pull requests restore its cache, and the
+          # repository's 10 GB of Actions cache isn't spent on branches.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Show environment
         run: |
