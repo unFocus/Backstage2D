@@ -26,7 +26,13 @@ concurrency:
 
 jobs:
   macos:
-    name: macOS (build + non-GPU tests)
+    # Clippy, and the build and non-GPU tests, run as parallel jobs, each
+    # with its own cache.
+    name: "macOS: ${{ matrix.part }}"
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [lint, test]
     runs-on: macos-15
     timeout-minutes: 30
     env:
@@ -47,6 +53,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
+          key: ${{ matrix.part }}
           # Only main saves: pull requests restore its cache (docs/testing.md).
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
@@ -55,12 +62,16 @@ jobs:
           rustc --version
           pkgconf --modversion gtk4
 
-      - name: Clippy and build workspace
-        run: |
-          cargo clippy --workspace --all-targets --locked -- -D warnings
-          cargo build --workspace --locked
+      - name: Clippy
+        if: matrix.part == 'lint'
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Build workspace
+        if: matrix.part == 'test'
+        run: cargo build --workspace --locked
 
       - name: Run non-GPU tests
+        if: matrix.part == 'test'
         # Hosted macOS VMs have no Metal GPU; Metal tests run locally on Mac hardware.
         run: |
           cargo test --locked -p backstage_core -p backstage_protocol -p backstage_script -p backstage_audio -p backstage_uidriver -p backstage_player

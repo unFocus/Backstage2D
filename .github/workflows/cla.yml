@@ -30,7 +30,7 @@ permissions:
 
 jobs:
   cla:
-    name: Editor CLA check
+    name: Editor CLA
     runs-on: ubuntu-latest
     # Ignore comments on plain issues; run on PR events and PR comments only.
     if: github.event_name == 'pull_request_target' || github.event.issue.pull_request

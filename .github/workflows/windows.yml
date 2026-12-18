@@ -58,7 +58,8 @@ jobs:
         run: Write-Output "::warning::No GTK 4 cache on main; the next Windows run rebuilds it (about an hour)."
 
   windows:
-    name: Windows (workspace build + non-GPU and WARP tests)
+    # The workspace build, and the tests that need no GPU or run on DX12 WARP.
+    name: "Windows: build and tests"
     if: github.event_name != 'schedule'
     runs-on: windows-2025
     # Room for a GTK build on a cache miss (saved as soon as it's done);

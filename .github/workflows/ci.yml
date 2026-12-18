@@ -1,4 +1,4 @@
-name: CI
+name: Linux
 
 # Docs-only changes skip CI: nothing builds from Markdown. Two exceptions run
 # it: docs/specs/ (spec_references.rs checks it against the code) and
@@ -27,7 +27,7 @@ concurrency:
 jobs:
   check:
     # scripts/check.sh's parts run as parallel jobs, each with its own cache.
-    name: scripts/check.sh ${{ matrix.part }}
+    name: "Linux: ${{ matrix.part }}"
     strategy:
       fail-fast: false
       matrix:

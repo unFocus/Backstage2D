@@ -29,7 +29,7 @@ Backstage2D uses a split license (see [LICENSE](LICENSE) and
   without signing the CLA, split the runtime changes into a separate PR.
 
 ### Signing the editor CLA
-When a pull request touches an editor crate, the **Editor CLA check** posts
+When a pull request touches an editor crate, the **Editor CLA** check posts
 a comment asking you to sign. Read [CLA.md](CLA.md), then reply on the pull
 request with exactly:
 

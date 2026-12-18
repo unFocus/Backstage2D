@@ -1,6 +1,8 @@
 # Backstage2D
 
-[![CI](https://github.com/unFocus/Backstage2D/actions/workflows/ci.yml/badge.svg)](https://github.com/unFocus/Backstage2D/actions/workflows/ci.yml)
+[![Linux](https://github.com/unFocus/Backstage2D/actions/workflows/ci.yml/badge.svg)](https://github.com/unFocus/Backstage2D/actions/workflows/ci.yml)
+[![macOS](https://github.com/unFocus/Backstage2D/actions/workflows/macos.yml/badge.svg)](https://github.com/unFocus/Backstage2D/actions/workflows/macos.yml)
+[![Windows](https://github.com/unFocus/Backstage2D/actions/workflows/windows.yml/badge.svg)](https://github.com/unFocus/Backstage2D/actions/workflows/windows.yml)
 
 A mostly-2D game engine with a Flash-inspired editor, in Rust on wgpu
 ([vision](docs/vision.md)). It started as a Flash Pro–style animation tool
