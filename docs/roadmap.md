@@ -12,7 +12,7 @@ lands with tests in the tiers described in [testing.md](testing.md).
 - [x] GUI framework: GTK 4 + Relm4 ([ADR 0001](adr/0001-gui-framework.md))
 - [x] Stage/tools process split ([ADR 0002](adr/0002-stage-process-isolation.md))
 - [x] Repo on GitHub (`unFocus/Backstage2D`, `main`). The original AS3 project is on the `archive` branch.
-- [x] CI: `scripts/check.sh` on every push and pull request (Fedora 44 container, lavapipe, headless cage)
+- [x] CI: `scripts/check.sh` on every push and pull request (Fedora container, lavapipe, headless cage)
 
 ### M0.5: editor mockup
 - [x] `backstage_protocol`: versioned messages, postcard framing, shared-memory frame ring
@@ -668,7 +668,7 @@ taken so far are in it.
   Windows bundle on a clean machine" loose end. An installer (Inno Setup;
   MSIX needs signing) only if file associations or a Start menu entry
   become worth it. Unsigned for now: SmartScreen warns.
-- [ ] **Linux: an AppImage** built in CI's Fedora 44 container, with GTK,
+- [ ] **Linux: an AppImage** built in CI's Fedora 45 container, with GTK,
   its loaders, schemas, and icons bundled, and Mesa, the Vulkan loader,
   libasound, and the Wayland libraries left to the host. It targets current
   distros only (decided 2026-12-17; revisit if users ask). An older build
