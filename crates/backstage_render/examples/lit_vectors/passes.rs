@@ -493,7 +493,7 @@ impl LitRenderer {
         art: &ArtShape,
         relief: &height::Relief,
     ) -> GpuShape {
-        let mesh = tessellate(&art.shape);
+        let mesh = tessellate(&art.shape, 1.0);
         // A storage binding can't be empty, even for a shape with no paints.
         let paints = if mesh.paints.is_empty() { vec![GpuPaint::zeroed()] } else { mesh.paints };
         let paints = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {

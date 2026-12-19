@@ -211,9 +211,16 @@ starts, the files of any owner whose lock is free (a process that died).
   shows it lit, unlit, as heights, as normals, or by material, in turn.
 - **Ctrl+Shift+L** (`⇧⌘L` on macOS): View → Preview Light: a light follows
   the pointer over a lit stage, to judge relief against.
+- **Ctrl+= / Ctrl+-** (`⌘=` / `⌘-` on macOS): zoom the stage in or out. **Ctrl+1:**
+  100%. **Ctrl+0:** fit the stage or, in a composition you entered, its art.
+  The view bar at the stage's bottom right has these too, and the preview
+  light.
 - **V / L:** the tool strip at the stage's left edge: Select, or Light.
 
 On the stage:
+- **Wheel** (or two fingers) pans, with Shift sideways; **Ctrl+wheel**
+  (`⌘+wheel` on macOS) or a pinch zooms at the pointer. The **middle
+  button**, or **Space** held, drags the view.
 - **Click** selects the outermost group under the pointer, **Ctrl+click**
   (`⌘+click` on macOS) the deepest node, and **Shift+click** toggles a node in or out of the
   selection. Locked nodes can't be picked.

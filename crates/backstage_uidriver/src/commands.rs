@@ -49,6 +49,9 @@ impl Key {
             "tab" => Key::Tab,
             "backspace" => Key::Backspace,
             "apostrophe" => Key::Char('\''),
+            "space" => Key::Char(' '),
+            "equal" => Key::Char('='),
+            "minus" => Key::Char('-'),
             "f12" => Key::F12,
             _ => match name.as_bytes() {
                 [c @ (b'a'..=b'z' | b'0'..=b'9')] => Key::Char(*c as char),
@@ -239,6 +242,18 @@ mod tests {
         assert_eq!(parse("key w up").unwrap(), Some(Command::Key { key: Key::Char('w'), pressed: false }));
         assert_eq!(parse("key l down").unwrap(), Some(Command::Key { key: Key::Char('l'), pressed: true }));
         assert_eq!(parse("key v up").unwrap(), Some(Command::Key { key: Key::Char('v'), pressed: false }));
+        assert_eq!(
+            parse("key space down").unwrap(),
+            Some(Command::Key { key: Key::Char(' '), pressed: true })
+        );
+        assert_eq!(
+            parse("key equal up").unwrap(),
+            Some(Command::Key { key: Key::Char('='), pressed: false })
+        );
+        assert_eq!(
+            parse("key minus up").unwrap(),
+            Some(Command::Key { key: Key::Char('-'), pressed: false })
+        );
         assert_eq!(parse("scroll -3").unwrap(), Some(Command::Scroll(-3)));
         assert!(parse("scroll").is_err());
         assert_eq!(parse("shot /tmp/a.png").unwrap(), Some(Command::Shot("/tmp/a.png".into())));

@@ -5,6 +5,7 @@
 
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
+use std::sync::OnceLock;
 
 struct Graph {
     names: HashMap<String, String>,
@@ -73,6 +74,11 @@ impl Graph {
     }
 }
 
+fn graph() -> &'static Graph {
+    static GRAPH: OnceLock<Graph> = OnceLock::new();
+    GRAPH.get_or_init(Graph::load)
+}
+
 fn assert_excludes(graph: &Graph, root: &str, forbidden: &[&str]) {
     let closure = graph.closure(root);
     let found: Vec<_> = forbidden.iter().filter(|f| closure.contains(**f)).collect();
@@ -81,7 +87,7 @@ fn assert_excludes(graph: &Graph, root: &str, forbidden: &[&str]) {
 
 #[test]
 fn runtime_crates_never_link_the_gui() {
-    let graph = Graph::load();
+    let graph = graph();
     for root in [
         "backstage_core",
         "backstage_protocol",
@@ -92,23 +98,19 @@ fn runtime_crates_never_link_the_gui() {
         "backstage_web",
         "backstage_audio",
     ] {
-        assert_excludes(&graph, root, &["gtk4", "relm4", "backstage_tools"]);
+        assert_excludes(graph, root, &["gtk4", "relm4", "backstage_tools"]);
     }
 }
 
 #[test]
 fn tools_never_links_gpu_or_vm() {
-    assert_excludes(
-        &Graph::load(),
-        "backstage_tools",
-        &["wgpu", "lyon", "backstage_render", "backstage_script"],
-    );
+    assert_excludes(graph(), "backstage_tools", &["wgpu", "lyon", "backstage_render", "backstage_script"]);
 }
 
 #[test]
 fn nothing_ships_the_ui_test_driver() {
     // backstage_uidriver is a test tool: tests start it as a separate binary.
-    let graph = Graph::load();
+    let graph = graph();
     for root in [
         "backstage_core",
         "backstage_protocol",
@@ -119,7 +121,7 @@ fn nothing_ships_the_ui_test_driver() {
         "backstage_web",
         "backstage_tools",
     ] {
-        assert_excludes(&graph, root, &["backstage_uidriver", "wayland-protocols-misc"]);
+        assert_excludes(graph, root, &["backstage_uidriver", "wayland-protocols-misc"]);
     }
 }
 
@@ -127,7 +129,7 @@ fn nothing_ships_the_ui_test_driver() {
 fn only_the_editor_links_svg_import() {
     // SVG import is an editing tool: shipped games and the stage never
     // parse SVG.
-    let graph = Graph::load();
+    let graph = graph();
     for root in [
         "backstage_core",
         "backstage_protocol",
@@ -138,7 +140,7 @@ fn only_the_editor_links_svg_import() {
         "backstage_web",
         "backstage_audio",
     ] {
-        assert_excludes(&graph, root, &["backstage_svg", "usvg", "resvg"]);
+        assert_excludes(graph, root, &["backstage_svg", "usvg", "resvg"]);
     }
 }
 
@@ -146,7 +148,7 @@ fn only_the_editor_links_svg_import() {
 fn only_the_player_links_audio() {
     // ADR 0012: decoding and the mixer are the player's; the editor's tools
     // never link audio, and the stage stays silent for now.
-    let graph = Graph::load();
+    let graph = graph();
     for root in [
         "backstage_core",
         "backstage_protocol",
@@ -156,7 +158,7 @@ fn only_the_player_links_audio() {
         "backstage_tools",
     ] {
         assert_excludes(
-            &graph,
+            graph,
             root,
             &[
                 "backstage_audio",
@@ -173,14 +175,14 @@ fn only_the_player_links_audio() {
 #[test]
 fn core_is_pure_data() {
     // The document model is shared by every process and must stay headless.
-    assert_excludes(&Graph::load(), "backstage_core", &["wgpu", "gtk4", "relm4", "lyon", "winit"]);
+    assert_excludes(graph(), "backstage_core", &["wgpu", "gtk4", "relm4", "lyon", "winit"]);
 }
 
 #[test]
 fn nothing_depends_on_a_game() {
     // Games (`games/*`) sit on top: they use the engine; the engine never
     // uses them.
-    let graph = Graph::load();
+    let graph = graph();
     for root in [
         "backstage_core",
         "backstage_protocol",
@@ -193,7 +195,7 @@ fn nothing_depends_on_a_game() {
         "backstage_uidriver",
         "backstage_audio",
     ] {
-        assert_excludes(&graph, root, &["brick_breaker"]);
+        assert_excludes(graph, root, &["brick_breaker"]);
     }
 }
 
@@ -202,7 +204,7 @@ fn games_are_runtime_crates() {
     // A game ships the player, not the editor, the test driver, or the
     // subset lint (its tests use that as a dev-dependency).
     assert_excludes(
-        &Graph::load(),
+        graph(),
         "brick_breaker",
         &["gtk4", "relm4", "backstage_tools", "backstage_uidriver", "backstage_script"],
     );
@@ -226,7 +228,7 @@ fn requires_gpl(expr: &str) -> bool {
 fn workspace_licenses_match_the_split() {
     // ADR 0014: the editor crates are GPL-3.0-only; every runtime crate,
     // test tool, and template game is MIT OR Apache-2.0.
-    let graph = Graph::load();
+    let graph = graph();
     for id in &graph.workspace {
         let name = &graph.names[id];
         let license = graph.licenses[id].as_deref();
@@ -246,7 +248,7 @@ fn workspace_licenses_match_the_split() {
 fn permissive_crates_never_depend_on_gpl_crates() {
     // ADR 0014: MIT OR Apache-2.0 crates (runtime, games, protocol, test
     // tooling) must never pull a GPL-only crate into their shipped closure.
-    let graph = Graph::load();
+    let graph = graph();
     for id in &graph.workspace {
         let name = &graph.names[id];
         if EDITOR_GPL_CRATES.contains(&name.as_str()) {
@@ -270,7 +272,7 @@ fn no_crate_depends_on_third_party_gpl_code() {
     // included, so the editor can also be licensed commercially (ADR 0014's
     // CLA). A dependency without an SPDX `license` can't be checked, so it
     // fails too.
-    let graph = Graph::load();
+    let graph = graph();
     for id in &graph.workspace {
         let name = &graph.names[id];
         let bad: Vec<_> = graph

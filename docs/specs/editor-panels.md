@@ -15,7 +15,8 @@ question, and no two panels show the same thing:
 - **Properties:** what the selected thing is, and how to change it.
 - **Stage:** what it looks like. You edit here directly, with the tool
   chosen in the strip at its left edge (Flash's Tools panel, part of the
-  stage rather than a panel).
+  stage rather than a panel). How it's shown (zoom, preview light) is in the
+  view bar at its bottom right.
 
 The line that matters most runs between **imported** and
 **production-ready**. Imports holds files: an SVG, a PNG, a WAV, a font
@@ -52,9 +53,10 @@ one panel only to save showing the tree twice.
 | EP-15 | **Relief in Properties:** a shape's relief layers (DE-23), in the order they apply. A dropdown picks the layer the fields edit, and its kind (Solid, Over, Soft; a Line stays a line) and measures (level, lift, dome, width, amount) are edited there. Buttons move a layer earlier or later, remove it, or add a soft swell from one of the shape's paths, sized to it; the fields follow the layer an edit makes or moves. Each change is one `SetNodeKind`, so it undoes exactly. An unlit project shows a note, since relief draws only when lit. Flipbooks wait for per-drawing relief (DE-25). | Built (2026-12-14) | `relief.rs` tests (`setting_a_measure_changes_only_it`, `layers_move_and_go_within_the_stack`); headless session |
 | EP-16 | **The tool strip** at the stage's left edge chooses what a press on the stage does: Select (V) or Light (L, DE-40). The tool stays until another is chosen, the status line says what the new one does, and the stage mirrors it (`ToStage::Tool`, [ADR 0005's addendum](../adr/0005-edit-state.md)). It's session state: never saved, starting with Select. Drawing tools join it later. | Built (2026-12-17) | `the_stage_hears_of_a_tool_only_when_it_changes`, `the_strip_lists_each_tool_once_with_its_own_key` (`tools.rs`); headless session |
 | EP-17 | **A light in Properties:** colour, intensity, radius, and height, each one `SetNodeKind`. A field sends only its own value, compared as it shows it, so focusing one edits nothing. Unlit, a note says lights need lighting. | Built (2026-12-17) | `a_light_shows_its_fields_and_only_lights_do`, `light_edits_set_the_nodes_light_and_undo_exactly` (`properties.rs`) |
-| EP-18 | **Stage zoom and pan:** zoom at the pointer, pan, fit, and 100%; entering a composition frames its art. Handles and hit areas stay the same size on screen. View state, like the grid. | Proposed | Headless session |
+| EP-18 | **Stage zoom and pan,** 5% to 3200%. The wheel or two fingers pan (Shift: sideways), as do the middle button and Space+drag; Ctrl+wheel and a pinch zoom at the pointer; Ctrl+= and Ctrl+- step, Ctrl+1 is 100%, and Ctrl+0 fits. Fit is the whole stage at home (at most 100%, following the section's size) and the art's bounds in any other composition, measured once and held while it plays or is edited. Entering or leaving a composition, or opening a project, fits. Handles, hit areas, outlines, and grid lines stay the same size on screen, and curves stay smooth. Session state: never saved or undone ([ADR 0005's addendum](../adr/0005-edit-state.md)). | Built (2026-12-19) | `zoom.rs` tests (`zooming_keeps_whats_under_the_pointer`, `a_new_fit_waits_for_the_stage`); `entering_a_composition_frames_its_art_and_holds_it`, `picks_drags_and_handles_work_zoomed_in` (stage protocol); golden `zoomed_in`; headless session |
 | EP-19 | **Fills and strokes in Properties:** each of a shape's paths, its paint (solid or gradient) and stroke (paint, width, caps, joins). | Proposed | Pure model tests |
 | EP-20 | **A press on the stage takes the focus,** so a field being edited commits, and plain keys are shortcuts again (V after editing a number is the Select tool, not a letter in the name). | Built (2026-12-18) | The UI smoke test (`picked` in `smoke.rs`) |
+| EP-21 | **The view bar** at the stage's bottom right: the preview light as a toggle (DE-50; insensitive when the composition isn't lit), then zoom out, the zoom (a press goes to 100%), zoom in, and fit. Like the tool strip, it's part of the stage, not a panel; the View menu has the same commands. | Built (2026-12-19) | Headless session |
 
 ## Authoring
 Not applicable: this spec is the authoring surface.

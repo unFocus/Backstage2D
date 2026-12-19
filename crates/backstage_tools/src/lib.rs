@@ -26,5 +26,7 @@ pub mod timeline;
 pub mod tools;
 pub mod tree;
 pub mod ui_driver;
+pub mod view_bar;
 pub mod web_publish;
 pub mod working_copy;
+pub mod zoom;

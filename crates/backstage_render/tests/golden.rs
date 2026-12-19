@@ -65,6 +65,7 @@ fn render_project_with(
         scene: &scene,
         scale,
         presentation,
+        framing: None,
         outlines: &outlines,
         origin_marker: None,
         overlay: &overlay,
@@ -607,6 +608,7 @@ fn render_view(
         scene: &scene,
         scale: 1.0,
         presentation: Presentation::Player,
+        framing: None,
         outlines: &[],
         origin_marker: None,
         overlay: &[],
@@ -686,4 +688,51 @@ fn light_markers() {
         "light_markers_1100x800_2x",
         render_with(Presentation::Editor, (1100, 800), Time::ZERO, 2.0, |_| None, marks),
     );
+}
+
+/// Zoomed to 1600% (EP-18) on a disc's edge, beside an outlined one, with a
+/// handle and the grid: the curve is smooth, and the outline, handle, and
+/// grid lines are as thin as at 100%.
+#[test]
+fn zoomed_in() {
+    use backstage_core::{Color, Paint, Vec2, sample::ids};
+    use backstage_render::{Framing, Grid, HandleKind};
+    let mut project = sample::bounce();
+    let root = project.compositions.get_mut(&ids::STAGE).unwrap();
+    let disc = |x: f32, color| {
+        backstage_core::Shape::ellipse(
+            Vec2::new(x, 100.0),
+            Vec2::splat(40.0),
+            Some(Paint::Solid(color)),
+            None,
+        )
+    };
+    let mut shape = disc(100.0, Color::rgb8(0xe0, 0x70, 0x30));
+    shape.paths.truncate(1);
+    root.nodes.get_mut(&ids::GROUND).unwrap().kind = backstage_core::NodeKind::Shape(shape);
+    let mut scene = evaluate(&project, &World::default(), Time::ZERO);
+    scene.items.retain(|i| i.node == ids::GROUND);
+    let mut other = scene.items[0].clone();
+    let outlined = disc(100.0, Color::BLACK);
+    other.content = backstage_core::DrawContent::Shape(&outlined);
+    other.transform.translation.x += 4.0;
+    scene.items.push(other);
+    // The disc's right edge, wherever the node puts it.
+    let edge = scene.items[0].transform.transform_point2(Vec2::new(140.0, 100.0));
+    let size = (400, 300);
+    let frame = Frame {
+        project: &project,
+        assets: &AssetFiles::new(),
+        scene: &scene,
+        scale: 1.0,
+        presentation: Presentation::Editor,
+        framing: Some(Framing::around(size, (550.0, 400.0), edge, 16.0)),
+        outlines: &[None, Some(Color::rgb8(0x2f, 0x6f, 0xff))],
+        origin_marker: None,
+        overlay: &[Overlay::Handle { at: edge, kind: HandleKind::Square }],
+        grid: Some(Grid { spacing: 5.0, origin: Vec2::ZERO }),
+        view: backstage_core::ViewMode::Lit,
+        preview_light: None,
+    };
+    check("zoomed_in_400x300_16x", golden::render(&frame, size));
 }
