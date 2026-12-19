@@ -27,13 +27,27 @@ pub fn player_binary() -> PathBuf {
     PATH.get_or_init(|| built("backstage_player")).clone()
 }
 
+/// When set to `1` (by `scripts/check.sh` and CI after building all binaries
+/// in one workspace pass), use the companion binaries already sitting beside
+/// `backstage_tools` instead of spawning a per-package `cargo build` that
+/// resolves a different feature set and recompiles `wgpu`.
+pub const PREBUILT_ENV: &str = "BACKSTAGE_PREBUILT_COMPANIONS";
+
 /// Builds `package` and returns its binary's path as cargo reports it.
 /// The path isn't derived from this test's own location: test binaries
 /// moved under `target/<profile>/build/` in Rust 1.100, while the binaries
 /// stayed in `target/<profile>/`.
 fn built(package: &str) -> PathBuf {
+    if std::env::var_os(PREBUILT_ENV).is_some_and(|v| v == "1") {
+        let path = backstage_tools::cli::sibling_binary(
+            std::path::Path::new(env!("CARGO_BIN_EXE_backstage_tools")),
+            package,
+        );
+        assert!(path.exists(), "{} missing (build {package} first or unset {PREBUILT_ENV})", path.display());
+        return path;
+    }
     let output = std::process::Command::new(env!("CARGO"))
-        .args(["build", "-p", package, "--message-format=json-render-diagnostics"])
+        .args(["build", "--locked", "-p", package, "--message-format=json-render-diagnostics"])
         .stderr(std::process::Stdio::inherit())
         .output()
         .expect("running cargo build");

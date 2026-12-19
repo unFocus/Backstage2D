@@ -1112,8 +1112,11 @@ mod tests {
 
     #[test]
     fn baking_twice_gives_the_same_map() {
-        let again = CharacterScene::new(None, TEST_TEXEL).unwrap();
-        assert!(again.authored == scene().0.authored);
+        // Coarser than `TEST_TEXEL` (16x fewer texels): still exercises every
+        // path, noise seed, and height layer to verify determinism.
+        let a = CharacterScene::new(None, 4.0).unwrap();
+        let b = CharacterScene::new(None, 4.0).unwrap();
+        assert!(a.authored == b.authored);
     }
 
     /// Renders the art under two lights and averages a patch's red and blue.

@@ -17,6 +17,12 @@ if [[ -z "${PKG_CONFIG:-}" ]]; then
         fi
     done
 fi
+# Headless Wayland (cage) and wgpu need a private XDG_RUNTIME_DIR when run
+# outside a desktop login session (containers, sandboxes).
+if [[ -z "${XDG_RUNTIME_DIR:-}" || ! -d "${XDG_RUNTIME_DIR}" ]]; then
+    export XDG_RUNTIME_DIR="${TMPDIR:-/tmp}/backstage2d-xdg-$(id -u)"
+    mkdir -m 0700 -p "$XDG_RUNTIME_DIR"
+fi
 # Tests render on the software adapter (lavapipe): no GPU needed, deterministic.
 export BACKSTAGE_WGPU_FALLBACK=1
 # Tests play no sound through the speakers (the mixer is tested offline).
@@ -67,16 +73,20 @@ fi
 
 if wants test; then
 step "cargo test"
-cargo test --workspace --locked
+BACKSTAGE_PREBUILT_COMPANIONS=1 cargo test --workspace --locked
 fi
 
 if ! wants smoke; then
     :
 elif [[ "$(uname -s)" == "Linux" ]]; then
     step "UI smoke tests (headless cage): editor, player, and the brick breaker"
-    cargo test -p backstage_tools --test ui_smoke --locked -- --ignored
-    cargo test -p backstage_player --test player_smoke --locked -- --ignored
-    cargo test -p brick_breaker --test smoke --locked -- --ignored
+    # Build every binary under the workspace test feature set (`golden`) once,
+    # then run all three smoke suites together so wgpu isn't recompiled per
+    # package and tests don't spawn nested `cargo build`s.
+    cargo build --workspace --bins --locked -F backstage_render/golden
+    BACKSTAGE_PREBUILT_COMPANIONS=1 cargo test --workspace --locked \
+        --test ui_smoke --test player_smoke --test smoke \
+        -- --ignored
 else
     step "skipping headless cage UI smoke tests on $(uname -s) (Linux/Wayland only)"
 fi

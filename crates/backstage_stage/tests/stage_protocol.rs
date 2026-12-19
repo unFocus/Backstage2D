@@ -342,9 +342,15 @@ fn same_size_resize_is_ignored() {
     stage.handshake();
     resize(&mut stage, 320, 200);
     stage.send(&ToStage::Resize { width: 320, height: 200, scale: 1.0 });
-    for _ in 0..10 {
-        assert!(!matches!(stage.recv(), ToTools::Surface { .. }));
-    }
+    // Follow the duplicate resize on the same stream with a synchronous
+    // request, so its reply proves the stage already processed `Resize`
+    // without waiting on heartbeats.
+    stage.send(&ToStage::Submit { request: 1, entry: Entry::Undo });
+    stage.recv_until(|m| match m {
+        ToTools::Surface { .. } => panic!("same-size resize created a second surface"),
+        ToTools::Rejected { request: 1, .. } => Some(()),
+        _ => None,
+    });
 }
 
 #[test]
@@ -371,11 +377,15 @@ fn closing_the_socket_stops_the_stage() {
 
 #[test]
 fn a_stage_with_the_wrong_token_is_never_accepted() {
-    let mut launch = Launch::new(true, Some(&Token([9; 16]).to_hex()));
-    let err = link::accept(&launch.listener, &common::TOKEN, Duration::from_secs(3)).unwrap_err();
-    assert_eq!(err.kind(), io::ErrorKind::TimedOut);
-    // Turned away, it finds the connection closed and goes.
-    launch.wait_exit();
+    let launch = std::cell::RefCell::new(Launch::new(true, Some(&Token([9; 16]).to_hex())));
+    let listener = launch.borrow().listener.try_clone().unwrap();
+    // Turned away by `accept_until`, the stage sees its socket closed and
+    // exits, ending the wait right away instead of sitting out a timeout.
+    let err = link::accept_until(&listener, &common::TOKEN, common::TIMEOUT, &|| {
+        launch.borrow_mut().child.try_wait().unwrap().is_some()
+    })
+    .unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::NotConnected);
 }
 
 #[test]
