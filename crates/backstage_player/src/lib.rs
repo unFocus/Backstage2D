@@ -698,6 +698,7 @@ impl<G: Game> App<G> {
             scene: &scene,
             scale: gpu.window.scale_factor() as f32,
             presentation: Presentation::Player,
+            framing: None,
             outlines: &[],
             origin_marker: None,
             overlay: &[],

@@ -44,7 +44,7 @@ pub const MARQUEE: [f32; 4] = [0x2f as f32 / 255.0, 0x7d as f32 / 255.0, 1.0, 0.
 /// Multisample count for anti-aliasing.
 pub const SAMPLE_COUNT: u32 = 4;
 /// Gap between the stage and the viewport edge, in logical pixels.
-const STAGE_MARGIN: f32 = 24.0;
+pub const STAGE_MARGIN: f32 = 24.0;
 
 /// Everything needed to draw one frame.
 pub struct Frame<'a> {
@@ -55,6 +55,10 @@ pub struct Frame<'a> {
     /// Physical pixels per logical pixel.
     pub scale: f32,
     pub presentation: Presentation,
+    /// Where the stage sits, when the editor has zoomed or panned it
+    /// ([`Framing::around`]). `None`: where `presentation` puts it
+    /// ([`frame_stage`]).
+    pub framing: Option<Framing>,
     /// The editor's outline view: for each scene item (by index), draw it
     /// as thin outlines in this colour instead. Empty for the player.
     pub outlines: &'a [Option<Color>],
@@ -140,6 +144,18 @@ pub struct Framing {
     pub view: Affine2,
     /// Stage size in physical pixels.
     pub stage_size: Vec2,
+}
+
+impl Framing {
+    /// A `stage` of stage units with stage point `center` at the middle of
+    /// a `viewport` of physical pixels, `fit` of them per stage unit.
+    pub fn around(viewport: (u32, u32), stage: (f32, f32), center: Vec2, fit: f32) -> Self {
+        let origin = Vec2::new(viewport.0 as f32, viewport.1 as f32) / 2.0 - center * fit;
+        Self {
+            view: Affine2::from_translation(origin) * Affine2::from_scale(Vec2::splat(fit)),
+            stage_size: Vec2::new(stage.0, stage.1) * fit,
+        }
+    }
 }
 
 /// Fits a `stage` of stage units into a `viewport` of physical pixels,
@@ -273,6 +289,13 @@ pub struct Renderer {
     /// shape, a space).
     meshes: HashMap<MeshKey, Option<GpuMesh>>,
     cache_owner: usize,
+    /// How finely `meshes` are flattened ([`tessellate::detail`]).
+    detail: f32,
+    /// How wide outline meshes are stroked, in stage units.
+    outline_width: f32,
+    /// Shapes' baked relief (`None`: flat), kept when `meshes` are rebuilt
+    /// for another zoom: a bake takes milliseconds.
+    reliefs: HashMap<MeshKey, Option<lit::ReliefMap>>,
     typesetter: text::Typesetter,
     msaa: Option<((u32, u32), wgpu::TextureView)>,
     /// Lit frames' passes, made for the first one (ADR 0010).
@@ -418,6 +441,9 @@ impl Renderer {
             items: GrowBuffer::new("item instances"),
             meshes: HashMap::new(),
             cache_owner: 0,
+            detail: 1.0,
+            outline_width: tessellate::OUTLINE_WIDTH,
+            reliefs: HashMap::new(),
             typesetter: text::Typesetter::new(),
             msaa: None,
             lit: None,
@@ -428,6 +454,23 @@ impl Renderer {
     /// shapes are edited.
     pub fn clear_cache(&mut self) {
         self.meshes.clear();
+        self.reliefs.clear();
+    }
+
+    /// Drops the meshes made for another zoom: all of them when curves need
+    /// another level of detail, or the outlines, which stay thin on screen.
+    /// `fit` is physical pixels per stage unit, `scale` per logical pixel.
+    fn fit_meshes(&mut self, fit: f32, scale: f32) {
+        let detail = tessellate::detail(fit);
+        if detail != self.detail {
+            self.detail = detail;
+            self.meshes.clear();
+        }
+        let width = tessellate::OUTLINE_WIDTH / (fit / scale).max(1.0);
+        if width != self.outline_width {
+            self.outline_width = width;
+            self.meshes.retain(|key, _| key.outline().is_none());
+        }
     }
 
     /// Shapes and lays out text for drawing and for hit testing, from the
@@ -446,8 +489,11 @@ impl Renderer {
     ) -> bool {
         if !self.meshes.contains_key(&key) {
             let mesh = shape(self).map(|shape| match key.outline() {
-                Some([r, g, b, a]) => tessellate::tessellate_outline(&shape, Color::rgba8(r, g, b, a)),
-                None => tessellate::tessellate(&shape),
+                Some([r, g, b, a]) => {
+                    let color = Color::rgba8(r, g, b, a);
+                    tessellate::tessellate_outline(&shape, color, self.outline_width, self.detail)
+                }
+                None => tessellate::tessellate(&shape, self.detail),
             });
             let gpu = mesh
                 .filter(|m| !m.indices.is_empty() && !m.paints.is_empty())
@@ -526,16 +572,14 @@ impl Renderer {
         }
         self.typesetter.set_files(frame.assets);
         let settings = &frame.project.settings;
-        let framing = frame_stage(
-            size,
-            (settings.stage_width as f32, settings.stage_height as f32),
-            frame.scale,
-            frame.presentation,
-            settings.pixel_art,
-        );
+        let framing = frame.framing.unwrap_or_else(|| {
+            let stage = (settings.stage_width as f32, settings.stage_height as f32);
+            frame_stage(size, stage, frame.scale, frame.presentation, settings.pixel_art)
+        });
+        self.fit_meshes(framing.view.matrix2.x_axis.x, frame.scale);
 
         // Background quads (shadow, stage), then items, then the crosshair.
-        let (quads, under) = overlay_quads(&framing, frame, settings.background);
+        let (quads, under) = overlay_quads(&framing, size, frame, settings.background);
         let lighting = frame.scene.lighting.filter(|_| frame.view != ViewMode::Unlit);
         let mut instances = Vec::with_capacity(frame.scene.items.len());
         let mut lit_instances = Vec::new();
@@ -726,11 +770,16 @@ impl Renderer {
         }
         let outline = key.outline().is_some();
         let surfaces = lit::surfaces(project, material_of_path, &mesh.paint_paths, outline);
-        let relief = shape.filter(|_| !outline).and_then(relief::bake);
         let lit = self.lit.get_or_insert_with(|| {
             lit::Lit::new(device, queue, &self.globals_layout, self.format, SAMPLE_COUNT)
         });
-        let made = lit.mesh(device, queue, &mesh.paint_buffer, &surfaces, relief.as_ref());
+        let relief = shape.filter(|_| !outline).and_then(|shape| {
+            let map = self.reliefs.entry(key).or_insert_with(|| {
+                relief::bake(shape).map(|relief| lit::Lit::relief(device, queue, &relief))
+            });
+            map.as_ref()
+        });
+        let made = lit.mesh(device, &mesh.paint_buffer, &surfaces, relief);
         if let Some(Some(mesh)) = self.meshes.get_mut(&key) {
             mesh.lit = Some(made);
         }
@@ -740,7 +789,12 @@ impl Renderer {
 /// The stage's background (and, in the editor, its shadow), drawn under the
 /// items, followed by the editor's marks, drawn over them.
 /// Returns the quads and how many go under.
-fn overlay_quads(framing: &Framing, frame: &Frame, background: backstage_core::Color) -> (Vec<Quad>, u32) {
+fn overlay_quads(
+    framing: &Framing,
+    viewport: (u32, u32),
+    frame: &Frame,
+    background: backstage_core::Color,
+) -> (Vec<Quad>, u32) {
     let scale = frame.scale;
     let editor = frame.presentation == Presentation::Editor;
     let center = framing.view.translation + framing.stage_size / 2.0;
@@ -761,7 +815,7 @@ fn overlay_quads(framing: &Framing, frame: &Frame, background: backstage_core::C
         color: [background.r, background.g, background.b, background.a],
     });
     if let Some(grid) = frame.grid.filter(|g| editor && g.spacing > 0.0) {
-        grid_quads(&mut quads, framing, grid, scale);
+        grid_quads(&mut quads, framing, viewport, grid, scale);
     }
     let under = quads.len() as u32;
     if let Some(origin) = frame.origin_marker.filter(|_| editor) {
@@ -829,8 +883,9 @@ fn overlay_quads(framing: &Framing, frame: &Frame, background: backstage_core::C
 }
 
 /// The grid's lines across the stage, 1 px wide, every 2nd, 4th, … one if
-/// they'd be closer than `GRID_MIN_GAP` on screen.
-fn grid_quads(quads: &mut Vec<Quad>, framing: &Framing, grid: Grid, scale: f32) {
+/// they'd be closer than `GRID_MIN_GAP` on screen. Only those in the
+/// `viewport`: zoomed in, a big stage has thousands.
+fn grid_quads(quads: &mut Vec<Quad>, framing: &Framing, viewport: (u32, u32), grid: Grid, scale: f32) {
     let fit = framing.view.matrix2.x_axis.x;
     let mut step = grid.spacing;
     while step * fit < GRID_MIN_GAP * scale {
@@ -840,13 +895,14 @@ fn grid_quads(quads: &mut Vec<Quad>, framing: &Framing, grid: Grid, scale: f32) 
     let t = scale.max(1.0) / 2.0;
     let top_left = framing.view.translation;
     let mid = top_left + framing.stage_size / 2.0;
-    // Lines at origin + i × step inside 0..=size, on each axis.
-    let lines = |origin: f32, extent: f32| {
-        let first = ((0.0 - origin) / step).ceil() as i64;
-        let last = ((extent - origin) / step).floor() as i64;
+    // Lines at origin + i × step inside 0..=size and in view, on each axis.
+    let lines = |origin: f32, extent: f32, corner: f32, pixels: u32| {
+        let (from, to) = (-corner / fit, (pixels as f32 - corner) / fit);
+        let first = ((from.max(0.0) - origin) / step).ceil() as i64;
+        let last = ((to.min(extent) - origin) / step).floor() as i64;
         (first..=last).map(move |i| origin + i as f32 * step)
     };
-    for x in lines(grid.origin.x, size.x) {
+    for x in lines(grid.origin.x, size.x, top_left.x, viewport.0) {
         let sx = (top_left.x + x * fit).floor() + 0.5;
         quads.push(Quad {
             center: [sx, mid.y],
@@ -855,7 +911,7 @@ fn grid_quads(quads: &mut Vec<Quad>, framing: &Framing, grid: Grid, scale: f32) 
             color: GRID,
         });
     }
-    for y in lines(grid.origin.y, size.y) {
+    for y in lines(grid.origin.y, size.y, top_left.y, viewport.1) {
         let sy = (top_left.y + y * fit).floor() + 0.5;
         quads.push(Quad {
             center: [mid.x, sy],
@@ -1028,6 +1084,35 @@ mod tests {
         let f = frame_stage((8000, 8000), (550.0, 400.0), 1.25, Presentation::Editor, false);
         assert!((f.stage_size - Vec2::new(550.0, 400.0) * 1.25).length() < 0.01);
         assert_eq!(f.view.transform_point2(Vec2::ZERO), f.view.translation);
+    }
+
+    #[test]
+    fn a_zoomed_stage_is_centred_where_asked() {
+        let f = Framing::around((800, 600), (550.0, 400.0), Vec2::new(100.0, 50.0), 8.0);
+        assert_eq!(f.view.transform_point2(Vec2::new(100.0, 50.0)), Vec2::new(400.0, 300.0));
+        assert_eq!(f.view.transform_point2(Vec2::new(101.0, 50.0)), Vec2::new(408.0, 300.0));
+        assert_eq!(f.stage_size, Vec2::new(4400.0, 3200.0));
+    }
+
+    /// Zoomed in, only the grid lines in view are made, where they'd be
+    /// among all of them.
+    #[test]
+    fn the_grid_makes_only_lines_in_view() {
+        let stage = (20_000.0, 20_000.0);
+        let lines = |viewport, f: &Framing| {
+            let mut quads = Vec::new();
+            grid_quads(&mut quads, f, viewport, Grid { spacing: 1.0, origin: Vec2::splat(0.5) }, 1.0);
+            quads
+        };
+        let f = Framing::around((800, 600), stage, Vec2::splat(10_000.0), 16.0);
+        let quads = lines((800, 600), &f);
+        // 50 and 37.5 units across: a line each, none outside.
+        assert_eq!(quads.len(), 50 + 38);
+        assert!(quads[..50].iter().all(|q| (0.0..=800.5).contains(&q.center[0])));
+        assert!(quads[50..].iter().all(|q| (0.0..=600.5).contains(&q.center[1])));
+        // Panned off the stage: none.
+        let away = Framing::around((800, 600), stage, Vec2::splat(-1000.0), 16.0);
+        assert_eq!(lines((800, 600), &away).len(), 0);
     }
 
     #[test]

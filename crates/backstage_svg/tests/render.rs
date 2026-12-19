@@ -49,6 +49,7 @@ fn ours(project: &Project) -> RgbaImage {
         scene: &scene,
         scale: 1.0,
         presentation: Presentation::Player,
+        framing: None,
         outlines: &[],
         origin_marker: None,
         overlay: &[],

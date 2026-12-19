@@ -27,7 +27,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
 /// Bumped on any incompatible change to the messages below.
-pub const PROTOCOL_VERSION: u32 = 16;
+pub const PROTOCOL_VERSION: u32 = 17;
 
 /// Upper bound on a single control message, to reject garbage early. Big
 /// enough for a project snapshot.
@@ -145,6 +145,29 @@ pub enum ToStage {
     /// a press on the stage does. Session state, never saved. Sent on every
     /// change and after every `Load`.
     Tool(Tool),
+    /// How far the editor is zoomed in, and on what, which the stage
+    /// mirrors (ADR 0005). Session state, never saved. Sent on every change
+    /// and after every `Load` (which fits). Answered with a `Framing`, even
+    /// an unchanged one, once there's a surface and a document.
+    Zoom(Zoom),
+}
+
+/// What of the stage the stage section shows.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub enum Zoom {
+    /// The home composition: the whole stage, at most at 100%, also after a
+    /// resize. Another one: its art, as it is when first shown, then held
+    /// there while it plays or is edited.
+    #[default]
+    Fit,
+    /// Stage point `center` in the middle, `scale` logical pixels per stage
+    /// unit (clamped to `MIN..=MAX`).
+    At { center: (f32, f32), scale: f32 },
+}
+
+impl Zoom {
+    pub const MIN: f32 = 0.05;
+    pub const MAX: f32 = 32.0;
 }
 
 /// What a press on the stage does.
@@ -461,6 +484,9 @@ mod tests {
                     }
                 ),
             proptest::sample::select(Tool::ALL.to_vec()).prop_map(ToStage::Tool),
+            Just(ToStage::Zoom(Zoom::Fit)),
+            (any::<(f32, f32)>(), 0.01f32..100.0)
+                .prop_map(|(center, scale)| ToStage::Zoom(Zoom::At { center, scale })),
         ]
     }
 
@@ -715,6 +741,8 @@ mod tests {
             },
             ToStage::Tool(Tool::Select),
             ToStage::Tool(Tool::Light),
+            ToStage::Zoom(Zoom::Fit),
+            ToStage::Zoom(Zoom::At { center: (275.0, 200.5), scale: 8.0 }),
         ] {
             out += &format!("{msg:?} => {}\n", hex(&msg));
         }
