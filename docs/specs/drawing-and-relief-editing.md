@@ -1,6 +1,6 @@
 # Spec: drawing and relief editing
 
-**Status:** Proposed (2026-12-04; the drawing model decided 2026-12-10).
+**Status:** Proposed (2026-12-04; the drawing model decided 2026-12-18).
 Built so far: SVG import (DE-1), the material palette (DE-30), scene
 lighting in Properties (DE-42), relief layers edited in Properties
 (DE-23, as numbers), the light tool (DE-40), and the preview light and views (DE-50, DE-51). The editor can import, select, move, scale, and
@@ -13,9 +13,9 @@ What the art can do when lit is [Materials and lighting](materials-and-lighting.
 
 ## Intent
 **Draw flat, then sculpt depth, then paint how light responds.** That
-should feel as direct as drawing in Flash did: draw a stroke and it merges,
-draw over something to cut it, and bend an edge by dragging it rather than
-by pulling Bézier handles. It should work well with a **pen**, with touch to
+should feel direct: draw a shape, bend an edge by dragging it (with Bézier
+handles there for precision), and join or cut shapes when you mean to. It
+should work well with a **pen**, with touch to
 move the canvas.
 
 **Everything that shapes light is drawn as vectors too:** relief, material
@@ -29,14 +29,18 @@ it hovers, so you can sculpt against a raking light. One key switches to
 the height, normals, or materials view.
 
 ## The drawing model
-**Decided (2026-12-10):** planar editing as a tool, paths in groups as the
-storage ([ADR 0011](../adr/0011-art-with-relief.md)'s editing decisions,
-[ADR 0013](../adr/0013-authoring-and-runtime-graphs.md)). Entering a group
-builds a planar map of its shapes, so strokes merge and cut and edges bend;
-leaving it saves paths back into the group, SVG-like. Groups keep shapes
-apart, so there's no separate "drawing object" kind. The comparison below
-is kept for the reasoning; the planar experiment still has to show that it
-feels right and that shared edges draw without seams.
+**Decided (2026-12-18): shapes stay separate, and are combined on request,**
+as in Figma or Illustrator, with Flash's edge bending. Overlapping shapes
+never change each other. Union, subtract, intersect, and a shape builder
+combine them when the author asks. Storage is paths in groups, as it
+already was. This replaces the planar editing chosen on 2026-12-10
+([ADR 0011](../adr/0011-art-with-relief.md#separate-shapes-combined-on-request-2026-12-18)
+says why).
+
+The comparison below is from before that decision, kept for the reasoning.
+It weighs two ways to build **merging on overlap**, so its "paths with
+booleans" combines shapes whenever a stroke ends. What was chosen keeps that
+model's storage, but combines only on request.
 
 ADR 0011 had left it open: a **planar map** or **paths with boolean
 operations**. Both can give Flash's feel. They differ in storage, in how
@@ -70,27 +74,13 @@ they share.
 | **Storage** | A graph in RON: edges, points, faces. Less readable as a diff | Today's paths; RON diffs stay readable |
 | **Hard parts to build** | Robust curve intersection and graph updates (numerical robustness is the classic trap) | Robust booleans on curves; the same trap, a little better trodden |
 
-### A third option: both, by layer (superseded by the decision above)
+### A third option: both, by layer (not taken)
 Flash had both models in one drawing: **merge drawing** on a layer, and
 **drawing objects**, self-contained shapes that don't merge with their
 neighbours. Here that could be: a drawing is a stack of planar maps, each of
 which merges internally, and the stack composites in order. Imported SVG
 becomes one map per path (or merged on request), and an arm drawn as its own
 map can animate without its torso's topology changing.
-
-### How to decide
-A throwaway experiment, as `lit_vectors` was for lighting, before any
-editor work. It should answer, by doing it:
-1. Does merge, cut, and bend feel right with a pen? (Needs pressure in the
-   protocol: `PointerEvent` has only position and modifiers today.)
-2. Can relief profiles attach to faces and creases to edges, and does that
-   beat writing `ReliefLayer`s by hand for the hooded wanderer?
-3. Can one drawing be keyed twice with moved points and blend smoothly,
-   and what happens when a key adds an edge?
-4. Is there a Rust crate to build on? Candidates to evaluate: `flo_curves`
-   (graph paths with Bézier edges, written for FlowBetween, a Rust
-   animation tool) and `i_overlay` (polygon booleans). Licences need
-   checking (no GPL).
 
 ## Acceptance: the brick breaker, made in the editor
 The guide for the editor work (2026-12-10): everything the brick breaker
@@ -130,14 +120,16 @@ follows, in order.
 | ID | Requirement | Status | Verified by |
 |---|---|---|---|
 | DE-1 | SVG import: paths, fills, strokes, gradients, and groups become a drawing (the roadmap's first step, so real art can be tested before drawing tools exist). See "SVG import" below. | Built (2026-12-11) | Unit tests on fixtures (`crates/backstage_svg/tests/import.rs`); each fixture compared with resvg's rendering, and a golden of an artist-style file (`render.rs`, `tests/golden/brick.png`); the import smoke mode |
-| DE-2 | A pen or brush tool draws strokes and filled shapes. Pressure can set width. | Proposed | Headless UI session (`backstage_uidriver`) |
-| DE-3 | Shapes on one layer **merge** where they overlap with the same fill, and **cut** where a new one is drawn over. | Proposed | Core tests on the model |
-| DE-4 | **Bend an edge** by dragging it; drag a corner to move it. Neighbouring regions follow, with no gap between them. | Proposed | Core tests; golden |
-| DE-5 | Select a region by clicking it, and an edge by clicking it, as well as whole drawings (today's selection). | Proposed | Headless UI session |
-| DE-6 | Paint a region's fill (solid or gradient) with a bucket. | Proposed | Core tests |
-| DE-7 | Something that keeps shapes from merging: drawing objects, or a stack of maps (see "both, by layer"). | Proposed | Core tests |
+| DE-2 | **Drawing tools:** rectangle, ellipse, line, and pen. Each makes its own shape, with the current fill and stroke. | Proposed | Stage protocol tests; headless UI session (`backstage_uidriver`) |
+| DE-3 | **Combine shapes on request:** union, subtract, and intersect the selected shapes into one. Overlapping alone never changes a shape. | Proposed | Core tests on the model |
+| DE-4 | **Edit points and bend edges:** drag an edge to bend it or a point to move it, with curve handles for precision; add and delete points, and switch one between corner and smooth. Relief layers made from the outline follow it. Works the same on imported art. | Proposed | Core tests; stage protocol tests; golden |
+| DE-5 | A **shape builder:** drag across the regions that overlapping shapes make, to join them or remove them. | Proposed | Core tests; headless UI session |
+| DE-6 | Paint a path's fill (solid or gradient) with a bucket. | Proposed | Core tests |
+| DE-7 | Something that keeps shapes from merging. | Dropped (2026-12-18): shapes never merge by themselves | — |
 | DE-8 | Every drawing action is one command with an exact inverse, committed by the stage as a gesture (ADRs 0004 and 0006), and it replays the same. | Proposed | Round-trip proptests, as every command has |
 | DE-9 | Pen and touch: the pen draws; two fingers pan, zoom, and rotate the canvas. Every modifier has an on-screen or pen-button equivalent. | Proposed | On real hardware (untested so far) |
+| DE-10 | A **brush** draws strokes whose width follows the pen's pressure. Needs pressure in the stage protocol. | Proposed | Core tests; on real hardware |
+| DE-11 | **Live combining:** the shapes in a union, subtraction, or intersection stay editable, so a hole can be moved after it's cut. Changes the file format. | Proposed | Core tests; golden |
 
 ### Sculpting relief
 | ID | Requirement | Status | Verified by |
@@ -228,8 +220,11 @@ There are no drawing tools. Art comes from:
   for vector art, brushes included (DE-22a); raster for bitmap art (DE-80).
 
 ## Open questions
-- ~~Planar, paths, or both by layer?~~ Decided 2026-12-10 (the drawing model
-  above); the experiment checks the feel and the seams.
+- ~~Planar, paths, or both by layer?~~ Decided 2026-12-18: separate paths,
+  combined on request (the drawing model above).
+- **Touching shapes:** two that share an edge each keep a copy, so they can
+  show a hairline seam, and moving the border means moving both. Overlapping
+  them avoids it. Is a tool that moves matching edges together worth adding?
 - **What does "light filters as vectors" mean?** Any of these, possibly
   more than one:
   1. **Channel layers drawn as shapes:** vector shapes that set emission,
@@ -242,9 +237,8 @@ There are no drawing tools. Art comes from:
      free shape rather than a material on art.
 - **Do channel layers share the art's regions,** or are they separate
   drawings over it? Shared: a material always lines up with its region.
-  Separate: a glowing strand can cross the cloth's regions freely. A
-  planar map per channel layer that can snap to the art's edges would give
-  both.
+  Separate: a glowing strand can cross the cloth's regions freely.
+  Separate layers that can snap to the art's edges would give both.
 - **Pen input:** GTK 4 reports pressure and tilt. The stage gets pointer
   position and modifiers only, so pressure needs a protocol change. Which
   pen and screen will this be tried on?
@@ -252,9 +246,9 @@ There are no drawing tools. Art comes from:
 ## Links
 - [ADR 0011](../adr/0011-art-with-relief.md): drawings, relief, materials,
   and animation (its "Editing direction", its editing decisions of
-  2026-12-10, and open questions)
+  2026-12-10 and 2026-12-18, and open questions)
 - [ADR 0013](../adr/0013-authoring-and-runtime-graphs.md): the authoring
-  graph and the runtime graph, features, planar editing as a tool
+  graph and the runtime graph, features, drawing tools and storage
 - [ADR 0010](../adr/0010-render-policies.md): channel layers
 - [ADR 0006](../adr/0006-on-stage-editing.md): stage gestures commit commands
 - Roadmap: "Next: the brick breaker, made in the editor"

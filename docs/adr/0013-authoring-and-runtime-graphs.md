@@ -161,13 +161,13 @@ Both run the same functions: game code calls a feature's generator through
 command bakes a feature into ordinary nodes, for hand-editing one piece of
 its output; that gives up re-rolling it.
 
-### Planar editing is a tool, not a node kind
-[ADR 0011](0011-art-with-relief.md)'s planar drawing (strokes that merge and
-cut) is how a group is edited, not how it's stored: entering a group builds a
-planar map of its shapes, and leaving it saves paths back into the group, in
-an SVG-like hierarchy. Groups are what keep shapes apart. There's no separate
-"drawing object" kind (Flash's later addition beside merge drawing). The
-runtime graph never sees the planar map.
+### Drawing tools edit paths in groups
+Revised 2026-12-18: this section had planar editing (strokes that merge and
+cut) as a tool over a group. [ADR 0011](0011-art-with-relief.md#separate-shapes-combined-on-request-2026-12-18)
+replaced that with separate shapes combined on request. What was decided
+here about storage stands: drawings are paths in groups, in an SVG-like
+hierarchy, with no separate "drawing object" kind, and the runtime graph
+sees only paths.
 
 ## Consequences
 - A node's cost at runtime depends on whether it needs identity, not on how

@@ -27,9 +27,9 @@ changing anything architectural.
   render layers, named channels and channel layers, materials, lighting and a
   final remapping pass, and text.
 - ADR 0011 (proposed): art with relief: draw flat, sculpt depth as a height
-  field, paint materials; no 3D models. Its 2026-12-10 editing decisions
-  (planar editing as a tool, paths in groups as storage, channel layers)
-  steer the editor work.
+  field, paint materials; no 3D models. Its editing
+  decisions (2026-12-10 and 2026-12-18: separate shapes combined on request,
+  paths in groups as storage, channel layers) steer the editor work.
 - ADR 0012: audio. WAV, Opus, and Vorbis files; synths (sound as math)
   baked at load; sequences whose tempo follows a clock. Sounds are named
   project data; `step` emits one-shots as events, and music is world state.

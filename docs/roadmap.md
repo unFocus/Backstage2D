@@ -555,26 +555,57 @@ on its own:
     guards it). Beside the game's own under the same lighting, **the paddle
     matches**; **the brick matches but for its scroll**, which shades only
     its own pixels where the game's groove dents the stone around it. What
-    stood in the way is the next three steps. Done when the scroll is
+    stood in the way is in the steps below: zoom, fills and strokes, and
+    grooves from lines. Done when the scroll is
     carved as the game's is, and the sample is updated.
-- [ ] **Grooves and ridges from lines** (DE-21's second half): a relief
-  Line can't be made in the editor at all, and since an import makes each
-  path its own node, a body's relief can only start from its own outline.
-  Done: a line becomes a Line layer on the art beneath it, also when the
-  two are different nodes (by combining them into one drawing, or by naming
-  the other node: decided then), starting at its stroke's width. The fields
-  take hundredths (the scroll's 0.55 became 0.6). Then the scroll, the
-  ogham, the triskele, and the glass's reeds can all be carved.
 - [ ] **Stage zoom and pan** (EP-18): a 50 × 18 brick is edited at its
   size in the game, thumbnail small, its handles covering it. Done: zoom at
   the pointer, pan, fit, and 100%, with entering a composition framing its
-  art. Needed before any drawing tool. A composition on its own also has
-  none of its scene's lights, so decide here whether entering a lit one
-  turns on the preview light.
+  art, and handles and hit areas staying the same size on screen. Needed
+  before any drawing tool. A composition on its own also has none of its
+  scene's lights, so decide here whether entering a lit one turns on the
+  preview light.
+- [ ] **Edit points and bend edges** (DE-4): vector drawing moved ahead of
+  the rest on 2026-12-18, since making games in the editor depends on it.
+  Done: a tool shows the selected shape's points and curve handles; an edge
+  bends when dragged and a point moves; points are added, deleted, and
+  switched between corner and smooth; imported art works the same. A relief
+  layer keeps its own copy of the outline it was made from, so it has to
+  follow the edit. Measure a drag on a shape with relief: a bake took
+  7–10 ms a shape in ADR 0010's experiment, so it may need a coarser bake
+  while dragging (DE-26).
 - [ ] **Fills and strokes in Properties** (EP-19): a shape's colours,
   gradients, and stroke width come only from its SVG, so a new colour means
-  a new import. Done: each path's paint and stroke edited in Properties, as
-  one `SetNodeKind` each.
+  a new import. Done: each path's paint and stroke (width, caps, joins)
+  edited in Properties, as one `SetNodeKind` each.
+- [ ] **Draw shapes and lines** (DE-2): rectangle, ellipse, line, and pen
+  tools in the tool strip. Done: each makes its own shape node, with the
+  current fill and stroke, in one undoable entry; the current ones are
+  chosen with the step above's controls. The fill bucket (DE-6) comes with
+  them.
+- [ ] **Grooves and ridges from lines** (DE-21's second half): a relief
+  Line can't be made in the editor at all, and since an import makes each
+  path its own node, a body's relief can only start from its own outline.
+  Done: a line, drawn or imported, becomes a Line layer on the art beneath
+  it, also when the two are different nodes (by combining them into one
+  drawing, or by naming the other node: decided then), starting at its
+  stroke's width. The fields take hundredths (the scroll's 0.55 became 0.6).
+  Then the scroll, the ogham, the triskele, and the glass's reeds can all be
+  carved, and the check above is finished.
+- [ ] **Combine shapes** (DE-3): union, subtract, and intersect, then a
+  shape builder (DE-5): drag across regions to join or remove them. Results
+  are saved as ordinary paths; subtraction that stays live (DE-11) waits,
+  since it changes the file format. Its plan decides whose fill, stroke,
+  material, and relief the result keeps, and what happens to shapes in
+  different nodes, with their own transforms or animation. It also picks the
+  library for the curve work: a permissive licence, and true curves
+  preferred over flattened ones. Candidates: `flo_curves` (Bézier paths,
+  from the FlowBetween animation tool) and `i_overlay` (polygon booleans).
+- [ ] **The pressure brush** (DE-10): pen pressure in the protocol, tried on
+  a pen laptop, with touch to move the canvas (DE-9).
+- [ ] **Vector relief brushes** (DE-22, DE-22a): raise, lower, smooth, and
+  pinch, with strokes kept as an editable stack and replayed at bake. Builds
+  on the pressure brush.
 - [ ] **Surface layers and shading to normals** (DE-28, DE-29): the glass
   and bronze looks become authored.
 - [ ] **Features and expand** (DE-70, DE-71): repeat, scatter, shatter;
@@ -591,9 +622,6 @@ on its own:
   and songs, and placing text. Each is planned on its own. Done when
   everything in `samples/brick_breaker.bs2d` could have been made in the
   editor, or something better in its place; its game code stays Rust.
-- [ ] **The planar experiment** (pen pressure in the protocol, tried on a
-  pen laptop), then planar drawing tools and vector brush stacks (DE-2 to
-  DE-9, DE-22a).
 - [ ] **Bitmap and pixel drawings** with raster channel layers, map import
   with the green flip, and PNG export (DE-27, DE-80, DE-81), when pixel art
   is needed, and by M8 at the latest.

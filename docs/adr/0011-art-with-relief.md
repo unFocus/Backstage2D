@@ -1,7 +1,7 @@
 # ADR 0011: Art with relief: drawings, depth, materials, and animation
 
 **Status:** Proposed (2026-11-23); the editing decisions of 2026-12-10
-below settle several open questions. A direction, recorded so that drawing tools
+and 2026-12-18 below settle several open questions. A direction, recorded so that drawing tools
 and M8's channels and lighting start from it. It builds on
 [ADR 0010](0010-render-policies.md)'s channel layers and materials, and when
 built it changes [ADR 0003](0003-document-model.md)'s node kinds. Each part gets
@@ -57,8 +57,7 @@ want from it, depth that responds to light, can come from the drawing itself.
 ## Decision (proposed)
 
 ### A drawing is the unit of art
-- A **drawing** holds art in one format: vector paths, planar art, or a
-  bitmap. Formats can be swapped, and converted where that makes sense (vector
+- A **drawing** holds art in one format: vector paths or a bitmap. Formats can be swapped, and converted where that makes sense (vector
   to bitmap always; bitmap to vector by tracing, later).
 - Every format produces the same thing for the renderer: a mesh plus
   **channels** (colour, relief, materials, emission, and whatever the project
@@ -124,7 +123,8 @@ want from it, depth that responds to light, can come from the drawing itself.
 
 ### Editing direction (follow-ups)
 Each gets its own plan:
-- **Planar drawing, Flash-style, designed for pen and touch:** draw a stroke
+- **Planar drawing, Flash-style, designed for pen and touch** (the planar
+  part replaced 2026-12-18, below): draw a stroke
   and it merges, draw over to cut, pull an edge to bend it. The pen draws, and
   fingers pan, zoom, and rotate the canvas. Modifiers need on-screen or
   pen-button equivalents.
@@ -139,7 +139,8 @@ Taken while planning the editor work that comes before M7. Its guide: the
 editor must be able to make everything the brick breaker has, which is
 written in Rust today (the [drawing spec](../specs/drawing-and-relief-editing.md)'s
 acceptance table).
-- **Planar editing is a tool; paths in groups are the storage.** Entering a
+- **Planar editing is a tool; paths in groups are the storage.** (Planar
+  editing was replaced on 2026-12-18, below; the storage stands.) Entering a
   group builds a planar map of its shapes: strokes merge and cut, and edges
   bend. Leaving it saves paths back into the group, in an SVG-like hierarchy.
   Groups keep shapes apart, so there's one model, without Flash's two (merge
@@ -184,10 +185,44 @@ acceptance table).
   edges. Mixing several per pixel waits for a need. ADR 0010's custom-shader
   materials stay the way to transparency effects past glass.
 
+### Separate shapes, combined on request (2026-12-18)
+This replaces planar editing, before any of it was built. The question was
+whether a model better than Flash's exists for this engine.
+- **Shapes stay separate.** Overlapping never changes either one.
+- **Editing is direct:** drag an edge to bend it (the part of Flash's model
+  worth keeping, and it doesn't need a planar map) or a point to move it,
+  with curve handles for precision.
+- **Combining is deliberate:** union, subtract, intersect, and a shape
+  builder. Results are ordinary paths; live, re-editable combining can come
+  later.
+- **Storage doesn't change:** paths in groups.
+
+**Why:**
+- A shape here carries relief, materials, and animation. Merging on overlap
+  would have to decide whose survive each time.
+- Merging is destructive: move a shape off another and it has taken a bite
+  out.
+- It matches SVG and today's files, so imported and drawn art edit alike.
+- Curve intersection, the numerically fragile part, runs only when shapes
+  are combined, not on every stroke.
+
+**What it costs:**
+- Loose sketching (scribble, fill the gaps, erase) takes more steps.
+- Touching shapes don't share an edge: moving the border means moving two,
+  and a hairline seam can show. Overlapping them avoids it.
+- Covered art is still drawn, and a drawing split over more nodes takes more
+  draw calls. Publishing folds static nodes together (ADR 0013), and could
+  trim covered art too. This is reasoned from the renderer, not measured.
+
+**Also considered:** Figma's vector networks (points that join any number
+of edges) share edges without merging, but need a new storage format, and
+make relief and SVG import harder. Toon Boom's centre lines with fills suit
+character line art more than solid, lit objects.
+
 ### Layers: content, target, and blend (2026-12-10)
 A refinement of ADR 0010's channel layers, from the same planning.
-- **A layer is three things:** its **content** (vector paths, a planar
-  group, a bitmap, or a feature), its **target** (the channel it draws into:
+- **A layer is three things:** its **content** (vector paths, a
+  bitmap, or a feature), its **target** (the channel it draws into:
   colour, height, normals, material, emission), and its **blend** (how it
   combines with what's beneath). Today's `ReliefLayer`s are one case:
   vector content targeting height, with `Solid` and `Over` as blends.
@@ -296,8 +331,9 @@ material is refused while any art paints with it.
   the composition's coverage as a mask each frame its children move. A
   stencil pass, or the coverage the channel buffers already hold; measure
   when it's built.
-- ~~Planar map, or paths with boolean operations?~~ Settled 2026-12-10:
-  planar editing, paths in groups as storage (above).
+- ~~Planar map, or paths with boolean operations?~~ Settled 2026-12-18:
+  separate paths, combined on request, with paths in groups as storage
+  (above).
 - ~~Relief storage?~~ Settled 2026-12-10 for the direction: vector layers and
   brush stacks for vector art, rasters for bitmap art. The bake resolution
   relative to the art is still open.
