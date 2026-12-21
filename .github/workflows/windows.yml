@@ -49,7 +49,7 @@ jobs:
     steps:
       - name: Restore GTK 4 prefix (counts as a use)
         id: cache-gtk
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ${{ env.GTK_PREFIX }}
           key: ${{ env.GTK_CACHE_KEY }}
@@ -58,9 +58,14 @@ jobs:
         run: Write-Output "::warning::No GTK 4 cache on main; the next Windows run rebuilds it (about an hour)."
 
   windows:
-    # The workspace build, and the tests that need no GPU or run on DX12 WARP.
-    name: "Windows: build and tests"
+    # Format + Clippy, and the workspace build + tests (including DX12 WARP),
+    # run as parallel jobs, each with its own build cache.
+    name: "Windows: ${{ matrix.part }}"
     if: github.event_name != 'schedule'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [lint, test]
     runs-on: windows-2025
     # Room for a GTK build on a cache miss (saved as soon as it's done);
     # with the cache, a run takes far less.
@@ -69,6 +74,7 @@ jobs:
       CARGO_TERM_COLOR: always
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       BACKSTAGE_AUDIO: off
+      BACKSTAGE_PREBUILT_COMPANIONS: "1"
     steps:
       - uses: actions/checkout@v7
 
@@ -76,14 +82,14 @@ jobs:
       # GTK build, so a later failure or timeout doesn't throw it away.
       - name: Restore GTK 4 prefix (gvsbuild)
         id: cache-gtk
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ${{ env.GTK_PREFIX }}
           key: ${{ env.GTK_CACHE_KEY }}
 
       - name: Set up Python for gvsbuild
         if: steps.cache-gtk.outputs.cache-hit != 'true'
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
@@ -107,7 +113,7 @@ jobs:
 
       - name: Save GTK 4 prefix
         if: steps.cache-gtk.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ${{ env.GTK_PREFIX }}
           key: ${{ env.GTK_CACHE_KEY }}
@@ -121,30 +127,39 @@ jobs:
       - name: Install Rust (toolchain from rust-toolchain.toml)
         run: |
           rustup toolchain install stable --profile minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           rustup component add rustfmt clippy
 
       - uses: Swatinem/rust-cache@v2
         with:
+          key: ${{ matrix.part }}
           # Only main saves: pull requests restore its cache (docs/testing.md).
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Show environment
         run: |
           rustc --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           pkg-config --modversion gtk4
 
-      - name: Format, Clippy, and build workspace
+      - name: Format and Clippy
+        if: matrix.part == 'lint'
         run: |
           cargo fmt --all --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo clippy --workspace --all-targets --locked -- -D warnings
-          cargo build --workspace --locked
+
+      - name: Build workspace
+        if: matrix.part == 'test'
+        # Unify the `backstage_render/golden` feature graph across the build and
+        # test invocations so shared crates aren't recompiled per subset.
+        run: cargo build --workspace --locked -F backstage_render/golden
 
       - name: Run tests
+        if: matrix.part == 'test'
+        # DX12 ships Microsoft Basic Render Driver (WARP), so stage_protocol and
+        # supervisor run here too; lavapipe goldens and cage smoke stay Linux-only.
         run: |
-          cargo test --locked -p backstage_core -p backstage_protocol -p backstage_script -p backstage_audio -p backstage_uidriver -p backstage_player
-          cargo test --locked -p backstage_svg --lib --test import
-          cargo test --locked -p backstage_render --lib
-          cargo test --locked -p brick_breaker --lib --test play --test subset
-          # DX12 ships Microsoft Basic Render Driver (WARP), so stage_protocol and supervisor run here too.
-          cargo test --locked -p backstage_stage --bins --test stage_protocol
-          cargo test --locked -p backstage_tools --lib --test dependency_boundaries --test supervisor
+          cargo test --locked -F backstage_render/golden -p backstage_core -p backstage_protocol -p backstage_script -p backstage_audio -p backstage_uidriver -p backstage_player -p backstage_web -p backstage_stage
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -F backstage_render/golden -p backstage_svg -p backstage_render -p backstage_tools -p brick_breaker --lib --test import --test dependency_boundaries --test supervisor --test play --test subset

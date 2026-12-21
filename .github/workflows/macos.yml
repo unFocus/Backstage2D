@@ -42,6 +42,9 @@ jobs:
       BACKSTAGE_AUDIO: off
     steps:
       - name: Install system packages
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
         run: brew install gtk4 pkgconf
 
       - uses: actions/checkout@v7
@@ -62,19 +65,21 @@ jobs:
           rustc --version
           pkgconf --modversion gtk4
 
-      - name: Clippy
+      - name: Format and Clippy
         if: matrix.part == 'lint'
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        run: |
+          cargo fmt --all --check
+          cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Build workspace
         if: matrix.part == 'test'
-        run: cargo build --workspace --locked
+        # Unify the `backstage_render/golden` feature graph across the build and
+        # test invocations so shared crates aren't recompiled per subset.
+        run: cargo build --workspace --locked -F backstage_render/golden
 
       - name: Run non-GPU tests
         if: matrix.part == 'test'
         # Hosted macOS VMs have no Metal GPU; Metal tests run locally on Mac hardware.
         run: |
-          cargo test --locked -p backstage_core -p backstage_protocol -p backstage_script -p backstage_audio -p backstage_uidriver -p backstage_player
-          cargo test --locked -p backstage_render --lib
-          cargo test --locked -p backstage_tools --lib --test dependency_boundaries --test player
-          cargo test --locked -p brick_breaker --lib --test play --test subset
+          cargo test --locked -F backstage_render/golden -p backstage_core -p backstage_protocol -p backstage_script -p backstage_audio -p backstage_uidriver -p backstage_player -p backstage_web
+          cargo test --locked -F backstage_render/golden -p backstage_svg -p backstage_render -p backstage_tools -p brick_breaker --lib --test import --test dependency_boundaries --test player --test play --test subset

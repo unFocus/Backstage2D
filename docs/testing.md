@@ -202,12 +202,16 @@ Three workflows:
   never reports, so docs-only pull requests would need a stand-in job that
   passes.
 - **`macos.yml` (`macos-15`):** installs `gtk4` and `pkgconf` via
-  Homebrew and runs `cargo clippy --workspace --all-targets --locked`
-  (`macOS: lint`) in parallel with `cargo build --workspace --locked` and
-  all non-GPU test crates (`macOS: test`). Hosted
-  macOS VMs have no Metal GPU, so the GPU, stage, and golden tests need
+  Homebrew and runs `cargo fmt --all --check` and
+  `cargo clippy --workspace --all-targets --locked` (`macOS: lint`) in parallel
+  with `cargo build --workspace --locked -F backstage_render/golden` and all
+  non-GPU test crates under the same unified feature graph (`macOS: test`).
+  Hosted macOS VMs have no Metal GPU, so the GPU, stage, and golden tests need
   `scripts/check.sh` on Mac hardware.
-- **`windows.yml`:** builds and tests the whole workspace with MSVC,
+- **`windows.yml` (`windows-2025`):** runs `cargo fmt --all --check` and
+  `cargo clippy --workspace --all-targets --locked` (`Windows: lint`) in
+  parallel with the MSVC workspace build and tests (`Windows: test`, each with
+  its own build cache and a unified `-F backstage_render/golden` feature graph),
   including `stage_protocol` and `supervisor` on DX12 WARP. GTK 4 is built
   with `gvsbuild` (about an hour) and cached; only a cache saved on `main`
   reaches every pull request, and a weekly job restores it so it isn't
