@@ -71,15 +71,20 @@ jobs:
           cargo fmt --all --check
           cargo clippy --workspace --all-targets --locked -- -D warnings
 
-      - name: Build workspace
+      - name: Build workspace and test binaries
         if: matrix.part == 'test'
-        # Unify the `backstage_render/golden` feature graph across the build and
-        # test invocations so shared crates aren't recompiled per subset.
-        run: cargo build --workspace --locked -F backstage_render/golden
+        # Build all binaries, unit tests, and integration tests in one
+        # `--workspace` pass so dev-dependency feature unification compiles
+        # `wgpu`, `gtk4`, and `symphonia` once instead of 3 times.
+        run: cargo test --workspace --no-run --locked --lib --bins --tests
 
       - name: Run non-GPU tests
         if: matrix.part == 'test'
-        # Hosted macOS VMs have no Metal GPU; Metal tests run locally on Mac hardware.
+        # Keep `--workspace --lib --bins` on every test invocation so Cargo
+        # `resolver = "3"` keeps every crate's dev-dependencies active and
+        # reuses the exact feature graph built above with zero recompilation.
+        # Hosted macOS VMs have no Metal GPU; Metal tests run locally on Mac
+        # hardware (`dependency_boundaries.rs` checks this `--test` list).
         run: |
-          cargo test --locked -F backstage_render/golden -p backstage_core -p backstage_protocol -p backstage_script -p backstage_audio -p backstage_uidriver -p backstage_player -p backstage_web
-          cargo test --locked -F backstage_render/golden -p backstage_svg -p backstage_render -p backstage_tools -p brick_breaker --lib --test import --test dependency_boundaries --test player --test play --test subset
+          cargo test --workspace --locked --lib --bins --test adapter --test feed --test mixer --test no_alloc --test spec_references --test import --test dependency_boundaries --test player --test play --test subset
+          cargo test --workspace --locked --lib --bins --test golden sounds_as_it_did

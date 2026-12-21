@@ -462,3 +462,84 @@ fn wasm_clippy_covers_every_web_capable_workspace_crate() {
         "scripts/check.sh wasm32 clippy crates must match non-host-only workspace crates (update scripts/check.sh or HOST_ONLY_WORKSPACE_CRATES)"
     );
 }
+
+/// Integration test targets (`tests/*.rs`) tied to Linux/lavapipe pixel-diff
+/// reference images (on local Mac hardware they run via `scripts/check.sh`).
+/// `golden` is shared between `backstage_audio` and `backstage_render`, so
+/// Windows and macOS CI run `--test golden sounds_as_it_did` for audio only.
+const LAVAPIPE_PIXEL_DIFF_TESTS: &[&str] = &["render", "replay"];
+
+/// Ignored Wayland `cage` smoke harnesses run only by `scripts/check.sh smoke`.
+const IGNORED_CAGE_SMOKE_TESTS: &[&str] = &["player_smoke", "smoke", "ui_smoke"];
+
+/// Real-stage GPU integration tests that run on Linux (lavapipe) and Windows
+/// (DX12 WARP), but not on hosted macOS VMs (which have no Metal adapter).
+const GPU_STAGE_INTEGRATION_TESTS: &[&str] = &["stage_protocol", "supervisor"];
+
+fn parse_workflow_test_targets(yaml: &str) -> BTreeSet<String> {
+    let mut targets = BTreeSet::new();
+    let mut tokens = yaml.split_whitespace();
+    while let Some(tok) = tokens.next() {
+        if tok == "--test"
+            && let Some(name) = tokens.next()
+            && name != "golden"
+        {
+            targets.insert(name.to_owned());
+        }
+    }
+    targets
+}
+
+#[test]
+fn windows_and_macos_ci_cover_every_non_lavapipe_integration_test() {
+    let root = repo_root();
+    let mut all_stems = BTreeSet::new();
+    for group in ["crates", "games"] {
+        for member in std::fs::read_dir(root.join(group)).unwrap() {
+            let tests_dir = member.unwrap().path().join("tests");
+            let Ok(entries) = std::fs::read_dir(tests_dir) else { continue };
+            for entry in entries {
+                let path = entry.unwrap().path();
+                if path.extension().and_then(|e| e.to_str()) == Some("rs")
+                    && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+                {
+                    all_stems.insert(stem.to_owned());
+                }
+            }
+        }
+    }
+
+    let skipped_everywhere: BTreeSet<&str> = LAVAPIPE_PIXEL_DIFF_TESTS
+        .iter()
+        .chain(IGNORED_CAGE_SMOKE_TESTS)
+        .copied()
+        .chain(std::iter::once("golden"))
+        .collect();
+    let expected_windows: BTreeSet<String> =
+        all_stems.iter().filter(|s| !skipped_everywhere.contains(s.as_str())).cloned().collect();
+    let gpu_stage: BTreeSet<&str> = GPU_STAGE_INTEGRATION_TESTS.iter().copied().collect();
+    let expected_macos: BTreeSet<String> =
+        expected_windows.iter().filter(|s| !gpu_stage.contains(s.as_str())).cloned().collect();
+
+    let windows = std::fs::read_to_string(root.join(".github/workflows/windows.yml")).unwrap();
+    assert!(
+        windows.contains("--test golden sounds_as_it_did"),
+        "windows.yml must run backstage_audio's golden tests (`--test golden sounds_as_it_did`)"
+    );
+    assert_eq!(
+        parse_workflow_test_targets(&windows),
+        expected_windows,
+        "windows.yml `--test` list drifted from `tests/*.rs` (update windows.yml or the classification constants above)"
+    );
+
+    let macos = std::fs::read_to_string(root.join(".github/workflows/macos.yml")).unwrap();
+    assert!(
+        macos.contains("--test golden sounds_as_it_did"),
+        "macos.yml must run backstage_audio's golden tests (`--test golden sounds_as_it_did`)"
+    );
+    assert_eq!(
+        parse_workflow_test_targets(&macos),
+        expected_macos,
+        "macos.yml `--test` list drifted from `tests/*.rs` (update macos.yml or the classification constants above)"
+    );
+}
