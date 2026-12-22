@@ -15,19 +15,74 @@
 mod common;
 
 use backstage_core::sample::ids::{GROUND, STAGE};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Mutex;
 use std::time::Duration;
 
-/// One editor at a time: GTK makes an editor started while another runs
-/// (same application ID, same session bus) hand over to it and exit.
-static ONE_EDITOR: Mutex<()> = Mutex::new(());
+/// Short, private `0700` `XDG_RUNTIME_DIR` for one headless `cage` session,
+/// removed on drop. Kept out of `state` (and falling back to `/tmp` when
+/// `TMPDIR` is long) so `backstage_uidriver`'s Unix domain socket stays well
+/// under Linux's 107-byte `sun_path` limit.
+struct RuntimeDir(PathBuf);
+
+impl RuntimeDir {
+    fn new() -> Self {
+        let mut base = std::env::temp_dir();
+        if base.as_os_str().len() > 45 && Path::new("/tmp").is_dir() {
+            base = PathBuf::from("/tmp");
+        }
+        loop {
+            let mut rnd = [0u8; 6];
+            getrandom::fill(&mut rnd).unwrap();
+            let hex: String = rnd.iter().map(|b| format!("{b:02x}")).collect();
+            let dir = base.join(format!("bs2d-{hex}"));
+            let builder = {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::DirBuilderExt;
+                    let mut b = std::fs::DirBuilder::new();
+                    b.mode(0o700);
+                    b
+                }
+                #[cfg(not(unix))]
+                {
+                    std::fs::DirBuilder::new()
+                }
+            };
+            match builder.create(&dir) {
+                Ok(()) => return Self(dir),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => panic!("creating runtime dir {}: {e}", dir.display()),
+            }
+        }
+    }
+}
+
+impl Drop for RuntimeDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Creates a private `0700` directory inside `state` so each headless cage
+/// session has its own GTK data dir.
+fn private_dir(state: &Path, name: &str) -> PathBuf {
+    let dir = state.join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    dir
+}
 
 /// Runs the editor under the UI driver in headless cage in smoke mode
 /// `mode`, and returns whether it passed and its stderr. Screenshots of the
 /// stage clicks go to `shots`.
 fn run_editor(mode: &str, state: &Path, project: &Path, shots: &Path) -> (bool, String) {
+    let runtime_dir = RuntimeDir::new();
+    let data_dir = private_dir(state, "data");
     let output = Command::new("timeout")
         .arg("-k5")
         .arg(Duration::from_secs(60).as_secs().to_string())
@@ -36,6 +91,17 @@ fn run_editor(mode: &str, state: &Path, project: &Path, shots: &Path) -> (bool, 
         .arg("--")
         .arg(env!("CARGO_BIN_EXE_backstage_tools"))
         .env("BACKSTAGE_UI_SHOTS", shots)
+        // Companions were already built above; don't run nested `cargo build`
+        // inside cage on every launch.
+        .env_remove("CARGO")
+        // Isolate from any session D-Bus so parallel smoke tests don't hand
+        // over to one another via GTK's single-instance check or touch the
+        // host's portals/GVFS.
+        .env_remove("DBUS_SESSION_BUS_ADDRESS")
+        .env("GDK_DEBUG", "no-portals")
+        .env("GIO_USE_VFS", "local")
+        .env("XDG_RUNTIME_DIR", &runtime_dir.0)
+        .env("XDG_DATA_HOME", &data_dir)
         .env_remove("WAYLAND_DISPLAY")
         .env_remove("DISPLAY")
         .env("WLR_BACKENDS", "headless")
@@ -62,7 +128,6 @@ fn edits_survive_stage_and_editor_crashes_in_the_real_editor() {
         eprintln!("skipping: cage is not installed");
         return;
     }
-    let _one = ONE_EDITOR.lock().unwrap_or_else(|e| e.into_inner());
     common::stage_binary();
     // Keep the editor's recovery directories out of the real state dir.
     let state = std::env::temp_dir().join(format!("backstage-ui-smoke-{}", std::process::id()));
@@ -120,7 +185,6 @@ fn new_close_and_reopen_a_project_in_the_real_editor() {
         eprintln!("skipping: cage is not installed");
         return;
     }
-    let _one = ONE_EDITOR.lock().unwrap_or_else(|e| e.into_inner());
     common::stage_binary();
     let state = std::env::temp_dir().join(format!("backstage-ui-files-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&state);
@@ -152,7 +216,6 @@ fn play_runs_the_edited_project_in_the_player_and_replaces_it() {
         eprintln!("skipping: cage is not installed");
         return;
     }
-    let _one = ONE_EDITOR.lock().unwrap_or_else(|e| e.into_inner());
     common::stage_binary();
     common::player_binary();
     let state = std::env::temp_dir().join(format!("backstage-ui-play-{}", std::process::id()));
@@ -185,7 +248,6 @@ fn import_adds_a_composition_and_a_restarted_stage_replays_it() {
         eprintln!("skipping: cage is not installed");
         return;
     }
-    let _one = ONE_EDITOR.lock().unwrap_or_else(|e| e.into_inner());
     common::stage_binary();
     let state = std::env::temp_dir().join(format!("backstage-ui-import-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&state);

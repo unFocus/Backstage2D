@@ -85,3 +85,11 @@ resvg = { version = "0.51.0", default-features = false }
 # Tools (GUI) only. Runtime-side crates must not depend on these.
 gtk = { package = "gtk4", version = "0.11.5", features = ["v4_14"] }
 relm4 = "0.11.0"
+
+# Pure-Rust Opus DSP math: optimizing it in dev/test builds cuts the RFC 8251
+# conformance vectors in CI from ~20 s to ~1 s without affecting debuggability
+# of workspace crates.
+[profile.dev.package.symphonia-opus]
+opt-level = 2
+[profile.test.package.symphonia-opus]
+opt-level = 2

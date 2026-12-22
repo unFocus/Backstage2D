@@ -17,6 +17,20 @@ if [[ -z "${PKG_CONFIG:-}" ]]; then
         fi
     done
 fi
+# Headless Wayland (cage) and wgpu need a private XDG_RUNTIME_DIR when run
+# outside a desktop login session (containers, sandboxes). Use `mktemp -d` so
+# the directory is newly created, `0700`, and owned by us, and prefer `/tmp`
+# when `TMPDIR` is long so Unix socket paths stay under the 107-byte limit.
+if [[ -z "${XDG_RUNTIME_DIR:-}" || ! -d "${XDG_RUNTIME_DIR}" ]]; then
+    xdg_base="${TMPDIR:-/tmp}"
+    if (( ${#xdg_base} > 45 )) && [[ -d /tmp && -w /tmp ]]; then
+        xdg_base=/tmp
+    fi
+    XDG_RUNTIME_DIR="$(mktemp -d "${xdg_base}/bs2d-xdg.XXXXXX")"
+    chmod 0700 "$XDG_RUNTIME_DIR"
+    export XDG_RUNTIME_DIR
+    trap 'rm -rf "$XDG_RUNTIME_DIR"' EXIT
+fi
 # Tests render on the software adapter (lavapipe): no GPU needed, deterministic.
 export BACKSTAGE_WGPU_FALLBACK=1
 # Tests play no sound through the speakers (the mixer is tested offline).
@@ -67,16 +81,20 @@ fi
 
 if wants test; then
 step "cargo test"
-cargo test --workspace --locked
+BACKSTAGE_PREBUILT_COMPANIONS=1 cargo test --workspace --locked
 fi
 
 if ! wants smoke; then
     :
 elif [[ "$(uname -s)" == "Linux" ]]; then
     step "UI smoke tests (headless cage): editor, player, and the brick breaker"
-    cargo test -p backstage_tools --test ui_smoke --locked -- --ignored
-    cargo test -p backstage_player --test player_smoke --locked -- --ignored
-    cargo test -p brick_breaker --test smoke --locked -- --ignored
+    # Build every binary and the three smoke test harnesses in the exact same
+    # feature graph so `cargo test` below recompiles nothing (even under CI's
+    # `CARGO_PROFILE_DEV_DEBUG=line-tables-only`) and spawns no nested builds.
+    cargo build --workspace --locked --bins --test ui_smoke --test player_smoke --test smoke
+    BACKSTAGE_PREBUILT_COMPANIONS=1 cargo test --workspace --locked \
+        --test ui_smoke --test player_smoke --test smoke \
+        -- --ignored
 else
     step "skipping headless cage UI smoke tests on $(uname -s) (Linux/Wayland only)"
 fi
