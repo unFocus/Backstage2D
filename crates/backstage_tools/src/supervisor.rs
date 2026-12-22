@@ -59,6 +59,7 @@ pub enum StageEvent {
     Framing {
         origin: (f32, f32),
         scale: f32,
+        zoom: u64,
     },
     /// The cursor the stage wants: see `ToTools::Cursor`.
     Cursor(CursorKind),
@@ -279,7 +280,7 @@ fn run_session(
             }
             ToTools::Rejected { request, reason } => emit(StageEvent::Rejected { request, reason }),
             ToTools::Picked { comp, nodes, mode } => emit(StageEvent::Picked { comp, nodes, mode }),
-            ToTools::Framing { origin, scale } => emit(StageEvent::Framing { origin, scale }),
+            ToTools::Framing { origin, scale, zoom } => emit(StageEvent::Framing { origin, scale, zoom }),
             ToTools::Cursor(cursor) => emit(StageEvent::Cursor(cursor)),
         }
     }

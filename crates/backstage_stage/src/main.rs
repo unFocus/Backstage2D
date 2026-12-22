@@ -21,12 +21,12 @@ use backstage_core::{
 };
 use backstage_protocol::{
     CursorKind, FRAME_SLOTS, FrameRing, Modifiers, PROTOCOL_VERSION, PickMode, PointerAt, PointerEvent,
-    TOKEN_ENV, ToStage, ToTools, Token, Tool, read_message, write_message,
+    TOKEN_ENV, ToStage, ToTools, Token, Tool, Zoom, read_message, write_message,
 };
 use backstage_render::pick::Rect;
 use backstage_render::{
     Frame, Framing, HOVER, HeadlessGpu, LIGHT_MARKER_RADIUS, MARQUEE, OFFSCREEN_FORMAT, OffscreenTarget,
-    Overlay, Presentation, Renderer, SELECTION, frame_stage,
+    Overlay, Presentation, Renderer, SELECTION, STAGE_MARGIN, frame_stage,
 };
 use handles::{Grip, Handles};
 use std::net::{SocketAddr, TcpStream};
@@ -46,6 +46,9 @@ const DRAG_THRESHOLD: f32 = 3.0;
 const SHARED_OUTSET: f32 = 6.0;
 /// Shift rotates in steps of this many degrees.
 const ROTATE_SNAP: f32 = 15.0;
+/// Where the preview light rests while the pointer is away, in a
+/// composition without lights: this far across and down the view.
+const LIGHT_REST: Vec2 = Vec2::new(0.25, 0.2);
 /// Selection and hover boxes sit this far outside the bounds, in logical
 /// pixels, so they stay visible on edges shared with the stage.
 const BOX_OUTSET: f32 = 2.0;
@@ -164,9 +167,9 @@ struct Stage {
     held: bool,
     /// The node a click would pick right now (stage state, ADR 0005).
     hover: Option<NodeId>,
-    /// Where the pointer is over the view, in physical pixels; `None` once
-    /// it leaves. The preview light follows it (DE-50).
-    pointer: Option<Vec2>,
+    /// Where the pointer is over the view; `None` once it leaves. The
+    /// preview light follows it (DE-50).
+    pointer: Option<PointerAt>,
     /// The press-drag-release in progress, if any (stage state).
     gesture: Option<Gesture>,
     /// The cursor the editor was last asked for.
@@ -178,6 +181,14 @@ struct Stage {
     prefs: EditorPrefs,
     /// The editor's tool (ADR 0005): what a press does.
     tool: Tool,
+    /// The editor's zoom (ADR 0005), and the id it came with, which each
+    /// `Framing` echoes.
+    zoom: Zoom,
+    zoom_id: u64,
+    /// The composition `Zoom::Fit` framed the art of, the stage point it
+    /// centred, and its scale: held, so a drag or playback doesn't move the
+    /// view.
+    fitted: Option<(CompId, Vec2, f32)>,
     /// Something shown changed since the last frame.
     dirty: bool,
     /// The last `ToTools::Framing` sent, to send it again only on a change.
@@ -206,6 +217,9 @@ impl Stage {
             selection: selection::Selection::default(),
             prefs: EditorPrefs::default(),
             tool: Tool::default(),
+            zoom: Zoom::default(),
+            zoom_id: 0,
+            fitted: None,
             dirty: true,
             framing_sent: None,
         }
@@ -268,6 +282,8 @@ impl Stage {
                     self.assets = assets.files();
                     self.renderer.typesetter().set_files(&self.assets);
                     self.gesture = None;
+                    self.zoom = Zoom::Fit;
+                    self.fitted = None;
                     self.renderer.clear_cache();
                     self.dirty = true;
                     self.send(&reply)?;
@@ -317,6 +333,19 @@ impl Stage {
                     }
                 }
             }
+            ToStage::Zoom { id, zoom } => {
+                self.zoom = zoom;
+                self.zoom_id = id;
+                self.fitted = None;
+                // Answered even when nothing moves: the editor waits for it.
+                self.framing_sent = None;
+                self.dirty = true;
+                // What's under a still pointer changed: the hover and the
+                // cursor, or where a drag has got to.
+                if let Some(at) = self.pointer {
+                    self.on_pointer(PointerEvent::Move(at))?;
+                }
+            }
             ToStage::Shutdown => return Ok(Flow::Exit),
         }
         Ok(Flow::Continue)
@@ -324,10 +353,7 @@ impl Stage {
 
     fn on_pointer(&mut self, event: PointerEvent) -> Result<()> {
         self.dirty = true;
-        self.pointer = match event {
-            PointerEvent::Down(at) | PointerEvent::Move(at) | PointerEvent::Up(at) => Some(self.screen(at)),
-            PointerEvent::Leave => None,
-        };
+        self.pointer = event.at();
         match event {
             PointerEvent::Down(at) => {
                 self.held = true;
@@ -650,35 +676,71 @@ impl Stage {
         let size = self.target.as_ref()?.offscreen.size();
         let s = &project.settings;
         let stage = (s.stage_width as f32, s.stage_height as f32);
-        Some(frame_stage(size, stage, self.scale as f32, Presentation::Editor, s.pixel_art))
+        let scale = self.scale as f32;
+        let (center, zoom) = match self.zoom {
+            Zoom::At { center, scale } if Vec2::from(center).is_finite() && scale.is_finite() => {
+                (center.into(), scale.clamp(Zoom::MIN, Zoom::MAX))
+            }
+            _ => match self.fit_art(project, size) {
+                Some((_, center, zoom)) => (center, zoom),
+                None => return Some(frame_stage(size, stage, scale, Presentation::Editor, s.pixel_art)),
+            },
+        };
+        Some(Framing::around(size, stage, center, zoom * scale))
+    }
+
+    /// What `Zoom::Fit` shows of a composition other than the home one, in
+    /// a surface of `size` physical pixels: the composition, the stage point
+    /// at the middle of its art, and the logical pixels per stage unit that
+    /// fit it, or its origin at 100% if it draws nothing. `None` at home,
+    /// where the whole stage fits.
+    fn fit_art(&self, project: &Project, size: (u32, u32)) -> Option<(CompId, Vec2, f32)> {
+        let shown = Shown::now(project, &self.transport);
+        let origin = shown.origin?;
+        if let Some(held) = self.fitted.filter(|(comp, ..)| *comp == shown.comp) {
+            return Some(held);
+        }
+        let comp = &project.compositions[&shown.comp];
+        // A light's marker has no size of its own: just where it is.
+        let picker = pick::Picker::new(comp, self.renderer.typesetter(), 0.0);
+        let Some(art) = picker.bounds(&shown.scene, comp.root) else {
+            return Some((shown.comp, origin, 1.0));
+        };
+        let room = Vec2::new(size.0 as f32, size.1 as f32) / self.scale as f32 - 2.0 * STAGE_MARGIN;
+        let extent = art.max - art.min;
+        let zoom = if extent.max_element() > 1e-3 { (room / extent).min_element() } else { 1.0 };
+        Some((shown.comp, (art.min + art.max) / 2.0, zoom.clamp(Zoom::MIN, Zoom::MAX)))
     }
 
     /// Draws a frame into the ring and announces it. Nothing to show until
     /// there's both a surface and a document; it stays dirty until then.
     fn draw(&mut self) -> Result<()> {
+        let size = self.target.as_ref().map(|t| t.offscreen.size());
+        if let (Zoom::Fit, Some(project), Some(size)) = (self.zoom, self.host.project(), size) {
+            self.fitted = self.fit_art(project, size);
+        }
         // Tell the editor where the stage is first, if that changed, so it
         // can map what this frame shows.
-        if let Some(framing) = self.host.project().and_then(|p| self.framing(p)) {
+        let framing = self.host.project().and_then(|p| self.framing(p));
+        if let Some(framing) = framing {
             let s = self.scale as f32;
             let origin = framing.view.translation / s;
-            let msg =
-                ToTools::Framing { origin: (origin.x, origin.y), scale: framing.view.matrix2.x_axis.x / s };
+            let msg = ToTools::Framing {
+                origin: (origin.x, origin.y),
+                scale: framing.view.matrix2.x_axis.x / s,
+                zoom: self.zoom_id,
+            };
             if self.framing_sent.as_ref() != Some(&msg) {
                 self.send(&msg)?;
                 self.framing_sent = Some(msg);
             }
         }
         let project = shown_project(&self.gesture, &self.host);
-        let (Some(t), Some(project)) = (self.target.as_mut(), project) else { return Ok(()) };
+        let (Some(t), Some(project), Some(framing)) = (self.target.as_mut(), project, framing) else {
+            return Ok(());
+        };
         let shown = Shown::now(project, &self.transport);
-        let view = frame_stage(
-            t.offscreen.size(),
-            (project.settings.stage_width as f32, project.settings.stage_height as f32),
-            self.scale as f32,
-            Presentation::Editor,
-            project.settings.pixel_art,
-        )
-        .view;
+        let view = framing.view;
         let marker = marker_reach(view, self.scale as f32);
         let picker =
             pick::Picker::new(&project.compositions[&shown.comp], self.renderer.typesetter(), marker);
@@ -737,6 +799,7 @@ impl Stage {
             scene: &shown.scene,
             scale: self.scale as f32,
             presentation: Presentation::Editor,
+            framing: Some(framing),
             outlines: &shown.outlines,
             origin_marker: shown.origin,
             overlay: &overlay,
@@ -746,8 +809,17 @@ impl Stage {
             }),
             view: self.prefs.view,
             preview_light: self
-                .pointer
-                .filter(|_| self.prefs.preview_light)
+                .prefs
+                .preview_light
+                .then(|| {
+                    let size = t.offscreen.size();
+                    let rest = Vec2::new(size.0 as f32, size.1 as f32) * LIGHT_REST;
+                    // With no light of its own, the composition would go
+                    // dark whenever the pointer left.
+                    let p = self.pointer.map(|at| Vec2::new(at.x, at.y) * self.scale as f32);
+                    p.or(shown.scene.lights.is_empty().then_some(rest))
+                })
+                .flatten()
                 .map(|p| view.inverse().transform_point2(p)),
         };
         self.seq += 1;

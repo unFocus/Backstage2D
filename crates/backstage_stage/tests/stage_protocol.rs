@@ -670,7 +670,7 @@ fn mix(top: [f32; 4], under: [f32; 4]) -> [f32; 4] {
 /// The `Framing` the stage reports next.
 fn framing(stage: &mut StageHarness) -> ((f32, f32), f32) {
     stage.recv_until(|m| match m {
-        ToTools::Framing { origin, scale } => Some((*origin, *scale)),
+        ToTools::Framing { origin, scale, .. } => Some((*origin, *scale)),
         _ => None,
     })
 }
@@ -1217,12 +1217,24 @@ fn the_preview_light_follows_the_pointer_and_the_view_switches() {
     };
     stage.send(&prefs(backstage_core::ViewMode::Lit, true));
     stage.send(&move_to(60.0, 45.0));
-    assert!(
-        interior_shows(&mut stage, |p| brightness(p) > brightness(dark) + 30).is_some(),
-        "the light is at the pointer"
-    );
+    let near = interior_shows(&mut stage, |p| brightness(p) > brightness(dark) + 30);
+    let near = near.expect("the light is at the pointer");
+    // With no lights of its own, the composition keeps the light when the
+    // pointer leaves, resting toward the upper left.
+    stage.send(&move_to(VIEW.0 as f32 - 5.0, VIEW.1 as f32 - 5.0));
+    // Dimmer than beside it: not a frame from before the move.
+    let far = interior_shows(&mut stage, |p| brightness(p) + 30 < brightness(near)).expect("it moved away");
     stage.send(&ToStage::Pointer(PointerEvent::Leave));
-    assert!(interior_shows(&mut stage, |p| p == dark).is_some(), "and goes when it leaves");
+    assert!(
+        interior_shows(&mut stage, |p| brightness(p) > brightness(far) + 30).is_some(),
+        "it rests nearer than the far corner"
+    );
+    let dim = backstage_core::Light::new(Color::BLACK, 0.0, 10.0, 10.0);
+    let (at, id) = (backstage_core::Vec2::new(500.0, 380.0), NodeId::from_raw(0x77));
+    let project = sample::bounce();
+    let light = backstage_core::edit::place_light(&project, ids::STAGE, id, at, dim).unwrap();
+    assert!(matches!(stage.submit(2, Entry::Do(light)), ToTools::Committed { .. }));
+    assert!(interior_shows(&mut stage, |p| p == dark).is_some(), "beside another light, it goes");
 
     stage.send(&prefs(backstage_core::ViewMode::Unlit, false));
     assert!(interior_shows(&mut stage, |p| p == unlit).is_some(), "unlit shows the art's own colours");
@@ -1279,4 +1291,167 @@ fn the_light_tool_places_a_light_and_selects_it() {
     assert_eq!(node.name, "Light 2");
 
     assert!(matches!(stage.submit(1, Entry::Undo), ToTools::Committed { .. }), "one entry, undone");
+}
+
+/// Zooms so that stage point `center` is in the middle and waits for the
+/// stage to say it did (an earlier framing can still be on its way):
+/// where it sits then.
+fn zoom_to(stage: &mut StageHarness, center: backstage_core::Vec2, scale: f32) -> ((f32, f32), f32) {
+    use backstage_protocol::Zoom;
+    let id = send_zoom(stage, Zoom::At { center: center.into(), scale });
+    let scale = scale.clamp(Zoom::MIN, Zoom::MAX);
+    let origin = backstage_core::Vec2::new(VIEW.0 as f32, VIEW.1 as f32) / 2.0 - center * scale;
+    let answer = stage.recv_until(|m| match m {
+        ToTools::Framing { origin, scale, zoom } if *zoom == id => Some((*origin, *scale)),
+        _ => None,
+    });
+    assert_eq!(answer, (origin.into(), scale), "the framing that answers zoom {id}");
+    (origin.into(), scale)
+}
+
+/// Sends a zoom with a new id, as the editor does: the id.
+fn send_zoom(stage: &mut StageHarness, zoom: backstage_protocol::Zoom) -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    stage.send(&ToStage::Zoom { id, zoom });
+    id
+}
+
+/// Waits for a `Framing` with the stage's corner at `origin`.
+fn framed_at(stage: &mut StageHarness, origin: (f32, f32)) {
+    stage.recv_until(|m| matches!(m, ToTools::Framing { origin: o, .. } if *o == origin).then_some(()));
+}
+
+/// Every zoom is answered with where it put the stage, also one that moves
+/// nothing (the editor waits for it); out-of-range ones are held in range.
+#[test]
+fn a_zoom_is_answered_with_its_framing() {
+    use backstage_core::Vec2;
+    use backstage_protocol::Zoom;
+    let mut stage = ready_to_click();
+    let spot = Vec2::new(100.0, 50.0);
+    for _ in 0..2 {
+        zoom_to(&mut stage, spot, 8.0);
+    }
+    zoom_to(&mut stage, spot, 1e9);
+
+    // Nonsense fits. Fitting the home composition follows the section's size.
+    send_zoom(&mut stage, Zoom::At { center: (f32::NAN, 0.0), scale: 2.0 });
+    framed_at(&mut stage, stage_to_view(VIEW, Vec2::ZERO));
+    send_zoom(&mut stage, Zoom::Fit);
+    resize(&mut stage, VIEW.0 / 2, VIEW.1 / 2);
+    framed_at(&mut stage, stage_to_view((VIEW.0 / 2, VIEW.1 / 2), Vec2::ZERO));
+}
+
+/// Entering a composition fits its art, with a margin; the view then stays
+/// put while the art changes, until the next fit.
+#[test]
+fn entering_a_composition_frames_its_art_and_holds_it() {
+    use backstage_core::Vec2;
+    use backstage_protocol::Zoom;
+    let mut stage = ready_to_click();
+    // Not `show`: it would read past the framings.
+    let go = |stage: &mut StageHarness, composition, secs| {
+        let time = Time::from_secs_f64(secs);
+        stage.send(&ToStage::Transport { composition, animation: None, time, playing: false });
+    };
+    // As the editor enters one: the transport, then a fit. The framing that
+    // answers the fit is of the composition entered, never the one left.
+    go(&mut stage, Some(ids::BALL), 0.5);
+    let fit = send_zoom(&mut stage, Zoom::Fit);
+    let home = stage_to_view(VIEW, Vec2::ZERO);
+    let entered = stage.recv_until(|m| match m {
+        ToTools::Framing { origin, scale, zoom } if *zoom == fit => Some((*origin, *scale)),
+        _ => None,
+    });
+    assert_ne!(entered.0, home, "the ball's art, not the whole stage");
+
+    let project = sample::bounce();
+    let at = backstage_core::edit::At { anim: None, clock: Time::from_secs_f64(0.5) };
+    let state = at.state(ids::BALL);
+    let scene = backstage_core::evaluate_from(&project, &state, ids::BALL, at.clock);
+    let typesetter = backstage_render::text::Typesetter::new();
+    let centre = Vec2::new(275.0, 200.0);
+    let items = scene.items.iter().filter_map(|i| backstage_render::pick::item_bounds(i, &typesetter));
+    let art = items.reduce(backstage_render::pick::Rect::union).unwrap();
+    let on_screen = |p: Vec2| Vec2::from(entered.0) + (p + centre) * entered.1;
+    let (min, max) = (on_screen(art.min), on_screen(art.max));
+    let view = Vec2::new(VIEW.0 as f32, VIEW.1 as f32);
+    assert!(((min + max) / 2.0).abs_diff_eq(view / 2.0, 0.1), "centred: {min}..{max}");
+    let margin = min.min(view - max).min_element();
+    assert!((margin - backstage_render::STAGE_MARGIN).abs() < 0.1, "fills it but for the margin: {margin}");
+
+    // The art moves; the view doesn't: no framing up to a frame drawn after
+    // the barrier.
+    go(&mut stage, Some(ids::BALL), 0.0);
+    stage.send(&ToStage::Submit { request: u64::MAX, entry: Entry::Redo });
+    stage.send(&ToStage::Pointer(PointerEvent::Leave));
+    let (mut passed, mut moved) = (false, Vec::new());
+    stage.recv_until(|m| {
+        passed |= matches!(m, ToTools::Rejected { request: u64::MAX, .. });
+        moved.extend(matches!(m, ToTools::Framing { .. }).then(|| m.clone()));
+        (passed && matches!(m, ToTools::FrameReady { .. })).then_some(())
+    });
+    assert_eq!(moved, []);
+    let fit = send_zoom(&mut stage, Zoom::Fit);
+    let refit = stage.recv_until(|m| match m {
+        ToTools::Framing { origin, scale, zoom } if *zoom == fit => Some((*origin, *scale)),
+        _ => None,
+    });
+    assert_ne!(refit, entered, "until the next fit");
+
+    go(&mut stage, None, 0.0);
+    framed_at(&mut stage, home); // The whole stage again.
+}
+
+/// At 800% a press picks what's under it, a drag moves it by what it covers
+/// on the stage, and a handle is grabbed as close on screen as ever.
+#[test]
+fn picks_drags_and_handles_work_zoomed_in() {
+    use backstage_core::Vec2;
+    use backstage_protocol::{Modifiers, PickMode};
+    let mut stage = ready_to_click();
+    let b = bounds_of(ids::FREE_BALL);
+    let corner = b.max;
+    let (origin, scale) = zoom_to(&mut stage, corner, 8.0);
+    let on_screen = |p: Vec2| Vec2::from(origin) + p * scale;
+    let at = |p: Vec2| PointerAt { x: p.x, y: p.y, modifiers: Modifiers::default() };
+
+    // Inside the ball, as near its corner as is in view.
+    let inside = on_screen((b.min + b.max) / 2.0).max(Vec2::splat(4.0));
+    stage.send(&ToStage::Pointer(PointerEvent::Down(at(inside))));
+    for by in [8.0, 80.0] {
+        stage.send(&ToStage::Pointer(PointerEvent::Move(at(inside + Vec2::new(by, 0.0)))));
+    }
+    stage.send(&ToStage::Pointer(PointerEvent::Up(at(inside + Vec2::new(80.0, 0.0)))));
+    let sent = edits(&mut stage);
+    assert!(sent.contains(&picked(vec![ids::FREE_BALL], PickMode::Replace)[0]), "{sent:?}");
+    let before = sample::bounce().compositions[&ids::STAGE].nodes[&ids::FREE_BALL].rest.transform;
+    let after = transform_after(&drag_commit(&sent), ids::FREE_BALL);
+    assert!((after.position - before.position).abs_diff_eq(Vec2::new(10.0, 0.0), 1e-2), "80 px is 10 units");
+
+    // The corner's handle is 2 px outside the art: 3 px from there it
+    // resizes; 40 px from it (5 units) is empty stage.
+    let handle = on_screen(corner + Vec2::new(10.0, 0.0)) + Vec2::splat(2.0);
+    stage.send(&move_to(handle.x + 2.0, handle.y + 2.0));
+    use backstage_protocol::CursorKind;
+    assert_eq!(cursor(&mut stage), CursorKind::ResizeNwse);
+    stage.send(&move_to(handle.x + 40.0, handle.y + 40.0));
+    assert_eq!(cursor(&mut stage), CursorKind::Default);
+}
+
+/// Zooming under a still pointer updates what it's over.
+#[test]
+fn the_cursor_follows_a_zoom_under_a_still_pointer() {
+    use backstage_protocol::CursorKind;
+    let mut stage = ready_to_click();
+    stage.send(&move_to(VIEW.0 as f32 / 2.0, VIEW.1 as f32 / 2.0));
+    // The cursor comes before the framing that answers the zoom.
+    let mut zoom = |center: (f32, f32)| {
+        send_zoom(&mut stage, backstage_protocol::Zoom::At { center, scale: 4.0 });
+        cursor(&mut stage)
+    };
+    assert_eq!(zoom(centre_of(ids::GROUND).into()), CursorKind::Pointer);
+    assert_eq!(zoom((275.0, 1000.0)), CursorKind::Default);
 }

@@ -213,6 +213,13 @@ pub fn bloom_levels(radius: f32, size: (u32, u32)) -> u32 {
     wanted.clamp(1, MAX_BLOOM_LEVELS).min(room.saturating_sub(1).max(1))
 }
 
+/// A shape's baked relief on the GPU. It doesn't depend on the mesh, so it
+/// outlives one that's rebuilt finer.
+pub(crate) struct ReliefMap {
+    view: wgpu::TextureView,
+    placed: ReliefUniform,
+}
+
 /// A mesh's bind group for the art pass.
 pub(crate) struct LitMesh {
     pub bind_group: wgpu::BindGroup,
@@ -613,15 +620,23 @@ impl Lit {
         }
     }
 
+    /// Uploads a baked relief.
+    pub fn relief(device: &wgpu::Device, queue: &wgpu::Queue, r: &Relief) -> ReliefMap {
+        let extent = Vec2::new(r.size.0 as f32, r.size.1 as f32) * r.texel;
+        ReliefMap {
+            view: upload(device, queue, "relief", r.size, &r.half_bytes()),
+            placed: ReliefUniform { origin: r.origin.to_array(), inverse_size: extent.recip().to_array() },
+        }
+    }
+
     /// The art pass's bind group for a mesh: its paints, their surfaces,
     /// and its relief (flat with none).
     pub fn mesh(
         &self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
         paints: &wgpu::Buffer,
         surfaces: &[[f32; 4]],
-        relief: Option<&Relief>,
+        relief: Option<&ReliefMap>,
     ) -> LitMesh {
         let glass = surfaces.iter().any(|s| s[3] >= 0.0);
         let surfaces = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -630,11 +645,7 @@ impl Lit {
             usage: wgpu::BufferUsages::STORAGE,
         });
         let (map, uniform) = match relief {
-            Some(r) => {
-                let extent = Vec2::new(r.size.0 as f32, r.size.1 as f32) * r.texel;
-                let view = upload(device, queue, "relief", r.size, &r.half_bytes());
-                (view, ReliefUniform { origin: r.origin.to_array(), inverse_size: extent.recip().to_array() })
-            }
+            Some(r) => (r.view.clone(), r.placed),
             None => (self.flat.clone(), ReliefUniform { origin: [0.0; 2], inverse_size: [1.0; 2] }),
         };
         let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {

@@ -10,8 +10,18 @@ use lyon::tessellation::{
 };
 
 /// Flattening tolerance in local units: curves stay within this distance
-/// of the true outline.
+/// of the true outline, at up to [`DETAIL_FROM`] physical pixels a unit.
 pub const TOLERANCE: f32 = 0.05;
+/// Past this many physical pixels per stage unit, meshes get finer.
+const DETAIL_FROM: f32 = 4.0;
+
+/// How many times finer than [`TOLERANCE`] to flatten curves when a stage
+/// unit is `fit` physical pixels: doubling with the zoom, so that a curve
+/// never strays further on screen than it does at [`DETAIL_FROM`], and
+/// meshes are only rebuilt at each doubling.
+pub fn detail(fit: f32) -> f32 {
+    (fit / DETAIL_FROM).max(1.0).log2().ceil().exp2()
+}
 /// Gradient stops beyond this are dropped.
 pub const MAX_STOPS: usize = 8;
 
@@ -130,7 +140,9 @@ pub(crate) fn lyon_fill_rule(rule: backstage_core::FillRule) -> lyon::tessellati
     }
 }
 
-pub fn tessellate(shape: &Shape) -> Mesh {
+/// `detail` (see [`detail`]) times finer than [`TOLERANCE`].
+pub fn tessellate(shape: &Shape, detail: f32) -> Mesh {
+    let tolerance = TOLERANCE / detail;
     let mut buffers: VertexBuffers<Vertex, u32> = VertexBuffers::new();
     let mut paints = Vec::new();
     let mut paint_paths = Vec::new();
@@ -142,7 +154,7 @@ pub fn tessellate(shape: &Shape) -> Mesh {
             let index = paints.len() as u32;
             paints.push(gpu_paint(paint));
             paint_paths.push(path_index as u32);
-            let options = FillOptions::tolerance(TOLERANCE).with_fill_rule(lyon_fill_rule(styled.fill_rule));
+            let options = FillOptions::tolerance(tolerance).with_fill_rule(lyon_fill_rule(styled.fill_rule));
             let result = fill.tessellate_path(
                 &path,
                 &options,
@@ -169,7 +181,7 @@ pub fn tessellate(shape: &Shape) -> Mesh {
                 LineJoin::Miter => lyon::tessellation::LineJoin::Miter,
                 LineJoin::Bevel => lyon::tessellation::LineJoin::Bevel,
             };
-            let options = StrokeOptions::tolerance(TOLERANCE)
+            let options = StrokeOptions::tolerance(tolerance)
                 .with_line_width(s.width)
                 .with_line_cap(cap)
                 .with_line_join(join)
@@ -190,15 +202,16 @@ pub fn tessellate(shape: &Shape) -> Mesh {
     Mesh { vertices: buffers.vertices, indices: buffers.indices, paints, paint_paths }
 }
 
-/// Width of editor outlines, in the shape's own units.
+/// Width of editor outlines at up to 100% zoom, in the shape's own units.
 pub const OUTLINE_WIDTH: f32 = 1.0;
 
 /// The editor's outline view of `shape`: every path stroked thinly in
-/// `color`, with no fills or strokes of its own.
-pub fn tessellate_outline(shape: &Shape, color: Color) -> Mesh {
+/// `color`, with no fills or strokes of its own. `width` is in the shape's
+/// own units.
+pub fn tessellate_outline(shape: &Shape, color: Color, width: f32, detail: f32) -> Mesh {
     let mut buffers: VertexBuffers<Vertex, u32> = VertexBuffers::new();
     let mut stroke = StrokeTessellator::new();
-    let options = StrokeOptions::tolerance(TOLERANCE).with_line_width(OUTLINE_WIDTH);
+    let options = StrokeOptions::tolerance(TOLERANCE / detail).with_line_width(width);
     for styled in &shape.paths {
         let result = stroke.tessellate_path(
             &lyon_path(&styled.path),
@@ -232,6 +245,20 @@ pub(crate) mod tests {
         })
     }
 
+    /// Curves get finer by whole doublings, only once zoomed in: at any
+    /// zoom they stay as close on screen as at 4x.
+    #[test]
+    fn detail_doubles_with_the_zoom() {
+        assert_eq!([0.1, 1.0, 4.0].map(detail), [1.0; 3]);
+        assert_eq!([4.1, 8.0, 9.0, 32.0].map(detail), [2.0, 2.0, 4.0, 8.0]);
+        for fit in [5.0, 17.0, 32.0, 64.0] {
+            assert!(TOLERANCE / detail(fit) * fit <= TOLERANCE * DETAIL_FROM + 1e-6, "{fit}");
+        }
+        let circle = Shape::ellipse(Vec2::ZERO, Vec2::splat(10.0), Some(Paint::Solid(Color::BLACK)), None);
+        let points = |d| tessellate(&circle, d).vertices.len();
+        assert!(points(8.0) > 2 * points(1.0), "{} and {}", points(8.0), points(1.0));
+    }
+
     #[test]
     fn outlines_use_one_paint_and_only_thin_strokes() {
         let shape = Shape::rect(
@@ -240,7 +267,7 @@ pub(crate) mod tests {
             Some(Paint::Solid(Color::BLACK)),
             Some(Stroke::solid(Color::BLACK, 6.0)),
         );
-        let mesh = tessellate_outline(&shape, Color::rgb8(255, 0, 0));
+        let mesh = tessellate_outline(&shape, Color::rgb8(255, 0, 0), OUTLINE_WIDTH, 1.0);
         assert_eq!(mesh.paints.len(), 1);
         assert!(!mesh.indices.is_empty());
         let (min, max) = mesh
@@ -283,8 +310,8 @@ pub(crate) mod tests {
                 })
                 .sum()
         };
-        let nonzero = area(tessellate(&framed(backstage_core::FillRule::NonZero)));
-        let even_odd = area(tessellate(&framed(backstage_core::FillRule::EvenOdd)));
+        let nonzero = area(tessellate(&framed(backstage_core::FillRule::NonZero), 1.0));
+        let even_odd = area(tessellate(&framed(backstage_core::FillRule::EvenOdd), 1.0));
         assert!((nonzero - 100.0).abs() < 1e-3, "{nonzero}");
         assert!((even_odd - 84.0).abs() < 1e-3, "{even_odd}");
     }
@@ -293,7 +320,7 @@ pub(crate) mod tests {
     fn rect_is_two_triangles_covering_its_bounds() {
         let shape =
             Shape::rect(Vec2::new(10.0, 20.0), Vec2::new(30.0, 40.0), Some(Paint::Solid(Color::WHITE)), None);
-        let mesh = tessellate(&shape);
+        let mesh = tessellate(&shape, 1.0);
         assert_eq!(mesh.indices.len(), 6);
         assert_eq!(bounds(&mesh), (Vec2::new(10.0, 20.0), Vec2::new(40.0, 60.0)));
         assert_eq!(mesh.paints.len(), 1);
@@ -308,7 +335,7 @@ pub(crate) mod tests {
             Some(Paint::Solid(Color::BLACK)),
             None,
         );
-        let (lo, hi) = bounds(&tessellate(&shape));
+        let (lo, hi) = bounds(&tessellate(&shape, 1.0));
         assert!((lo - Vec2::new(-15.0, -5.0)).abs().max_element() < 0.1, "{lo}");
         assert!((hi - Vec2::new(25.0, 15.0)).abs().max_element() < 0.1, "{hi}");
     }
@@ -321,7 +348,7 @@ pub(crate) mod tests {
             Some(Paint::Solid(Color::WHITE)),
             Some(Stroke::solid(Color::BLACK, 4.0)),
         );
-        let mesh = tessellate(&shape);
+        let mesh = tessellate(&shape, 1.0);
         assert_eq!(mesh.paints.len(), 2);
         assert_eq!(mesh.paint_paths, [0, 0], "both from the one path");
         let stroke: Vec<_> = mesh.vertices.iter().filter(|v| v.paint == 1).collect();
@@ -367,6 +394,6 @@ pub(crate) mod tests {
             Some(Paint::Solid(Color::WHITE)),
             None,
         );
-        assert_eq!(tessellate(&shape).indices.len(), 3);
+        assert_eq!(tessellate(&shape, 1.0).indices.len(), 3);
     }
 }

@@ -459,6 +459,12 @@ its milestone or "Later".
   DE-40): radius and height are set by the placing drag or in Properties.
   Done: dragging a selected light's ring sets its radius (and the dashed
   one its height), as one committed entry, with a stage protocol test.
+- **Relief looks soft zoomed far in** (`TEXELS_PER_UNIT` in
+  `backstage_render/src/relief.rs`): relief is baked at 2 texels a stage
+  unit whatever the zoom, so at 1000% its edges blur over several pixels
+  while the art stays sharp. Done: a zoomed-in stage bakes what it shows
+  finer, without a hitch while zooming (with DE-26's coarser bake while
+  dragging), or the softness is accepted as what the game shows.
 - **An import's origin is the file's corner** (`backstage_svg`,
   `backstage_tools/src/import.rs`): the composition's (0, 0) is the SVG's
   top left, so a piece turns and scales about its corner, where the game's
@@ -566,13 +572,14 @@ on its own:
     stood in the way is in the steps below: zoom, fills and strokes, and
     grooves from lines. Done when the scroll is
     carved as the game's is, and the sample is updated.
-- [ ] **Stage zoom and pan** (EP-18): a 50 × 18 brick is edited at its
-  size in the game, thumbnail small, its handles covering it. Done: zoom at
-  the pointer, pan, fit, and 100%, with entering a composition framing its
-  art, and handles and hit areas staying the same size on screen. Needed
-  before any drawing tool. A composition on its own also has none of its
-  scene's lights, so decide here whether entering a lit one turns on the
-  preview light.
+- [x] **Stage zoom and pan** (EP-18): zoom at the pointer, pan, fit, and
+  100%; entering a composition frames its art; handles and hit areas stay
+  the same size on screen. The zoom is edit state the stage mirrors
+  (protocol v17), and curves are flattened finer as it grows. A view bar at
+  the stage's bottom right has the zoom and the preview light as a toggle.
+  Entering a lit composition doesn't turn the light on by itself (decided
+  2026-12-19), but in one without lights it stays on when the pointer
+  leaves (DE-50).
 - [ ] **Edit points and bend edges** (DE-4): vector drawing moved ahead of
   the rest on 2026-12-18, since making games in the editor depends on it.
   Done: a tool shows the selected shape's points and curve handles; an edge
@@ -610,7 +617,8 @@ on its own:
   preferred over flattened ones. Candidates: `flo_curves` (Bézier paths,
   from the FlowBetween animation tool) and `i_overlay` (polygon booleans).
 - [ ] **The pressure brush** (DE-10): pen pressure in the protocol, tried on
-  a pen laptop, with touch to move the canvas (DE-9).
+  a pen laptop. Two-finger pan and zoom on a touchscreen came with EP-18;
+  rotating the canvas and pen-button modifiers (the rest of DE-9) go here.
 - [ ] **Vector relief brushes** (DE-22, DE-22a): raise, lower, smooth, and
   pinch, with strokes kept as an editable stack and replayed at bake. Builds
   on the pressure brush.

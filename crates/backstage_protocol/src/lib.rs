@@ -27,7 +27,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
 /// Bumped on any incompatible change to the messages below.
-pub const PROTOCOL_VERSION: u32 = 16;
+pub const PROTOCOL_VERSION: u32 = 17;
 
 /// Upper bound on a single control message, to reject garbage early. Big
 /// enough for a project snapshot.
@@ -145,6 +145,36 @@ pub enum ToStage {
     /// a press on the stage does. Session state, never saved. Sent on every
     /// change and after every `Load`.
     Tool(Tool),
+    /// How far the editor is zoomed in, and on what, which the stage
+    /// mirrors (ADR 0005). Session state, never saved. Sent on every change
+    /// and after every `Load` (which fits). Answered with a `Framing`, even
+    /// an unchanged one, once there's a surface and a document.
+    ///
+    /// `id` is new with every `Zoom` sent (it only grows), and the `Framing`
+    /// that follows echoes it, so the editor can tell a framing of this zoom
+    /// from one still on its way from an earlier one.
+    Zoom {
+        id: u64,
+        zoom: Zoom,
+    },
+}
+
+/// What of the stage the stage section shows.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub enum Zoom {
+    /// The home composition: the whole stage, at most at 100%, also after a
+    /// resize. Another one: its art, as it is when first shown, then held
+    /// there while it plays or is edited.
+    #[default]
+    Fit,
+    /// Stage point `center` in the middle, `scale` logical pixels per stage
+    /// unit (clamped to `MIN..=MAX`).
+    At { center: (f32, f32), scale: f32 },
+}
+
+impl Zoom {
+    pub const MIN: f32 = 0.05;
+    pub const MAX: f32 = 32.0;
 }
 
 /// What a press on the stage does.
@@ -261,10 +291,12 @@ pub enum ToTools {
     /// Where the stage sits in the stage section: stage point `p` is at
     /// `origin + p × scale` in logical pixels of the section. Sent before
     /// the first frame and whenever it changes (a resize, a new document,
-    /// a new stage size).
+    /// a new stage size). `zoom`: the `id` of the last `Zoom` it follows
+    /// (0 before the first).
     Framing {
         origin: (f32, f32),
         scale: f32,
+        zoom: u64,
     },
     /// The pointer cursor for what's under it on the stage. Sent when it
     /// changes.
@@ -461,6 +493,9 @@ mod tests {
                     }
                 ),
             proptest::sample::select(Tool::ALL.to_vec()).prop_map(ToStage::Tool),
+            any::<u64>().prop_map(|id| ToStage::Zoom { id, zoom: Zoom::Fit }),
+            (any::<u64>(), any::<(f32, f32)>(), 0.01f32..100.0)
+                .prop_map(|(id, center, scale)| ToStage::Zoom { id, zoom: Zoom::At { center, scale } }),
         ]
     }
 
@@ -529,8 +564,8 @@ mod tests {
                     nodes: nodes.into_iter().map(NodeId::from_raw).collect(),
                     mode,
                 }),
-            (-1e6f32..1e6, -1e6f32..1e6, 0.0f32..100.0)
-                .prop_map(|(x, y, scale)| ToTools::Framing { origin: (x, y), scale }),
+            (-1e6f32..1e6, -1e6f32..1e6, 0.0f32..100.0, any::<u64>())
+                .prop_map(|(x, y, scale, zoom)| ToTools::Framing { origin: (x, y), scale, zoom }),
             prop_oneof![
                 Just(CursorKind::Default),
                 Just(CursorKind::Pointer),
@@ -715,6 +750,8 @@ mod tests {
             },
             ToStage::Tool(Tool::Select),
             ToStage::Tool(Tool::Light),
+            ToStage::Zoom { id: 1, zoom: Zoom::Fit },
+            ToStage::Zoom { id: 300, zoom: Zoom::At { center: (275.0, 200.5), scale: 8.0 } },
         ] {
             out += &format!("{msg:?} => {}\n", hex(&msg));
         }
@@ -731,7 +768,7 @@ mod tests {
             ToTools::Picked { comp: ids::STAGE, nodes: vec![ids::GROUND], mode: PickMode::Replace },
             ToTools::Picked { comp: ids::STAGE, nodes: vec![], mode: PickMode::Add },
             ToTools::Picked { comp: ids::BALL, nodes: vec![ids::BALL_BODY], mode: PickMode::Toggle },
-            ToTools::Framing { origin: (24.0, 31.5), scale: 0.88 },
+            ToTools::Framing { origin: (24.0, 31.5), scale: 0.88, zoom: 300 },
             ToTools::Cursor(CursorKind::Default),
             ToTools::Cursor(CursorKind::ResizeNwse),
             ToTools::Cursor(CursorKind::Rotate),

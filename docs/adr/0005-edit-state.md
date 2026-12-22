@@ -159,3 +159,29 @@ and the stage mirrors it with `ToStage::Tool` (protocol v16), sent on each
 change and after every `Load`. Unlike prefs it's session state: never
 saved, and every session starts with Select. A gesture belongs to the tool
 that started it: switching tools drops one in progress.
+
+## Addendum (2026-12-19): the zoom is edit state, and the stage fits it
+What of the stage the section shows (EP-18) is session state like the tool:
+the editor owns it and the stage mirrors it with `ToStage::Zoom` (protocol
+v17), sent on each change and after every `Load`. It's `Fit`, or `At` a
+centre (a stage point) and a scale (logical pixels per stage unit), so a
+resize keeps the middle in the middle.
+
+- **The editor does the arithmetic** of zooming at the pointer and panning,
+  starting from its own last `At`, so a burst of wheel events never waits
+  for the stage.
+- **The stage resolves `Fit`**, since only it has the art's geometry, and
+  answers every `Zoom` with `Framing`, even one that moves nothing. Each
+  `Zoom` carries a new id and each `Framing` echoes the last one's, so the
+  editor takes only framings of its latest zoom: one still on its way from
+  an earlier zoom, or from the composition just left, is ignored. After a
+  `Fit` the editor ignores zooming until that answer. Entering a
+  composition sends the transport before the fit, so the answer is the new
+  composition's.
+- **A pan belongs to the button that started it** (Space+primary, or
+  middle). The other button neither ends it nor reaches the stage, and a
+  stage drag in progress can't be taken over by a pan.
+- **A composition's fit is held** once measured. Fitting on every frame
+  would move the view under a drag, or while the art plays. The home
+  composition fits the stage itself, which doesn't move, so it follows
+  resizes.

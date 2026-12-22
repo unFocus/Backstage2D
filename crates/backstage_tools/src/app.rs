@@ -17,8 +17,10 @@ use crate::timeline::{Playhead, Timeline, TimelineModel, TimelineMsg, TimelineOu
 use crate::tools::{self, ToolState, ToolStrip, ToolStripMsg, ToolStripOutput};
 use crate::tree;
 use crate::ui_driver::UiDriver;
+use crate::view_bar::{ViewBar, ViewBarModel, ViewBarOutput};
 use crate::web_publish;
 use crate::working_copy::{self, CommitError, PutError, SaveToError, WorkingCopy};
+use crate::zoom::{self, Framing, PanAction, PanBy, PanInput, Panning, TouchPress, ZoomBy, ZoomState};
 use backstage_core::edit::{self, At};
 use backstage_core::{
     Animation, AssetFiles, AssetId, CompId, EditorPrefs, Entry, MaterialId, NodeId, NodeKind, Project, Time,
@@ -142,6 +144,10 @@ relm4::new_stateless_action!(CloseAction, WinActions, "close");
 relm4::new_stateless_action!(ToggleGridSnapAction, WinActions, "toggle-grid-snap");
 relm4::new_stateless_action!(NextViewAction, WinActions, "next-view");
 relm4::new_stateless_action!(TogglePreviewLightAction, WinActions, "toggle-preview-light");
+relm4::new_stateless_action!(ZoomInAction, WinActions, "zoom-in");
+relm4::new_stateless_action!(ZoomOutAction, WinActions, "zoom-out");
+relm4::new_stateless_action!(ZoomActualAction, WinActions, "zoom-actual");
+relm4::new_stateless_action!(ZoomFitAction, WinActions, "zoom-fit");
 relm4::new_stateless_action!(UndoAction, WinActions, "undo");
 relm4::new_stateless_action!(RedoAction, WinActions, "redo");
 relm4::new_stateless_action!(FullscreenAction, WinActions, "fullscreen");
@@ -173,6 +179,9 @@ pub struct App {
     stage_view: StageView,
     health: StageHealth,
     smoke: Option<SmokeTest>,
+    /// A smoke step that clicks on the stage, waiting for the framing that
+    /// answers the last zoom.
+    smoke_waiting: Option<SmokeStep>,
     /// Real input for the smoke test, when run under `backstage_uidriver`.
     ui_driver: Option<UiDriver>,
     /// Smoke screenshots go here (`BACKSTAGE_UI_SHOTS`), numbered.
@@ -180,9 +189,24 @@ pub struct App {
     /// The primary button is held on the stage section: a drag there may be
     /// in progress, which Escape cancels.
     stage_held: bool,
-    /// Where the stage sits in the stage section: stage point `p` is at
-    /// `origin + p × scale` logical pixels (`ToTools::Framing`).
-    stage_framing: Option<((f32, f32), f32)>,
+    /// What of the stage the section shows: the editor's, which the stage
+    /// mirrors (ADR 0005).
+    zoom: ZoomState,
+    /// The lighting toggle and the zoom, at the stage's bottom right.
+    view_bar: Controller<ViewBar>,
+    /// What the view bar was last told.
+    view_shown: ViewBarModel,
+    /// Where the pointer is over the stage section, in logical pixels: what
+    /// the wheel zooms at.
+    pointer: Option<Vec2>,
+    /// Space is held over the stage: a press pans.
+    space: bool,
+    /// Who's panning the stage by a drag, if anyone.
+    panning: Panning,
+    /// The primary press, a finger's held back until it's not a pinch.
+    press: TouchPress,
+    /// The cursor the stage asked for, shown unless panning.
+    cursor: CursorKind,
     timeline: Controller<Timeline>,
     /// The edited composition's animation and clock; the stage mirrors it.
     playhead: Playhead,
@@ -231,6 +255,27 @@ pub enum AppMsg {
         scale: f64,
     },
     Pointer(PointerEvent),
+    /// The primary button, or a finger, pressed on the stage, moved while
+    /// down, or released. `touch`: a finger's press.
+    Press(PointerEvent, bool),
+    /// Two fingers began to pinch: a finger's press isn't one.
+    PinchBegin,
+    /// The wheel or two fingers over the stage: pan, or zoom with Ctrl.
+    Scroll {
+        dx: f32,
+        dy: f32,
+        /// Wheel notches, not a touchpad's pixels.
+        notches: bool,
+        modifiers: Modifiers,
+    },
+    /// The middle button on the stage, which pans it.
+    Middle(PointerEvent),
+    /// Space went down or up, over the stage.
+    Space(bool),
+    /// Zoom or pan the stage.
+    Zoom(ZoomBy),
+    /// Ctrl+0: fit the stage, or the composition's art.
+    ZoomFit,
     /// User asked for a restart: forgives earlier crashes.
     RestartStage,
     /// Automatic restart after a crash.
@@ -248,6 +293,8 @@ pub enum AppMsg {
     NextView,
     /// Ctrl+Shift+L: the preview light on or off (DE-50).
     TogglePreviewLight,
+    /// The view bar's light button, on or off.
+    PreviewLight(bool),
     /// V, L, or the tool strip: what a press on the stage does.
     SetTool(Tool),
     /// Arrow keys: move the selection by this many stage pixels.
@@ -263,6 +310,8 @@ pub enum AppMsg {
     /// Smoke test: take a screenshot (the window has redrawn by now), then
     /// carry out the step.
     SmokeShot(&'static str, Option<SmokeStep>),
+    /// Smoke test: carry out a step that had to wait for the stage.
+    SmokeStep(SmokeStep),
     /// Smoke test: a moment after File → Close, check nothing is open and
     /// open the startup project again.
     SmokeReopen,
@@ -423,15 +472,15 @@ impl SimpleComponent for App {
                                     add_controller = gtk::EventControllerMotion {
                                         connect_motion[sender] => move |c, x, y| {
                                             let state = c.current_event_state();
-                                            // Held: the drag gesture below reports moves.
-                                            if !state.contains(gdk::ModifierType::BUTTON1_MASK) {
+                                            // Held: the drag gestures below report moves.
+                                            if !state.intersects(HELD) {
                                                 sender.input(AppMsg::Pointer(PointerEvent::Move(pointer_at(state, x, y))));
                                             }
                                         },
                                         connect_leave[sender] => move |c| {
                                             // While held, the stage keeps getting moves (the
                                             // press grabs the pointer); it hasn't really left.
-                                            if !c.current_event_state().contains(gdk::ModifierType::BUTTON1_MASK) {
+                                            if !c.current_event_state().intersects(HELD) {
                                                 sender.input(AppMsg::Pointer(PointerEvent::Leave));
                                             }
                                         },
@@ -446,26 +495,83 @@ impl SimpleComponent for App {
                                                 stage.grab_focus();
                                             }
                                             let at = pointer_at(g.current_event_state(), x, y);
-                                            sender.input(AppMsg::Pointer(PointerEvent::Down(at)));
+                                            // Touch comes in sequences; a mouse's events don't.
+                                            let touch = g.current_sequence().is_some();
+                                            sender.input(AppMsg::Press(PointerEvent::Down(at), touch));
                                         },
                                         connect_drag_update[sender] => move |g, dx, dy| {
                                             let Some((x, y)) = g.start_point() else { return };
                                             let at = pointer_at(g.current_event_state(), x + dx, y + dy);
-                                            sender.input(AppMsg::Pointer(PointerEvent::Move(at)));
+                                            sender.input(AppMsg::Press(PointerEvent::Move(at), false));
                                         },
                                         connect_drag_end[sender] => move |g, dx, dy| {
                                             let Some((x, y)) = g.start_point() else { return };
                                             let at = pointer_at(g.current_event_state(), x + dx, y + dy);
-                                            sender.input(AppMsg::Pointer(PointerEvent::Up(at)));
+                                            sender.input(AppMsg::Press(PointerEvent::Up(at), false));
+                                        },
+                                    },
+                                    // The middle button pans.
+                                    add_controller = gtk::GestureDrag {
+                                        set_button: gdk::BUTTON_MIDDLE,
+                                        connect_drag_begin[sender] => move |g, x, y| {
+                                            let at = pointer_at(g.current_event_state(), x, y);
+                                            sender.input(AppMsg::Middle(PointerEvent::Down(at)));
+                                        },
+                                        connect_drag_update[sender] => move |g, dx, dy| {
+                                            let Some((x, y)) = g.start_point() else { return };
+                                            let at = pointer_at(g.current_event_state(), x + dx, y + dy);
+                                            sender.input(AppMsg::Middle(PointerEvent::Move(at)));
+                                        },
+                                        connect_drag_end[sender] => move |g, dx, dy| {
+                                            let Some((x, y)) = g.start_point() else { return };
+                                            let at = pointer_at(g.current_event_state(), x + dx, y + dy);
+                                            sender.input(AppMsg::Middle(PointerEvent::Up(at)));
+                                        },
+                                    },
+                                    add_controller = gtk::EventControllerScroll {
+                                        set_flags: gtk::EventControllerScrollFlags::BOTH_AXES,
+                                        connect_scroll[sender] => move |c, dx, dy| {
+                                            let modifiers = pointer_at(c.current_event_state(), 0.0, 0.0).modifiers;
+                                            let notches = c.unit() == gdk::ScrollUnit::Wheel;
+                                            let (dx, dy) = (dx as f32, dy as f32);
+                                            sender.input(AppMsg::Scroll { dx, dy, notches, modifiers });
+                                            glib::Propagation::Stop
+                                        },
+                                    },
+                                    // A pinch zooms between the fingers. GTK's scale
+                                    // counts from its start, so each change is the
+                                    // ratio to the last.
+                                    // Two fingers: zoom, and on a touchscreen pan with them.
+                                    // Every update, not only a change of scale: sliding
+                                    // two fingers keeps their spread.
+                                    add_controller = gtk::GestureZoom {
+                                        connect_begin[sender, pinched] => move |g, _| {
+                                            pinched.set((1.0, centre_of(g)));
+                                            // The drag gesture still follows the first finger,
+                                            // whose press is now the pinch's.
+                                            sender.input(AppMsg::PinchBegin);
+                                        },
+                                        connect_update[sender, pinched] => move |g, _| {
+                                            let (scale, to) = (g.scale_delta(), centre_of(g));
+                                            let (last, from) = pinched.replace((scale, to));
+                                            let (Some(from), Some(to)) = (from, to) else { return };
+                                            let factor = (scale / last) as f32;
+                                            if factor != 1.0 || from != to {
+                                                sender.input(AppMsg::Zoom(ZoomBy::Pinch { factor, from, to }));
+                                            }
                                         },
                                     },
                                 },
+                                add_overlay: &view_bar_widget,
                                 add_overlay: crumbs_widget,
                                 add_overlay = &gtk::Label {
                                     add_css_class: "backstage-stage-status",
                                     set_halign: gtk::Align::Start,
                                     set_valign: gtk::Align::End,
                                     set_margin_all: 8,
+                                    // Clear of the view bar.
+                                    set_margin_end: 240,
+                                    set_ellipsize: gtk::pango::EllipsizeMode::End,
                                     #[watch]
                                     set_label: &format!("{} · {}", model.status, frame_rate(model.fps)),
                                 },
@@ -541,9 +647,22 @@ impl SimpleComponent for App {
             input: sender.input_sender().clone(),
             health: StageHealth::new(Instant::now()),
             smoke: SmokeTest::from_env(ui_driver.is_some()),
+            smoke_waiting: None,
             ui_driver,
             shots: std::env::var_os(SHOTS_ENV).map(|dir| (PathBuf::from(dir), 0)),
-            stage_framing: None,
+            zoom: ZoomState::default(),
+            view_bar: ViewBar::builder().launch(()).forward(sender.input_sender(), |out| match out {
+                ViewBarOutput::PreviewLight(on) => AppMsg::PreviewLight(on),
+                ViewBarOutput::Step(closer) => AppMsg::Zoom(ZoomBy::Step(closer)),
+                ViewBarOutput::Actual => AppMsg::Zoom(ZoomBy::Actual),
+                ViewBarOutput::Fit => AppMsg::ZoomFit,
+            }),
+            view_shown: ViewBarModel::default(),
+            pointer: None,
+            space: false,
+            panning: Panning::default(),
+            press: TouchPress::default(),
+            cursor: CursorKind::default(),
             stage_held: false,
             status: "Stage starting…".into(),
             banner: None,
@@ -556,6 +675,8 @@ impl SimpleComponent for App {
         let imports_widget = model.imports.widget().clone();
         let library_widget = model.library.widget().clone();
         let tool_strip_widget = model.tool_strip.widget().clone();
+        let view_bar_widget = model.view_bar.widget().clone();
+        let pinched = Rc::new(Cell::new((1.0, None)));
         let crumbs_widget = &model.crumbs;
         crumbs_widget.add_css_class("backstage-crumbs");
         crumbs_widget.set_halign(gtk::Align::Start);
@@ -575,6 +696,7 @@ impl SimpleComponent for App {
             }
         });
         root.add_controller(shortcuts(&sender));
+        space_pans(&root, &sender, &model.stage_view);
         register_file_actions(&root, &sender);
         if uses_native_menubar(cfg!(target_os = "macos")) {
             relm4::main_application().set_menubar(Some(&menubar(true)));
@@ -638,21 +760,29 @@ impl SimpleComponent for App {
             AppMsg::StageResized { width, height, scale } => {
                 self.supervisor.send(&ToStage::Resize { width, height, scale });
             }
-            AppMsg::Pointer(p) => {
-                match p {
-                    PointerEvent::Down(_) => {
-                        self.stage_held = true;
-                        // A press on the stage is a pick, even on empty
-                        // space with nothing selected.
-                        if self.inspected.take().is_some() {
-                            self.refresh_panels();
-                        }
-                    }
-                    PointerEvent::Up(_) => self.stage_held = false,
-                    _ => {}
+            AppMsg::Pointer(p) => self.on_pointer(p),
+            AppMsg::Press(p, touch) => {
+                for p in self.press.input(p, touch) {
+                    self.on_pointer(p);
                 }
-                self.supervisor.send(&ToStage::Pointer(p));
             }
+            AppMsg::PinchBegin => {
+                if self.press.pinch() {
+                    self.supervisor.send(&ToStage::CancelGesture);
+                }
+            }
+            AppMsg::Middle(p) => {
+                self.pan(PanBy::Middle, p);
+            }
+            AppMsg::Scroll { dx, dy, notches, modifiers: Modifiers { shift, ctrl, .. } } => {
+                self.zoom_by(zoom::scrolled(dx, dy, notches, shift, ctrl, self.pointer));
+            }
+            AppMsg::Space(held) => {
+                self.space = held;
+                self.show_cursor();
+            }
+            AppMsg::Zoom(by) => self.zoom_by(by),
+            AppMsg::ZoomFit => self.zoom_fit(),
             // With no project there's nothing for a stage to show (also a
             // restart scheduled by a crash just before Close).
             AppMsg::RestartStage | AppMsg::AutoRestartStage if self.copy.is_none() => {}
@@ -678,6 +808,12 @@ impl SimpleComponent for App {
                 self.set_prefs(|p| p.preview_light = !p.preview_light);
                 self.status_view_change(true);
             }
+            AppMsg::PreviewLight(on) if self.copy.as_ref().is_none_or(|c| c.prefs().preview_light == on) => {}
+            AppMsg::PreviewLight(on) => {
+                self.set_prefs(|p| p.preview_light = on);
+                self.status_view_change(true);
+            }
+            AppMsg::SmokeStep(step) => self.run_smoke_step(Some(step), &sender),
             AppMsg::SmokeShot(name, step) => {
                 self.smoke_shot(name);
                 self.run_smoke_step(step, &sender);
@@ -750,6 +886,7 @@ impl SimpleComponent for App {
             }
         }
         self.sync_edit_actions();
+        self.show_view_bar();
     }
 }
 
@@ -768,6 +905,104 @@ impl App {
                 action.set_enabled(enabled);
             }
         }
+    }
+
+    /// Tells the view bar what it shows, if that changed.
+    fn show_view_bar(&mut self) {
+        let mut shown = ViewBarModel::default();
+        if let (Some(copy), Some(comp)) = (&self.copy, self.edited()) {
+            shown = ViewBarModel {
+                open: true,
+                lit: copy.document().project().lighting_for(None, comp).is_some(),
+                preview_light: copy.prefs().preview_light,
+                scale: self.zoom.scale(),
+            };
+        }
+        if shown != self.view_shown {
+            self.view_shown = shown;
+            self.view_bar.emit(shown);
+        }
+    }
+
+    fn zoom_by(&mut self, by: ZoomBy) {
+        let size = Vec2::new(self.stage_view.width() as f32, self.stage_view.height() as f32);
+        if self.copy.is_some()
+            && let Some(msg) = self.zoom.change(by, size)
+        {
+            self.supervisor.send(&msg);
+        }
+    }
+
+    fn zoom_fit(&mut self) {
+        if self.copy.is_some() {
+            let msg = self.zoom.fit();
+            self.supervisor.send(&msg);
+        }
+    }
+
+    /// The pointer over the stage, or the primary button on it.
+    fn on_pointer(&mut self, p: PointerEvent) {
+        // Space+drag pans: the press never reaches the stage.
+        if !self.pan(PanBy::Primary, p) {
+            return;
+        }
+        match p {
+            PointerEvent::Leave => self.pointer = None,
+            PointerEvent::Down(_) => {
+                self.stage_held = true;
+                // A press on the stage is a pick, even on empty space with
+                // nothing selected.
+                if self.inspected.take().is_some() {
+                    self.refresh_panels();
+                }
+            }
+            PointerEvent::Up(_) => {
+                self.stage_held = false;
+                // Space went down during the drag.
+                self.show_cursor();
+            }
+            PointerEvent::Move(_) => {}
+        }
+        self.supervisor.send(&ToStage::Pointer(p));
+    }
+
+    /// Routes a button's event on the stage through any pan: true if it's
+    /// the stage's to have.
+    fn pan(&mut self, by: PanBy, p: PointerEvent) -> bool {
+        let input = match p {
+            PointerEvent::Down(at) => PanInput::Down(Vec2::new(at.x, at.y)),
+            PointerEvent::Move(at) => PanInput::Move(Vec2::new(at.x, at.y)),
+            PointerEvent::Up(at) => PanInput::Up(Vec2::new(at.x, at.y)),
+            PointerEvent::Leave => return true,
+        };
+        let (PanInput::Down(point) | PanInput::Move(point) | PanInput::Up(point)) = input;
+        self.pointer = Some(point);
+        match self.panning.input(by, input, self.space, self.stage_held) {
+            PanAction::Stage => return true,
+            PanAction::Ignore => {}
+            PanAction::Start => self.show_cursor(),
+            PanAction::By(by) => self.zoom_by(ZoomBy::Pan(by)),
+            PanAction::End => {
+                self.show_cursor();
+                // The stage picks up the hover where the pan let go.
+                if let Some(at) = p.at() {
+                    self.supervisor.send(&ToStage::Pointer(PointerEvent::Move(at)));
+                }
+            }
+        }
+        false
+    }
+
+    /// The cursor over the stage: a hand while panning, or about to (not
+    /// while the stage has a drag of its own), else what the stage asked
+    /// for.
+    fn show_cursor(&self) {
+        let name = match (self.panning.active(), self.space && !self.stage_held) {
+            (true, _) => "grabbing",
+            (false, true) => "grab",
+            (false, false) => cursor_name(self.cursor),
+        };
+        self.stage_view.set_cursor_from_name(Some(name));
     }
 
     fn title(&self) -> String {
@@ -880,7 +1115,10 @@ impl App {
         self.selection.clear();
         self.inspected = None;
         self.expand_all();
+        // After the transport, so the framing that answers the fit is of
+        // the new composition.
         self.send_transport();
+        self.zoom_fit();
         self.refresh_panels();
     }
 
@@ -1180,6 +1418,7 @@ impl App {
     fn replace_copy(&mut self, mut copy: WorkingCopy, discard: bool, sender: &ComponentSender<Self>) {
         self.banner = None;
         self.stage_ready = false;
+        self.zoom.clear();
         let load = copy.load_message();
         let project = copy.document().project();
         self.playhead = Playhead::new(pick_animation(project, project.home(), None));
@@ -1212,6 +1451,8 @@ impl App {
                 self.supervisor.send(&copy.prefs_message());
             }
             self.supervisor.send(&self.tools.message());
+            let zoom = self.zoom.message();
+            self.supervisor.send(&zoom);
             self.send_transport();
         }
     }
@@ -1229,7 +1470,9 @@ impl App {
         self.supervisor.stop();
         self.stage_ready = false;
         self.stage_held = false;
-        self.stage_framing = None;
+        self.zoom.clear();
+        self.panning = Panning::default();
+        self.cursor = CursorKind::default();
         self.stage_view.clear_frame();
         self.stage_view.set_cursor_from_name(None);
         self.selection.clear();
@@ -1562,6 +1805,12 @@ impl App {
     fn run_smoke_step(&mut self, step: Option<SmokeStep>, sender: &ComponentSender<Self>) {
         match step {
             None => {}
+            // The stage hasn't answered the last fit yet: the framing that
+            // does runs it (the test's own timeout covers one that never
+            // comes).
+            Some(step @ SmokeStep::StageInput { .. }) if self.zoom.framing().is_none() => {
+                self.smoke_waiting = Some(step);
+            }
             Some(SmokeStep::StageInput { target, drag_to, shift }) => {
                 let result = self.smoke_input(target, drag_to, shift);
                 if let Err(why) = result {
@@ -1611,6 +1860,7 @@ impl App {
                 self.edit_path(path::go_to(&self.path, 0));
                 let back = self.path.len() == 1;
                 let step = self.smoke.as_mut().and_then(|s| s.entered(entered && back));
+                // The way back out fits: a click waits for its answer.
                 self.run_smoke_step(step, sender);
             }
             // Through the menus' action, which reaches the document when no
@@ -1775,8 +2025,8 @@ impl App {
 
     /// Where `target` is on the screen.
     fn smoke_screen_point(&self, target: smoke::ClickTarget) -> Result<(f64, f64), String> {
-        let (Some(copy), Some(((ox, oy), scale)), Some(comp)) =
-            (&self.copy, self.stage_framing, self.edited())
+        let (Some(copy), Some(Framing { origin, scale }), Some(comp)) =
+            (&self.copy, self.zoom.framing(), self.edited())
         else {
             return Err("no document or stage framing to click on".into());
         };
@@ -1790,8 +2040,8 @@ impl App {
             .ok_or("the stage section has no position")?;
         let (sx, sy) = native.surface_transform();
         Ok((
-            sx + section.x() as f64 + (ox + p.x * scale) as f64,
-            sy + section.y() as f64 + (oy + p.y * scale) as f64,
+            sx + section.x() as f64 + (origin.x + p.x * scale) as f64,
+            sy + section.y() as f64 + (origin.y + p.y * scale) as f64,
         ))
     }
 
@@ -1842,6 +2092,8 @@ impl App {
                     self.supervisor.send(&copy.prefs_message());
                 }
                 self.supervisor.send(&self.tools.message());
+                let zoom = self.zoom.message();
+                self.supervisor.send(&zoom);
                 self.send_transport();
                 // The selection too: the next refresh sends it again.
                 self.selection_sync.reset();
@@ -1957,8 +2209,17 @@ impl App {
                     }
                 }
             }
-            StageEvent::Framing { origin, scale } => self.stage_framing = Some((origin, scale)),
-            StageEvent::Cursor(cursor) => self.stage_view.set_cursor_from_name(Some(cursor_name(cursor))),
+            StageEvent::Framing { origin, scale, zoom } => {
+                if self.zoom.framed(Framing { origin: origin.into(), scale }, zoom)
+                    && let Some(step) = self.smoke_waiting.take()
+                {
+                    self.run_smoke_step(Some(step), sender);
+                }
+            }
+            StageEvent::Cursor(cursor) => {
+                self.cursor = cursor;
+                self.show_cursor();
+            }
             StageEvent::Exited(reason) => {
                 self.stage_ready = false;
                 self.supervisor.reap();
@@ -1981,7 +2242,8 @@ impl App {
 }
 
 /// Ctrl+Z / Ctrl+Shift+Z, Enter to play or pause, Escape to cancel a stage
-/// drag or deselect, Ctrl+' for grid snapping, the tools' keys (V, L), and the arrow keys to nudge
+/// drag or deselect, Ctrl+' for grid snapping, Ctrl+= / Ctrl+- / Ctrl+0 /
+/// Ctrl+1 to zoom, the tools' keys (V, L), and the arrow keys to nudge
 /// the selection (1 px, or 10 px with Shift). Capture
 /// phase, so focused buttons don't swallow the arrows; but a text field or
 /// spin button being typed in, or an open popover (a dropdown's list),
@@ -1998,6 +2260,8 @@ fn shortcuts(sender: &ComponentSender<App>) -> gtk::ShortcutController {
         NextView,
         TogglePreviewLight,
         Tool(Tool),
+        Zoom(ZoomBy),
+        ZoomFit,
     }
     let mut bindings =
         vec![(primary_accel(false, "z"), Action::Undo), (primary_accel(true, "z"), Action::Redo)];
@@ -2008,6 +2272,19 @@ fn shortcuts(sender: &ComponentSender<App>) -> gtk::ShortcutController {
     bindings.push((primary_accel(false, "apostrophe"), Action::ToggleGridSnap));
     bindings.push((primary_accel(false, "l"), Action::NextView));
     bindings.push((primary_accel(true, "l"), Action::TogglePreviewLight));
+    // Ctrl++ is Shift+= on many layouts, and a key of its own on others.
+    for key in ["equal", "plus", "KP_Add"] {
+        bindings.push((primary_accel(false, key), Action::Zoom(ZoomBy::Step(true))));
+    }
+    for key in ["minus", "KP_Subtract"] {
+        bindings.push((primary_accel(false, key), Action::Zoom(ZoomBy::Step(false))));
+    }
+    for key in ["0", "KP_0"] {
+        bindings.push((primary_accel(false, key), Action::ZoomFit));
+    }
+    for key in ["1", "KP_1"] {
+        bindings.push((primary_accel(false, key), Action::Zoom(ZoomBy::Actual)));
+    }
     for info in tools::strip() {
         bindings.push((info.key.to_owned(), Action::Tool(info.tool)));
     }
@@ -2034,6 +2311,8 @@ fn shortcuts(sender: &ComponentSender<App>) -> gtk::ShortcutController {
                 Action::NextView => AppMsg::NextView,
                 Action::TogglePreviewLight => AppMsg::TogglePreviewLight,
                 Action::Tool(tool) => AppMsg::SetTool(tool),
+                Action::Zoom(by) => AppMsg::Zoom(by),
+                Action::ZoomFit => AppMsg::ZoomFit,
             });
             glib::Propagation::Stop
         });
@@ -2041,6 +2320,59 @@ fn shortcuts(sender: &ComponentSender<App>) -> gtk::ShortcutController {
             .add_shortcut(gtk::Shortcut::new(gtk::ShortcutTrigger::parse_string(&trigger), Some(callback)));
     }
     controller
+}
+
+/// Space held over the stage turns a drag into a pan. Elsewhere, and while
+/// typing, Space keeps its meaning (a button's press, a space).
+/// Where a gesture's touches are centred, in logical pixels.
+fn centre_of(g: &gtk::GestureZoom) -> Option<Vec2> {
+    g.bounding_box_center().map(|(x, y)| Vec2::new(x as f32, y as f32))
+}
+
+/// Buttons whose drag gestures report the pointer's moves themselves.
+const HELD: gdk::ModifierType = gdk::ModifierType::BUTTON1_MASK.union(gdk::ModifierType::BUTTON2_MASK);
+
+fn space_pans(window: &gtk::ApplicationWindow, sender: &ComponentSender<App>, stage: &StageView) {
+    let controller = gtk::EventControllerKey::new();
+    controller.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let held = Rc::new(Cell::new(false));
+    let (s, down, stage) = (sender.clone(), held.clone(), stage.clone());
+    // Ctrl+Space, Alt+Space and the like belong to input methods and the
+    // window manager.
+    let chord = gdk::ModifierType::CONTROL_MASK
+        | gdk::ModifierType::ALT_MASK
+        | gdk::ModifierType::META_MASK
+        | gdk::ModifierType::SUPER_MASK;
+    controller.connect_key_pressed(move |c, key, _, state| {
+        let over = stage.state_flags().contains(gtk::StateFlags::PRELIGHT);
+        if key != gdk::Key::space
+            || state.intersects(chord)
+            || !(over || down.get())
+            || c.widget().is_some_and(|w| keys_belong_to_focus(&w))
+        {
+            return glib::Propagation::Proceed;
+        }
+        // Held, the key repeats.
+        if !down.replace(true) {
+            s.input(AppMsg::Space(true));
+        }
+        glib::Propagation::Stop
+    });
+    let s = sender.clone();
+    let let_go = move || {
+        if held.replace(false) {
+            s.input(AppMsg::Space(false));
+        }
+    };
+    // A window left while Space was down never hears it go up.
+    let left = let_go.clone();
+    window.connect_is_active_notify(move |_| left());
+    controller.connect_key_released(move |_, key, _, _| {
+        if key == gdk::Key::space {
+            let_go();
+        }
+    });
+    window.add_controller(controller);
 }
 
 /// The window's focused text field, if one has focus. A spin button's or
@@ -2153,6 +2485,12 @@ fn view_menu_sections(macos: bool) -> Vec<Vec<(&'static str, &'static str)>> {
     let mut sections = vec![
         vec![("Snap to Grid", "win.toggle-grid-snap")],
         vec![("Next View", "win.next-view"), ("Preview Light", "win.toggle-preview-light")],
+        vec![
+            ("Zoom In", "win.zoom-in"),
+            ("Zoom Out", "win.zoom-out"),
+            ("Zoom to 100%", "win.zoom-actual"),
+            ("Zoom to Fit", "win.zoom-fit"),
+        ],
     ];
     if !macos {
         sections.push(vec![("Full Screen", "win.fullscreen")]);
@@ -2167,8 +2505,8 @@ fn help_menu_sections() -> Vec<Vec<(&'static str, &'static str)>> {
     vec![vec![("Backstage2D Help", "app.help")]]
 }
 
-/// Builds a `gio::Menu` from `(label, action)` sections. Undo and Redo
-/// show their shortcuts, which the window's key handler owns (so text fields
+/// Builds a `gio::Menu` from `(label, action)` sections. Undo, Redo, and the
+/// zooms show their shortcuts, which the window's key handler owns (so text fields
 /// keep theirs), rather than registering them as accelerators.
 fn menu_from_sections(sections: Vec<Vec<(&'static str, &'static str)>>) -> gio::Menu {
     let menu = gio::Menu::new();
@@ -2179,6 +2517,10 @@ fn menu_from_sections(sections: Vec<Vec<(&'static str, &'static str)>>) -> gio::
             let shown = match action {
                 "win.undo" => Some(primary_accel(false, "z")),
                 "win.redo" => Some(primary_accel(true, "z")),
+                "win.zoom-in" => Some(primary_accel(false, "equal")),
+                "win.zoom-out" => Some(primary_accel(false, "minus")),
+                "win.zoom-actual" => Some(primary_accel(false, "1")),
+                "win.zoom-fit" => Some(primary_accel(false, "0")),
                 _ => None,
             };
             if let Some(accel) = shown {
@@ -2249,6 +2591,10 @@ fn register_file_actions(window: &gtk::ApplicationWindow, sender: &ComponentSend
     add_stateless::<ToggleGridSnapAction>(window, sender, || AppMsg::ToggleGridSnap);
     add_stateless::<NextViewAction>(window, sender, || AppMsg::NextView);
     add_stateless::<TogglePreviewLightAction>(window, sender, || AppMsg::TogglePreviewLight);
+    add_stateless::<ZoomInAction>(window, sender, || AppMsg::Zoom(ZoomBy::Step(true)));
+    add_stateless::<ZoomOutAction>(window, sender, || AppMsg::Zoom(ZoomBy::Step(false)));
+    add_stateless::<ZoomActualAction>(window, sender, || AppMsg::Zoom(ZoomBy::Actual));
+    add_stateless::<ZoomFitAction>(window, sender, || AppMsg::ZoomFit);
     window.add_action(&undo_action(window, sender, false));
     window.add_action(&undo_action(window, sender, true));
     // Undo and Redo follow the focus into and out of text fields.
@@ -2347,6 +2693,16 @@ const CSS: &str = "
     font-size: 0.85em;
     padding: 3px 8px;
     border-radius: 4px;
+}
+.backstage-view-bar {
+    background: @theme_bg_color;
+    padding: 2px;
+    border-radius: 6px;
+}
+.backstage-view-bar button {
+    min-height: 24px;
+    min-width: 24px;
+    padding: 0 4px;
 }
 .backstage-stage-banner {
     background: rgba(20, 20, 24, 0.85);
@@ -2508,6 +2864,12 @@ mod tests {
                 vec![
                     ("Next View".into(), "win.next-view".into()),
                     ("Preview Light".into(), "win.toggle-preview-light".into())
+                ],
+                vec![
+                    ("Zoom In".into(), "win.zoom-in".into()),
+                    ("Zoom Out".into(), "win.zoom-out".into()),
+                    ("Zoom to 100%".into(), "win.zoom-actual".into()),
+                    ("Zoom to Fit".into(), "win.zoom-fit".into())
                 ]
             ]
         );
@@ -2555,6 +2917,12 @@ mod tests {
             strings(&[
                 vec![("Snap to Grid", "win.toggle-grid-snap")],
                 vec![("Next View", "win.next-view"), ("Preview Light", "win.toggle-preview-light")],
+                vec![
+                    ("Zoom In", "win.zoom-in"),
+                    ("Zoom Out", "win.zoom-out"),
+                    ("Zoom to 100%", "win.zoom-actual"),
+                    ("Zoom to Fit", "win.zoom-fit")
+                ],
                 vec![("Full Screen", "win.fullscreen")]
             ])
         );
