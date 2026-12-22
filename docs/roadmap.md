@@ -479,6 +479,14 @@ its milestone or "Later".
   Backstage2D Help is always disabled, and there's no `app.about` or
   `app.preferences` (ADR 0001's parity note). Done: each opens something
   real on every platform, or the item is gone.
+- **Replay determinism isn't checked on Windows or macOS CI**
+  (`games/brick_breaker/tests/replay.rs`, `.github/workflows/{windows,macos}.yml`):
+  `replay.rs` renders golden frames on lavapipe alongside checking each
+  replay's `state_hash`, so skipping `replay` on non-lavapipe CI runners
+  skips the cross-platform `state_hash` determinism check too. Done: the
+  `step` + `state_hash` expectations run without a GPU on every platform
+  (with frame rendering kept for lavapipe and local Metal), and Windows and
+  macOS CI run them.
 
 ### From here: four genre templates
 Backstage2D is now a 2D game engine ([ADR 0008](adr/0008-game-runtime.md)).

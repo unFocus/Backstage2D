@@ -41,60 +41,37 @@ env:
   GTK_CACHE_KEY: gtk4-gvsbuild-2026.10.0-vs2026-x64-release-v1
 
 jobs:
-  keep-gtk-cache:
-    name: Keep the GTK 4 cache from being evicted
-    if: github.event_name == 'schedule'
+  gtk:
+    # Ensures the cached GTK 4 prefix exists before `lint` and `test` fan out
+    # in parallel, so bumping `gvsbuild` builds GTK once (~1 hour) instead of
+    # twice. On the weekly schedule this downloads the prefix (`lookup-only:
+    # false`) so GitHub doesn't evict it after 7 days unused; on push/PR cache
+    # hits (`lookup-only: true`) it finishes in a few seconds without
+    # downloading the archive or checking out the repository.
+    name: "Windows: GTK 4 cache"
     runs-on: windows-2025
-    timeout-minutes: 10
+    timeout-minutes: 110
     steps:
-      - name: Restore GTK 4 prefix (counts as a use)
+      - name: Check or touch GTK 4 cache
         id: cache-gtk
         uses: actions/cache/restore@v6
         with:
           path: ${{ env.GTK_PREFIX }}
           key: ${{ env.GTK_CACHE_KEY }}
-      - name: Report a miss
-        if: steps.cache-gtk.outputs.cache-hit != 'true'
+          lookup-only: ${{ github.event_name != 'schedule' }}
+
+      - name: Report a miss on the weekly keep-alive
+        if: github.event_name == 'schedule' && steps.cache-gtk.outputs.cache-hit != 'true'
         run: Write-Output "::warning::No GTK 4 cache on main; the next Windows run rebuilds it (about an hour)."
 
-  windows:
-    # Format + Clippy, and the workspace build + tests (including DX12 WARP),
-    # run as parallel jobs, each with its own build cache.
-    name: "Windows: ${{ matrix.part }}"
-    if: github.event_name != 'schedule'
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [lint, test]
-    runs-on: windows-2025
-    # Room for a GTK build on a cache miss (saved as soon as it's done);
-    # with the cache, a run takes far less.
-    timeout-minutes: 150
-    env:
-      CARGO_TERM_COLOR: always
-      CARGO_PROFILE_DEV_DEBUG: line-tables-only
-      BACKSTAGE_AUDIO: off
-      BACKSTAGE_PREBUILT_COMPANIONS: "1"
-    steps:
-      - uses: actions/checkout@v7
-
-      # Restored and saved as separate steps: the save runs right after the
-      # GTK build, so a later failure or timeout doesn't throw it away.
-      - name: Restore GTK 4 prefix (gvsbuild)
-        id: cache-gtk
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ env.GTK_PREFIX }}
-          key: ${{ env.GTK_CACHE_KEY }}
-
       - name: Set up Python for gvsbuild
-        if: steps.cache-gtk.outputs.cache-hit != 'true'
+        if: github.event_name != 'schedule' && steps.cache-gtk.outputs.cache-hit != 'true'
         uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
       - name: Build GTK 4 from source with gvsbuild (on cache miss)
-        if: steps.cache-gtk.outputs.cache-hit != 'true'
+        if: github.event_name != 'schedule' && steps.cache-gtk.outputs.cache-hit != 'true'
         timeout-minutes: 90
         run: |
           if (-not (Test-Path "C:\msys64\usr\bin\pacman.exe")) {
@@ -112,11 +89,39 @@ jobs:
           Get-ChildItem "${{ env.GTK_PREFIX }}" -Recurse -Filter "*.pdb" -ErrorAction SilentlyContinue | Remove-Item -Force
 
       - name: Save GTK 4 prefix
-        if: steps.cache-gtk.outputs.cache-hit != 'true'
+        if: github.event_name != 'schedule' && steps.cache-gtk.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: ${{ env.GTK_PREFIX }}
           key: ${{ env.GTK_CACHE_KEY }}
+
+  windows:
+    # Format + Clippy, and the workspace build + tests (including DX12 WARP),
+    # run as parallel jobs once the GTK 4 cache is ready, each with its own
+    # Rust build cache.
+    name: "Windows: ${{ matrix.part }}"
+    needs: gtk
+    if: github.event_name != 'schedule'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [lint, test]
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      BACKSTAGE_AUDIO: off
+      BACKSTAGE_PREBUILT_COMPANIONS: "1"
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Restore GTK 4 prefix (gvsbuild)
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.GTK_PREFIX }}
+          key: ${{ env.GTK_CACHE_KEY }}
+          fail-on-cache-miss: true
 
       - name: Configure GTK 4 environment
         run: |

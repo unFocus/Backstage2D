@@ -463,18 +463,27 @@ fn wasm_clippy_covers_every_web_capable_workspace_crate() {
     );
 }
 
-/// Integration test targets (`tests/*.rs`) tied to Linux/lavapipe pixel-diff
-/// reference images (on local Mac hardware they run via `scripts/check.sh`).
-/// `golden` is shared between `backstage_audio` and `backstage_render`, so
-/// Windows and macOS CI run `--test golden sounds_as_it_did` for audio only.
-const LAVAPIPE_PIXEL_DIFF_TESTS: &[&str] = &["render", "replay"];
+/// Integration test targets (`(crate, stem)` for `tests/<stem>.rs`) that render
+/// against Linux/lavapipe reference images (on local Mac hardware they run via
+/// `scripts/check.sh`). `brick_breaker`'s `replay` also checks `state_hash`
+/// determinism alongside its golden frames (tracked under Loose ends in
+/// `docs/roadmap.md`).
+const LAVAPIPE_GOLDEN_TESTS: &[(&str, &str)] =
+    &[("backstage_render", "golden"), ("backstage_svg", "render"), ("brick_breaker", "replay")];
+
+/// `backstage_audio`'s `golden` shares its target stem with
+/// `backstage_render`'s `golden`, so Windows and macOS CI run it via a separate
+/// `--test golden sounds_as_it_did` invocation.
+const AUDIO_GOLDEN_FILTERED_TESTS: &[(&str, &str)] = &[("backstage_audio", "golden")];
 
 /// Ignored Wayland `cage` smoke harnesses run only by `scripts/check.sh smoke`.
-const IGNORED_CAGE_SMOKE_TESTS: &[&str] = &["player_smoke", "smoke", "ui_smoke"];
+const IGNORED_CAGE_SMOKE_TESTS: &[(&str, &str)] =
+    &[("backstage_player", "player_smoke"), ("backstage_tools", "ui_smoke"), ("brick_breaker", "smoke")];
 
 /// Real-stage GPU integration tests that run on Linux (lavapipe) and Windows
 /// (DX12 WARP), but not on hosted macOS VMs (which have no Metal adapter).
-const GPU_STAGE_INTEGRATION_TESTS: &[&str] = &["stage_protocol", "supervisor"];
+const GPU_STAGE_INTEGRATION_TESTS: &[(&str, &str)] =
+    &[("backstage_stage", "stage_protocol"), ("backstage_tools", "supervisor")];
 
 fn parse_workflow_test_targets(yaml: &str) -> BTreeSet<String> {
     let mut targets = BTreeSet::new();
@@ -493,33 +502,65 @@ fn parse_workflow_test_targets(yaml: &str) -> BTreeSet<String> {
 #[test]
 fn windows_and_macos_ci_cover_every_non_lavapipe_integration_test() {
     let root = repo_root();
-    let mut all_stems = BTreeSet::new();
+    let mut all_tests = BTreeSet::new();
     for group in ["crates", "games"] {
         for member in std::fs::read_dir(root.join(group)).unwrap() {
-            let tests_dir = member.unwrap().path().join("tests");
-            let Ok(entries) = std::fs::read_dir(tests_dir) else { continue };
+            let member_path = member.unwrap().path();
+            let Some(crate_name) = member_path.file_name().and_then(|n| n.to_str()) else { continue };
+            let Ok(entries) = std::fs::read_dir(member_path.join("tests")) else { continue };
             for entry in entries {
                 let path = entry.unwrap().path();
                 if path.extension().and_then(|e| e.to_str()) == Some("rs")
                     && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
                 {
-                    all_stems.insert(stem.to_owned());
+                    all_tests.insert((crate_name.to_owned(), stem.to_owned()));
                 }
             }
         }
     }
 
-    let skipped_everywhere: BTreeSet<&str> = LAVAPIPE_PIXEL_DIFF_TESTS
+    for &(pkg, stem) in LAVAPIPE_GOLDEN_TESTS
         .iter()
+        .chain(AUDIO_GOLDEN_FILTERED_TESTS)
+        .chain(IGNORED_CAGE_SMOKE_TESTS)
+        .chain(GPU_STAGE_INTEGRATION_TESTS)
+    {
+        assert!(
+            all_tests.contains(&(pkg.to_owned(), stem.to_owned())),
+            "CI exemption ({pkg:?}, {stem:?}) does not match any tests/{stem}.rs file"
+        );
+    }
+
+    let skipped_everywhere: BTreeSet<(&str, &str)> = LAVAPIPE_GOLDEN_TESTS
+        .iter()
+        .chain(AUDIO_GOLDEN_FILTERED_TESTS)
         .chain(IGNORED_CAGE_SMOKE_TESTS)
         .copied()
-        .chain(std::iter::once("golden"))
         .collect();
-    let expected_windows: BTreeSet<String> =
-        all_stems.iter().filter(|s| !skipped_everywhere.contains(s.as_str())).cloned().collect();
-    let gpu_stage: BTreeSet<&str> = GPU_STAGE_INTEGRATION_TESTS.iter().copied().collect();
-    let expected_macos: BTreeSet<String> =
-        expected_windows.iter().filter(|s| !gpu_stage.contains(s.as_str())).cloned().collect();
+    let skipped_everywhere_stems: BTreeSet<&str> = skipped_everywhere.iter().map(|&(_, s)| s).collect();
+
+    let windows_pairs: Vec<&(String, String)> =
+        all_tests.iter().filter(|(c, s)| !skipped_everywhere.contains(&(c.as_str(), s.as_str()))).collect();
+    for (pkg, stem) in &windows_pairs {
+        assert!(
+            !skipped_everywhere_stems.contains(stem.as_str()),
+            "{pkg}/tests/{stem}.rs shares its `--test {stem}` target name with a skipped/filtered integration test, so `cargo test --workspace --test` cannot select one without the other; rename {pkg}/tests/{stem}.rs"
+        );
+    }
+    let expected_windows: BTreeSet<String> = windows_pairs.iter().map(|(_, s)| s.clone()).collect();
+
+    let gpu_stage: BTreeSet<(&str, &str)> = GPU_STAGE_INTEGRATION_TESTS.iter().copied().collect();
+    let macos_skipped_stems: BTreeSet<&str> =
+        skipped_everywhere_stems.union(&gpu_stage.iter().map(|&(_, s)| s).collect()).copied().collect();
+    let macos_pairs: Vec<&&(String, String)> =
+        windows_pairs.iter().filter(|(c, s)| !gpu_stage.contains(&(c.as_str(), s.as_str()))).collect();
+    for (pkg, stem) in &macos_pairs {
+        assert!(
+            !macos_skipped_stems.contains(stem.as_str()),
+            "{pkg}/tests/{stem}.rs shares its `--test {stem}` target name with a GPU stage integration test skipped on macOS; rename {pkg}/tests/{stem}.rs"
+        );
+    }
+    let expected_macos: BTreeSet<String> = macos_pairs.iter().map(|(_, s)| s.clone()).collect();
 
     let windows = std::fs::read_to_string(root.join(".github/workflows/windows.yml")).unwrap();
     assert!(

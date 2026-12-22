@@ -208,14 +208,14 @@ Three workflows:
   (`macOS: test`, checked against `tests/*.rs` by `dependency_boundaries.rs`).
   Hosted macOS VMs have no Metal GPU, so the GPU, stage, and golden tests need
   `scripts/check.sh` on Mac hardware.
-- **`windows.yml` (`windows-2025`):** runs `cargo fmt --all --check` and
+- **`windows.yml` (`windows-2025`):** `Windows: GTK 4 cache` checks the cached
+  `gvsbuild` GTK 4 prefix (building it once — about an hour — on a cache miss,
+  and downloading it weekly so it isn't evicted; only a cache saved on `main`
+  reaches every pull request), then runs `cargo fmt --all --check` and
   `cargo clippy --workspace --all-targets --locked` (`Windows: lint`) in
   parallel with a unified `--workspace` MSVC build and tests (`Windows: test`,
-  each with its own build cache),
-  including `stage_protocol` and `supervisor` on DX12 WARP. GTK 4 is built
-  with `gvsbuild` (about an hour) and cached; only a cache saved on `main`
-  reaches every pull request, and a weekly job restores it so it isn't
-  evicted.
+  each with its own build cache), including `stage_protocol` and `supervisor` on
+  DX12 WARP.
 - **When they run:** all three run on every push to `main` and every pull
   request, except changes to Markdown or `docs/` alone (outside
   `docs/specs/`, plus `AGENTS.md`, `docs/dev-setup.md`, and `docs/testing.md` on
