@@ -65,6 +65,20 @@ changing anything architectural.
   4.24 now; either can move first).
   Keep gtk4-rs's `v4_14` feature; don't raise it without revisiting
   `docs/dev-setup.md`.
+- **Keeping system packages & CI in sync:** when adding or bumping a crate that
+  needs system libraries or external tools, or moving to a new Fedora release,
+  update all matching places in the same PR (`dependency_boundaries.rs` checks
+  the Fedora release, `gvsbuild` version, `wasm-bindgen` CLI version, and the
+  `wasm32` crate list automatically):
+  - **Linux CI packages & Fedora release:** `.github/ci-container/install.sh`
+    and `.github/ci-container/Dockerfile` (`ci.yml` hash-tags and rebuilds the
+    GHCR image automatically when either file or `rust-toolchain.toml` changes,
+    and derives its `rust-cache` key from `FROM fedora:<N>`).
+  - **Local dev setup:** `docs/dev-setup.md` (Homebrew formulas on Linux/macOS,
+    `gvsbuild` version on Windows, `wasm-bindgen-cli` version) and `AGENTS.md`.
+  - **macOS & Windows CI / bundling:** `.github/workflows/macos.yml`,
+    `.github/workflows/windows.yml` (`gvsbuild==...` and `GTK_CACHE_KEY`), and
+    `scripts/bundle-windows.ps1`.
 
 ## Commands
 ```sh

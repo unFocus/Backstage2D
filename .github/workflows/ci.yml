@@ -1,9 +1,12 @@
 name: Linux
 
-# Docs-only changes skip CI: nothing builds from Markdown. Two exceptions run
-# it: docs/specs/ (spec_references.rs checks it against the code) and
-# LICENSE (dependency_boundaries.rs reads it). Later patterns override
-# earlier ones.
+# Docs-only changes skip CI: nothing builds from Markdown. Exceptions that still
+# run it: docs/specs/ (spec_references.rs checks it against the code), and
+# LICENSE, AGENTS.md, docs/dev-setup.md, and docs/testing.md
+# (dependency_boundaries.rs checks their crate list and version pins). Later
+# patterns override earlier ones. A weekly Monday run refreshes the prebuilt
+# Fedora container image (newest stable Rust and Fedora packages) and runs the
+# full check suite against it.
 on:
   push:
     branches: [main]
@@ -12,61 +15,171 @@ on:
       - "!docs/**"
       - "!**/*.md"
       - "docs/specs/**"
+      - "AGENTS.md"
+      - "docs/dev-setup.md"
+      - "docs/testing.md"
   pull_request:
     paths:
       - "**"
       - "!docs/**"
       - "!**/*.md"
       - "docs/specs/**"
+      - "AGENTS.md"
+      - "docs/dev-setup.md"
+      - "docs/testing.md"
+  schedule:
+    - cron: "23 6 * * 1" # Mondays
   workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # Include event_name so the weekly scheduled refresh never cancels a push on main.
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  image:
+    # Resolves (and on cache miss or weekly refresh, builds and pushes) the
+    # Fedora CI image in GHCR so lint/test/smoke don't run `dnf install` and
+    # `rustup` across three containers on every push and pull request.
+    name: "Linux: container"
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.resolve.outputs.image }}
+      fedora: ${{ steps.resolve.outputs.fedora }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            .github/ci-container
+            rust-toolchain.toml
+          sparse-checkout-cone-mode: false
+
+      - name: Resolve or build CI container image
+        id: resolve
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CAN_PUSH: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+          FORCE_REBUILD: ${{ github.event_name == 'schedule' }}
+        run: |
+          set -euo pipefail
+          fedora="$(awk '/^FROM fedora:/ { sub(/^FROM fedora:/, ""); print $1; exit }' .github/ci-container/Dockerfile)"
+          if [[ -z "$fedora" ]]; then
+            echo "error: could not parse Fedora version from .github/ci-container/Dockerfile" >&2
+            exit 1
+          fi
+          hash="$(sha256sum .github/ci-container/Dockerfile .github/ci-container/install.sh rust-toolchain.toml | sha256sum | cut -c1-12)"
+          repo="$(printf '%s' "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
+          source_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
+          base_image="ghcr.io/${repo}/ci"
+          tagged="${base_image}:fedora${fedora}-${hash}"
+          rolling="${base_image}:fedora${fedora}"
+          echo "fedora=fedora${fedora}" >> "$GITHUB_OUTPUT"
+
+          echo "$GITHUB_TOKEN" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+
+          if [[ "$FORCE_REBUILD" != "true" ]] && docker manifest inspect "$tagged" >/dev/null 2>&1; then
+            echo "Reusing prebuilt CI image: $tagged"
+            echo "image=$tagged" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          have_rolling=false
+          if docker manifest inspect "$rolling" >/dev/null 2>&1; then
+            have_rolling=true
+          fi
+
+          can_write_ghcr=false
+          if [[ "$CAN_PUSH" == "true" ]]; then
+            if [[ "$have_rolling" == "true" ]]; then
+              can_write_ghcr=true
+            else
+              # First-time bootstrap probe (<1s): verify GHCR allows package
+              # creation before spending ~2m building Fedora. Disable BuildKit
+              # provenance/SBOM attestations (`ubuntu-26.04` enables them by
+              # default, and their sub-manifest lacks `image.source`, making
+              # GHCR reject first-time package creation with `denied`).
+              probe="${base_image}:probe"
+              printf 'FROM scratch\nLABEL org.opencontainers.image.source="%s"\nCOPY rust-toolchain.toml /rust-toolchain.toml\n' "$source_url" > /tmp/probe.Dockerfile
+              docker buildx build --provenance=false --sbom=false --load \
+                -t "$probe" -f /tmp/probe.Dockerfile .
+              if docker push "$probe"; then
+                can_write_ghcr=true
+              else
+                echo "::warning::GHCR denied creating ${base_image} (check Organization Settings -> Member privileges -> Package creation); falling back to fedora:${fedora} + install.sh --ensure."
+              fi
+            fi
+          fi
+
+          if [[ "$can_write_ghcr" == "true" ]]; then
+            echo "Building and pushing CI image: $tagged"
+            docker buildx build --pull --provenance=false --sbom=false --load \
+              --label "org.opencontainers.image.source=${source_url}" \
+              -f .github/ci-container/Dockerfile -t "$tagged" -t "$rolling" .
+            if docker push "$tagged"; then
+              if [[ "${GITHUB_REF}" == "refs/heads/main" || "$FORCE_REBUILD" == "true" || "$have_rolling" != "true" ]]; then
+                docker push "$rolling" || echo "::warning::Could not update rolling tag $rolling"
+              fi
+              echo "image=$tagged" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "::warning::Could not push $tagged to GHCR; falling back."
+          fi
+
+          if [[ "$have_rolling" == "true" ]]; then
+            echo "Falling back to rolling CI image $rolling (+ install.sh --ensure)"
+            echo "image=$rolling" >> "$GITHUB_OUTPUT"
+          else
+            echo "Falling back to base image fedora:${fedora} (+ install.sh --ensure)"
+            echo "image=fedora:${fedora}" >> "$GITHUB_OUTPUT"
+          fi
+
   check:
     # scripts/check.sh's parts run as parallel jobs, each with its own cache.
     name: "Linux: ${{ matrix.part }}"
+    needs: image
+    permissions:
+      contents: read
+      packages: read
     strategy:
       fail-fast: false
       matrix:
         part: [lint, test, smoke]
     runs-on: ubuntu-latest
-    # Fedora 45 matches the dev host (Bazzite 45): same GTK 4, cage, and Mesa
-    # lavapipe, so golden images rendered on lavapipe match. See docs/testing.md.
-    container: fedora:45
+    # Prebuilt Fedora container matching the dev host (same GTK 4, cage, and
+    # Mesa lavapipe, so golden images rendered on lavapipe match). Hosted
+    # runners inject GITHUB_TOKEN automatically for `ghcr.io` images and skip
+    # registry login if `image` fell back to Docker Hub `fedora:<N>`.
+    container:
+      image: ${{ needs.image.outputs.image }}
     timeout-minutes: 30
     env:
       CARGO_TERM_COLOR: always
       XDG_RUNTIME_DIR: /tmp/xdg-runtime
+      RUSTUP_HOME: /usr/local/rustup
+      CARGO_HOME: /usr/local/cargo
       # Full debug info filled the runner's disk (docs/testing.md); line
       # tables still give backtraces with line numbers.
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
-      - name: Install system packages
-        run: |
-          dnf install -y --setopt=install_weak_deps=False \
-            git gcc pkgconf-pkg-config gtk4-devel alsa-lib-devel \
-            mesa-vulkan-drivers vulkan-loader cage xorg-x11-server-Xwayland \
-            tar gzip
-          mkdir -m 0700 -p "$XDG_RUNTIME_DIR"
+      - name: Ensure git for checkout
+        run: command -v git >/dev/null 2>&1 || dnf install -y --setopt=install_weak_deps=False --setopt=minrate=100k --setopt=timeout=10 git
 
       - uses: actions/checkout@v7
 
-      - name: Install Rust (toolchain from rust-toolchain.toml)
+      - name: Ensure system packages and runtime dir
         run: |
-          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          if [ "${{ matrix.part }}" = lint ]; then
-            "$HOME/.cargo/bin/rustup" target add wasm32-unknown-unknown
-          fi
+          mkdir -m 0700 -p "$XDG_RUNTIME_DIR"
+          bash .github/ci-container/install.sh --ensure
 
       - uses: Swatinem/rust-cache@v2
         with:
-          # The Fedora release is in the key because build scripts' output
-          # depends on its libraries. Change it with the container.
-          key: fedora45-${{ matrix.part }}
+          # Derived from `.github/ci-container/Dockerfile`'s Fedora release,
+          # since `-sys` build script output depends on the container's libraries.
+          key: ${{ needs.image.outputs.fedora }}-${{ matrix.part }}
           # Only main saves: pull requests restore its cache, and the
           # repository's 10 GB of Actions cache isn't spent on branches.
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -98,8 +211,10 @@ jobs:
             echo "6b26a22f9ba87b2b836906a9bb7afec5f8e54d49553b1200382520ee6fedfa55  vectors.tar.gz" | sha256sum -c
             tar xzf vectors.tar.gz -C opus-testvectors --strip-components=1
           fi
+          # Keep `--workspace` so Cargo reuses the unified feature graph built
+          # by `scripts/check.sh test` above without recompiling core/audio.
           OPUS_TESTVECTORS_DIR="$PWD/opus-testvectors" \
-            cargo test -p backstage_audio --lib --locked rfc8251 -- --ignored --nocapture
+            cargo test --workspace --lib --locked rfc8251 -- --ignored --nocapture
 
       - name: Upload golden-image failures
         if: failure() && matrix.part == 'test'

@@ -8,6 +8,17 @@ edition = "2024"
 publish = false
 repository = "https://github.com/unFocus/Backstage2D"
 
+# System-backed / external-tooling dependencies — keep CI and docs in sync when
+# adding or bumping these (checked where possible by `dependency_boundaries.rs`):
+# - `cpal` (ALSA on Linux): `.github/ci-container/install.sh` (`alsa-lib-devel`),
+#   `docs/dev-setup.md` (`brew install alsa-lib`).
+# - `gtk4` / `relm4`: `.github/ci-container/install.sh` (`gtk4-devel`),
+#   `.github/workflows/macos.yml` (`brew install gtk4`),
+#   `.github/workflows/windows.yml` (`gvsbuild` + `GTK_CACHE_KEY`),
+#   `scripts/bundle-windows.ps1`, and `docs/dev-setup.md` (`v4_14` feature floor).
+# - `wgpu` / `wayland-*`: `.github/ci-container/install.sh` (`mesa-vulkan-drivers`,
+#   `vulkan-loader`, `cage`, `xorg-x11-server-Xwayland`).
+# - `wasm-bindgen`: `docs/dev-setup.md` (`wasm-bindgen-cli@<ver>`).
 [workspace.dependencies]
 backstage_audio = { path = "crates/backstage_audio" }
 backstage_core = { path = "crates/backstage_core" }

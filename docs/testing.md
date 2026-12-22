@@ -176,18 +176,31 @@ env -u WAYLAND_DISPLAY WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO
 
 ## CI
 Three workflows:
-- **`ci.yml`, `scripts/check.sh` (`fedora:45` container):** runs on every push
-  to `main`, on pull requests, and on demand. It matches the primary dev
-  host's GTK 4, `cage`, and Mesa lavapipe, so golden images rendered on
-  lavapipe match. When the dev host moves to a new Fedora, change the
-  container and the build cache's key together. The workflow is named Linux,
-  and `check.sh`'s three parts run as parallel jobs (`Linux: lint`, `Linux:
-  test`, `Linux: smoke`), each with its own build cache, and the Opus
-  conformance vectors run in the `test` job. Changes to Markdown or `docs/`
-  alone skip it, except `docs/specs/`, which `spec_references.rs` checks
-  against the code (and `LICENSE`, which isn't Markdown, still runs it). If CI
-  ever becomes a required check, a skipped run never reports, so docs-only
-  pull requests would need a stand-in job that passes.
+- **`ci.yml`, `scripts/check.sh` (`fedora:45` container, `.github/ci-container/`):**
+  runs on every push to `main`, on pull requests, weekly on Mondays, and on
+  demand. It matches the primary dev host's GTK 4, `cage`, and Mesa lavapipe, so
+  golden images rendered on lavapipe match. `Linux: container` resolves a
+  prebuilt image in GHCR (`ghcr.io/<owner>/backstage2d/ci:fedora45-<hash>`,
+  hashed over `.github/ci-container/{Dockerfile,install.sh}` and
+  `rust-toolchain.toml`), building and pushing it only when those inputs change
+  or on the weekly refresh (make the GHCR package public once in GitHub's
+  Package settings if external unauthenticated pulls are wanted; CI authenticates
+  with `GITHUB_TOKEN`, and runs without GHCR write access — fork PRs, or an
+  organization with package creation disabled — fall back to `:fedora45` or bare
+  `fedora:45` plus `install.sh --ensure`). When the dev host moves
+  to a new Fedora, bump `FROM fedora:<N>` in `.github/ci-container/Dockerfile`
+  along with `AGENTS.md` and this file (`ci.yml` derives its `rust-cache` key
+  from `Dockerfile` automatically, and `dependency_boundaries.rs` checks that
+  all three match). The workflow is named Linux, and `check.sh`'s three parts
+  run as parallel jobs (`Linux: lint`, `Linux: test`, `Linux: smoke`), each with
+  its own build cache, and the Opus conformance vectors run in the `test` job.
+  Changes to Markdown or `docs/` alone skip it, except `docs/specs/`
+  (`spec_references.rs` checks it against the code) and `AGENTS.md`,
+  `docs/dev-setup.md`, and `docs/testing.md` (`dependency_boundaries.rs` checks
+  their version pins; `LICENSE`, which isn't Markdown, still runs it too). If CI
+  ever becomes a required check, a skipped run
+  never reports, so docs-only pull requests would need a stand-in job that
+  passes.
 - **`macos.yml` (`macos-15`):** installs `gtk4` and `pkgconf` via
   Homebrew and runs `cargo clippy --workspace --all-targets --locked`
   (`macOS: lint`) in parallel with `cargo build --workspace --locked` and
@@ -201,7 +214,8 @@ Three workflows:
   evicted.
 - **When they run:** all three run on every push to `main` and every pull
   request, except changes to Markdown or `docs/` alone (outside
-  `docs/specs/`), and by hand (Actions → the workflow → Run workflow, or
+  `docs/specs/`, plus `AGENTS.md`, `docs/dev-setup.md`, and `docs/testing.md` on
+  Linux), and by hand (Actions → the workflow → Run workflow, or
   `gh workflow run <file> --ref <branch>`). Standard runners are free for
   public repositories, so macOS and Windows no longer wait for changes to
   their own crates (they did while the repository was private).

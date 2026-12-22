@@ -322,3 +322,143 @@ fn license_and_cla_workflow_name_the_editor_crates() {
     let checked: BTreeSet<String> = pattern.split('|').map(str::to_owned).collect();
     assert_eq!(checked, expected, "cla.yml's editor path check");
 }
+
+/// Workspace crates that are desktop/host-only (editor, stage subprocess,
+/// SVG importer, wire protocol, subset lint, Wayland UI test driver); every
+/// other workspace crate (runtime crates and games) must stay linted for
+/// `wasm32-unknown-unknown` in `scripts/check.sh`.
+const HOST_ONLY_WORKSPACE_CRATES: &[&str] = &[
+    "backstage_protocol",
+    "backstage_script",
+    "backstage_stage",
+    "backstage_svg",
+    "backstage_tools",
+    "backstage_uidriver",
+];
+
+/// Extracts every Fedora release number (`Fedora 45`, `fedora:45`,
+/// `:fedora45-...`) mentioned in `text`, ignoring placeholders like
+/// `fedora:<N>`, so wording tweaks around the version don't break CI while any
+/// stale release number anywhere in the file still fails.
+fn fedora_releases(text: &str) -> BTreeSet<String> {
+    let lower = text.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    let mut found = BTreeSet::new();
+    let mut i = 0;
+    while let Some(pos) = lower[i..].find("fedora") {
+        let start = i + pos;
+        let at_word_start = start == 0 || !bytes[start - 1].is_ascii_alphabetic();
+        i = start + "fedora".len();
+        if !at_word_start {
+            continue;
+        }
+        let rest = lower[i..].strip_prefix(':').unwrap_or(&lower[i..]);
+        let rest = if rest.len() < lower[i..].len() { rest } else { rest.trim_start() };
+        let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        if !digits.is_empty() {
+            found.insert(digits);
+        }
+    }
+    found
+}
+
+#[test]
+fn fedora_release_matches_across_ci_and_docs() {
+    assert_eq!(
+        fedora_releases("immutable, Fedora 45 (:fedora45-abc, fedora:<N>, on Fedora, 3 jobs)"),
+        BTreeSet::from(["45".to_owned()])
+    );
+
+    let root = repo_root();
+    let dockerfile = std::fs::read_to_string(root.join(".github/ci-container/Dockerfile")).unwrap();
+    let release = dockerfile
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("FROM fedora:"))
+        .expect("Dockerfile has FROM fedora:<N>")
+        .trim();
+    assert!(release.chars().all(|c| c.is_ascii_digit()), "unexpected Fedora tag {release:?}");
+    let expected = BTreeSet::from([release.to_owned()]);
+
+    let agents = std::fs::read_to_string(root.join("AGENTS.md")).unwrap();
+    assert_eq!(
+        fedora_releases(&agents),
+        expected,
+        "AGENTS.md Fedora release mentions do not match Dockerfile's fedora:{release}"
+    );
+
+    let testing = std::fs::read_to_string(root.join("docs/testing.md")).unwrap();
+    assert_eq!(
+        fedora_releases(&testing),
+        expected,
+        "docs/testing.md Fedora release mentions do not match Dockerfile's fedora:{release}"
+    );
+}
+
+#[test]
+fn windows_gvsbuild_version_matches_cache_key_and_docs() {
+    let root = repo_root();
+    let windows = std::fs::read_to_string(root.join(".github/workflows/windows.yml")).unwrap();
+    let ver = windows
+        .split("gvsbuild==")
+        .nth(1)
+        .and_then(|rest| rest.split_whitespace().next())
+        .expect("windows.yml pins gvsbuild==<ver>");
+    let cache_prefix = format!("gtk4-gvsbuild-{ver}-");
+    assert!(
+        windows.contains(&cache_prefix),
+        "windows.yml GTK_CACHE_KEY must include {cache_prefix:?} so bumping gvsbuild invalidates the GTK cache"
+    );
+
+    let setup = std::fs::read_to_string(root.join("docs/dev-setup.md")).unwrap();
+    assert!(
+        setup.contains(&format!("gvsbuild=={ver}")),
+        "docs/dev-setup.md gvsbuild version must match windows.yml's gvsbuild=={ver}"
+    );
+}
+
+#[test]
+fn wasm_bindgen_version_matches_docs() {
+    let root = repo_root();
+    let cargo_toml = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    let ver = cargo_toml
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("wasm-bindgen = \"")?.strip_suffix('"'))
+        .expect("Cargo.toml pins wasm-bindgen = \"<ver>\"");
+    let setup = std::fs::read_to_string(root.join("docs/dev-setup.md")).unwrap();
+    assert!(
+        setup.contains(&format!("wasm-bindgen-cli@{ver}")),
+        "docs/dev-setup.md must name wasm-bindgen-cli@{ver} to match Cargo.toml"
+    );
+}
+
+#[test]
+fn wasm_clippy_covers_every_web_capable_workspace_crate() {
+    let check_sh = std::fs::read_to_string(repo_root().join("scripts/check.sh")).unwrap();
+    let wasm_block = check_sh
+        .split("cargo clippy --target wasm32-unknown-unknown")
+        .nth(1)
+        .and_then(|rest| rest.split("--bins").next())
+        .expect("scripts/check.sh has a wasm32-unknown-unknown clippy command");
+    let mut linted = BTreeSet::new();
+    let mut tokens = wasm_block.split_whitespace();
+    while let Some(tok) = tokens.next() {
+        if tok == "-p"
+            && let Some(pkg) = tokens.next()
+        {
+            linted.insert(pkg.to_owned());
+        }
+    }
+
+    let host_only: BTreeSet<String> = HOST_ONLY_WORKSPACE_CRATES.iter().map(|s| (*s).to_owned()).collect();
+    let graph = graph();
+    let expected_web: BTreeSet<String> = graph
+        .workspace
+        .iter()
+        .map(|id| graph.names[id].clone())
+        .filter(|name| !host_only.contains(name))
+        .collect();
+    assert_eq!(
+        linted, expected_web,
+        "scripts/check.sh wasm32 clippy crates must match non-host-only workspace crates (update scripts/check.sh or HOST_ONLY_WORKSPACE_CRATES)"
+    );
+}

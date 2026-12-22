@@ -30,6 +30,15 @@ containers or `rpm-ostree` layering.
 - A Vulkan 1.3 driver (Linux; Mesa RADV works) or Metal (macOS); wgpu picks
   the GPU itself. On Windows wgpu uses Vulkan or DX12.
 
+> **Keeping CI and dev setup in sync:** Linux CI's system packages and Fedora
+> release live in `.github/ci-container/install.sh` and
+> `.github/ci-container/Dockerfile`; macOS CI's Homebrew packages live in
+> `.github/workflows/macos.yml`; Windows CI's `gvsbuild` version and cache key
+> live in `.github/workflows/windows.yml` (with runtime DLL bundling in
+> `scripts/bundle-windows.ps1`). When adding or bumping a system-backed
+> dependency, update this guide and those files together (`dependency_boundaries.rs`
+> checks the pinned versions and `wasm32` crate coverage).
+
 ## Install
 
 ### Linux (Bazzite / Homebrew)
