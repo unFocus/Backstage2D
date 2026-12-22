@@ -23,6 +23,7 @@ pub mod stage_view;
 pub mod stderr_tail;
 pub mod supervisor;
 pub mod timeline;
+pub mod tool_options;
 pub mod tools;
 pub mod tree;
 pub mod ui_driver;

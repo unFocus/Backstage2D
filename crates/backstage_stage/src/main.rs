@@ -10,18 +10,20 @@
 mod handles;
 mod host;
 mod pick;
+mod points;
 mod selection;
 mod transport;
 mod view;
 
 use anyhow::{Context, Result, bail};
 use backstage_core::edit::{self, At};
+use backstage_core::outline::PointEdit;
 use backstage_core::{
     AssetFiles, Color, Command, CompId, EditorPrefs, Entry, NodeId, Project, Scene, Vec2, evaluate_from,
 };
 use backstage_protocol::{
     CursorKind, FRAME_SLOTS, FrameRing, Modifiers, PROTOCOL_VERSION, PickMode, PointerAt, PointerEvent,
-    TOKEN_ENV, ToStage, ToTools, Token, Tool, Zoom, read_message, write_message,
+    PointsState, TOKEN_ENV, ToStage, ToTools, Token, Tool, Zoom, read_message, write_message,
 };
 use backstage_render::pick::Rect;
 use backstage_render::{
@@ -29,6 +31,7 @@ use backstage_render::{
     Overlay, Presentation, Renderer, SELECTION, STAGE_MARGIN, frame_stage,
 };
 use handles::{Grip, Handles};
+use points::{Grab, PointDrag, Selected, Target as Points};
 use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
 use std::sync::mpsc;
@@ -181,6 +184,10 @@ struct Stage {
     prefs: EditorPrefs,
     /// The editor's tool (ADR 0005): what a press does.
     tool: Tool,
+    /// The Points tool's selected points (stage state).
+    points: Selected,
+    /// The last `ToTools::Points` sent.
+    points_sent: PointsState,
     /// The editor's zoom (ADR 0005), and the id it came with, which each
     /// `Framing` echoes.
     zoom: Zoom,
@@ -217,6 +224,8 @@ impl Stage {
             selection: selection::Selection::default(),
             prefs: EditorPrefs::default(),
             tool: Tool::default(),
+            points: Selected::default(),
+            points_sent: PointsState::default(),
             zoom: Zoom::default(),
             zoom_id: 0,
             fitted: None,
@@ -282,6 +291,7 @@ impl Stage {
                     self.assets = assets.files();
                     self.renderer.typesetter().set_files(&self.assets);
                     self.gesture = None;
+                    self.points = Selected::default();
                     self.zoom = Zoom::Fit;
                     self.fitted = None;
                     self.renderer.clear_cache();
@@ -333,6 +343,14 @@ impl Stage {
                     }
                 }
             }
+            ToStage::Points(action) => {
+                let target = self.points_target().filter(|_| self.gesture.is_none());
+                if let Some((target, _)) = target
+                    && let Some(edit) = target.action(self.points.within(&target), action)
+                {
+                    self.edit_points(&target, &edit)?;
+                }
+            }
             ToStage::Zoom { id, zoom } => {
                 self.zoom = zoom;
                 self.zoom_id = id;
@@ -359,6 +377,9 @@ impl Stage {
                 self.held = true;
                 self.hover = None;
                 let Some(hit) = self.hit(at) else { return Ok(()) };
+                if self.tool == Tool::Points {
+                    return self.press_points(&hit, at);
+                }
                 if self.tool == Tool::Light {
                     self.gesture = self.start_placing(&hit).map(|p| Gesture::Place(Box::new(p)));
                     return Ok(());
@@ -443,6 +464,24 @@ impl Stage {
                         *live |= from.distance(*to) >= DRAG_THRESHOLD * hit.per_pixel;
                     }
                     Some(Gesture::Place(placing)) => placing.update(hit.point, hit.per_pixel),
+                    Some(Gesture::Points(drag)) => {
+                        let (spacing, project) = (snap_spacing(&self.prefs), self.host.project());
+                        drag.drag.live |=
+                            drag.drag.from.distance(hit.point) >= DRAG_THRESHOLD * hit.per_pixel;
+                        drag.drag.alone = at.modifiers.alt;
+                        if let Some(document) = project.filter(|_| drag.drag.live) {
+                            drag.command = drag.drag.command(document, hit.point, hit.origin, spacing);
+                            if drag.preview.is_none() {
+                                // Meshes go by address, which an earlier
+                                // preview's may have been.
+                                self.renderer.clear_cache();
+                            }
+                            let shown = Preview::show(&mut drag.preview, document, &drag.command);
+                            if let Some(shape) = shape_of(shown, &drag.drag.target) {
+                                self.renderer.redraft_shape(shown, shape);
+                            }
+                        }
+                    }
                     Some(Gesture::Edit(drag)) => {
                         // The playhead is taken when the drag goes live, so a
                         // pause the press caused has arrived by then.
@@ -469,6 +508,7 @@ impl Stage {
                         }
                     }
                     Some(Gesture::Place(placing)) => self.place(*placing)?,
+                    Some(Gesture::Points(drag)) => self.release_points(*drag)?,
                     Some(Gesture::Edit(drag)) if drag.command.is_some() => {
                         let command = drag.command.unwrap();
                         // The stage is the document's only writer (ADR 0004):
@@ -540,6 +580,121 @@ impl Stage {
         self.send(&ToTools::Picked { comp, nodes, mode: PickMode::Replace })
     }
 
+    /// The shape whose points the Points tool shows (the only node
+    /// selected, as a drag has it), and the stage's place on the screen.
+    fn points_target(&self) -> Option<(Points, glam::Affine2)> {
+        if self.tool != Tool::Points {
+            return None;
+        }
+        let project = shown_project(&self.gesture, &self.host)?;
+        let shown = Shown::now(project, &self.transport);
+        let [node] = self.selection.shown(project, shown.comp)[..] else { return None };
+        Some((Points::of(project, &shown.scene, shown.comp, node)?, self.framing(project)?.view))
+    }
+
+    /// The point, handle, or edge under the pointer, with the Points tool.
+    fn grab_at(&self, at: PointerAt) -> Option<Grab> {
+        let (target, view) = self.points_target()?;
+        target.grab_at(self.points.within(&target), view, self.screen(at), self.scale as f32)
+    }
+
+    /// A press with the Points tool: takes hold of a point, handle, or edge
+    /// of the selected shape, or (Alt) edits it at once. Elsewhere it lets
+    /// go of the points, and picks the shape there.
+    fn press_points(&mut self, hit: &Hit, at: PointerAt) -> Result<()> {
+        let shift = at.modifiers.shift;
+        let Some((target, view)) = self.points_target() else {
+            return self.pick_shape(hit, shift);
+        };
+        let selected = self.points.within(&target).to_vec();
+        let Some(grab) = target.grab_at(&selected, view, self.screen(at), self.scale as f32) else {
+            self.points = Selected::default();
+            // On nothing, the points go first and the shape next.
+            let only_points = hit.node.is_none() && !selected.is_empty();
+            return if only_points { Ok(()) } else { self.pick_shape(hit, shift) };
+        };
+        if at.modifiers.alt
+            && let Some(edit) = target.alt_press(grab)
+        {
+            if let Grab::Point(id) = grab {
+                self.points = Selected::of(&target, vec![id]);
+            }
+            return self.edit_points(&target, &edit);
+        }
+        let mut points = selected;
+        if let Grab::Point(id) = grab {
+            if shift && points.contains(&id) {
+                points.retain(|p| *p != id);
+                self.points = Selected::of(&target, points);
+                return Ok(());
+            }
+            if !points.contains(&id) {
+                if !shift {
+                    points.clear();
+                }
+                points.push(id);
+                self.points = Selected::of(&target, points.clone());
+            }
+        }
+        let drag =
+            PointDrag { target, grab, points, from: hit.point, alone: at.modifiers.alt, shift, live: false };
+        self.gesture = Some(Gesture::Points(Box::new(PointsGesture { drag, command: None, preview: None })));
+        Ok(())
+    }
+
+    /// Picks as the select tool does, and starts nothing.
+    fn pick_shape(&mut self, hit: &Hit, shift: bool) -> Result<()> {
+        match self.pick_on_press(hit, shift) {
+            Some(picked) => self.send(&picked),
+            None => Ok(()),
+        }
+    }
+
+    /// Releases a point, handle, or edge: commits the drag, or as a click
+    /// selects the point (letting go of the others) or the edge's ends.
+    fn release_points(&mut self, gesture: PointsGesture) -> Result<()> {
+        let PointsGesture { drag, command, .. } = gesture;
+        if let Some(command) = command {
+            self.commit_points(command)?;
+        } else if !drag.live {
+            match drag.grab {
+                Grab::Point(id) if !drag.shift => self.points = Selected::of(&drag.target, vec![id]),
+                Grab::Edge(edge, _) => {
+                    let mut points = if drag.shift { drag.points } else { Vec::new() };
+                    points.extend(drag.target.ends(edge));
+                    self.points = Selected::of(&drag.target, points);
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Makes `edit` to the shape's points, as one entry, and selects any
+    /// point it added.
+    fn edit_points(&mut self, target: &Points, edit: &PointEdit) -> Result<()> {
+        let command = self.host.project().and_then(|p| edit::edit_points(p, target.comp, target.node, edit));
+        let Some(command) = command else { return Ok(()) };
+        if self.commit_points(command)?
+            && let Some(made) = points::after(edit)
+            && let Some((changed, _)) = self.points_target()
+        {
+            self.points = Selected::of(&changed, made);
+        }
+        Ok(())
+    }
+
+    /// Commits an edit of a shape's points (the stage is the document's
+    /// only writer, ADR 0004): whether it was made.
+    fn commit_points(&mut self, command: Command) -> Result<bool> {
+        self.dirty = true;
+        let result = self.host.commit(&Entry::Do(command));
+        self.renderer.clear_cache();
+        let made = result.is_ok();
+        self.send(&result.unwrap_or_else(|e| ToTools::Log(format!("the points couldn't be edited: {e}"))))?;
+        Ok(made)
+    }
+
     /// Asks the editor for `cursor`, if it isn't the one shown.
     fn set_cursor(&mut self, cursor: CursorKind) -> Result<()> {
         if cursor != self.cursor {
@@ -557,10 +712,11 @@ impl Stage {
     /// What a press at `at` would pick, which is marked: nothing with the
     /// light tool, which picks nothing.
     fn hover_at(&self, at: PointerAt) -> Option<NodeId> {
-        if self.tool != Tool::Select {
-            return None;
+        match self.tool {
+            Tool::Light => None,
+            Tool::Points if self.grab_at(at).is_some() => None,
+            Tool::Select | Tool::Points => self.hit(at).and_then(|hit| hit.node),
         }
-        self.hit(at).and_then(|hit| hit.node)
     }
 
     /// The selection's handles, and the nodes they act on: one node's own,
@@ -590,6 +746,14 @@ impl Stage {
         if self.tool == Tool::Light {
             return self.set_cursor(CursorKind::Crosshair);
         }
+        if self.tool == Tool::Points {
+            return self.set_cursor(match self.grab_at(at) {
+                Some(Grab::Point(_) | Grab::Handle(..)) => CursorKind::Move,
+                Some(Grab::Edge(..)) => CursorKind::Pointer,
+                None if self.hover.is_some() => CursorKind::Pointer,
+                None => CursorKind::Default,
+            });
+        }
         let Some(hit) = self.hit(at) else { return Ok(()) };
         let grip = self.selection_handles().and_then(|(handles, _)| {
             let grip = handles.grip_at(self.screen(at), hit.view, self.scale as f32)?;
@@ -607,7 +771,7 @@ impl Stage {
 
     /// Drops a move, scale, or rotate in progress, and its preview.
     fn cancel_edit(&mut self) {
-        if matches!(self.gesture, Some(Gesture::Edit(_))) {
+        if matches!(self.gesture, Some(Gesture::Edit(_) | Gesture::Points(_))) {
             self.gesture = None;
             self.dirty = true;
         }
@@ -625,7 +789,9 @@ impl Stage {
         let point = framing.view.inverse().transform_point2(Vec2::new(at.x, at.y) * self.scale as f32);
         // The view maps stage units to physical pixels.
         let per_pixel = self.scale as f32 / framing.view.matrix2.x_axis.x;
-        let node = picker.pick(&shown.scene, point, at.modifiers.ctrl, PICK_SLOP * per_pixel);
+        // Points are a shape's, so that tool reaches into groups.
+        let deep = at.modifiers.ctrl || self.tool == Tool::Points;
+        let node = picker.pick(&shown.scene, point, deep, PICK_SLOP * per_pixel);
         let origin = shown.origin.unwrap_or(Vec2::ZERO);
         Some(Hit { comp: shown.comp, node, point, per_pixel, view: framing.view, origin })
     }
@@ -735,6 +901,13 @@ impl Stage {
                 self.framing_sent = Some(msg);
             }
         }
+        // And which points are selected, for the tool's buttons.
+        let points = self.points_target().map(|(target, _)| target);
+        let state = points.as_ref().map(|t| t.state(self.points.within(t))).unwrap_or_default();
+        if state != self.points_sent {
+            self.send(&ToTools::Points(state))?;
+            self.points_sent = state;
+        }
         let project = shown_project(&self.gesture, &self.host);
         let (Some(t), Some(project), Some(framing)) = (self.target.as_mut(), project, framing) else {
             return Ok(());
@@ -777,17 +950,22 @@ impl Stage {
         // One selected node gets its handles instead of a box.
         let handles = match selected[..] {
             [] => None,
+            _ if self.tool == Tool::Points => None,
             [node] if picker.draws_only_lights(&shown.scene, node) => None,
             [node] => handles_for(&picker, &shown.scene, node, view, self.scale as f32),
             _ => shared_handles_for(&picker, &shown.scene, &selected, view, self.scale as f32),
         };
         let single = handles.as_ref().filter(|h| !h.corners_only);
-        let boxed = marks.filter(|(n, color)| !(single.is_some() && *color == SELECTION && selected == [*n]));
+        let bare = single.is_some() || points.is_some();
+        let boxed = marks.filter(|(n, color)| !(bare && *color == SELECTION && selected == [*n]));
         overlay.extend(boxed.filter_map(|(n, color)| {
             Some(Overlay::Box { rect: picker.bounds(&shown.scene, n)?, color, outset: BOX_OUTSET })
         }));
         if let Some(handles) = &handles {
             overlay.extend(handles.overlay());
+        }
+        if let Some(target) = &points {
+            overlay.extend(target.marks(self.points.within(target), view, self.scale as f32));
         }
         if let Some((rect, _)) = marquee {
             overlay.push(Overlay::Fill { rect, color: MARQUEE });
@@ -862,6 +1040,25 @@ enum Gesture {
     /// Pressed with the light tool: a light placed at the press, its
     /// radius following a drag. Boxed: it holds the preview project.
     Place(Box<Placing>),
+    /// Pressed with the Points tool on a point, handle, or edge (DE-4).
+    /// Boxed: it holds the preview project.
+    Points(Box<PointsGesture>),
+}
+
+/// A press or drag with the Points tool, what releasing it commits, and the
+/// document with that in.
+struct PointsGesture {
+    drag: PointDrag,
+    command: Option<Command>,
+    preview: Option<Preview>,
+}
+
+/// The shape `target` names, in `project`.
+fn shape_of<'p>(project: &'p Project, target: &Points) -> Option<&'p backstage_core::Shape> {
+    match &project.compositions.get(&target.comp)?.nodes.get(&target.node)?.kind {
+        backstage_core::NodeKind::Shape(shape) => Some(shape),
+        _ => None,
+    }
 }
 
 /// The light tool's press (DE-40): where the light goes, and the document
@@ -968,6 +1165,25 @@ struct Preview {
     undo: Option<Command>,
 }
 
+impl Preview {
+    /// Shows `document` with `command` in place of the one shown before:
+    /// the project to draw.
+    fn show<'p>(
+        preview: &'p mut Option<Preview>,
+        document: &Project,
+        command: &Option<Command>,
+    ) -> &'p Project {
+        let preview = preview.get_or_insert_with(|| Preview { project: document.clone(), undo: None });
+        if let Some(undo) = preview.undo.take() {
+            undo.apply(&mut preview.project).expect("undoing the last preview step");
+        }
+        if let Some(command) = command {
+            preview.undo = command.apply(&mut preview.project).ok();
+        }
+        &preview.project
+    }
+}
+
 /// What an edit drag does.
 enum DragKind {
     /// The whole selection follows the pointer.
@@ -1036,13 +1252,7 @@ impl EditDrag {
                 edit::transform_nodes(document, self.comp, &at, &self.nodes, centre - self.origin, swept, 1.0)
             }
         };
-        let preview = self.preview.get_or_insert_with(|| Preview { project: document.clone(), undo: None });
-        if let Some(undo) = preview.undo.take() {
-            undo.apply(&mut preview.project).expect("undoing the last preview step");
-        }
-        if let Some(command) = &self.command {
-            preview.undo = command.apply(&mut preview.project).ok();
-        }
+        Preview::show(&mut self.preview, document, &self.command);
     }
 }
 
@@ -1087,6 +1297,7 @@ fn shown_project<'a>(gesture: &'a Option<Gesture>, host: &'a host::DocumentHost)
     match gesture {
         Some(Gesture::Edit(drag)) if drag.preview.is_some() => drag.preview.as_ref().map(|p| &p.project),
         Some(Gesture::Place(placing)) => Some(&placing.preview),
+        Some(Gesture::Points(drag)) if drag.preview.is_some() => drag.preview.as_ref().map(|p| &p.project),
         _ => host.project(),
     }
 }

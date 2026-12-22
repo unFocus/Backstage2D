@@ -213,7 +213,8 @@ starts, the files of any owner whose lock is free (a process that died).
 - **Double-click** a composition in the Library, or an instance in the timeline's outliner,
   to edit that composition; the breadcrumb over the stage goes back.
 - **Arrow keys:** nudge the selection by 1 px, or 10 with Shift (animated
-  properties get a key at the playhead, as stage drags do).
+  properties get a key at the playhead, as stage drags do). With points
+  selected (the Points tool), they nudge those.
 - **Ctrl+'** (`⌘'` on macOS): grid snapping on or off (the grid shows while it's on; set
   the spacing in the Properties panel's document view).
 - **Ctrl+L** (`⌘L` on macOS): View → Next View: a lit project's stage
@@ -225,7 +226,10 @@ starts, the files of any owner whose lock is free (a process that died).
   The numeric keypad's +, -, 0, and 1 work too.
   The view bar at the stage's bottom right has these too, and the preview
   light.
-- **V / L:** the tool strip at the stage's left edge: Select, or Light.
+- **V / A / L:** the tool strip at the stage's left edge: Select, Points, or
+  Light.
+- **Delete** (or Backspace), with the Points tool and the stage focused:
+  deletes the selected points.
 
 On the stage:
 - **Wheel** (or two fingers on a touchpad) pans, with Shift sideways;
@@ -249,6 +253,12 @@ On the stage:
   dashed ring inside. With the **Light tool** (L), a click places a light
   on top of the edited composition, and a drag sets its radius; the tool
   stays until V.
+- With the **Points tool** (A), click a shape (inside a group too), then drag
+  its points, its edges (which bend), or a selected point's handles.
+  Shift+click selects several points; a click on an edge selects its ends.
+  **Alt+click** adds a point on an edge or switches a point between corner
+  and smooth, and **Alt+drag** moves one handle alone. The bar at the
+  stage's top left has the same without Alt.
 
 These step aside while a text field or spin button has focus, or a popover
 is open (`keys_belong_to_focus` in `app.rs`).

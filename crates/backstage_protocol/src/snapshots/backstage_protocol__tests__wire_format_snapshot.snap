@@ -2,8 +2,8 @@
 source: crates/backstage_protocol/src/lib.rs
 expression: out
 ---
-PROTOCOL_VERSION = 17
-Hello { version: 17 } => 0011
+PROTOCOL_VERSION = 18
+Hello { version: 18 } => 0012
 Resize { width: 1920, height: 1080, scale: 1.25 } => 01800fb808000000000000f43f
 Pointer(Move(PointerAt { x: 10.5, y: 20.0, modifiers: Modifiers { shift: false, ctrl: false, alt: false } })) => 0200000028410000a041000000
 Pointer(Down(PointerAt { x: 1.0, y: 2.0, modifiers: Modifiers { shift: true, ctrl: false, alt: true } })) => 02010000803f00000040010001
@@ -20,9 +20,15 @@ Prefs { prefs: EditorPrefs { time_grid: TimeGrid { ticks_per_second: 60 }, time_
 Transport { composition: None, animation: None, time: 0s, playing: false } => 07000002307300
 Tool(Select) => 0b00
 Tool(Light) => 0b01
-Zoom { id: 1, zoom: Fit } => 0c0100
-Zoom { id: 300, zoom: At { center: (275.0, 200.5), scale: 8.0 } } => 0cac0201008089430080484300000041
-Hello { version: 17, pid: 4242, adapter: "gpu" } => 0011922103677075
+Tool(Points) => 0b02
+Points(Add) => 0c00
+Points(Delete) => 0c01
+Points(Corner) => 0c02
+Points(Smooth) => 0c03
+Points(Nudge(1.0, -10.0)) => 0c040000803f000020c1
+Zoom { id: 1, zoom: Fit } => 0d0100
+Zoom { id: 300, zoom: At { center: (275.0, 200.5), scale: 8.0 } } => 0dac0201008089430080484300000041
+Hello { version: 18, pid: 4242, adapter: "gpu" } => 0012922103677075
 Surface { generation: 2, path: "/run/x", width: 640, height: 480, stride: 2560 } => 0102062f72756e2f788005e0038014
 FrameReady { generation: 2, slot: 1, seq: 300 } => 020201ac02
 Log("hi") => 03026869
@@ -39,3 +45,4 @@ Cursor(Default) => 0a00
 Cursor(ResizeNwse) => 0a05
 Cursor(Rotate) => 0a07
 Cursor(Crosshair) => 0a08
+Points(PointsState { shape: true, selected: 2, add: true, delete: true, corner: false, smooth: true }) => 0b010201010001

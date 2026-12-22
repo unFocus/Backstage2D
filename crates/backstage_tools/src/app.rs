@@ -14,6 +14,7 @@ use crate::smoke::{self, SmokeStep, SmokeTest};
 use crate::stage_view::StageView;
 use crate::supervisor::{StageEvent, Supervisor};
 use crate::timeline::{Playhead, Timeline, TimelineModel, TimelineMsg, TimelineOutput, pick_animation};
+use crate::tool_options::{ToolOptions, ToolOptionsModel};
 use crate::tools::{self, ToolState, ToolStrip, ToolStripMsg, ToolStripOutput};
 use crate::tree;
 use crate::ui_driver::UiDriver;
@@ -26,7 +27,9 @@ use backstage_core::{
     Animation, AssetFiles, AssetId, CompId, EditorPrefs, Entry, MaterialId, NodeId, NodeKind, Project, Time,
     TimeGrid, Vec2, ViewMode,
 };
-use backstage_protocol::{CursorKind, Modifiers, PointerAt, PointerEvent, ToStage, Tool};
+use backstage_protocol::{
+    CursorKind, Modifiers, PointerAt, PointerEvent, PointsAction, PointsState, ToStage, Tool,
+};
 use gtk::{gdk, gio, glib, prelude::*};
 use relm4::actions::{AccelsPlus, ActionName, RelmAction};
 use relm4::prelude::*;
@@ -213,6 +216,9 @@ pub struct App {
     properties: Controller<Properties>,
     /// The tool strip at the stage's left edge.
     tool_strip: Controller<ToolStrip>,
+    tool_options: Controller<ToolOptions>,
+    /// The points selected on the stage (DE-4), as it last said.
+    points: PointsState,
     /// The tool: the editor's, which the stage mirrors (ADR 0005).
     tools: ToolState,
     /// The selected nodes of the edited composition, in order, the last
@@ -297,6 +303,8 @@ pub enum AppMsg {
     PreviewLight(bool),
     /// V, L, or the tool strip: what a press on the stage does.
     SetTool(Tool),
+    /// A button or key of the Points tool.
+    Points(PointsAction),
     /// Arrow keys: move the selection by this many stage pixels.
     Nudge(f32, f32),
     Timeline(TimelineOutput),
@@ -563,7 +571,7 @@ impl SimpleComponent for App {
                                     },
                                 },
                                 add_overlay: &view_bar_widget,
-                                add_overlay: crumbs_widget,
+                                add_overlay: &top_left,
                                 add_overlay = &gtk::Label {
                                     add_css_class: "backstage-stage-status",
                                     set_halign: gtk::Align::Start,
@@ -631,6 +639,8 @@ impl SimpleComponent for App {
             timeline: Timeline::builder().launch(()).forward(sender.input_sender(), AppMsg::Timeline),
             playhead: Playhead::new(None),
             properties: Properties::builder().launch(()).forward(sender.input_sender(), AppMsg::Properties),
+            tool_options: ToolOptions::builder().launch(()).forward(sender.input_sender(), AppMsg::Points),
+            points: PointsState::default(),
             tool_strip: ToolStrip::builder().launch(()).forward(sender.input_sender(), |out| match out {
                 ToolStripOutput::Chose(tool) => AppMsg::SetTool(tool),
             }),
@@ -676,13 +686,21 @@ impl SimpleComponent for App {
         let library_widget = model.library.widget().clone();
         let tool_strip_widget = model.tool_strip.widget().clone();
         let view_bar_widget = model.view_bar.widget().clone();
+        // Over the stage's top left: where you are, then the tool's options.
+        let top_left = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        top_left.set_halign(gtk::Align::Start);
+        top_left.set_valign(gtk::Align::Start);
+        top_left.set_margin_start(8);
+        top_left.set_margin_top(8);
+        let options = model.tool_options.widget();
+        options.set_halign(gtk::Align::Start);
         let pinched = Rc::new(Cell::new((1.0, None)));
         let crumbs_widget = &model.crumbs;
         crumbs_widget.add_css_class("backstage-crumbs");
         crumbs_widget.set_halign(gtk::Align::Start);
-        crumbs_widget.set_valign(gtk::Align::Start);
-        crumbs_widget.set_margin_start(8);
-        crumbs_widget.set_margin_top(8);
+        top_left.append(crumbs_widget);
+        top_left.append(options);
+        model.stage_view.add_controller(delete_points(&sender));
         let hamburger = menubar(false);
         let widgets = view_output!();
         // The timeline (with its outliner) starts TIMELINE_H tall, whatever
@@ -792,6 +810,9 @@ impl SimpleComponent for App {
             AppMsg::Undo => self.submit(Entry::Undo),
             AppMsg::Redo => self.submit(Entry::Redo),
             AppMsg::SetTool(tool) => self.set_tool(tool),
+            AppMsg::Points(action) => {
+                self.points_action(action);
+            }
             AppMsg::Nudge(dx, dy) => self.update_nudge(dx, dy),
             AppMsg::Timeline(out) => self.on_timeline(out),
             AppMsg::TogglePlay => self.toggle_play(),
@@ -1399,7 +1420,23 @@ impl App {
         if let Some(msg) = self.tools.set(tool) {
             self.supervisor.send(&msg);
             self.status = tool_status(tool).to_owned();
+            self.show_tool_options();
         }
+    }
+
+    fn show_tool_options(&self) {
+        let open = self.copy.is_some();
+        self.tool_options.emit(ToolOptionsModel { open, tool: self.tools.tool(), points: self.points });
+    }
+
+    /// Does `action` to the points selected on the stage: whether there
+    /// are any.
+    fn points_action(&mut self, action: PointsAction) -> bool {
+        let any = self.tools.tool() == Tool::Points && self.points.selected > 0;
+        if any {
+            self.supervisor.send(&ToStage::Points(action));
+        }
+        any
     }
 
     fn set_prefs(&mut self, change: impl FnOnce(&mut EditorPrefs)) {
@@ -1470,6 +1507,8 @@ impl App {
         self.supervisor.stop();
         self.stage_ready = false;
         self.stage_held = false;
+        self.points = PointsState::default();
+        self.show_tool_options();
         self.zoom.clear();
         self.panning = Panning::default();
         self.cursor = CursorKind::default();
@@ -2058,6 +2097,9 @@ impl App {
     /// The arrow keys: moves the selection by (dx, dy) stage pixels, as a
     /// drag on the stage would (keying what's animated, ADR 0006).
     fn update_nudge(&mut self, dx: f32, dy: f32) {
+        if self.points_action(PointsAction::Nudge(dx, dy)) {
+            return;
+        }
         let (Some(copy), Some(comp)) = (&self.copy, self.edited()) else { return };
         let at = At { anim: self.playhead.animation, clock: self.playhead.clock(Instant::now()) };
         let project = copy.document().project();
@@ -2068,6 +2110,8 @@ impl App {
 
     fn start_stage(&mut self, sender: &ComponentSender<Self>, manual: bool) {
         self.stage_ready = false;
+        self.points = PointsState::default();
+        self.show_tool_options();
         self.health.started(Instant::now(), manual);
         self.status = "Stage starting…".into();
         let input = sender.input_sender().clone();
@@ -2216,6 +2260,10 @@ impl App {
                     self.run_smoke_step(Some(step), sender);
                 }
             }
+            StageEvent::Points(points) => {
+                self.points = points;
+                self.show_tool_options();
+            }
             StageEvent::Cursor(cursor) => {
                 self.cursor = cursor;
                 self.show_cursor();
@@ -2243,7 +2291,7 @@ impl App {
 
 /// Ctrl+Z / Ctrl+Shift+Z, Enter to play or pause, Escape to cancel a stage
 /// drag or deselect, Ctrl+' for grid snapping, Ctrl+= / Ctrl+- / Ctrl+0 /
-/// Ctrl+1 to zoom, the tools' keys (V, L), and the arrow keys to nudge
+/// Ctrl+1 to zoom, the tools' keys (V, A, L), and the arrow keys to nudge
 /// the selection (1 px, or 10 px with Shift). Capture
 /// phase, so focused buttons don't swallow the arrows; but a text field or
 /// spin button being typed in, or an open popover (a dropdown's list),
@@ -2319,6 +2367,21 @@ fn shortcuts(sender: &ComponentSender<App>) -> gtk::ShortcutController {
         controller
             .add_shortcut(gtk::Shortcut::new(gtk::ShortcutTrigger::parse_string(&trigger), Some(callback)));
     }
+    controller
+}
+
+/// Delete or Backspace on the stage deletes the selected points. Only while
+/// the stage has the focus: in the Library, Delete removes a row.
+fn delete_points(sender: &ComponentSender<App>) -> gtk::EventControllerKey {
+    let controller = gtk::EventControllerKey::new();
+    let s = sender.clone();
+    controller.connect_key_pressed(move |_, key, _, _| {
+        if !matches!(key, gdk::Key::Delete | gdk::Key::KP_Delete | gdk::Key::BackSpace) {
+            return glib::Propagation::Proceed;
+        }
+        s.input(AppMsg::Points(PointsAction::Delete));
+        glib::Propagation::Stop
+    });
     controller
 }
 
@@ -2475,6 +2538,7 @@ fn view_status(prefs: &EditorPrefs, lit: bool, light: bool) -> String {
 fn tool_status(tool: Tool) -> &'static str {
     match tool {
         Tool::Select => "Select: click to pick, drag to move",
+        Tool::Points => "Points: click a shape, then drag its points and edges",
         Tool::Light => "Light: click to place a light, or drag to set its radius",
     }
 }

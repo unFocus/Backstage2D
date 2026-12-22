@@ -4,6 +4,8 @@
 //! stage mirrors it (ADR 0005): session state, never saved.
 //!
 //! - Select (V): select, move, scale, and rotate.
+//! - Points (A): move points and bend edges (DE-4), with a bar of its own
+//!   (`tool_options.rs`).
 //! - Light (L): a click places a light, a drag sets its radius (DE-40).
 
 use backstage_protocol::{ToStage, Tool};
@@ -29,16 +31,19 @@ pub enum Icon {
     Named(&'static str),
     /// Flash's selection arrow.
     Arrow,
+    /// Flash's Subselection: the same arrow, hollow.
+    HollowArrow,
 }
 
 /// The strip's tools, top to bottom.
-pub fn strip() -> [ToolInfo; 2] {
+pub fn strip() -> [ToolInfo; 3] {
     Tool::ALL.map(info)
 }
 
 pub fn info(tool: Tool) -> ToolInfo {
     match tool {
         Tool::Select => ToolInfo { tool, name: "Select", key: "v", icon: Icon::Arrow },
+        Tool::Points => ToolInfo { tool, name: "Points", key: "a", icon: Icon::HollowArrow },
         Tool::Light => {
             ToolInfo { tool, name: "Light", key: "l", icon: Icon::Named("display-brightness-symbolic") }
         }
@@ -119,7 +124,8 @@ impl SimpleComponent for ToolStrip {
             let button = gtk::ToggleButton::new();
             match info.icon {
                 Icon::Named(name) => button.set_icon_name(name),
-                Icon::Arrow => button.set_child(Some(&arrow_icon())),
+                Icon::Arrow => button.set_child(Some(&arrow_icon(true))),
+                Icon::HollowArrow => button.set_child(Some(&arrow_icon(false))),
             }
             button.set_tooltip_text(Some(&tooltip(&info)));
             button.update_property(&[gtk::accessible::Property::Label(info.name)]);
@@ -156,12 +162,12 @@ impl SimpleComponent for ToolStrip {
 }
 
 /// A 16 px pointer arrow in the theme's foreground colour, the size of a
-/// symbolic icon.
-fn arrow_icon() -> gtk::DrawingArea {
+/// symbolic icon: solid, or only its outline.
+fn arrow_icon(solid: bool) -> gtk::DrawingArea {
     let area = gtk::DrawingArea::new();
     area.set_content_width(16);
     area.set_content_height(16);
-    area.set_draw_func(|area, cr, _, _| {
+    area.set_draw_func(move |area, cr, _, _| {
         let c = area.color();
         cr.set_source_rgba(c.red() as f64, c.green() as f64, c.blue() as f64, c.alpha() as f64);
         // Tip at the top left; a notch where the tail leaves the head.
@@ -172,7 +178,12 @@ fn arrow_icon() -> gtk::DrawingArea {
             cr.line_to(x, y);
         }
         cr.close_path();
-        let _ = cr.fill();
+        if solid {
+            let _ = cr.fill();
+        } else {
+            cr.set_line_width(1.2);
+            let _ = cr.stroke();
+        }
     });
     area
 }

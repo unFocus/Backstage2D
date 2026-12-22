@@ -1455,3 +1455,204 @@ fn the_cursor_follows_a_zoom_under_a_still_pointer() {
     assert_eq!(zoom(centre_of(ids::GROUND).into()), CursorKind::Pointer);
     assert_eq!(zoom((275.0, 1000.0)), CursorKind::Default);
 }
+
+/// Where the ground's points are on the stage, in `project`.
+fn ground_points(project: &backstage_core::Project) -> Vec<backstage_core::Vec2> {
+    use backstage_core::{NodeKind, World, evaluate, outline::Outline};
+    let scene = evaluate(project, &World::default(), Time::ZERO);
+    let item = scene.items.iter().find(|i| i.top == ids::GROUND).unwrap();
+    let NodeKind::Shape(shape) = &project.compositions[&ids::STAGE].nodes[&ids::GROUND].kind else {
+        panic!()
+    };
+    let outline = Outline::of(&shape.paths[0].path);
+    outline.contours[0].points().iter().map(|&p| item.transform.transform_point2(p)).collect()
+}
+
+/// `project` after the one edit among `edits`, which only changed the
+/// ground's art.
+fn edited(project: &backstage_core::Project, edits: &[ToTools]) -> backstage_core::Project {
+    let command = drag_commit(edits);
+    assert!(matches!(command, Command::SetNodeKind { node: ids::GROUND, .. }), "{command:?}");
+    Document::replay(project.clone(), &[Entry::Do(command)]).unwrap().project().clone()
+}
+
+/// The latest `ToTools::Points` once `ok` holds.
+fn points_state(
+    stage: &mut StageHarness,
+    ok: impl Fn(&backstage_protocol::PointsState) -> bool,
+) -> backstage_protocol::PointsState {
+    stage.recv_until(|m| match m {
+        ToTools::Points(state) if ok(state) => Some(*state),
+        _ => None,
+    })
+}
+
+/// The Points tool, with the ground picked: its inside pressed.
+fn ready_to_edit_points() -> StageHarness {
+    use backstage_protocol::{Modifiers, Tool};
+    let mut stage = ready_to_click();
+    stage.send(&ToStage::Tool(Tool::Points));
+    click(&mut stage, centre_of(ids::GROUND), Modifiers::default());
+    assert_eq!(edits(&mut stage), picked(vec![ids::GROUND], backstage_protocol::PickMode::Replace));
+    let state = points_state(&mut stage, |s| s.shape);
+    assert_eq!(state.selected, 0);
+    stage
+}
+
+#[test]
+fn dragging_a_point_moves_it_as_one_undoable_edit() {
+    use backstage_core::Vec2;
+    use backstage_protocol::Modifiers;
+    let mut stage = ready_to_edit_points();
+    let start = sample::bounce();
+    let before = ground_points(&start);
+    let to = before[0] + Vec2::new(40.0, -30.0);
+    drag(&mut stage, before[0], to, Modifiers::default());
+    let after = ground_points(&edited(&start, &edits(&mut stage)));
+    assert!(after[0].abs_diff_eq(to, 1e-2), "{after:?}");
+    assert_eq!(after[1..], before[1..]);
+    assert!(matches!(stage.submit(1, Entry::Undo), ToTools::Committed { .. }), "one entry");
+
+    // Shift adds a point, and both move.
+    let shift = Modifiers { shift: true, ..Default::default() };
+    click(&mut stage, before[0], Modifiers::default());
+    click(&mut stage, before[1], shift);
+    assert_eq!(edits(&mut stage), [], "clicks edit nothing");
+    drag(&mut stage, before[1], before[1] + Vec2::new(0.0, -20.0), Modifiers::default());
+    let after = ground_points(&edited(&start, &edits(&mut stage)));
+    for i in 0..2 {
+        assert!(after[i].abs_diff_eq(before[i] + Vec2::new(0.0, -20.0), 1e-2), "{after:?}");
+    }
+}
+
+#[test]
+fn dragging_an_edge_bends_it_live_and_escape_puts_it_back() {
+    use backstage_core::{NodeKind, Vec2, outline::Outline};
+    use backstage_protocol::Modifiers;
+    let mut stage = ready_to_edit_points();
+    let start = sample::bounce();
+    let p = ground_points(&start);
+    let mid = (p[0] + p[1]) / 2.0;
+    // One place the drag's first step reaches, and one only the next does.
+    let to = mid - Vec2::new(0.0, 60.0);
+    let (near, inside) = (mid + Vec2::new(15.0, -15.0), mid + Vec2::new(15.0, -45.0));
+    let bare = {
+        let (x, y) = stage_to_view(VIEW, inside);
+        stage.next_frame().pixel(x as u32, y as u32)
+    };
+    press_and_move(&mut stage, mid, mid.lerp(to, 0.5));
+    assert!(frames_show(&mut stage, near, |p| p != bare), "the first step shows");
+    let (x, y) = stage_to_view(VIEW, to);
+    stage.send(&move_to(x, y));
+    assert!(frames_show(&mut stage, inside, |p| p != bare), "the bulge shows while dragging");
+    stage.send(&ToStage::CancelGesture);
+    assert!(frames_show(&mut stage, inside, |p| p == bare), "and goes");
+    release(&mut stage, to);
+    assert_eq!(edits(&mut stage), []);
+
+    drag(&mut stage, mid, to, Modifiers::default());
+    let after = edited(&start, &edits(&mut stage));
+    assert_eq!(ground_points(&after), p, "its ends stay");
+    let NodeKind::Shape(shape) = &after.compositions[&ids::STAGE].nodes[&ids::GROUND].kind else { panic!() };
+    assert!(!Outline::of(&shape.paths[0].path).contours[0].is_line(0));
+}
+
+#[test]
+fn alt_adds_and_switches_points_and_the_buttons_act_on_them() {
+    use backstage_core::Vec2;
+    use backstage_protocol::{Modifiers, PointsAction};
+    let alt = Modifiers { alt: true, ..Default::default() };
+    let mut stage = ready_to_edit_points();
+    let start = sample::bounce();
+    let p = ground_points(&start);
+    let spot = p[0].lerp(p[1], 0.25);
+    click(&mut stage, spot, alt);
+    let added = edited(&start, &edits(&mut stage));
+    let points = ground_points(&added);
+    assert_eq!(points.len(), p.len() + 1);
+    assert!(points[1].abs_diff_eq(spot, 0.5), "{points:?}");
+    let state = points_state(&mut stage, |s| s.selected == 1);
+    assert!(state.smooth && state.add && !state.corner, "the new point is selected: {state:?}");
+
+    // Smooth, by its button, then a corner again, by Alt.
+    stage.send(&ToStage::Points(PointsAction::Smooth));
+    let smooth = edited(&added, &edits(&mut stage));
+    let state = points_state(&mut stage, |s| s.corner);
+    assert!(!state.smooth);
+    click(&mut stage, spot, alt);
+    let corner = edited(&smooth, &edits(&mut stage));
+    assert_eq!(corner, added, "its edges are straight again");
+
+    stage.send(&ToStage::Points(PointsAction::Nudge(0.0, -10.0)));
+    let nudged = edited(&corner, &edits(&mut stage));
+    assert!(ground_points(&nudged)[1].abs_diff_eq(points[1] - Vec2::new(0.0, 10.0), 1e-2));
+    stage.send(&ToStage::Points(PointsAction::Delete));
+    let deleted = edited(&nudged, &edits(&mut stage));
+    assert_eq!(ground_points(&deleted), p);
+    stage.send(&ToStage::Points(PointsAction::Delete));
+    assert_eq!(edits(&mut stage), [], "no points left selected, and never the node");
+}
+
+#[test]
+fn alt_pressed_while_dragging_a_handle_frees_it_from_its_partner() {
+    use backstage_core::{NodeKind, Project, Vec2, outline::Outline, outline::Side};
+    use backstage_protocol::{Modifiers, PointsAction};
+    let contour = |project: &Project| {
+        let NodeKind::Shape(shape) = &project.compositions[&ids::STAGE].nodes[&ids::GROUND].kind else {
+            panic!()
+        };
+        Outline::of(&shape.paths[0].path).contours[0].clone()
+    };
+    let mut stage = ready_to_edit_points();
+    let start = sample::bounce();
+    click(&mut stage, ground_points(&start)[0], Modifiers::default());
+    points_state(&mut stage, |s| s.selected == 1);
+    stage.send(&ToStage::Points(PointsAction::Smooth));
+    let smooth = edited(&start, &edits(&mut stage));
+    let before = contour(&smooth);
+    assert!(before.is_smooth(0));
+    // The ground is moved, not turned or scaled.
+    let place = ground_points(&smooth)[0] - before.points()[0];
+    let from = before.handle(0, Side::Out).unwrap() + place;
+    let to = from + Vec2::new(-20.0, -40.0);
+    for alt in [true, false] {
+        // Pressed the other way about: what's held at the release counts.
+        let at = |p, alt| {
+            let (x, y) = stage_to_view(VIEW, p);
+            PointerAt { x, y, modifiers: Modifiers { alt, ..Default::default() } }
+        };
+        stage.send(&ToStage::Pointer(PointerEvent::Down(at(from, !alt))));
+        stage.send(&ToStage::Pointer(PointerEvent::Move(at(from.lerp(to, 0.5), !alt))));
+        stage.send(&ToStage::Pointer(PointerEvent::Move(at(to, alt))));
+        stage.send(&ToStage::Pointer(PointerEvent::Up(at(to, alt))));
+        let after = contour(&edited(&smooth, &edits(&mut stage)));
+        assert_eq!(after.is_smooth(0), !alt);
+        assert_eq!(after.handle(0, Side::In) == before.handle(0, Side::In), alt);
+        assert!(matches!(stage.submit(1, Entry::Undo), ToTools::Committed { .. }));
+    }
+}
+
+#[test]
+fn the_points_tool_reaches_into_groups_and_leaves_locked_shapes() {
+    use backstage_core::{Node, NodeFlags, NodeKind};
+    use backstage_protocol::{Modifiers, PickMode, Tool};
+    let group = NodeId::from_raw(0x9999);
+    let mut stage = ready_to_click();
+    let node = Box::new(Node::new("art", NodeKind::Group));
+    let add = Command::AddNode { comp: ids::STAGE, parent: ids::STAGE_ROOT, index: 0, id: group, node };
+    let into = Command::MoveNode { comp: ids::STAGE, node: ids::GROUND, parent: group, index: 0 };
+    stage.submit(1, Entry::Do(add));
+    stage.submit(2, Entry::Do(into));
+    let ground = centre_of(ids::GROUND);
+    click(&mut stage, ground, Modifiers::default());
+    assert_eq!(edits(&mut stage), picked(vec![group], PickMode::Replace), "the select tool picks the group");
+    stage.send(&ToStage::Tool(Tool::Points));
+    click(&mut stage, ground, Modifiers::default());
+    assert_eq!(edits(&mut stage), picked(vec![ids::GROUND], PickMode::Replace));
+
+    let flags = NodeFlags { locked: true, ..Default::default() };
+    stage.submit(3, Entry::Do(Command::SetNodeFlags { comp: ids::STAGE, node: ids::GROUND, flags }));
+    let p = ground_points(&sample::bounce())[0];
+    drag(&mut stage, p, p + backstage_core::Vec2::new(0.0, -30.0), Modifiers::default());
+    assert!(!edits(&mut stage).iter().any(|m| matches!(m, ToTools::Committed { .. })));
+}

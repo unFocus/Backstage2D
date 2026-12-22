@@ -27,7 +27,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
 /// Bumped on any incompatible change to the messages below.
-pub const PROTOCOL_VERSION: u32 = 17;
+pub const PROTOCOL_VERSION: u32 = 18;
 
 /// Upper bound on a single control message, to reject garbage early. Big
 /// enough for a project snapshot.
@@ -145,6 +145,9 @@ pub enum ToStage {
     /// a press on the stage does. Session state, never saved. Sent on every
     /// change and after every `Load`.
     Tool(Tool),
+    /// Does something to the points selected on the stage (DE-4): a button
+    /// or key of the Points tool. Ignored without any, or during a drag.
+    Points(PointsAction),
     /// How far the editor is zoomed in, and on what, which the stage
     /// mirrors (ADR 0005). Session state, never saved. Sent on every change
     /// and after every `Load` (which fits). Answered with a `Framing`, even
@@ -186,10 +189,44 @@ pub enum Tool {
     /// Place a light (DE-40): a click puts one there, and a drag sets its
     /// radius.
     Light,
+    /// Edit a shape's points and bend its edges (DE-4).
+    Points,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 2] = [Tool::Select, Tool::Light];
+    pub const ALL: [Tool; 3] = [Tool::Select, Tool::Points, Tool::Light];
+}
+
+/// What the Points tool's buttons and keys do to the selected points.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum PointsAction {
+    /// Adds a point halfway along each edge between selected points, or
+    /// after the only one.
+    Add,
+    Delete,
+    /// Takes their handles away.
+    Corner,
+    /// Lines their handles up, making those that are missing.
+    Smooth,
+    /// Moves them, in stage units.
+    Nudge(f32, f32),
+}
+
+/// The Points tool's selection, for its buttons: what each would act on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct PointsState {
+    /// A shape's points are shown.
+    pub shape: bool,
+    /// How many are selected.
+    pub selected: u32,
+    /// `PointsAction::Add` has an edge to add to.
+    pub add: bool,
+    /// Deleting them would leave a shape.
+    pub delete: bool,
+    /// Some selected point has handles to take away.
+    pub corner: bool,
+    /// Some selected point could be smooth and isn't.
+    pub smooth: bool,
 }
 
 /// Pointer input over the stage section, in logical pixels. Only the
@@ -301,6 +338,9 @@ pub enum ToTools {
     /// The pointer cursor for what's under it on the stage. Sent when it
     /// changes.
     Cursor(CursorKind),
+    /// The points selected on the stage, for the Points tool's buttons.
+    /// Sent when it changes (nothing is selected until then).
+    Points(PointsState),
 }
 
 /// Pointer cursors the stage asks for.
@@ -750,6 +790,12 @@ mod tests {
             },
             ToStage::Tool(Tool::Select),
             ToStage::Tool(Tool::Light),
+            ToStage::Tool(Tool::Points),
+            ToStage::Points(PointsAction::Add),
+            ToStage::Points(PointsAction::Delete),
+            ToStage::Points(PointsAction::Corner),
+            ToStage::Points(PointsAction::Smooth),
+            ToStage::Points(PointsAction::Nudge(1.0, -10.0)),
             ToStage::Zoom { id: 1, zoom: Zoom::Fit },
             ToStage::Zoom { id: 300, zoom: Zoom::At { center: (275.0, 200.5), scale: 8.0 } },
         ] {
@@ -773,6 +819,14 @@ mod tests {
             ToTools::Cursor(CursorKind::ResizeNwse),
             ToTools::Cursor(CursorKind::Rotate),
             ToTools::Cursor(CursorKind::Crosshair),
+            ToTools::Points(PointsState {
+                shape: true,
+                selected: 2,
+                add: true,
+                delete: true,
+                corner: false,
+                smooth: true,
+            }),
         ] {
             out += &format!("{msg:?} => {}\n", hex(&msg));
         }

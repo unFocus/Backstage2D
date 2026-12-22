@@ -6,7 +6,7 @@
 use crate::stderr_tail::StderrTail;
 use backstage_core::{CompId, Entry, NodeId};
 use backstage_protocol::{
-    CursorKind, FrameRing, PROTOCOL_VERSION, PickMode, TOKEN_ENV, ToStage, ToTools, Token, link,
+    CursorKind, FrameRing, PROTOCOL_VERSION, PickMode, PointsState, TOKEN_ENV, ToStage, ToTools, Token, link,
     read_message, write_message,
 };
 use gtk::glib;
@@ -63,6 +63,8 @@ pub enum StageEvent {
     },
     /// The cursor the stage wants: see `ToTools::Cursor`.
     Cursor(CursorKind),
+    /// The points selected on the stage: see `ToTools::Points`.
+    Points(PointsState),
     /// Nodes picked on the stage: see `ToTools::Picked`.
     Picked {
         comp: CompId,
@@ -282,6 +284,7 @@ fn run_session(
             ToTools::Picked { comp, nodes, mode } => emit(StageEvent::Picked { comp, nodes, mode }),
             ToTools::Framing { origin, scale, zoom } => emit(StageEvent::Framing { origin, scale, zoom }),
             ToTools::Cursor(cursor) => emit(StageEvent::Cursor(cursor)),
+            ToTools::Points(points) => emit(StageEvent::Points(points)),
         }
     }
 }

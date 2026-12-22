@@ -122,7 +122,7 @@ follows, in order.
 | DE-1 | SVG import: paths, fills, strokes, gradients, and groups become a drawing (the roadmap's first step, so real art can be tested before drawing tools exist). See "SVG import" below. | Built (2026-12-11) | Unit tests on fixtures (`crates/backstage_svg/tests/import.rs`); each fixture compared with resvg's rendering, and a golden of an artist-style file (`render.rs`, `tests/golden/brick.png`); the import smoke mode |
 | DE-2 | **Drawing tools:** rectangle, ellipse, line, and pen. Each makes its own shape, with the current fill and stroke. | Proposed | Stage protocol tests; headless UI session (`backstage_uidriver`) |
 | DE-3 | **Combine shapes on request:** union, subtract, and intersect the selected shapes into one. Overlapping alone never changes a shape. | Proposed | Core tests on the model |
-| DE-4 | **Edit points and bend edges:** drag an edge to bend it or a point to move it, with curve handles for precision; add and delete points, and switch one between corner and smooth. Relief layers made from the outline follow it. Works the same on imported art. | Proposed | Core tests; stage protocol tests; golden |
+| DE-4 | **Edit points and bend edges:** drag an edge to bend it or a point to move it, with curve handles for precision; add and delete points, and switch one between corner and smooth. Relief layers made from the outline follow it. Works the same on imported art. The tool strip's **Points** tool (A) picks a shape even inside a group, and shows its outline, its points (a square is a corner, a disc is smooth), and the selected points' handles. Shift-click selects several points, which move together and land on the grid when it's on; the arrow keys nudge them. A click on an edge selects its two ends. Alt-click adds a point on an edge, or switches a point between corner and smooth; Alt while dragging a handle moves it without the other. The tool's options bar does the same without a modifier. Delete removes the selected points: a contour left with too few goes, but never the shape's last, and never the node. Each is one undoable entry, and Escape cancels a drag. A point is smooth when its handles line up (nothing is stored). Points aren't animated: an edit changes the drawing at every time. | Built (2026-12-22) | `outline.rs` tests and proptest (`a_split_keeps_the_curve_and_deleting_the_point_undoes_it`, `random_edits_keep_a_path_sound`); `points.rs` tests; `dragging_a_point_moves_it_as_one_undoable_edit`, `dragging_an_edge_bends_it_live_and_escape_puts_it_back`, `alt_adds_and_switches_points_and_the_buttons_act_on_them`, `the_points_tool_reaches_into_groups_and_leaves_locked_shapes` (stage protocol); golden `point_marks`; headless session |
 | DE-5 | A **shape builder:** drag across the regions that overlapping shapes make, to join them or remove them. | Proposed | Core tests; headless UI session |
 | DE-6 | Paint a path's fill (solid or gradient) with a bucket. | Proposed | Core tests |
 | DE-7 | Something that keeps shapes from merging. | Dropped (2026-12-18): shapes never merge by themselves | — |
@@ -206,7 +206,8 @@ publishing leaves it out.
   each other where a browser wouldn't.
 
 ## Authoring today
-There are no drawing tools. Art comes from:
+There are no drawing tools yet: the Points tool reshapes what's there (DE-4).
+Art comes from:
 - Rust: `sample.rs`, the brick breaker's `project.rs`, and the
   experiment's hand-written coordinates (which gave stiff art: the reason
   SVG import is first).

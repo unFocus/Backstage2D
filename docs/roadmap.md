@@ -494,6 +494,15 @@ its milestone or "Later".
   (with frame rendering kept for lavapipe and local Metal), and Windows and
   macOS CI run them.
 
+- **Flipbook drawings' points can't be edited** (`Target::of` in
+  `backstage_stage/src/points.rs`): the Points tool takes shape nodes only.
+  Done: it edits the drawing shown at the playhead, with a stage protocol
+  test.
+- **No marquee around points** (`press_points` in
+  `backstage_stage/src/main.rs`): several points are selected one Shift-click
+  at a time. Done: with the Points tool, a drag from empty space selects the
+  points inside it (Shift adds).
+
 ### From here: four genre templates
 Backstage2D is now a 2D game engine ([ADR 0008](adr/0008-game-runtime.md)).
 Each milestone below ends with an original template game, shipped as a
@@ -580,15 +589,14 @@ on its own:
   Entering a lit composition doesn't turn the light on by itself (decided
   2026-12-19), but in one without lights it stays on when the pointer
   leaves (DE-50).
-- [ ] **Edit points and bend edges** (DE-4): vector drawing moved ahead of
-  the rest on 2026-12-18, since making games in the editor depends on it.
-  Done: a tool shows the selected shape's points and curve handles; an edge
-  bends when dragged and a point moves; points are added, deleted, and
-  switched between corner and smooth; imported art works the same. A relief
-  layer keeps its own copy of the outline it was made from, so it has to
-  follow the edit. Measure a drag on a shape with relief: a bake took
-  7–10 ms a shape in ADR 0010's experiment, so it may need a coarser bake
-  while dragging (DE-26).
+- [x] **Edit points and bend edges** (DE-4): the Points tool (A) moves
+  points, handles, and edges of a shape, imported art included; adds,
+  deletes, and switches points between corner and smooth, by Alt or from the
+  tool's options bar (EP-22). Relief layers made from the outline follow it.
+  A relief bake took at most 4 ms a shape in the samples (release build), so
+  a drag bakes in full, and coarsely only for shapes that would take over
+  about 8 ms. Protocol v18; decisions in
+  [ADR 0006's addendum](adr/0006-on-stage-editing.md#addendum-2026-12-22-editing-points).
 - [ ] **Fills and strokes in Properties** (EP-19): a shape's colours,
   gradients, and stroke width come only from its SVG, so a new colour means
   a new import. Done: each path's paint and stroke (width, caps, joins)
@@ -819,6 +827,34 @@ taken so far are in it.
     the generic web runtime keeps every format. Features only add up across
     the dependency graph, so the default turns them all on. Measure each
     decoder's size in the wasm bundle first.
+
+### Before M8: animated drawings
+A drawing's points animated, as Flash animated a vector layer apart from an
+instance (decided 2026-12-22, while planning DE-4; until then a drawing is a
+still, and what's animated is the node or instance that holds it). It
+starts with an ADR, building on
+[ADR 0011](adr/0011-art-with-relief.md#animation-with-care)'s deformers and
+[ADR 0010](adr/0010-render-policies.md)'s policies. What's settled:
+- **Two kinds of animation:** points are keyed on the drawing; transforms,
+  opacity, and colour on the node or instance.
+- **Every key of a drawing has the same points.** Flash didn't ask for that,
+  and guessed what became what. Here adding or deleting a point does it in
+  every key. A tween between unrelated drawings is an authoring tool that
+  matches them up first (DE-62).
+- **Blended at the time that's drawn,** so the frame rate can change at
+  runtime; publishing stores keys, not frames.
+- **State machines** (M8) choose which animation plays and blend from one to
+  the next. Two animations of one drawing can blend, since they share its
+  points; between two drawings a transition cuts or crossfades.
+
+To decide in the ADR:
+- [ ] Which policies moving points get, with sensible defaults rather than
+  every combination: live vector unless told otherwise, frames baked at
+  publish as a choice; still art drawn many times is what caching is for.
+- [ ] Relief on moving points: a bake takes milliseconds a shape, too long
+  for every frame of a game.
+- [ ] How keys of a drawing are stored, and edited with the Points tool at
+  the playhead.
 
 ### M8: sprites and characters → the platformer template
 - [ ] Bitmaps, sprite sheets, and the cached and baked render policies;

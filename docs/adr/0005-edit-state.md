@@ -153,7 +153,7 @@ DE-51 add more view toggles, so this was settled first.
   Accepted: they're local and short-lived.
 
 ## Addendum (2026-12-17): the tool is edit state too
-The tool strip's tool (Select, Light; DE-40) decides what a press on the
+The tool strip's tool (Select, Light, and since 2026-12-22 Points; DE-40, DE-4) decides what a press on the
 stage does, so the stage needs it, like the selection. The editor owns it
 and the stage mirrors it with `ToStage::Tool` (protocol v16), sent on each
 change and after every `Load`. Unlike prefs it's session state: never

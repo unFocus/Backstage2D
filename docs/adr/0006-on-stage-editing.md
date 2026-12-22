@@ -169,6 +169,32 @@ convention). The editor does this with the same `edit::move_nodes`,
 submitting the command as usual, so nudges key animated properties too.
 They replaced the debug nudge.
 
+## Addendum (2026-12-22): editing points
+The Points tool (DE-4) edits one shape's points, handles, and edges with the
+same gesture: a preview on a copy, one command on release, the same
+cancelling.
+
+- **The edits are `backstage_core::outline`'s,** pure functions on a shape.
+  Each becomes a `SetNodeKind` (`edit::edit_points`), so there's no new
+  command. A drawing isn't animated, so no key is written; animating points
+  is a milestone of its own (the roadmap's "Animated drawings").
+- **The points selected are stage state,** like the hover, not edit state:
+  no panel shows them, and they mean nothing once the shape has other
+  points. The stage tells the editor only what the tool's buttons need
+  (`ToTools::Points`), and the editor's buttons and keys act on them through
+  `ToStage::Points` (protocol v18).
+- **Corner or smooth is worked out from the handles,** never stored, so the
+  file format doesn't change and imported art needs no conversion. A little
+  more bend is allowed on very short handles, which an SVG's rounding tilts.
+- **Relief follows by matching:** a layer whose outline equals the path's
+  before the edit gets the same edit. Linking them in the file was the
+  alternative; it would change the format for the same result.
+- **The renderer is told** (`Renderer::redraft_shape`): it caches meshes and
+  relief by a shape's address, which a preview's edits don't change. The
+  relief is baked in full while dragging if that takes under about 8 ms, as
+  every shape in the samples does (at most 4 ms, release build), and
+  coarsely if not, until the release.
+
 ## Alternatives considered
 - **A preview that overrides the drawn scene** (offset each moved item's
   transform) instead of cloning the document. It's cheaper, but not exact
