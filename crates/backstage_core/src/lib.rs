@@ -22,6 +22,7 @@ pub mod io;
 pub mod lighting;
 pub mod movie;
 pub mod node;
+pub mod outline;
 pub mod portable_path;
 pub mod project;
 pub mod rate;

@@ -14,6 +14,7 @@ use crate::geom::{Color, Vec2};
 use crate::id::{AnimId, CompId, NodeId};
 use crate::lighting::Light;
 use crate::node::{Node, NodeKind, Props, Repeat};
+use crate::outline::{self, PointEdit};
 use crate::project::{Composition, Project};
 use crate::time::Time;
 use crate::world::{Mixer, World};
@@ -354,6 +355,17 @@ pub fn place_light(project: &Project, comp: CompId, id: NodeId, at: Vec2, light:
     Some(Command::AddNode { comp, parent: c.root, index, id, node: Box::new(node) })
 }
 
+/// Edits the points of shape `node` (DE-4), and the relief made from them:
+/// a `SetNodeKind`, or `None` if nothing changes or it isn't a shape. A
+/// drawing isn't animated, so there's no playhead in it.
+pub fn edit_points(project: &Project, comp: CompId, node: NodeId, edit: &PointEdit) -> Option<Command> {
+    let NodeKind::Shape(shape) = &project.compositions.get(&comp)?.nodes.get(&node)?.kind else {
+        return None;
+    };
+    let kind = Box::new(NodeKind::Shape(outline::edited(shape, edit)?));
+    Some(Command::SetNodeKind { comp, node, kind })
+}
+
 /// One command for several: `None` for none, the command itself for one.
 fn batch(mut commands: Vec<Command>) -> Option<Command> {
     match commands.len() {
@@ -404,6 +416,20 @@ mod tests {
         assert_eq!(rest(&edited, id), Vec2::new(30.0, 40.0));
         assert_eq!(place_light(&edited, STAGE, id, Vec2::ZERO, light), None, "the id is taken");
         assert_eq!(place_light(&edited, CompId::from_raw(1), NodeId::from_raw(2), Vec2::ZERO, light), None);
+    }
+
+    #[test]
+    fn point_edits_are_one_command_with_an_exact_inverse() {
+        let project = sample::lit();
+        let point = outline::PointId { path: 0, contour: 0, point: 0 };
+        let edit = PointEdit::Move { points: vec![point], delta: Vec2::new(3.3, -1.7) };
+        let command = edit_points(&project, STAGE, GROUND, &edit).unwrap();
+        let mut after = project.clone();
+        let undo = command.apply(&mut after).unwrap();
+        assert_ne!(after, project);
+        undo.apply(&mut after).unwrap();
+        assert_eq!(after, project);
+        assert_eq!(edit_points(&project, STAGE, project.compositions[&STAGE].root, &edit), None);
     }
 
     #[test]
