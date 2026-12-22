@@ -22,7 +22,7 @@ pub use offscreen::{FALLBACK_ENV, adapter_options};
 use backstage_core::{AssetFiles, AssetId, Color, DrawContent, MaterialId, Project, Scene, Shape, ViewMode};
 use bytemuck::{Pod, Zeroable};
 use glam::{Affine2, Vec2};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use wgpu::util::DeviceExt;
 
 /// Background around the stage in the editor.
@@ -109,7 +109,27 @@ pub enum Overlay {
     /// dark and haloed light so it shows on any art, the same size on
     /// screen at any zoom. `color` is opaque.
     LightMarker { at: Vec2, color: [f32; 4] },
+    /// A 1 px line between two stage points: a piece of an outline being
+    /// edited, or a curve handle's arm.
+    Segment { from: Vec2, to: Vec2, color: [f32; 4] },
+    /// A point being edited (DE-4), the same size on screen at any zoom.
+    Point { at: Vec2, kind: PointMark },
 }
+
+/// How a [`Overlay::Point`] looks. White with a blue edge, or all blue
+/// when selected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PointMark {
+    /// A small square.
+    Corner { selected: bool },
+    /// A small disc.
+    Smooth { selected: bool },
+    /// The end of a curve handle: a smaller blue disc.
+    Handle,
+}
+
+/// Half a point's mark across, in logical pixels.
+pub const POINT_HALF: f32 = 3.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HandleKind {
@@ -296,6 +316,9 @@ pub struct Renderer {
     /// Shapes' baked relief (`None`: flat), kept when `meshes` are rebuilt
     /// for another zoom: a bake takes milliseconds.
     reliefs: HashMap<MeshKey, Option<lit::ReliefMap>>,
+    /// Shapes changing every frame, by address: their relief is baked
+    /// coarsely until the cache is cleared.
+    drafts: HashSet<usize>,
     typesetter: text::Typesetter,
     msaa: Option<((u32, u32), wgpu::TextureView)>,
     /// Lit frames' passes, made for the first one (ADR 0010).
@@ -444,6 +467,7 @@ impl Renderer {
             detail: 1.0,
             outline_width: tessellate::OUTLINE_WIDTH,
             reliefs: HashMap::new(),
+            drafts: HashSet::new(),
             typesetter: text::Typesetter::new(),
             msaa: None,
             lit: None,
@@ -455,6 +479,29 @@ impl Renderer {
     pub fn clear_cache(&mut self) {
         self.meshes.clear();
         self.reliefs.clear();
+        self.drafts.clear();
+    }
+
+    /// Meshes are keyed by shape address, which is only meaningful for the
+    /// project that owns them: another one starts afresh.
+    fn set_owner(&mut self, project: &Project) {
+        let owner = project as *const Project as usize;
+        if owner != self.cache_owner {
+            self.clear_cache();
+            self.cache_owner = owner;
+        }
+    }
+
+    /// Forgets what's cached for `shape`, which changed in place in
+    /// `project`, as it does while a drag previews. Until the cache is
+    /// cleared, its relief is baked coarsely, to keep up.
+    pub fn redraft_shape(&mut self, project: &Project, shape: &Shape) {
+        self.set_owner(project);
+        let changed = shape as *const Shape as usize;
+        let keep = |key: &MeshKey| !matches!(key, MeshKey::Shape { addr, .. } if *addr == changed);
+        self.meshes.retain(|key, _| keep(key));
+        self.reliefs.retain(|key, _| keep(key));
+        self.drafts.insert(changed);
     }
 
     /// Drops the meshes made for another zoom: all of them when curves need
@@ -563,13 +610,7 @@ impl Renderer {
         size: (u32, u32),
         frame: &Frame,
     ) {
-        // Meshes are keyed by shape address, which is only meaningful for
-        // the project that owns them.
-        let owner = frame.project as *const Project as usize;
-        if owner != self.cache_owner {
-            self.clear_cache();
-            self.cache_owner = owner;
-        }
+        self.set_owner(frame.project);
         self.typesetter.set_files(frame.assets);
         let settings = &frame.project.settings;
         let framing = frame.framing.unwrap_or_else(|| {
@@ -774,8 +815,10 @@ impl Renderer {
             lit::Lit::new(device, queue, &self.globals_layout, self.format, SAMPLE_COUNT)
         });
         let relief = shape.filter(|_| !outline).and_then(|shape| {
+            let draft = self.drafts.contains(&(shape as *const Shape as usize));
             let map = self.reliefs.entry(key).or_insert_with(|| {
-                relief::bake(shape).map(|relief| lit::Lit::relief(device, queue, &relief))
+                let baked = if draft { relief::bake_draft(shape) } else { relief::bake(shape) };
+                baked.map(|relief| lit::Lit::relief(device, queue, &relief))
             });
             map.as_ref()
         });
@@ -865,6 +908,34 @@ fn overlay_quads(
             }
             Overlay::Circle { center, radius, color, dashed } => {
                 circle_quads(&mut quads, framing, center, radius, scale, color, dashed)
+            }
+            Overlay::Segment { from, to, color } => {
+                let (a, b) = (framing.view.transform_point2(from), framing.view.transform_point2(to));
+                let (d, t) = (b - a, scale.max(1.0) / 2.0);
+                quads.push(Quad {
+                    center: ((a + b) / 2.0).to_array(),
+                    half_size: [d.length() / 2.0 + t, t],
+                    angle: d.y.atan2(d.x),
+                    color,
+                });
+            }
+            Overlay::Point { at, kind } => {
+                let c = framing.view.transform_point2(at);
+                let c = [c.x.floor() + 0.5, c.y.floor() + 0.5];
+                let (half, ring) = (POINT_HALF * scale, scale.max(1.0));
+                let inside = |selected: bool| if selected { SELECTION } else { [1.0; 4] };
+                match kind {
+                    PointMark::Corner { selected } => {
+                        for (h, color) in [(half + ring, SELECTION), (half, inside(selected))] {
+                            quads.push(Quad { center: c, half_size: [h, h], angle: 0.0, color });
+                        }
+                    }
+                    PointMark::Smooth { selected } => {
+                        disc_quads(&mut quads, c, half + ring * 1.5, SELECTION);
+                        disc_quads(&mut quads, c, half + ring * 0.5, inside(selected));
+                    }
+                    PointMark::Handle => disc_quads(&mut quads, c, half, SELECTION),
+                }
             }
             Overlay::LightMarker { at, color } => light_marker_quads(&mut quads, framing, at, scale, color),
             Overlay::Fill { rect, color } => {

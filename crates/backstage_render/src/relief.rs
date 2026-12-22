@@ -17,6 +17,11 @@ use lyon::path::iterator::PathIterator;
 /// [`MAX_SIDE`].
 const TEXELS_PER_UNIT: f32 = 2.0;
 const MAX_SIDE: f32 = 512.0;
+/// The longest side of a map baked while its shape is dragged.
+const DRAFT_SIDE: f32 = 128.0;
+/// The most a bake may measure ([`draft_work`]) and still keep up with a
+/// drag.
+const DRAFT_WORK: f32 = 4e6;
 /// How finely layer outlines are flattened, in local units.
 const LAYER_TOLERANCE: f32 = 0.2;
 /// Light blurs over the finished height soften each hard step into a slope
@@ -211,10 +216,43 @@ pub fn bake(shape: &Shape) -> Option<Relief> {
     bake_layers(&shape.relief, MAX_SIDE)
 }
 
+/// [`bake`] for a shape changing every frame: the same map, unless it
+/// would take too long to keep up, and then a coarser one.
+pub fn bake_draft(shape: &Shape) -> Option<Relief> {
+    let layers = flatten(&shape.relief);
+    let slow = draft_work(&layers) > DRAFT_WORK;
+    bake_flat(&layers, if slow { DRAFT_SIDE } else { MAX_SIDE })
+}
+
+/// How much a full bake of `layers` measures: each layer's texels times its
+/// outline's segments.
+fn draft_work(layers: &[Layer]) -> f32 {
+    let work = |layer: &Layer| {
+        let (lo, hi) = layer.bounds()?;
+        let size = hi - lo;
+        let texels = TEXELS_PER_UNIT.min(MAX_SIDE / size.max_element().max(1.0));
+        let segments = match layer {
+            Layer::Solid { outline, .. } | Layer::Over { outline, .. } | Layer::Soft { outline, .. } => {
+                outline.0.len()
+            }
+            Layer::Line { points, .. } => points.len(),
+        };
+        Some(size.x * size.y * texels * texels * segments as f32)
+    };
+    layers.iter().filter_map(work).sum()
+}
+
 /// [`bake`] for `layers`, with the map's longest side at most `max_side`
 /// texels.
 pub fn bake_layers(layers: &[ReliefLayer], max_side: f32) -> Option<Relief> {
-    let layers: Vec<Layer> = layers.iter().map(Layer::of).collect();
+    bake_flat(&flatten(layers), max_side)
+}
+
+fn flatten(layers: &[ReliefLayer]) -> Vec<Layer> {
+    layers.iter().map(Layer::of).collect()
+}
+
+fn bake_flat(layers: &[Layer], max_side: f32) -> Option<Relief> {
     let (min, max) =
         layers.iter().filter_map(Layer::bounds).reduce(|(lo, hi), (l, h)| (lo.min(l), hi.max(h)))?;
     let span = (max - min).max_element().max(1.0);
@@ -227,7 +265,7 @@ pub fn bake_layers(layers: &[ReliefLayer], max_side: f32) -> Option<Relief> {
 
     let mut field = vec![0.0; w * h];
     let edge = EDGE_TEXELS * texel;
-    for layer in &layers {
+    for layer in layers {
         let Some((lo, hi)) = layer.bounds() else { continue };
         let first = ((lo - origin) / texel).floor().max(Vec2::ZERO);
         let last = ((hi - origin) / texel).ceil();
@@ -322,6 +360,19 @@ mod tests {
 
     fn line(from: Vec2, to: Vec2, width: f32, amount: f32) -> ReliefLayer {
         ReliefLayer::Line { points: vec![from, to], width, amount }
+    }
+
+    #[test]
+    fn a_draft_is_coarse_only_when_a_full_map_is_slow() {
+        let disc = |radius: f32| {
+            let path = backstage_core::shape::ellipse_path(Vec2::ZERO, Vec2::splat(radius));
+            Shape { relief: vec![ReliefLayer::Soft { path, lift: 6.0, width: 10.0 }], ..Default::default() }
+        };
+        let (small, big) = (disc(20.0), disc(400.0));
+        assert_eq!(bake_draft(&small), super::bake(&small));
+        let longest = |r: Relief| r.size.0.max(r.size.1) as f32;
+        let (draft, full) = (longest(bake_draft(&big).unwrap()), longest(super::bake(&big).unwrap()));
+        assert!(full > MAX_SIDE && (DRAFT_SIDE..DRAFT_SIDE * 1.25).contains(&draft), "{draft} of {full}");
     }
 
     #[test]

@@ -690,6 +690,102 @@ fn light_markers() {
     );
 }
 
+/// A path being edited (DE-4): corners as squares, smooth points as discs,
+/// selected ones filled, and a handle on its arm; the same size at 2x.
+#[test]
+fn point_marks() {
+    use backstage_core::Vec2;
+    use backstage_render::PointMark;
+    let marks = |_: &backstage_core::Scene| {
+        let at = |x: f32, y: f32| Vec2::new(x, y);
+        let line = |from, to| Overlay::Segment { from, to, color: SELECTION };
+        let point = |at, kind| Overlay::Point { at, kind };
+        vec![
+            line(at(60.0, 60.0), at(200.0, 60.0)),
+            line(at(200.0, 60.0), at(260.0, 140.0)),
+            line(at(140.0, 200.0), at(260.0, 140.0)),
+            line(at(140.0, 200.0), at(60.0, 60.0)),
+            line(at(260.0, 140.0), at(280.0, 200.0)),
+            point(at(280.0, 200.0), PointMark::Handle),
+            point(at(60.0, 60.0), PointMark::Corner { selected: false }),
+            point(at(200.0, 60.0), PointMark::Corner { selected: true }),
+            point(at(260.0, 140.0), PointMark::Smooth { selected: true }),
+            point(at(140.0, 200.0), PointMark::Smooth { selected: false }),
+        ]
+    };
+    for (name, size, scale) in
+        [("point_marks_550x400_1x", (550, 400), 1.0), ("point_marks_1100x800_2x", (1100, 800), 2.0)]
+    {
+        check(name, render_with(Presentation::Editor, size, Time::ZERO, scale, |_| None, marks));
+    }
+}
+
+/// A shape edited in place, as a drag's preview does, is drawn as it is now
+/// once the renderer is told, though its address is the same.
+#[test]
+fn a_shape_changed_in_place_is_redrawn() {
+    use backstage_core::{NodeKind, Vec2, outline, sample::ids};
+    use backstage_render::{OFFSCREEN_FORMAT, OffscreenTarget, Renderer};
+    let gpu = golden::gpu();
+    let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
+    let mut project = sample::lit();
+    let draw = |renderer: &mut Renderer, project: &backstage_core::Project| {
+        let mut target = OffscreenTarget::new(&gpu.device, (550, 400));
+        let scene = evaluate(project, &World::default(), Time::ZERO);
+        let assets = AssetFiles::new();
+        let frame = Frame {
+            project,
+            assets: &assets,
+            scene: &scene,
+            scale: 1.0,
+            presentation: Presentation::Player,
+            framing: None,
+            outlines: &[],
+            origin_marker: None,
+            overlay: &[],
+            grid: None,
+            view: backstage_core::ViewMode::Lit,
+            preview_light: None,
+        };
+        let mut pixels = Vec::new();
+        target.render_and_read(&gpu, renderer, &frame, |p| pixels = p.to_vec()).unwrap();
+        pixels
+    };
+    let before = draw(&mut renderer, &project);
+    let root = project.compositions.get_mut(&ids::STAGE).unwrap();
+    let NodeKind::Shape(ground) = &mut root.nodes.get_mut(&ids::GROUND).unwrap().kind else { panic!() };
+    let points = vec![outline::PointId { path: 0, contour: 0, point: 0 }];
+    let edit = outline::PointEdit::Move { points, delta: Vec2::new(60.0, -40.0) };
+    *ground = outline::edited(ground, &edit).unwrap();
+    renderer.redraft_shape(&project, ground_of(&project));
+    let after = draw(&mut renderer, &project);
+    assert!(before != after);
+    let fresh = draw(&mut Renderer::new(&gpu.device, OFFSCREEN_FORMAT), &project);
+    assert!(after == fresh, "the art and its relief both");
+
+    // A copy a drag has just made, with relief too slow to keep up with: a
+    // draft from its first frame.
+    let mut copy = Box::new(project.clone());
+    let root = copy.compositions.get_mut(&ids::STAGE).unwrap();
+    let NodeKind::Shape(ground) = &mut root.nodes.get_mut(&ids::GROUND).unwrap().kind else { panic!() };
+    let path = backstage_core::shape::ellipse_path(Vec2::ZERO, Vec2::splat(400.0));
+    ground.paths[0].path.clone_from(&path);
+    ground.relief = vec![backstage_core::ReliefLayer::Soft { path, lift: 30.0, width: 60.0 }];
+    renderer.redraft_shape(&copy, ground_of(&copy));
+    let first = draw(&mut renderer, &copy);
+    renderer.redraft_shape(&copy, ground_of(&copy));
+    assert!(first == draw(&mut renderer, &copy), "the first frame is a draft, as the next is");
+    assert!(first != draw(&mut Renderer::new(&gpu.device, OFFSCREEN_FORMAT), &copy));
+}
+
+fn ground_of(project: &backstage_core::Project) -> &backstage_core::Shape {
+    use backstage_core::{NodeKind, sample::ids};
+    let NodeKind::Shape(shape) = &project.compositions[&ids::STAGE].nodes[&ids::GROUND].kind else {
+        panic!()
+    };
+    shape
+}
+
 /// Zoomed to 1600% (EP-18) on a disc's edge, beside an outlined one, with a
 /// handle and the grid: the curve is smooth, and the outline, handle, and
 /// grid lines are as thin as at 100%.
