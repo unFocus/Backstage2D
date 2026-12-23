@@ -267,7 +267,8 @@ fn apply(shape: &mut Shape, edit: ReliefEdit) -> Option<()> {
 /// A layer of `kind` from `outline`, sized to it: it reaches its top a
 /// quarter of the way across the outline's narrower side.
 fn new_layer(outline: Vec<PathCmd>, kind: ReliefKind) -> Option<ReliefLayer> {
-    let size = control_size(&outline);
+    let (lo, hi) = control_box(&outline);
+    let size = hi - lo;
     // To the tenth Properties shows, so the field shows it exactly.
     let reach = ((size.x.min(size.y) / 4.0 * 10.0).round() / 10.0).max(1.0);
     Some(match kind {
@@ -278,9 +279,9 @@ fn new_layer(outline: Vec<PathCmd>, kind: ReliefKind) -> Option<ReliefLayer> {
     })
 }
 
-/// The size of the box around a path's points, control points included:
-/// close enough for picking a default.
-fn control_size(path: &[PathCmd]) -> Vec2 {
+/// The box around a path's points, control points included: close enough
+/// for picking a default.
+pub(crate) fn control_box(path: &[PathCmd]) -> (Vec2, Vec2) {
     let (mut lo, mut hi) = (Vec2::new(f32::MAX, f32::MAX), Vec2::new(f32::MIN, f32::MIN));
     let mut see = |p: Vec2| {
         lo = Vec2::new(lo.x.min(p.x), lo.y.min(p.y));
@@ -294,7 +295,7 @@ fn control_size(path: &[PathCmd]) -> Vec2 {
             PathCmd::Close => {}
         }
     }
-    if lo.x > hi.x { Vec2::new(0.0, 0.0) } else { Vec2::new(hi.x - lo.x, hi.y - lo.y) }
+    if lo.x > hi.x { (Vec2::ZERO, Vec2::ZERO) } else { (lo, hi) }
 }
 
 /// `layer` as `kind`, keeping its outline and lift; a solid's dome and a

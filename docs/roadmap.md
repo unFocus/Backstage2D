@@ -485,6 +485,14 @@ its milestone or "Later".
   `backstage_stage/src/points.rs`): the Points tool takes shape nodes only.
   Done: it edits the drawing shown at the playhead, with a stage protocol
   test.
+- **Gradients can't be dragged on the stage** (`paint.rs` in
+  `backstage_tools`, EP-19): a gradient's ends are numbers in Properties.
+  Done: a selected shape's gradient shows its ends (or centre and radius) as
+  handles on the stage, each drag one committed entry, with a stage protocol
+  test.
+- **Flipbook drawings' paints can't be edited** (`PaintSlot::build` in
+  `backstage_tools/src/paint.rs`): Properties shows a shape's fills and
+  strokes only. Done: it edits the drawing shown at the playhead, with tests.
 - **No marquee around points** (`press_points` in
   `backstage_stage/src/main.rs`): several points are selected one Shift-click
   at a time. Done: with the Points tool, a drag from empty space selects the
@@ -584,10 +592,10 @@ on its own:
   a drag bakes in full, and coarsely only for shapes that would take over
   about 8 ms. Protocol v18; decisions in
   [ADR 0006's addendum](adr/0006-on-stage-editing.md#addendum-2026-12-22-editing-points).
-- [ ] **Fills and strokes in Properties** (EP-19): a shape's colours,
-  gradients, and stroke width come only from its SVG, so a new colour means
-  a new import. Done: each path's paint and stroke (width, caps, joins)
-  edited in Properties, as one `SetNodeKind` each.
+- [x] **Fills and strokes in Properties** (EP-19): each path's fill and
+  stroke, solid or gradient (stops, ends, or centre and radius), and the
+  stroke's width, cap, join, and miter limit, each change one
+  `SetNodeKind`. A new gradient fades the colour out across the path.
 - [ ] **Draw shapes and lines** (DE-2): rectangle, ellipse, line, and pen
   tools in the tool strip. Done: each makes its own shape node, with the
   current fill and stroke, in one undoable entry; the current ones are

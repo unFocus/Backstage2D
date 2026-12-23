@@ -23,7 +23,7 @@ pub fn detail(fit: f32) -> f32 {
     (fit / DETAIL_FROM).max(1.0).log2().ceil().exp2()
 }
 /// Gradient stops beyond this are dropped.
-pub const MAX_STOPS: usize = 8;
+pub const MAX_STOPS: usize = backstage_core::shape::MAX_GRADIENT_STOPS;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]

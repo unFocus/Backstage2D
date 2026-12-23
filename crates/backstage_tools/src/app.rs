@@ -1389,6 +1389,9 @@ impl App {
             PropertiesOutput::EditRelief { node, edit } => {
                 crate::relief::relief_edit(project, comp, node, edit)
             }
+            PropertiesOutput::EditPaint { node, path, edit } => {
+                crate::paint::paint_edit(project, comp, node, path, edit)
+            }
             PropertiesOutput::EditLight { node, light } => properties::light_edit(project, comp, node, light),
         };
         if let Some(entry) = entry {

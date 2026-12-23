@@ -10,10 +10,15 @@
 //! The model and the edit helpers are plain data, tested without GTK. The
 //! [`Properties`] component shows them and reports changes to the app.
 
+use crate::paint::{
+    self, CAPS, END_DIGITS, End, JOINS, OFFSET_DIGITS, PaintEdit, PaintKind, PaintSlot, Part, PathView,
+    STROKE_DIGITS,
+};
 use crate::relief::{Measure, ReliefEdit, ReliefKind, ReliefSlot};
 use backstage_core::{
-    AnimId, BlendMode, Bloom, Color, Command, CompId, EditorPrefs, Entry, Glass, Light, Lighting, Material,
-    MaterialId, NodeId, NodeKind, Project, ProjectSettings, Property, Props, PublishSettings, StateId, Value,
+    AnimId, BlendMode, Bloom, Color, Command, CompId, EditorPrefs, Entry, Glass, Light, Lighting, LineJoin,
+    Material, MaterialId, NodeId, NodeKind, Project, ProjectSettings, Property, Props, PublishSettings,
+    StateId, Value,
 };
 use gtk::{gdk, glib, prelude::*};
 use relm4::prelude::*;
@@ -379,6 +384,8 @@ pub struct NodeView {
     pub locked: bool,
     /// A shape's or text's material; `None` for other kinds.
     pub material: Option<MaterialSlot>,
+    /// A shape's paths' fills and strokes; `None` for other kinds.
+    pub paint: Option<PaintSlot>,
     /// A shape's relief layers; `None` for other kinds.
     pub relief: Option<ReliefSlot>,
     /// A light's own fields; `None` for other kinds.
@@ -511,6 +518,7 @@ impl PropertiesModel {
             },
             locked: backstage_core::editor::effective(comp).get(&id).is_some_and(|f| f.locked),
             material: MaterialSlot::build(project, &node.kind),
+            paint: PaintSlot::build(&node.kind),
             relief: ReliefSlot::build(project, comp_id, &node.kind),
             light: LightSlot::build(project, comp_id, &node.kind),
         })
@@ -626,6 +634,9 @@ pub struct Properties {
     /// The relief layer the fields edit: for which node, and its index
     /// (clamped to the layers it has when shown). Panel state, not saved.
     relief_layer: (Option<NodeId>, usize),
+    /// The path and gradient stops the paint fields edit, and for which
+    /// node. Panel state, as the relief layer is.
+    chosen_paint: (Option<NodeId>, ChosenPaint),
     /// Set while the widgets are being set from the model, so lists that
     /// change their entries aren't taken for picks.
     quiet: Rc<Cell<bool>>,
@@ -653,6 +664,8 @@ pub enum PropertiesMsg {
     MaterialPicked(u32),
     /// A material's fields changed: all of them.
     MaterialEdited(MaterialId, Material),
+    /// A paint field, button, or dropdown asked for this.
+    Paint(PaintAsk),
     /// The relief dropdown chose this layer.
     ReliefLayer(u32),
     /// A relief field or button asked for this, for the chosen layer
@@ -660,6 +673,59 @@ pub enum PropertiesMsg {
     Relief(ReliefAsk),
     /// One of a light's fields changed.
     LightEdited(LightField),
+}
+
+/// What the paint section's fields edit: a path, and a stop of each of its
+/// gradients.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+struct ChosenPaint {
+    path: usize,
+    fill_stop: usize,
+    stroke_stop: usize,
+}
+
+impl ChosenPaint {
+    fn stop(&self, part: Part) -> usize {
+        match part {
+            Part::Fill => self.fill_stop,
+            Part::Stroke => self.stroke_stop,
+        }
+    }
+
+    fn with_stop(mut self, part: Part, stop: usize) -> Self {
+        match part {
+            Part::Fill => self.fill_stop = stop,
+            Part::Stroke => self.stroke_stop = stop,
+        }
+        self
+    }
+
+    /// Within what `slot` has.
+    fn within(self, slot: &PaintSlot) -> Self {
+        let path = self.path.min(slot.paths.len().saturating_sub(1));
+        let last = |part| {
+            let paint = slot.paths.get(path).and_then(|p| p.paint(part));
+            paint.map_or(0, |p| paint::stops(p).len().saturating_sub(1))
+        };
+        Self {
+            path,
+            fill_stop: self.fill_stop.min(last(Part::Fill)),
+            stroke_stop: self.stroke_stop.min(last(Part::Stroke)),
+        }
+    }
+}
+
+/// What a paint widget asks of the chosen path and stop.
+#[derive(Debug, Clone, Copy)]
+pub enum PaintAsk {
+    Path(usize),
+    Stop(Part, usize),
+    Color(Part, Color),
+    Offset(Part, f64),
+    AddStop(Part),
+    RemoveStop(Part),
+    /// An edit that needs no stop.
+    Edit(PaintEdit),
 }
 
 /// What a relief widget asks of the chosen layer.
@@ -704,6 +770,7 @@ pub enum PropertiesOutput {
     AssignMaterial { node: NodeId, material: Option<MaterialId> },
     NewMaterialFor { node: NodeId },
     EditMaterial { id: MaterialId, material: Material },
+    EditPaint { node: NodeId, path: usize, edit: PaintEdit },
     EditRelief { node: NodeId, edit: ReliefEdit },
     EditLight { node: NodeId, light: Light },
 }
@@ -729,6 +796,7 @@ pub struct PropertiesWidgets {
     material: gtk::DropDown,
     /// The node's material's fields.
     shared: MaterialFields,
+    paint: PaintSection,
     relief: ReliefWidgets,
     light: LightWidgets,
     /// The material page's.
@@ -932,7 +1000,7 @@ struct LightingWidgets {
 /// `old`: setting one to a value it can't show exactly isn't an edit.
 /// Compared as the text each shows (Rust rounds as GTK's printf does), so
 /// leaving a field showing 11.2 for 11.25 doesn't count as a change.
-fn moved(old: f32, new: f64, digits: u32) -> bool {
+pub(crate) fn moved(old: f32, new: f64, digits: u32) -> bool {
     let digits = digits as usize;
     format!("{:.digits$}", old as f64) != format!("{new:.digits$}")
 }
@@ -1463,6 +1531,263 @@ impl ReliefWidgets {
     }
 }
 
+/// One paint's rows in the paint section: a path's fill, or its stroke's.
+struct PaintWidgets {
+    part: Part,
+    row: KeyRow,
+    kind: gtk::DropDown,
+    color: gtk::ColorDialogButton,
+    stop_row: KeyRow,
+    stop_names: gtk::StringList,
+    stop: gtk::DropDown,
+    add: gtk::Button,
+    remove: gtk::Button,
+    offset_row: KeyRow,
+    offset: gtk::SpinButton,
+    ends: Vec<(End, KeyRow, gtk::SpinButton)>,
+}
+
+/// The paint section: a shape's paths, and the chosen one's paints.
+struct PaintSection {
+    path_row: KeyRow,
+    path_names: gtk::StringList,
+    path: gtk::DropDown,
+    fill: PaintWidgets,
+    stroke: PaintWidgets,
+    width_row: KeyRow,
+    width: gtk::SpinButton,
+    cap_row: KeyRow,
+    cap: gtk::DropDown,
+    join_row: KeyRow,
+    join: gtk::DropDown,
+    miter_row: KeyRow,
+    miter: gtk::SpinButton,
+}
+
+/// Attaches `key` and `widget` as `grid`'s row `row`, and moves it on.
+fn attach_row(grid: &gtk::Grid, row: &mut i32, key: &str, widget: &impl IsA<gtk::Widget>) -> KeyRow {
+    let key = key_label(key);
+    grid.attach(&key, 0, *row, 1, 1);
+    grid.attach(widget, 1, *row, 1, 1);
+    *row += 1;
+    KeyRow { key, widget: widget.clone().upcast() }
+}
+
+/// Makes `list` hold `names`, touching it only if they differ.
+fn show_names(list: &gtk::StringList, names: &[String]) {
+    let current: Vec<String> = (0..list.n_items()).filter_map(|i| list.string(i).map(Into::into)).collect();
+    if current != names {
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        list.splice(0, list.n_items(), &refs);
+    }
+}
+
+/// Reports a paint section's changes, unless the panel is only showing.
+#[derive(Clone)]
+struct PaintReport {
+    sender: ComponentSender<Properties>,
+    quiet: Rc<Cell<bool>>,
+}
+
+impl PaintReport {
+    fn ask(&self, ask: PaintAsk) {
+        if !self.quiet.get() {
+            self.sender.input(PropertiesMsg::Paint(ask));
+        }
+    }
+
+    fn picks(&self, drop: &gtk::DropDown, ask: impl Fn(usize) -> Option<PaintAsk> + 'static) {
+        let report = self.clone();
+        drop.connect_selected_notify(move |d| {
+            if d.selected() != gtk::INVALID_LIST_POSITION
+                && let Some(ask) = ask(d.selected() as usize)
+            {
+                report.ask(ask);
+            }
+        });
+    }
+
+    fn numbers(&self, spin: &gtk::SpinButton, ask: impl Fn(f64) -> PaintAsk + 'static) {
+        let report = self.clone();
+        spin.connect_value_changed(move |w| report.ask(ask(w.value())));
+    }
+}
+
+fn paint_widgets(grid: &gtk::Grid, row: &mut i32, part: Part, report: &PaintReport) -> PaintWidgets {
+    let names = PaintKind::ALL.map(PaintKind::name);
+    let kind = gtk::DropDown::from_strings(&names);
+    kind.set_hexpand(true);
+    report.picks(&kind, move |i| PaintKind::ALL.get(i).map(|&k| PaintAsk::Edit(PaintEdit::Kind(part, k))));
+    let color = gtk::ColorDialogButton::new(Some(gtk::ColorDialog::new()));
+    let r = report.clone();
+    color.connect_rgba_notify(move |b| r.ask(PaintAsk::Color(part, from_rgba(b.rgba()))));
+    let bar = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    bar.append(&kind);
+    bar.append(&color);
+    let title = match part {
+        Part::Fill => "Fill",
+        Part::Stroke => "Stroke",
+    };
+    let main = attach_row(grid, row, title, &bar);
+
+    let stop_names = gtk::StringList::new(&[]);
+    let stop = gtk::DropDown::new(Some(stop_names.clone()), None::<gtk::Expression>);
+    stop.set_hexpand(true);
+    stop.set_tooltip_text(Some("The gradient's stop whose colour and offset are edited"));
+    report.picks(&stop, move |i| Some(PaintAsk::Stop(part, i)));
+    let button = |icon: &str, tip: &str, ask: fn(Part) -> PaintAsk| {
+        let b = gtk::Button::from_icon_name(icon);
+        b.set_tooltip_text(Some(tip));
+        b.add_css_class("flat");
+        let r = report.clone();
+        b.connect_clicked(move |_| r.ask(ask(part)));
+        b
+    };
+    let remove = button("list-remove-symbolic", "Remove this stop", PaintAsk::RemoveStop);
+    let add = button("list-add-symbolic", "Add a stop halfway to the next", PaintAsk::AddStop);
+    let bar = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+    bar.append(&stop);
+    bar.append(&remove);
+    bar.append(&add);
+    let stop_row = attach_row(grid, row, "Stop", &bar);
+    let offset = spin(0.0, 1.0, 0.01, OFFSET_DIGITS);
+    offset.set_tooltip_text(Some("Where the stop is along the gradient, from 0 to 1"));
+    report.numbers(&offset, move |v| PaintAsk::Offset(part, v));
+    let offset_row = attach_row(grid, row, "Offset", &offset);
+    let ends = End::ALL
+        .into_iter()
+        .map(|end| {
+            let min = if end == End::Radius { 0.1 } else { -1e5 };
+            let spin = spin(min, 1e5, 1.0, END_DIGITS);
+            report.numbers(&spin, move |v| PaintAsk::Edit(PaintEdit::End(part, end, v)));
+            (end, attach_row(grid, row, end.label(), &spin), spin)
+        })
+        .collect();
+    PaintWidgets {
+        part,
+        row: main,
+        kind,
+        color,
+        stop_row,
+        stop_names,
+        stop,
+        add,
+        remove,
+        offset_row,
+        offset,
+        ends,
+    }
+}
+
+impl PaintWidgets {
+    fn show(&self, path: Option<&PathView>, stop: usize, editable: bool) {
+        self.row.set_visible(path.is_some());
+        let paint = path.and_then(|p| p.paint(self.part));
+        let stops = paint.map_or(&[][..], paint::stops);
+        let kind = PaintKind::of(paint);
+        self.kind.set_selected(PaintKind::ALL.iter().position(|&k| k == kind).unwrap_or(0) as u32);
+        let color = paint.and_then(|p| paint::color(p, stop));
+        self.color.set_visible(color.is_some());
+        if let Some(color) = color {
+            show_color(&self.color, color);
+        }
+        self.stop_row.set_visible(!stops.is_empty());
+        self.offset_row.set_visible(!stops.is_empty());
+        if let Some(shown) = stops.get(stop) {
+            let names: Vec<String> = (1..=stops.len()).map(|i| format!("{i} of {}", stops.len())).collect();
+            show_names(&self.stop_names, &names);
+            self.stop.set_selected(stop as u32);
+            // The field's range is where the stop can go, so what's typed
+            // past a neighbour shows where it stopped.
+            let (lo, hi) = paint::offset_range(stops, stop);
+            self.offset.set_range(lo as f64, hi as f64);
+            self.offset.set_value(shown.offset as f64);
+        }
+        self.add.set_sensitive(editable && paint::can_add(stops));
+        self.remove.set_sensitive(editable && paint::can_remove(stops));
+        for (end, row, spin) in &self.ends {
+            let value = paint.and_then(|p| end.get(p));
+            row.set_visible(value.is_some());
+            row.widget.set_sensitive(editable);
+            if let Some(v) = value {
+                show_number(spin, v as f64);
+            }
+        }
+        self.kind.set_sensitive(editable);
+        self.color.set_sensitive(editable);
+        self.offset.set_sensitive(editable);
+    }
+}
+
+/// Builds the paint section into `grid` from `row` on.
+fn paint_section(grid: &gtk::Grid, row: &mut i32, report: &PaintReport) -> PaintSection {
+    let path_names = gtk::StringList::new(&[]);
+    let path = gtk::DropDown::new(Some(path_names.clone()), None::<gtk::Expression>);
+    path.set_hexpand(true);
+    path.set_tooltip_text(Some("The path whose fill and stroke are edited"));
+    report.picks(&path, |i| Some(PaintAsk::Path(i)));
+    let path_row = attach_row(grid, row, "Path", &path);
+    let fill = paint_widgets(grid, row, Part::Fill, report);
+    let stroke = paint_widgets(grid, row, Part::Stroke, report);
+    let width = spin(0.0, 1000.0, 0.5, STROKE_DIGITS);
+    report.numbers(&width, |v| PaintAsk::Edit(PaintEdit::Width(v)));
+    let width_row = attach_row(grid, row, "Width", &width);
+    let cap = gtk::DropDown::from_strings(&CAPS.map(|c| format!("{c:?}")).each_ref().map(String::as_str));
+    cap.set_tooltip_text(Some("How the ends of an open line look"));
+    report.picks(&cap, |i| CAPS.get(i).map(|&c| PaintAsk::Edit(PaintEdit::Cap(c))));
+    let cap_row = attach_row(grid, row, "Cap", &cap);
+    let join = gtk::DropDown::from_strings(&JOINS.map(|j| format!("{j:?}")).each_ref().map(String::as_str));
+    join.set_tooltip_text(Some("How corners look"));
+    report.picks(&join, |i| JOINS.get(i).map(|&j| PaintAsk::Edit(PaintEdit::Join(j))));
+    let join_row = attach_row(grid, row, "Join", &join);
+    let miter = spin(1.0, 100.0, 0.5, STROKE_DIGITS);
+    miter.set_tooltip_text(Some("How many times the width a corner's point may reach before it's cut off"));
+    report.numbers(&miter, |v| PaintAsk::Edit(PaintEdit::MiterLimit(v)));
+    let miter_row = attach_row(grid, row, "Miter limit", &miter);
+    PaintSection {
+        path_row,
+        path_names,
+        path,
+        fill,
+        stroke,
+        width_row,
+        width,
+        cap_row,
+        cap,
+        join_row,
+        join,
+        miter_row,
+        miter,
+    }
+}
+
+impl PaintSection {
+    /// Shows `slot` (hiding the section with none), with what `chosen`
+    /// (already clamped) names in the fields.
+    fn show(&self, slot: Option<&PaintSlot>, chosen: ChosenPaint, editable: bool) {
+        self.path_row.set_visible(slot.is_some_and(|s| s.paths.len() > 1));
+        if let Some(slot) = slot {
+            let names: Vec<String> = slot.paths.iter().map(|p| p.label.clone()).collect();
+            show_names(&self.path_names, &names);
+            self.path.set_selected(chosen.path as u32);
+        }
+        let path = slot.and_then(|s| s.paths.get(chosen.path));
+        self.fill.show(path, chosen.fill_stop, editable);
+        self.stroke.show(path, chosen.stroke_stop, editable);
+        let stroke = path.and_then(|p| p.stroke.as_ref());
+        for row in [&self.width_row, &self.cap_row, &self.join_row, &self.miter_row] {
+            row.set_visible(stroke.is_some());
+            row.widget.set_sensitive(editable);
+        }
+        let Some(stroke) = stroke else { return };
+        show_number(&self.width, stroke.width as f64);
+        self.cap.set_selected(CAPS.iter().position(|&c| c == stroke.cap).unwrap_or(0) as u32);
+        self.join.set_selected(JOINS.iter().position(|&j| j == stroke.join).unwrap_or(0) as u32);
+        self.miter_row.set_visible(stroke.join == LineJoin::Miter);
+        show_number(&self.miter, stroke.miter_limit as f64);
+    }
+}
+
 fn key_label(text: &str) -> gtk::Label {
     let label = gtk::Label::new(Some(text));
     label.set_xalign(1.0);
@@ -1544,6 +1869,13 @@ fn escape_leaves_fields() -> gtk::EventControllerKey {
 }
 
 impl Properties {
+    /// What the paint fields show for `node`: what was chosen for it,
+    /// within what it has, else its first path and stops.
+    fn chosen_paint(&self, node: NodeId, slot: &PaintSlot) -> ChosenPaint {
+        let (chosen_for, chosen) = self.chosen_paint;
+        if chosen_for == Some(node) { chosen.within(slot) } else { ChosenPaint::default() }
+    }
+
     /// The relief layer the fields show for `node`: the one chosen for it,
     /// within the layers it has, else the first.
     fn chosen_layer(&self, node: NodeId, slot: &ReliefSlot) -> usize {
@@ -1592,6 +1924,7 @@ impl SimpleComponent for Properties {
         let model = Properties {
             model: Rc::new(RefCell::new(PropertiesModel::default())),
             relief_layer: (None, 0),
+            chosen_paint: Default::default(),
             quiet: Rc::default(),
         };
 
@@ -1688,6 +2021,8 @@ impl SimpleComponent for Properties {
             material_fields(&node_grid, &mut next, &model.model, &sender, &model.quiet, node_material);
         // The shared material's name is edited here, beside the picker's.
         shared.name_row.key.set_label("Name");
+        let report = PaintReport { sender: sender.clone(), quiet: model.quiet.clone() };
+        let paint = paint_section(&node_grid, &mut next, &report);
         let relief = relief_section(&node_grid, &mut next, &sender, &model.quiet);
         let light = light_section(&node_grid, next, &sender, &model.quiet);
 
@@ -1843,6 +2178,7 @@ impl SimpleComponent for Properties {
             material_choices,
             material,
             shared,
+            paint,
             relief,
             light,
             inspected,
@@ -1922,6 +2258,45 @@ impl SimpleComponent for Properties {
                 let shown = inspected_material(&model).or_else(|| node_material(&model));
                 if shown.is_some_and(|v| v.id == id && v.material != material) {
                     let _ = sender.output(PropertiesOutput::EditMaterial { id, material });
+                }
+            }
+            PropertiesMsg::Paint(ask) => {
+                let Some(view) = shown_node(&model) else { return };
+                let Some(slot) = &view.paint else { return };
+                let chosen = self.chosen_paint(view.id, slot);
+                let stops = |part| slot.paths[chosen.path].paint(part).map_or(&[][..], paint::stops);
+                // The fields follow the stop an edit adds, or the one before
+                // the one it removes.
+                let (edit, then) = match ask {
+                    PaintAsk::Path(path) if path == chosen.path => return,
+                    PaintAsk::Path(path) => (None, ChosenPaint { path, ..Default::default() }),
+                    PaintAsk::Stop(part, stop) => (None, chosen.with_stop(part, stop)),
+                    PaintAsk::Color(part, color) => {
+                        (Some(PaintEdit::Color(part, chosen.stop(part), color)), chosen)
+                    }
+                    PaintAsk::Offset(part, offset) => {
+                        (Some(PaintEdit::Offset(part, chosen.stop(part), offset)), chosen)
+                    }
+                    PaintAsk::AddStop(part) => {
+                        let stop = chosen.stop(part);
+                        let added = paint::added_at(stops(part), stop);
+                        (Some(PaintEdit::AddStop(part, stop)), chosen.with_stop(part, added))
+                    }
+                    PaintAsk::RemoveStop(part) => {
+                        let stop = chosen.stop(part);
+                        let before = chosen.with_stop(part, stop.saturating_sub(1));
+                        (Some(PaintEdit::RemoveStop(part, stop)), before)
+                    }
+                    PaintAsk::Edit(edit) => (Some(edit), chosen),
+                };
+                let (node, locked) = (view.id, view.locked);
+                drop(model);
+                if edit.is_some() && locked {
+                    return;
+                }
+                self.chosen_paint = (Some(node), then);
+                if let Some(edit) = edit {
+                    let _ = sender.output(PropertiesOutput::EditPaint { node, path: chosen.path, edit });
                 }
             }
             PropertiesMsg::ReliefLayer(index) => {
@@ -2093,6 +2468,9 @@ impl SimpleComponent for Properties {
                     w.material.set_selected(slot.choice().unwrap_or(gtk::INVALID_LIST_POSITION));
                 }
                 w.shared.show(slot.and_then(|s| s.shared.as_ref()), !view.locked);
+                let paint = view.paint.as_ref();
+                let chosen = paint.map_or_else(ChosenPaint::default, |p| self.chosen_paint(view.id, p));
+                w.paint.show(paint, chosen, !view.locked);
                 let relief = view.relief.as_ref();
                 let chosen = relief.map_or(0, |r| self.chosen_layer(view.id, r));
                 w.relief.show(relief, chosen, !view.locked);
@@ -2176,6 +2554,23 @@ mod tests {
         assert_eq!(lamp(&edited).light.unwrap().light, brighter);
         undo.apply(&mut edited).unwrap();
         assert_eq!(edited, project);
+    }
+
+    #[test]
+    fn chosen_paint_stays_within_the_paths_and_stops_there_are() {
+        let stop = backstage_core::GradientStop { offset: 0.0, color: Color::WHITE };
+        let gradient = backstage_core::Paint::RadialGradient {
+            center: backstage_core::Vec2::ZERO,
+            radius: 1.0,
+            stops: vec![stop; 3],
+        };
+        let path = |fill| PathView { label: String::new(), fill, stroke: None };
+        let solid = backstage_core::Paint::Solid(Color::WHITE);
+        let slot = PaintSlot { paths: vec![path(Some(solid)), path(Some(gradient))] };
+        let far = ChosenPaint { path: 9, fill_stop: 9, stroke_stop: 9 };
+        assert_eq!(far.within(&slot), ChosenPaint { path: 1, fill_stop: 2, stroke_stop: 0 });
+        assert_eq!(ChosenPaint { path: 0, ..far }.within(&slot), ChosenPaint::default(), "a solid has none");
+        assert_eq!(far.with_stop(Part::Fill, 1).stop(Part::Fill), 1);
     }
 
     #[test]

@@ -12,6 +12,7 @@ pub mod import;
 pub mod imports;
 pub mod layers;
 pub mod library;
+pub mod paint;
 pub mod path;
 pub mod play;
 pub mod properties;

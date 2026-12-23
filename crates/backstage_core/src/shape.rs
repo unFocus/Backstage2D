@@ -82,6 +82,9 @@ pub enum PathCmd {
     Close,
 }
 
+/// How many of a gradient's stops are drawn; the renderer drops the rest.
+pub const MAX_GRADIENT_STOPS: usize = 8;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Paint {
     Solid(Color),
