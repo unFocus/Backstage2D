@@ -293,6 +293,11 @@ What the runtime does is in the specs: [game runtime](docs/specs/game-runtime.md
   45 container) runs `scripts/check.sh`, and macOS and Windows CI run on the
   same changes; docs-only changes skip all three (`docs/testing.md#ci`).
   Watch them with `gh pr checks --watch`, and fix failures on the branch.
+  **macOS is the exception** (decided 2026-12-22): GitHub is often short of
+  macOS runners, and cancels a job that waited 15 minutes with no steps run.
+  Don't wait for those or keep re-running them; merge without macOS, say so
+  in the PR, and fix what it would have caught later. A macOS job that ran
+  and failed is still worth reading.
 - **To check interactive states (hover, clicks, drags), use a headless
   session:** `cage -- backstage_uidriver --script s.txt -- backstage_tools`.
   The script can move, click (with modifiers), press keys, and take
