@@ -19,6 +19,7 @@ pub mod runtime;
 pub use frame_ring::{FRAME_SLOTS, FrameRing};
 pub use link::{TOKEN_ENV, Token};
 
+use backstage_core::edit::{DrawPaint, Figure};
 use backstage_core::{
     AnimId, AssetFiles, AssetId, CompId, EditorPrefs, Entry, LoadError, NodeId, Project, SaveError, Time,
 };
@@ -27,7 +28,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
 /// Bumped on any incompatible change to the messages below.
-pub const PROTOCOL_VERSION: u32 = 18;
+pub const PROTOCOL_VERSION: u32 = 19;
 
 /// Upper bound on a single control message, to reject garbage early. Big
 /// enough for a project snapshot.
@@ -148,6 +149,10 @@ pub enum ToStage {
     /// Does something to the points selected on the stage (DE-4): a button
     /// or key of the Points tool. Ignored without any, or during a drag.
     Points(PointsAction),
+    /// What the drawing tools paint new shapes with (DE-2), which the stage
+    /// mirrors (ADR 0005). Session state, never saved. Sent on every change
+    /// and after every `Load`.
+    Paint(DrawPaint),
     /// How far the editor is zoomed in, and on what, which the stage
     /// mirrors (ADR 0005). Session state, never saved. Sent on every change
     /// and after every `Load` (which fits). Answered with a `Framing`, even
@@ -191,10 +196,31 @@ pub enum Tool {
     Light,
     /// Edit a shape's points and bend its edges (DE-4).
     Points,
+    /// Draw a shape across a drag (DE-2).
+    Rectangle,
+    Ellipse,
+    Line,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 3] = [Tool::Select, Tool::Points, Tool::Light];
+    /// In the strip's order.
+    pub const ALL: [Tool; 6] =
+        [Tool::Select, Tool::Points, Tool::Rectangle, Tool::Ellipse, Tool::Line, Tool::Light];
+
+    /// What it draws, if it's a drawing tool.
+    pub fn figure(self) -> Option<Figure> {
+        match self {
+            Tool::Rectangle => Some(Figure::Rectangle),
+            Tool::Ellipse => Some(Figure::Ellipse),
+            Tool::Line => Some(Figure::Line),
+            Tool::Select | Tool::Points | Tool::Light => None,
+        }
+    }
+
+    /// A press makes something new, and never picks what's there.
+    pub fn makes(self) -> bool {
+        self == Tool::Light || self.figure().is_some()
+    }
 }
 
 /// What the Points tool's buttons and keys do to the selected points.
@@ -533,6 +559,18 @@ mod tests {
                     }
                 ),
             proptest::sample::select(Tool::ALL.to_vec()).prop_map(ToStage::Tool),
+            // Colours travel as files keep them: 8 bits a channel.
+            (any::<Option<[u8; 4]>>(), any::<[u8; 4]>(), any::<bool>(), 0.0f32..1e3).prop_map(
+                |(fill, stroke, outlined, width)| {
+                    let color = |[r, g, b, a]: [u8; 4]| backstage_core::Color::rgba8(r, g, b, a);
+                    ToStage::Paint(DrawPaint {
+                        fill: fill.map(color),
+                        stroke: color(stroke),
+                        outlined,
+                        width,
+                    })
+                }
+            ),
             any::<u64>().prop_map(|id| ToStage::Zoom { id, zoom: Zoom::Fit }),
             (any::<u64>(), any::<(f32, f32)>(), 0.01f32..100.0)
                 .prop_map(|(id, center, scale)| ToStage::Zoom { id, zoom: Zoom::At { center, scale } }),
@@ -797,6 +835,11 @@ mod tests {
             ToStage::Points(PointsAction::Smooth),
             ToStage::Points(PointsAction::Nudge(1.0, -10.0)),
             ToStage::Zoom { id: 1, zoom: Zoom::Fit },
+            ToStage::Tool(Tool::Rectangle),
+            ToStage::Tool(Tool::Ellipse),
+            ToStage::Tool(Tool::Line),
+            ToStage::Paint(DrawPaint::default()),
+            ToStage::Paint(DrawPaint { fill: None, outlined: false, width: 2.5, ..Default::default() }),
             ToStage::Zoom { id: 300, zoom: Zoom::At { center: (275.0, 200.5), scale: 8.0 } },
         ] {
             out += &format!("{msg:?} => {}\n", hex(&msg));

@@ -160,6 +160,13 @@ change and after every `Load`. Unlike prefs it's session state: never
 saved, and every session starts with Select. A gesture belongs to the tool
 that started it: switching tools drops one in progress.
 
+Since 2026-12-22 the drawing tools (DE-2) join the strip, and the fill and
+stroke they give new shapes are edit state in the same way: the editor owns
+them and the stage mirrors them with `ToStage::Paint` (protocol v19), sent on
+each change and after every `Load`. They're session state too, and selecting
+a shape doesn't change them. They're solid colours only: a gradient's ends
+are in the shape's own units, so it's given one in Properties once drawn.
+
 ## Addendum (2026-12-19): the zoom is edit state, and the stage fits it
 What of the stage the section shows (EP-18) is session state like the tool:
 the editor owns it and the stage mirrors it with `ToStage::Zoom` (protocol

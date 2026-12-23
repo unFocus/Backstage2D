@@ -493,6 +493,12 @@ its milestone or "Later".
 - **Flipbook drawings' paints can't be edited** (`PaintSlot::build` in
   `backstage_tools/src/paint.rs`): Properties shows a shape's fills and
   strokes only. Done: it edits the drawing shown at the playhead, with tests.
+- **Shift and Alt wait for the pointer to move** (`on_pointer` in
+  `backstage_stage/src/main.rs`): pressed or let go during a drag held
+  still, they change the preview only at the next move. The drawing tools
+  count them at the release; moves, handles, and points commit the last
+  move's. Done: a modifier's change reaches the stage as a move does, so
+  every drag shows and commits what's held, with a stage protocol test.
 - **No marquee around points** (`press_points` in
   `backstage_stage/src/main.rs`): several points are selected one Shift-click
   at a time. Done: with the Points tool, a drag from empty space selects the
@@ -598,9 +604,15 @@ on its own:
   `SetNodeKind`. A new gradient fades the colour out across the path.
 - [ ] **Draw shapes and lines** (DE-2): rectangle, ellipse, line, and pen
   tools in the tool strip. Done: each makes its own shape node, with the
-  current fill and stroke, in one undoable entry; the current ones are
-  chosen with the step above's controls. The fill bucket (DE-6) comes with
-  them.
+  current fill and stroke, in one undoable entry.
+  - [x] **Rectangle, ellipse, and line** (R, O, N), with the current fill
+    and stroke in the tool's options bar: solid colours, since a gradient
+    needs the shape's size and is given in Properties (EP-19). Protocol v19;
+    decisions in the addenda of ADRs 0005 and 0006.
+  - [ ] **The pen:** a click places a corner, a drag a curve; the path is
+    closed on its first point, or finished open.
+  - [ ] **The fill bucket** (DE-6): paints the path clicked with the current
+    fill.
 - [ ] **Grooves and ridges from lines** (DE-21's second half): a relief
   Line can't be made in the editor at all, and since an import makes each
   path its own node, a body's relief can only start from its own outline.

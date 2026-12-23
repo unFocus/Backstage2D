@@ -1293,6 +1293,173 @@ fn the_light_tool_places_a_light_and_selects_it() {
     assert!(matches!(stage.submit(1, Entry::Undo), ToTools::Committed { .. }), "one entry, undone");
 }
 
+/// The one shape `edits` drew in `comp`, which must then be selected: its
+/// name, position, and only path.
+fn drawn(
+    edits: &[ToTools],
+    comp: backstage_core::CompId,
+) -> (String, backstage_core::Vec2, backstage_core::StyledPath) {
+    use backstage_protocol::PickMode;
+    let Command::AddNode { comp: at, id, node, .. } = drag_commit(edits) else { panic!("{edits:?}") };
+    assert_eq!(at, comp);
+    let selected = ToTools::Picked { comp, nodes: vec![id], mode: PickMode::Replace };
+    assert_eq!(edits.last(), Some(&selected), "then selected");
+    let NodeKind::Shape(mut shape) = node.kind else { panic!("{node:?}") };
+    assert_eq!(shape.paths.len(), 1);
+    (node.name, node.rest.transform.position, shape.paths.remove(0))
+}
+
+/// How far a path's points reach from its node's origin, each way.
+fn reach(path: &[backstage_core::PathCmd]) -> backstage_core::Vec2 {
+    let outline = backstage_core::outline::Outline::of(path);
+    outline.contours.iter().flat_map(|c| c.points()).fold(backstage_core::Vec2::ZERO, |r, p| r.max(p.abs()))
+}
+
+/// The drawing tools (DE-2): a drag over whatever is there draws one shape
+/// with the current paint, as one entry, and selects it; a click draws
+/// nothing.
+#[test]
+fn each_drawing_tool_draws_one_shape_and_selects_it() {
+    use backstage_core::edit::DrawPaint;
+    use backstage_core::{Paint, Stroke, Vec2};
+    use backstage_protocol::{CursorKind, Modifiers, Tool};
+    let mut stage = ready_to_click();
+    let (red, blue) = (Color::rgb8(0xff, 0, 0), Color::rgb8(0, 0, 0xff));
+    stage.send(&ToStage::Paint(DrawPaint { fill: Some(red), stroke: blue, outlined: true, width: 4.0 }));
+    let from = centre_of(ids::GROUND);
+    let (x, y) = stage_to_view(VIEW, from);
+    stage.send(&move_to(x, y));
+    let (plain, shift, alt) = (
+        Modifiers::default(),
+        Modifiers { shift: true, ..Default::default() },
+        Modifiers { alt: true, ..Default::default() },
+    );
+    let by = Vec2::new(-40.0, -20.0);
+    let (red, blue) = (Some(Paint::Solid(red)), Some(Stroke::solid(blue, 4.0)));
+    for (tool, name, fill) in [
+        (Tool::Rectangle, "Rectangle", red.clone()),
+        (Tool::Ellipse, "Ellipse", red),
+        (Tool::Line, "Line", None),
+    ] {
+        stage.send(&ToStage::Tool(tool));
+        if tool == Tool::Rectangle {
+            stage.recv_until(|m| matches!(m, ToTools::Cursor(CursorKind::Crosshair)).then_some(()));
+        }
+        click(&mut stage, from, plain);
+        assert_eq!(edits(&mut stage), [], "{name}: a click draws nothing, and picks nothing");
+        for (n, modifiers, middle, half) in [
+            (1, plain, from + by / 2.0, Vec2::new(20.0, 10.0)),
+            (2, shift, from - Vec2::splat(20.0), Vec2::splat(20.0)),
+            (3, alt, from, Vec2::new(40.0, 20.0)),
+        ] {
+            drag(&mut stage, from, from + by, modifiers);
+            let (named, at, path) = drawn(&edits(&mut stage), ids::STAGE);
+            assert_eq!(named, if n == 1 { name.to_owned() } else { format!("{name} {n}") });
+            assert!(at.abs_diff_eq(middle, 1e-2), "{named}: {at}, not {middle}");
+            assert!(reach(&path.path).abs_diff_eq(half, 1e-2), "{named}: {:?}", path.path);
+            assert_eq!((&path.fill, &path.stroke), (&fill, &blue), "{named}");
+        }
+    }
+    for n in 0..9 {
+        assert!(matches!(stage.submit(n, Entry::Undo), ToTools::Committed { .. }), "an entry each");
+    }
+    assert!(matches!(stage.submit(9, Entry::Undo), ToTools::Rejected { .. }), "and no more");
+}
+
+/// A shape being drawn shows as it grows, and Escape takes it away. The
+/// press here is on a corner of the selected ball, which would scale it with
+/// the select tool.
+#[test]
+fn drawing_previews_live_and_escape_puts_it_back() {
+    use backstage_core::Vec2;
+    use backstage_core::edit::DrawPaint;
+    use backstage_protocol::Tool;
+    let mut stage = ready_to_click();
+    stage.send(&ToStage::Tool(Tool::Rectangle));
+    let fill = Some(Color::rgb8(0xff, 0, 0));
+    stage.send(&ToStage::Paint(DrawPaint { fill, outlined: false, ..Default::default() }));
+    stage.send(&ToStage::Selection { comp: ids::STAGE, nodes: vec![ids::FREE_BALL] });
+    let red = |p| color_close(p, [1.0, 0.0, 0.0, 1.0]);
+    let from = handle_box(ids::FREE_BALL).min;
+    let (near, far) = (from + Vec2::splat(10.0), from + Vec2::splat(50.0));
+    press_and_move(&mut stage, from, from + Vec2::splat(20.0));
+    assert!(frames_show(&mut stage, near, red), "the first of it");
+    let (x, y) = stage_to_view(VIEW, from + Vec2::splat(60.0));
+    stage.send(&move_to(x, y));
+    assert!(frames_show(&mut stage, far, red), "it grows");
+    stage.send(&ToStage::CancelGesture);
+    assert!(frames_show(&mut stage, near, |p| !red(p)), "gone");
+    release(&mut stage, far);
+    assert_eq!(edits(&mut stage), []);
+}
+
+/// The release has the last word: Shift pressed after the last move makes a
+/// square, and the shape reaches where the button came up.
+#[test]
+fn a_drawing_ends_as_the_release_has_it() {
+    use backstage_core::Vec2;
+    use backstage_protocol::{Modifiers, Tool};
+    let mut stage = ready_to_click();
+    stage.send(&ToStage::Tool(Tool::Rectangle));
+    let from = Vec2::new(40.0, 40.0);
+    for (shift, to, half) in [
+        (true, Vec2::new(40.0, 20.0), Vec2::splat(20.0)),
+        (false, Vec2::new(60.0, 30.0), Vec2::new(30.0, 15.0)),
+    ] {
+        press_and_move(&mut stage, from, from + Vec2::new(40.0, 20.0));
+        let (x, y) = stage_to_view(VIEW, from + to);
+        let modifiers = Modifiers { shift, ..Default::default() };
+        stage.send(&ToStage::Pointer(PointerEvent::Up(PointerAt { x, y, modifiers })));
+        let (_, _, path) = drawn(&edits(&mut stage), ids::STAGE);
+        assert!(reach(&path.path).abs_diff_eq(half, 1e-2), "{:?}", path.path);
+    }
+}
+
+#[test]
+fn an_edit_committed_while_drawing_cancels_it() {
+    use backstage_core::Vec2;
+    use backstage_protocol::Tool;
+    let mut stage = ready_to_click();
+    stage.send(&ToStage::Tool(Tool::Ellipse));
+    let to = Vec2::new(90.0, 90.0);
+    press_and_move(&mut stage, Vec2::new(40.0, 40.0), to);
+    assert!(matches!(stage.submit(1, set_background(Color::WHITE)), ToTools::Committed { .. }));
+    release(&mut stage, to);
+    assert_eq!(edits(&mut stage), []);
+}
+
+/// On the grid, both ends land on it; in an entered composition, zoomed in,
+/// a shape goes where it was drawn, in the composition's own space.
+#[test]
+fn drawing_snaps_and_works_zoomed_in_inside_a_composition() {
+    use backstage_core::Vec2;
+    use backstage_protocol::{Modifiers, Tool};
+    let mut stage = ready_to_click();
+    stage.send(&ToStage::Tool(Tool::Rectangle));
+    snapping(&mut stage, true);
+    drag(&mut stage, Vec2::new(42.0, 38.0), Vec2::new(97.0, 71.0), Modifiers::default());
+    let (_, at, path) = drawn(&edits(&mut stage), ids::STAGE);
+    assert!(at.abs_diff_eq(Vec2::new(70.0, 55.0), 1e-3), "(40, 40) to (100, 70): {at}");
+    assert!(reach(&path.path).abs_diff_eq(Vec2::new(30.0, 15.0), 1e-3), "{:?}", path.path);
+
+    snapping(&mut stage, false);
+    show(&mut stage, Some(ids::BALL), None, 0.5, false);
+    // The ball's origin is drawn at the stage's centre.
+    let centre = Vec2::new(275.0, 200.0);
+    let (origin, scale) = zoom_to(&mut stage, centre, 8.0);
+    let at = |p: Vec2| {
+        let p = Vec2::from(origin) + (centre + p) * scale;
+        PointerAt::new(p.x, p.y)
+    };
+    let (from, to) = (Vec2::new(2.0, 3.0), Vec2::new(8.0, 5.0));
+    stage.send(&ToStage::Pointer(PointerEvent::Down(at(from))));
+    stage.send(&ToStage::Pointer(PointerEvent::Move(at(to))));
+    stage.send(&ToStage::Pointer(PointerEvent::Up(at(to))));
+    let (_, middle, path) = drawn(&edits(&mut stage), ids::BALL);
+    assert!(middle.abs_diff_eq(Vec2::new(5.0, 4.0), 1e-3), "{middle}");
+    assert!(reach(&path.path).abs_diff_eq(Vec2::new(3.0, 1.0), 1e-3), "{:?}", path.path);
+}
+
 /// Zooms so that stage point `center` is in the middle and waits for the
 /// stage to say it did (an earlier framing can still be on its way):
 /// where it sits then.

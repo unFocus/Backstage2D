@@ -14,7 +14,7 @@ use crate::smoke::{self, FieldInput, SmokeStep, SmokeTest};
 use crate::stage_view::StageView;
 use crate::supervisor::{StageEvent, Supervisor};
 use crate::timeline::{Playhead, Timeline, TimelineModel, TimelineMsg, TimelineOutput, pick_animation};
-use crate::tool_options::{ToolOptions, ToolOptionsModel};
+use crate::tool_options::{CurrentPaint, PaintChange, ToolOptions, ToolOptionsModel, ToolOptionsOutput};
 use crate::tools::{self, ToolState, ToolStrip, ToolStripMsg, ToolStripOutput};
 use crate::tree;
 use crate::ui_driver::UiDriver;
@@ -225,6 +225,8 @@ pub struct App {
     points: PointsState,
     /// The tool: the editor's, which the stage mirrors (ADR 0005).
     tools: ToolState,
+    /// What the drawing tools paint new shapes with.
+    paint: CurrentPaint,
     /// The selected nodes of the edited composition, in order, the last
     /// one primary. The editor owns it; the stage mirrors it (ADR 0005).
     selection: Vec<NodeId>,
@@ -309,6 +311,8 @@ pub enum AppMsg {
     SetTool(Tool),
     /// A button or key of the Points tool.
     Points(PointsAction),
+    /// The fill or stroke new shapes get, from the tool's bar.
+    Paint(PaintChange),
     /// Arrow keys: move the selection by this many stage pixels.
     Nudge(f32, f32),
     Timeline(TimelineOutput),
@@ -645,12 +649,16 @@ impl SimpleComponent for App {
             timeline: Timeline::builder().launch(()).forward(sender.input_sender(), AppMsg::Timeline),
             playhead: Playhead::new(None),
             properties: Properties::builder().launch(()).forward(sender.input_sender(), AppMsg::Properties),
-            tool_options: ToolOptions::builder().launch(()).forward(sender.input_sender(), AppMsg::Points),
+            tool_options: ToolOptions::builder().launch(()).forward(sender.input_sender(), |out| match out {
+                ToolOptionsOutput::Points(action) => AppMsg::Points(action),
+                ToolOptionsOutput::Paint(change) => AppMsg::Paint(change),
+            }),
             points: PointsState::default(),
             tool_strip: ToolStrip::builder().launch(()).forward(sender.input_sender(), |out| match out {
                 ToolStripOutput::Chose(tool) => AppMsg::SetTool(tool),
             }),
             tools: ToolState::default(),
+            paint: CurrentPaint::default(),
             selection: Vec::new(),
             selection_sync: SelectionSync::default(),
             pending_select: None,
@@ -824,6 +832,12 @@ impl SimpleComponent for App {
             AppMsg::SetTool(tool) => self.set_tool(tool),
             AppMsg::Points(action) => {
                 self.points_action(action);
+            }
+            AppMsg::Paint(change) => {
+                if let Some(msg) = self.paint.set(change) {
+                    self.supervisor.send(&msg);
+                    self.show_tool_options();
+                }
             }
             AppMsg::Nudge(dx, dy) => self.update_nudge(dx, dy),
             AppMsg::Timeline(out) => self.on_timeline(out),
@@ -1452,7 +1466,12 @@ impl App {
 
     fn show_tool_options(&self) {
         let open = self.copy.is_some();
-        self.tool_options.emit(ToolOptionsModel { open, tool: self.tools.tool(), points: self.points });
+        self.tool_options.emit(ToolOptionsModel {
+            open,
+            tool: self.tools.tool(),
+            points: self.points,
+            paint: self.paint,
+        });
     }
 
     /// Does `action` to the points selected on the stage: whether there
@@ -1514,6 +1533,7 @@ impl App {
                 self.supervisor.send(&copy.prefs_message());
             }
             self.supervisor.send(&self.tools.message());
+            self.supervisor.send(&self.paint.message());
             let zoom = self.zoom.message();
             self.supervisor.send(&zoom);
             self.send_transport();
@@ -2248,6 +2268,7 @@ impl App {
                     self.supervisor.send(&copy.prefs_message());
                 }
                 self.supervisor.send(&self.tools.message());
+                self.supervisor.send(&self.paint.message());
                 let zoom = self.zoom.message();
                 self.supervisor.send(&zoom);
                 self.send_transport();
@@ -2403,7 +2424,7 @@ impl App {
 
 /// Ctrl+Z / Ctrl+Shift+Z, Enter to play or pause, Escape to cancel a stage
 /// drag or deselect, Ctrl+' for grid snapping, Ctrl+= / Ctrl+- / Ctrl+0 /
-/// Ctrl+1 to zoom, the tools' keys (V, A, L), and the arrow keys to nudge
+/// Ctrl+1 to zoom, the tools' keys (V, A, R, O, N, L), and the arrow keys to nudge
 /// the selection (1 px, or 10 px with Shift). Capture
 /// phase, so focused buttons don't swallow the arrows; but a text field or
 /// spin button being typed in, or an open popover (a dropdown's list),
@@ -2668,6 +2689,9 @@ fn tool_status(tool: Tool) -> &'static str {
     match tool {
         Tool::Select => "Select: click to pick, drag to move",
         Tool::Points => "Points: click a shape, then drag its points and edges",
+        Tool::Rectangle => "Rectangle: drag (Shift square, Alt centre)",
+        Tool::Ellipse => "Ellipse: drag (Shift circle, Alt centre)",
+        Tool::Line => "Line: drag (Shift 45° steps, Alt centre)",
         Tool::Light => "Light: click to place a light, or drag to set its radius",
     }
 }

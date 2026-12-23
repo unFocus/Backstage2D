@@ -1008,7 +1008,7 @@ pub(crate) fn moved(old: f32, new: f64, digits: u32) -> bool {
 /// Shows `value` in `spin`, widening its range first if it lies outside:
 /// the range is an editing aid, and clamping a valid value would change
 /// the document just by showing it.
-fn show_number(spin: &gtk::SpinButton, value: f64) {
+pub(crate) fn show_number(spin: &gtk::SpinButton, value: f64) {
     let range = spin.adjustment();
     if value > range.upper() {
         range.set_upper(value);
@@ -1023,12 +1023,12 @@ fn to_rgba(c: Color) -> gdk::RGBA {
     gdk::RGBA::new(c.r, c.g, c.b, c.a)
 }
 
-fn from_rgba(c: gdk::RGBA) -> Color {
+pub(crate) fn from_rgba(c: gdk::RGBA) -> Color {
     Color { r: c.red(), g: c.green(), b: c.blue(), a: c.alpha() }
 }
 
 /// Sets a colour button without firing a change it doesn't need.
-fn show_color(button: &gtk::ColorDialogButton, c: Color) {
+pub(crate) fn show_color(button: &gtk::ColorDialogButton, c: Color) {
     if button.rgba().to_str() != to_rgba(c).to_str() {
         button.set_rgba(&to_rgba(c));
     }
@@ -1806,7 +1806,7 @@ fn grid() -> gtk::Grid {
     grid
 }
 
-fn spin(min: f64, max: f64, step: f64, digits: u32) -> gtk::SpinButton {
+pub(crate) fn spin(min: f64, max: f64, step: f64, digits: u32) -> gtk::SpinButton {
     let spin = gtk::SpinButton::with_range(min, max, step);
     spin.set_digits(digits);
     spin.set_hexpand(true);
@@ -1852,7 +1852,7 @@ fn wheel_needs_focus(spin: &gtk::SpinButton) {
 
 /// Escape leaves a text field or spin button, as Enter does. Not in the
 /// capture phase: an input method composing text gets the key first.
-fn escape_leaves_fields() -> gtk::EventControllerKey {
+pub(crate) fn escape_leaves_fields() -> gtk::EventControllerKey {
     let keys = gtk::EventControllerKey::new();
     keys.connect_key_pressed(|c, key, _, _| {
         let typing =

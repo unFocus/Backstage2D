@@ -226,8 +226,8 @@ starts, the files of any owner whose lock is free (a process that died).
   The numeric keypad's +, -, 0, and 1 work too.
   The view bar at the stage's bottom right has these too, and the preview
   light.
-- **V / A / L:** the tool strip at the stage's left edge: Select, Points, or
-  Light.
+- **V / A / R / O / N / L:** the tool strip at the stage's left edge: Select,
+  Points, Rectangle, Ellipse, Line, or Light.
 - **Delete** (or Backspace), with the Points tool and the stage focused:
   deletes the selected points.
 
@@ -253,6 +253,10 @@ On the stage:
   dashed ring inside. With the **Light tool** (L), a click places a light
   on top of the edited composition, and a drag sets its radius; the tool
   stays until V.
+- With the **Rectangle** (R), **Ellipse** (O), and **Line** (N) tools, a drag
+  draws one on top of the edited composition: Shift for a square, a circle,
+  or 45° steps, Alt from the middle, Escape to cancel. The bar at the
+  stage's top left sets the fill and stroke new shapes get.
 - With the **Points tool** (A), click a shape (inside a group too), then drag
   its points, its edges (which bend), or a selected point's handles.
   Shift+click selects several points; a click on an edge selects its ends.

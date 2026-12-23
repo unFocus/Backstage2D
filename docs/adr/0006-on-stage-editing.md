@@ -195,6 +195,23 @@ cancelling.
   every shape in the samples does (at most 4 ms, release build), and
   coarsely if not, until the release.
 
+## Addendum (2026-12-22): drawing shapes
+The drawing tools (DE-2) are the same kind of gesture: a preview on a copy,
+one `AddNode` on release, and the same cancelling. The new node is then
+selected.
+
+- **The figure is `backstage_core::edit`'s** (`Figure::stretch` and
+  `draw_shape`): pure functions of the drag's two ends and the current paint.
+- **Both ends snap** to the grid when it's on, before Shift evens them out.
+  Both happen in stage space, and the finished outline is then mapped into
+  the root's, so a square is square whatever transform the root has.
+- **The preview's node is changed in place.** Taking it out and putting it
+  back on each move could shift other nodes in memory, and the renderer's
+  caches know shapes by their address.
+- **The node's origin is the figure's middle,** so it turns and scales about
+  its centre.
+- **Handles show only with the Select tool,** the one that drags them.
+
 ## Alternatives considered
 - **A preview that overrides the drawn scene** (offset each moved item's
   transform) instead of cloning the document. It's cheaper, but not exact

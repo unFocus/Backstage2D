@@ -7,6 +7,7 @@
 //! document arrives with `Load`; the stage is its only writer (see
 //! [`host`]). See `docs/adr/0002-stage-process-isolation.md`.
 
+mod draw;
 mod handles;
 mod host;
 mod pick;
@@ -16,6 +17,7 @@ mod transport;
 mod view;
 
 use anyhow::{Context, Result, bail};
+use backstage_core::edit::DrawPaint;
 use backstage_core::edit::{self, At};
 use backstage_core::outline::PointEdit;
 use backstage_core::{
@@ -30,6 +32,7 @@ use backstage_render::{
     Frame, Framing, HOVER, HeadlessGpu, LIGHT_MARKER_RADIUS, MARQUEE, OFFSCREEN_FORMAT, OffscreenTarget,
     Overlay, Presentation, Renderer, SELECTION, STAGE_MARGIN, frame_stage,
 };
+use draw::Drawing;
 use handles::{Grip, Handles};
 use points::{Grab, PointDrag, Selected, Target as Points};
 use std::net::{SocketAddr, TcpStream};
@@ -184,6 +187,8 @@ struct Stage {
     prefs: EditorPrefs,
     /// The editor's tool (ADR 0005): what a press does.
     tool: Tool,
+    /// What the drawing tools paint with (ADR 0005).
+    paint: DrawPaint,
     /// The Points tool's selected points (stage state).
     points: Selected,
     /// The last `ToTools::Points` sent.
@@ -224,6 +229,7 @@ impl Stage {
             selection: selection::Selection::default(),
             prefs: EditorPrefs::default(),
             tool: Tool::default(),
+            paint: DrawPaint::default(),
             points: Selected::default(),
             points_sent: PointsState::default(),
             zoom: Zoom::default(),
@@ -337,11 +343,14 @@ impl Stage {
                     self.hover = None;
                     self.dirty = true;
                     if self.pointer.is_some() {
-                        let cursor =
-                            if tool == Tool::Light { CursorKind::Crosshair } else { CursorKind::Default };
+                        let cursor = if tool.makes() { CursorKind::Crosshair } else { CursorKind::Default };
                         self.set_cursor(cursor)?;
                     }
                 }
+            }
+            ToStage::Paint(paint) => {
+                // Nothing shows it until the next move of a drawing.
+                self.paint = paint;
             }
             ToStage::Points(action) => {
                 let target = self.points_target().filter(|_| self.gesture.is_none());
@@ -382,6 +391,13 @@ impl Stage {
                 }
                 if self.tool == Tool::Light {
                     self.gesture = self.start_placing(&hit).map(|p| Gesture::Place(Box::new(p)));
+                    return Ok(());
+                }
+                if let Some(figure) = self.tool.figure() {
+                    self.gesture = self.stage_to_root(&hit).map(|into_root| {
+                        let drawing = Drawing::new(hit.comp, figure, hit.point, hit.origin, into_root);
+                        Gesture::Draw(Box::new(drawing))
+                    });
                     return Ok(());
                 }
                 // The handles come before what's under them.
@@ -464,6 +480,7 @@ impl Stage {
                         *live |= from.distance(*to) >= DRAG_THRESHOLD * hit.per_pixel;
                     }
                     Some(Gesture::Place(placing)) => placing.update(hit.point, hit.per_pixel),
+                    Some(Gesture::Draw(_)) => self.draw_to(&hit, at.modifiers),
                     Some(Gesture::Points(drag)) => {
                         let (spacing, project) = (snap_spacing(&self.prefs), self.host.project());
                         drag.drag.live |=
@@ -499,6 +516,13 @@ impl Stage {
             }
             PointerEvent::Up(at) => {
                 self.held = false;
+                // A drawing is as the release has it: a key pressed since the
+                // last move counts.
+                if matches!(self.gesture, Some(Gesture::Draw(_)))
+                    && let Some(hit) = self.hit(at)
+                {
+                    self.draw_to(&hit, at.modifiers);
+                }
                 match self.gesture.take() {
                     Some(Gesture::Marquee { comp, from, to, shift, deep, live: true }) => {
                         if let Some(picked) =
@@ -507,7 +531,17 @@ impl Stage {
                             self.send(&picked)?;
                         }
                     }
-                    Some(Gesture::Place(placing)) => self.place(*placing)?,
+                    Some(Gesture::Place(placing)) => {
+                        if let Some(command) = self.host.project().and_then(|d| placing.command(d)) {
+                            self.commit_new(command, placing.comp, placing.id)?;
+                        }
+                    }
+                    Some(Gesture::Draw(drawing)) => {
+                        // A click, or a drag with no size, draws nothing.
+                        if let Some(command) = drawing.command {
+                            self.commit_new(command, drawing.comp, drawing.id)?;
+                        }
+                    }
                     Some(Gesture::Points(drag)) => self.release_points(*drag)?,
                     Some(Gesture::Edit(drag)) if drag.command.is_some() => {
                         let command = drag.command.unwrap();
@@ -534,17 +568,8 @@ impl Stage {
     /// copy of the document until the release places it. `None` with no
     /// document, or no root to put it under.
     fn start_placing(&self, hit: &Hit) -> Option<Placing> {
+        let into_root = self.stage_to_root(hit)?;
         let document = self.host.project()?;
-        let shown = Shown::now(document, &self.transport);
-        let root = document.compositions.get(&hit.comp)?.root;
-        // The root's own space, as drawn (moved to the origin, and by any
-        // transform the root has).
-        let into_root = shown
-            .scene
-            .nodes
-            .get(&root)
-            .map_or(glam::Affine2::from_translation(hit.origin), |s| s.world)
-            .inverse();
         let s = &document.settings;
         let light = edit::new_light(Vec2::new(s.stage_width as f32, s.stage_height as f32));
         let mut placing = Placing {
@@ -563,19 +588,42 @@ impl Stage {
         Some(placing)
     }
 
-    /// Releases the light tool's press: commits the light (the stage is the
-    /// document's only writer, ADR 0004) and selects it.
-    fn place(&mut self, placing: Placing) -> Result<()> {
-        let Some(command) = self.host.project().and_then(|d| placing.command(d)) else { return Ok(()) };
+    /// Draws from a drawing tool's press to `hit`, once that's far enough.
+    fn draw_to(&mut self, hit: &Hit, modifiers: Modifiers) {
+        let Some(Gesture::Draw(drawing)) = &mut self.gesture else { return };
+        drawing.live |= drawing.from.distance(hit.point) >= DRAG_THRESHOLD * hit.per_pixel;
+        let Some(document) = self.host.project().filter(|_| drawing.live) else { return };
+        if drawing.update(document, &self.paint, &self.prefs, hit.point, modifiers) {
+            // Meshes go by address, which an earlier preview's may have been.
+            self.renderer.clear_cache();
+        }
+        if let (Some(shown), Some(shape)) = (drawing.preview(), drawing.shape()) {
+            self.renderer.redraft_shape(shown, shape);
+        }
+    }
+
+    /// Stage coordinates to the root's own, as drawn (moved to the origin,
+    /// and by any transform the root has). `None` with no document or root.
+    fn stage_to_root(&self, hit: &Hit) -> Option<glam::Affine2> {
+        let document = self.host.project()?;
+        let shown = Shown::now(document, &self.transport);
+        let root = document.compositions.get(&hit.comp)?.root;
+        let world = shown.scene.nodes.get(&root).map(|s| s.world);
+        Some(world.unwrap_or(glam::Affine2::from_translation(hit.origin)).inverse())
+    }
+
+    /// Commits `command`, which makes node `id` of `comp` (the stage is the
+    /// document's only writer, ADR 0004), and selects it.
+    fn commit_new(&mut self, command: Command, comp: CompId, id: NodeId) -> Result<()> {
         let reply = match self.host.commit(&Entry::Do(command)) {
             Ok(committed) => committed,
             Err(e) => {
-                return self.send(&ToTools::Log(format!("the light couldn't be placed: {e}")));
+                return self.send(&ToTools::Log(format!("the new node couldn't be added: {e}")));
             }
         };
         self.renderer.clear_cache();
         self.send(&reply)?;
-        let (comp, nodes) = (placing.comp, vec![placing.id]);
+        let nodes = vec![id];
         self.selection = selection::Selection::set(comp, nodes.clone());
         self.send(&ToTools::Picked { comp, nodes, mode: PickMode::Replace })
     }
@@ -710,12 +758,12 @@ impl Stage {
     }
 
     /// What a press at `at` would pick, which is marked: nothing with the
-    /// light tool, which picks nothing.
+    /// tools that make things, which pick nothing.
     fn hover_at(&self, at: PointerAt) -> Option<NodeId> {
         match self.tool {
-            Tool::Light => None,
             Tool::Points if self.grab_at(at).is_some() => None,
-            Tool::Select | Tool::Points => self.hit(at).and_then(|hit| hit.node),
+            tool if tool.makes() => None,
+            _ => self.hit(at).and_then(|hit| hit.node),
         }
     }
 
@@ -743,7 +791,7 @@ impl Stage {
     /// Tells the editor which cursor to show for what's under the pointer,
     /// if that changed: a handle's, or whether a press would move or pick.
     fn update_cursor(&mut self, at: PointerAt) -> Result<()> {
-        if self.tool == Tool::Light {
+        if self.tool.makes() {
             return self.set_cursor(CursorKind::Crosshair);
         }
         if self.tool == Tool::Points {
@@ -769,9 +817,9 @@ impl Stage {
         self.set_cursor(cursor)
     }
 
-    /// Drops a move, scale, or rotate in progress, and its preview.
+    /// Drops a move, scale, rotate, or drawing in progress, and its preview.
     fn cancel_edit(&mut self) {
-        if matches!(self.gesture, Some(Gesture::Edit(_) | Gesture::Points(_))) {
+        if matches!(self.gesture, Some(Gesture::Edit(_) | Gesture::Points(_) | Gesture::Draw(_))) {
             self.gesture = None;
             self.dirty = true;
         }
@@ -947,10 +995,11 @@ impl Stage {
             }
         });
         let marks = selected.iter().map(|&n| (n, SELECTION)).chain(hovered.iter().map(|&n| (n, HOVER)));
-        // One selected node gets its handles instead of a box.
+        // One selected node gets its handles instead of a box, with the
+        // tool that drags them.
         let handles = match selected[..] {
             [] => None,
-            _ if self.tool == Tool::Points => None,
+            _ if self.tool != Tool::Select => None,
             [node] if picker.draws_only_lights(&shown.scene, node) => None,
             [node] => handles_for(&picker, &shown.scene, node, view, self.scale as f32),
             _ => shared_handles_for(&picker, &shown.scene, &selected, view, self.scale as f32),
@@ -1040,6 +1089,9 @@ enum Gesture {
     /// Pressed with the light tool: a light placed at the press, its
     /// radius following a drag. Boxed: it holds the preview project.
     Place(Box<Placing>),
+    /// Pressed with a drawing tool (DE-2). Boxed: it holds the preview
+    /// project.
+    Draw(Box<Drawing>),
     /// Pressed with the Points tool on a point, handle, or edge (DE-4).
     /// Boxed: it holds the preview project.
     Points(Box<PointsGesture>),
@@ -1297,6 +1349,7 @@ fn shown_project<'a>(gesture: &'a Option<Gesture>, host: &'a host::DocumentHost)
     match gesture {
         Some(Gesture::Edit(drag)) if drag.preview.is_some() => drag.preview.as_ref().map(|p| &p.project),
         Some(Gesture::Place(placing)) => Some(&placing.preview),
+        Some(Gesture::Draw(drawing)) => drawing.preview().or(host.project()),
         Some(Gesture::Points(drag)) if drag.preview.is_some() => drag.preview.as_ref().map(|p| &p.project),
         _ => host.project(),
     }

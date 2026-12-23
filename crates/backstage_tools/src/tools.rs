@@ -6,8 +6,11 @@
 //! - Select (V): select, move, scale, and rotate.
 //! - Points (A): move points and bend edges (DE-4), with a bar of its own
 //!   (`tool_options.rs`).
+//! - Rectangle (R), Ellipse (O), and Line (N): a drag draws one (DE-2),
+//!   painted with the fill and stroke in the tool's bar.
 //! - Light (L): a click places a light, a drag sets its radius (DE-40).
 
+use backstage_core::edit::Figure;
 use backstage_protocol::{ToStage, Tool};
 use gtk::prelude::*;
 use relm4::prelude::*;
@@ -33,10 +36,12 @@ pub enum Icon {
     Arrow,
     /// Flash's Subselection: the same arrow, hollow.
     HollowArrow,
+    /// The figure itself, in outline.
+    Figure(Figure),
 }
 
 /// The strip's tools, top to bottom.
-pub fn strip() -> [ToolInfo; 3] {
+pub fn strip() -> [ToolInfo; Tool::ALL.len()] {
     Tool::ALL.map(info)
 }
 
@@ -44,6 +49,11 @@ pub fn info(tool: Tool) -> ToolInfo {
     match tool {
         Tool::Select => ToolInfo { tool, name: "Select", key: "v", icon: Icon::Arrow },
         Tool::Points => ToolInfo { tool, name: "Points", key: "a", icon: Icon::HollowArrow },
+        Tool::Rectangle => {
+            ToolInfo { tool, name: "Rectangle", key: "r", icon: Icon::Figure(Figure::Rectangle) }
+        }
+        Tool::Ellipse => ToolInfo { tool, name: "Ellipse", key: "o", icon: Icon::Figure(Figure::Ellipse) },
+        Tool::Line => ToolInfo { tool, name: "Line", key: "n", icon: Icon::Figure(Figure::Line) },
         Tool::Light => {
             ToolInfo { tool, name: "Light", key: "l", icon: Icon::Named("display-brightness-symbolic") }
         }
@@ -126,6 +136,7 @@ impl SimpleComponent for ToolStrip {
                 Icon::Named(name) => button.set_icon_name(name),
                 Icon::Arrow => button.set_child(Some(&arrow_icon(true))),
                 Icon::HollowArrow => button.set_child(Some(&arrow_icon(false))),
+                Icon::Figure(figure) => button.set_child(Some(&figure_icon(figure))),
             }
             button.set_tooltip_text(Some(&tooltip(&info)));
             button.update_property(&[gtk::accessible::Property::Label(info.name)]);
@@ -188,6 +199,28 @@ fn arrow_icon(solid: bool) -> gtk::DrawingArea {
     area
 }
 
+/// A 16 px outline of `figure` in the theme's foreground colour.
+fn figure_icon(figure: Figure) -> gtk::DrawingArea {
+    let area = gtk::DrawingArea::new();
+    area.set_content_width(16);
+    area.set_content_height(16);
+    area.set_draw_func(move |area, cr, _, _| {
+        let c = area.color();
+        cr.set_source_rgba(c.red() as f64, c.green() as f64, c.blue() as f64, c.alpha() as f64);
+        cr.set_line_width(1.5);
+        match figure {
+            Figure::Rectangle => cr.rectangle(1.75, 3.75, 12.5, 8.5),
+            Figure::Ellipse => cr.arc(8.0, 8.0, 6.25, 0.0, std::f64::consts::TAU),
+            Figure::Line => {
+                cr.move_to(2.5, 13.5);
+                cr.line_to(13.5, 2.5);
+            }
+        }
+        let _ = cr.stroke();
+    });
+    area
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -198,6 +231,7 @@ mod tests {
         assert_eq!(strip.map(|i| i.tool), Tool::ALL, "every tool, in order");
         assert_eq!(strip[0].tool, Tool::default(), "Select first, and chosen at the start");
         let mut keys: Vec<_> = strip.iter().map(|i| i.key).collect();
+        keys.sort();
         keys.dedup();
         assert_eq!(keys.len(), strip.len());
         assert_eq!(tooltip(&info(Tool::Light)), "Light (L)");

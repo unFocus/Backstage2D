@@ -1,0 +1,86 @@
+//! The drawing tools' press-and-drag (DE-2): what it draws, shown on a copy
+//! of the document until the release commits it (ADR 0006).
+
+use crate::snap_spacing;
+use backstage_core::edit::{self, DrawPaint, Figure};
+use backstage_core::{Command, CompId, EditorPrefs, NodeId, NodeKind, Project, Shape, Vec2};
+use backstage_protocol::Modifiers;
+use glam::Affine2;
+
+/// A press with a drawing tool, and the drag since.
+pub struct Drawing {
+    pub comp: CompId,
+    /// The new node's ID, picked here (commands never pick IDs).
+    pub id: NodeId,
+    figure: Figure,
+    /// Where the press was, in stage coordinates.
+    pub from: Vec2,
+    /// Where the composition's origin is drawn: the grid goes through it.
+    origin: Vec2,
+    /// Stage coordinates to the root's own, where the shape goes.
+    into_root: Affine2,
+    /// The pointer has moved far enough to be drawing.
+    pub live: bool,
+    /// What releasing commits, if the drag has drawn anything.
+    pub command: Option<Command>,
+    /// The document with the shape in, from the first time there is one.
+    preview: Option<Project>,
+}
+
+impl Drawing {
+    pub fn new(comp: CompId, figure: Figure, from: Vec2, origin: Vec2, into_root: Affine2) -> Self {
+        let id = NodeId::new();
+        Self { comp, id, figure, from, origin, into_root, live: false, command: None, preview: None }
+    }
+
+    pub fn preview(&self) -> Option<&Project> {
+        self.preview.as_ref()
+    }
+
+    /// The shape as the preview has it.
+    pub fn shape(&self) -> Option<&Shape> {
+        match &self.preview.as_ref()?.compositions.get(&self.comp)?.nodes.get(&self.id)?.kind {
+            NodeKind::Shape(shape) => Some(shape),
+            _ => None,
+        }
+    }
+
+    /// The pointer is at stage point `to`: draws from the press to there,
+    /// both on the grid if it's on. Shift makes it even, and Alt draws from
+    /// the middle. Whether this started the preview.
+    pub fn update(
+        &mut self,
+        document: &Project,
+        paint: &DrawPaint,
+        prefs: &EditorPrefs,
+        to: Vec2,
+        modifiers: Modifiers,
+    ) -> bool {
+        // All in stage space, where the grid is even and a square is square.
+        let place = |p: Vec2| edit::snap(p - self.origin, snap_spacing(prefs)) + self.origin;
+        let ends = self.figure.stretch(place(self.from), place(to), modifiers.shift, modifiers.alt);
+        self.command =
+            edit::draw_shape(document, self.comp, self.id, self.figure, ends, self.into_root, paint);
+        let started = self.preview.is_none();
+        match (&self.command, &mut self.preview) {
+            (Some(command), None) => {
+                let mut preview = document.clone();
+                if command.apply(&mut preview).is_ok() {
+                    self.preview = Some(preview);
+                }
+            }
+            // Changed in place: taking the node out and back could move
+            // others, and the renderer knows shapes by their address.
+            (command, Some(preview)) => {
+                let node = preview.compositions.get_mut(&self.comp).and_then(|c| c.nodes.get_mut(&self.id));
+                match (command, node) {
+                    (Some(Command::AddNode { node: drawn, .. }), Some(node)) => *node = (**drawn).clone(),
+                    (_, Some(node)) => node.kind = NodeKind::Shape(Shape::default()),
+                    _ => {}
+                }
+            }
+            (None, None) => {}
+        }
+        started && self.preview.is_some()
+    }
+}

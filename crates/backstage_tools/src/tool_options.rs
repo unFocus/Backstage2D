@@ -5,12 +5,87 @@
 //!
 //! - Points (DE-4): add, delete, corner, smooth, for the selected points.
 //!   The stage says which have something to do (`ToTools::Points`).
+//! - Rectangle, Ellipse, and Line (DE-2): the fill and stroke new shapes
+//!   get ([`CurrentPaint`]). A line has only a stroke, and always has it.
 //!
 //! Tools without options show no bar.
 
-use backstage_protocol::{PointsAction, PointsState, Tool};
+use crate::properties::{escape_leaves_fields, from_rgba, moved, show_color, show_number, spin};
+use backstage_core::Color;
+use backstage_core::edit::{DrawPaint, Figure};
+use backstage_protocol::{PointsAction, PointsState, ToStage, Tool};
 use gtk::prelude::*;
 use relm4::prelude::*;
+use std::cell::Cell;
+use std::rc::Rc;
+
+/// The fill and stroke new shapes get. The editor owns them and the stage
+/// mirrors them (ADR 0005): session state, never saved. One turned off
+/// keeps its colour for when it's turned on again.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CurrentPaint {
+    pub fill: Color,
+    pub fills: bool,
+    pub stroke: Color,
+    pub strokes: bool,
+    pub width: f32,
+}
+
+impl Default for CurrentPaint {
+    fn default() -> Self {
+        let DrawPaint { fill, stroke, outlined, width } = DrawPaint::default();
+        Self { fill: fill.unwrap_or(Color::WHITE), fills: fill.is_some(), stroke, strokes: outlined, width }
+    }
+}
+
+/// A change to the current paint, as the bar asks for it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PaintChange {
+    Fills(bool),
+    Fill(Color),
+    Strokes(bool),
+    Stroke(Color),
+    Width(f64),
+}
+
+/// The narrowest stroke the bar offers: none at all is Stroke turned off.
+const MIN_WIDTH: f64 = 0.1;
+const WIDTH_DIGITS: u32 = 2;
+
+impl CurrentPaint {
+    /// Makes `change`: the message for the stage, or `None` if it changes
+    /// nothing.
+    pub fn set(&mut self, change: PaintChange) -> Option<ToStage> {
+        let before = *self;
+        match change {
+            PaintChange::Fills(on) => self.fills = on,
+            PaintChange::Fill(color) => self.fill = as_saved(color),
+            PaintChange::Strokes(on) => self.strokes = on,
+            PaintChange::Stroke(color) => self.stroke = as_saved(color),
+            PaintChange::Width(width) if moved(self.width, width, WIDTH_DIGITS) => {
+                self.width = width.max(MIN_WIDTH) as f32;
+            }
+            PaintChange::Width(_) => {}
+        }
+        (*self != before).then(|| self.message())
+    }
+
+    /// The paint, for a stage that just connected.
+    pub fn message(&self) -> ToStage {
+        ToStage::Paint(DrawPaint {
+            fill: self.fills.then_some(self.fill),
+            stroke: self.stroke,
+            outlined: self.strokes,
+            width: self.width,
+        })
+    }
+}
+
+/// `color` as files keep it, 8 bits a channel.
+fn as_saved(color: Color) -> Color {
+    let [r, g, b, a] = color.to_rgba8();
+    Color::rgba8(r, g, b, a)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct ToolOptionsModel {
@@ -18,6 +93,13 @@ pub struct ToolOptionsModel {
     pub open: bool,
     pub tool: Tool,
     pub points: PointsState,
+    pub paint: CurrentPaint,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ToolOptionsOutput {
+    Points(PointsAction),
+    Paint(PaintChange),
 }
 
 /// One of the bar's buttons.
@@ -53,7 +135,20 @@ const BUTTONS: [Button; 4] = [
 
 impl ToolOptionsModel {
     fn shows(&self) -> bool {
-        self.open && self.tool == Tool::Points
+        self.open && (self.points() || self.strokes())
+    }
+
+    fn points(&self) -> bool {
+        self.tool == Tool::Points
+    }
+
+    /// The tool draws something with a stroke: all of them do.
+    fn strokes(&self) -> bool {
+        self.tool.figure().is_some()
+    }
+
+    fn fills(&self) -> bool {
+        self.tool.figure().is_some_and(|f| f != Figure::Line)
     }
 
     fn enabled(&self, action: PointsAction) -> bool {
@@ -81,13 +176,68 @@ impl ToolOptionsModel {
 pub struct ToolOptions {
     shown: ToolOptionsModel,
     buttons: Vec<(PointsAction, gtk::Button)>,
+    fill: PaintControls,
+    stroke: PaintControls,
+    width: gtk::SpinButton,
+    /// Set while the bar shows values it was told, so its widgets' signals
+    /// don't report them back.
+    showing: Rc<Cell<bool>>,
+}
+
+/// Whether there's a fill (or stroke), and its colour.
+struct PaintControls {
+    on: gtk::CheckButton,
+    color: gtk::ColorDialogButton,
+}
+
+impl PaintControls {
+    fn new(
+        name: &str,
+        report: &Report,
+        turned: fn(bool) -> PaintChange,
+        colored: fn(Color) -> PaintChange,
+    ) -> Self {
+        let on = gtk::CheckButton::with_label(name);
+        on.set_focus_on_click(false);
+        on.set_tooltip_text(Some(&format!("Give new shapes a {}", name.to_lowercase())));
+        let r = report.clone();
+        on.connect_toggled(move |b| r.ask(turned(b.is_active())));
+        let color = gtk::ColorDialogButton::new(Some(gtk::ColorDialog::new()));
+        color.set_tooltip_text(Some(&format!("The {} new shapes get", name.to_lowercase())));
+        let r = report.clone();
+        color.connect_rgba_notify(move |b| r.ask(colored(from_rgba(b.rgba()))));
+        Self { on, color }
+    }
+
+    fn show(&self, visible: bool, on: bool, color: Color) {
+        self.on.set_visible(visible);
+        self.color.set_visible(visible);
+        self.on.set_active(on);
+        self.color.set_sensitive(on);
+        show_color(&self.color, color);
+    }
+}
+
+/// Reports what the paint controls are set to, unless the bar set them.
+#[derive(Clone)]
+struct Report {
+    sender: ComponentSender<ToolOptions>,
+    showing: Rc<Cell<bool>>,
+}
+
+impl Report {
+    fn ask(&self, change: PaintChange) {
+        if !self.showing.get() {
+            let _ = self.sender.output(ToolOptionsOutput::Paint(change));
+        }
+    }
 }
 
 #[relm4::component(pub)]
 impl SimpleComponent for ToolOptions {
     type Init = ();
     type Input = ToolOptionsModel;
-    type Output = PointsAction;
+    type Output = ToolOptionsOutput;
 
     view! {
         gtk::Box {
@@ -99,6 +249,8 @@ impl SimpleComponent for ToolOptions {
             #[name = "label"]
             gtk::Label {
                 set_width_chars: 13,
+                #[watch]
+                set_visible: model.shown.points(),
                 #[watch]
                 set_label: &model.shown.label(),
             },
@@ -124,21 +276,62 @@ impl SimpleComponent for ToolOptions {
             button.set_sensitive(false);
             let s = sender.clone();
             button.connect_clicked(move |_| {
-                let _ = s.output(info.action);
+                let _ = s.output(ToolOptionsOutput::Points(info.action));
             });
             (info.action, button)
         });
-        let model = ToolOptions { shown: ToolOptionsModel::default(), buttons: buttons.to_vec() };
+        let showing = Rc::new(Cell::new(false));
+        let report = Report { sender: sender.clone(), showing: showing.clone() };
+        let width = spin(MIN_WIDTH, 1000.0, 1.0, WIDTH_DIGITS);
+        width.set_hexpand(false);
+        width.set_tooltip_text(Some("The stroke's width"));
+        width.update_property(&[gtk::accessible::Property::Label("Stroke width")]);
+        let r = report.clone();
+        width.connect_value_changed(move |w| r.ask(PaintChange::Width(w.value())));
+        let model = ToolOptions {
+            shown: ToolOptionsModel::default(),
+            buttons: buttons.to_vec(),
+            fill: PaintControls::new("Fill", &report, PaintChange::Fills, PaintChange::Fill),
+            stroke: PaintControls::new("Stroke", &report, PaintChange::Strokes, PaintChange::Stroke),
+            width,
+            showing,
+        };
         let widgets = view_output!();
         model.buttons.iter().for_each(|(_, b)| root.append(b));
+        for paint in [&model.fill, &model.stroke] {
+            root.append(&paint.on);
+            root.append(&paint.color);
+        }
+        root.append(&model.width);
+        root.add_controller(escape_leaves_fields());
+        model.show();
         ComponentParts { model, widgets }
     }
 
     fn update(&mut self, shown: ToolOptionsModel, _: ComponentSender<Self>) {
         self.shown = shown;
+        self.show();
+    }
+}
+
+impl ToolOptions {
+    fn show(&self) {
+        let ToolOptionsModel { paint, .. } = self.shown;
+        self.showing.set(true);
         for (action, button) in &self.buttons {
-            button.set_sensitive(shown.enabled(*action));
+            button.set_visible(self.shown.points());
+            button.set_sensitive(self.shown.enabled(*action));
         }
+        self.fill.show(self.shown.fills(), paint.fills, paint.fill);
+        // A line is all stroke, so there it can't be turned off.
+        let line = self.shown.tool == Tool::Line;
+        let strokes = paint.strokes || line;
+        self.stroke.show(self.shown.strokes(), strokes, paint.stroke);
+        self.stroke.on.set_sensitive(!line);
+        self.width.set_visible(self.shown.strokes());
+        self.width.set_sensitive(strokes);
+        show_number(&self.width, paint.width as f64);
+        self.showing.set(false);
     }
 }
 
@@ -175,7 +368,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_the_points_tool_has_a_bar_and_says_whats_next() {
+    fn the_points_bar_says_whats_next() {
         let mut m = ToolOptionsModel::default();
         assert!(!m.shows());
         m.tool = Tool::Points;
@@ -189,5 +382,33 @@ mod tests {
         m.points = PointsState { selected: 2, add: true, smooth: true, ..m.points };
         assert_eq!(m.label(), "2 points");
         assert_eq!(BUTTONS.map(|b| m.enabled(b.action)), [true, false, false, true]);
+    }
+
+    #[test]
+    fn drawing_tools_show_the_paint_they_use() {
+        let shown = |tool| {
+            let m = ToolOptionsModel { open: true, tool, ..Default::default() };
+            (m.shows(), m.points(), m.fills(), m.strokes())
+        };
+        assert_eq!(shown(Tool::Select), (false, false, false, false));
+        assert_eq!(shown(Tool::Light), (false, false, false, false));
+        assert_eq!(shown(Tool::Points), (true, true, false, false));
+        assert_eq!(shown(Tool::Rectangle), (true, false, true, true));
+        assert_eq!(shown(Tool::Ellipse), (true, false, true, true));
+        assert_eq!(shown(Tool::Line), (true, false, false, true), "a line has no fill");
+    }
+
+    #[test]
+    fn the_stage_hears_of_the_paint_only_when_it_changes() {
+        let mut paint = CurrentPaint::default();
+        assert_eq!(paint.message(), ToStage::Paint(DrawPaint::default()));
+        assert_eq!(paint.set(PaintChange::Fills(true)), None, "already filling");
+        assert_eq!(paint.set(PaintChange::Width(1.001)), None, "shows as the same number");
+        let red = Color::rgb8(0xff, 0, 0);
+        let sent = |fill, width| Some(ToStage::Paint(DrawPaint { fill, width, ..DrawPaint::default() }));
+        assert_eq!(paint.set(PaintChange::Fill(red)), sent(Some(red), 1.0));
+        assert_eq!(paint.set(PaintChange::Fills(false)), sent(None, 1.0));
+        assert_eq!(paint.set(PaintChange::Width(4.5)), sent(None, 4.5));
+        assert_eq!(paint.set(PaintChange::Fills(true)), sent(Some(red), 4.5), "the colour was kept");
     }
 }

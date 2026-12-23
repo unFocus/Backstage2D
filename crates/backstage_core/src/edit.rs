@@ -16,10 +16,12 @@ use crate::lighting::Light;
 use crate::node::{Node, NodeKind, Props, Repeat};
 use crate::outline::{self, PointEdit};
 use crate::project::{Composition, Project};
+use crate::shape::{Paint, PathCmd, Shape, Stroke, ellipse_path, rect_path};
 use crate::time::Time;
 use crate::world::{Mixer, World};
 use glam::Affine2;
-use std::collections::BTreeMap;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashSet};
 
 /// The playhead an edit is made at: the animation shown on the edited
 /// composition (its default if `None`) and the composition's clock.
@@ -331,28 +333,151 @@ pub fn new_light(stage: Vec2) -> Light {
     Light::new(Color::WHITE, 1.0, short / 4.0, short / 8.0)
 }
 
-/// The name for a new light in `comp`: "Light", or "Light 2", "Light 3", …
+/// The name for a new `what` in `comp`: "Light", or "Light 2", "Light 3", …
 /// whichever no node there has yet.
-pub fn light_name(comp: &Composition) -> String {
-    let taken = |name: &str| comp.nodes.values().any(|n| n.name == name);
+pub fn new_name(comp: &Composition, what: &str) -> String {
+    let taken: HashSet<&str> = comp.nodes.values().map(|n| n.name.as_str()).collect();
     (1..)
-        .map(|n| if n == 1 { "Light".to_owned() } else { format!("Light {n}") })
-        .find(|name| !taken(name))
+        .map(|n| if n == 1 { what.to_owned() } else { format!("{what} {n}") })
+        .find(|name| !taken.contains(name.as_str()))
         .expect("some name is free")
 }
 
 /// Places `light` as new node `id` of `comp` (the light tool, DE-40): on
 /// top of the root's children, at `at` in the root's own space, named by
-/// [`light_name`]. `None` without that composition, or if `id` is taken.
+/// [`new_name`]. `None` without that composition, or if `id` is taken.
 pub fn place_light(project: &Project, comp: CompId, id: NodeId, at: Vec2, light: Light) -> Option<Command> {
+    add_on_top(project, comp, id, "Light", at, NodeKind::Light(light))
+}
+
+/// Adds a node of `kind` on top of the root's children, at `at` in the
+/// root's own space, named after `what`.
+fn add_on_top(
+    project: &Project,
+    comp: CompId,
+    id: NodeId,
+    what: &str,
+    at: Vec2,
+    kind: NodeKind,
+) -> Option<Command> {
     let c = project.compositions.get(&comp)?;
     if c.nodes.contains_key(&id) {
         return None;
     }
-    let mut node = Node::new(light_name(c), NodeKind::Light(light));
+    let mut node = Node::new(new_name(c, what), kind);
     node.rest = Props::at(at.x, at.y);
     let index = c.nodes.get(&c.root)?.children.len();
     Some(Command::AddNode { comp, parent: c.root, index, id, node: Box::new(node) })
+}
+
+/// What a drawing tool draws (DE-2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Figure {
+    Rectangle,
+    Ellipse,
+    Line,
+}
+
+impl Figure {
+    /// What a new one is named after.
+    pub fn name(self) -> &'static str {
+        match self {
+            Figure::Rectangle => "Rectangle",
+            Figure::Ellipse => "Ellipse",
+            Figure::Line => "Line",
+        }
+    }
+
+    /// The two ends a drag from `from` to `to` draws between: opposite
+    /// corners of a rectangle or of an ellipse's box, or a line's ends.
+    /// `even` makes the box square, or turns the line to the nearest 45°;
+    /// `centered` keeps `from` in the middle. Even or not, ends dragged
+    /// between grid points stay on the grid.
+    pub fn stretch(self, from: Vec2, to: Vec2, even: bool, centered: bool) -> (Vec2, Vec2) {
+        let mut reach = to - from;
+        if even {
+            let long = reach.abs().max_element();
+            // A line is flat or upright within 22.5° of it.
+            let flat = (22.5f32).to_radians().tan() * long;
+            let side = |v: f32| {
+                if self == Figure::Line && v.abs() < flat { 0.0 } else { long.copysign(v) }
+            };
+            reach = Vec2::new(side(reach.x), side(reach.y));
+        }
+        (if centered { from - reach } else { from }, from + reach)
+    }
+}
+
+/// What new shapes are painted with: the editor's current fill and stroke.
+/// Every field is always written, so it can travel in postcard.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct DrawPaint {
+    pub fill: Option<Color>,
+    pub stroke: Color,
+    /// Rectangles and ellipses get the stroke. A line always does.
+    pub outlined: bool,
+    /// The stroke's width, in stage units.
+    pub width: f32,
+}
+
+impl Default for DrawPaint {
+    fn default() -> Self {
+        let fill = Some(Color::rgb8(0xcc, 0xcc, 0xcc));
+        Self { fill, stroke: Color::BLACK, outlined: true, width: 1.0 }
+    }
+}
+
+/// Draws `figure` between `from` and `to` (as [`Figure::stretch`] gives
+/// them, in stage coordinates) as new node `id` of `comp`: on top of the
+/// root's children, its origin at the figure's middle, so it turns and
+/// scales about it. `into_root` takes stage coordinates to the root's own;
+/// the outline goes through it whole, so a square looks square on the stage
+/// under any root.
+///
+/// A line has only a stroke, and a box that would have no paint at all gets
+/// a thin black one. `None` if there'd be nothing to see (no width, or no
+/// length), without that composition, or if `id` is taken.
+pub fn draw_shape(
+    project: &Project,
+    comp: CompId,
+    id: NodeId,
+    figure: Figure,
+    (from, to): (Vec2, Vec2),
+    into_root: Affine2,
+    paint: &DrawPaint,
+) -> Option<Command> {
+    let (middle, half) = (into_root.transform_point2((from + to) / 2.0), (to - from) / 2.0);
+    let size = half.abs();
+    let seen = if figure == Figure::Line { size.max_element() } else { size.min_element() };
+    if !into_root.is_finite() || !middle.is_finite() || !half.is_finite() || seen < 1e-3 {
+        return None;
+    }
+    let width = if paint.width.is_finite() && paint.width > 0.0 { paint.width } else { 1.0 };
+    let current = Some(Stroke::solid(paint.stroke, width));
+    let (fill, stroke) = match (figure, paint.fill.map(Paint::Solid)) {
+        (Figure::Line, _) => (None, current),
+        (_, fill) if paint.outlined => (fill, current),
+        (_, None) => (None, Some(Stroke::solid(Color::BLACK, 1.0))),
+        (_, fill) => (fill, None),
+    };
+    let path = match figure {
+        Figure::Rectangle => rect_path(-size, size * 2.0),
+        Figure::Ellipse => ellipse_path(Vec2::ZERO, size),
+        Figure::Line => vec![PathCmd::MoveTo(-half), PathCmd::LineTo(half)],
+    };
+    let turn = |p: Vec2| into_root.matrix2 * p;
+    let path = path
+        .into_iter()
+        .map(|cmd| match cmd {
+            PathCmd::MoveTo(p) => PathCmd::MoveTo(turn(p)),
+            PathCmd::LineTo(p) => PathCmd::LineTo(turn(p)),
+            PathCmd::QuadTo(c, p) => PathCmd::QuadTo(turn(c), turn(p)),
+            PathCmd::CubicTo(a, b, p) => PathCmd::CubicTo(turn(a), turn(b), turn(p)),
+            PathCmd::Close => PathCmd::Close,
+        })
+        .collect();
+    let shape = Shape::single(path, fill, stroke);
+    add_on_top(project, comp, id, figure.name(), middle, NodeKind::Shape(shape))
 }
 
 /// Edits the points of shape `node` (DE-4), and the relief made from them:
@@ -447,7 +572,118 @@ mod tests {
         // A gap is filled first.
         let stage = project.compositions.get_mut(&STAGE).unwrap();
         stage.nodes.get_mut(&NodeId::from_raw(0x11642)).unwrap().name = "Lamp".into();
-        assert_eq!(light_name(&project.compositions[&STAGE]), "Light 2");
+        assert_eq!(new_name(&project.compositions[&STAGE], "Light"), "Light 2");
+    }
+
+    #[test]
+    fn a_figure_spans_the_drag_whichever_way_it_goes() {
+        let from = Vec2::new(100.0, 50.0);
+        for (x, y) in [(40.0, 20.0), (-40.0, 20.0), (40.0, -20.0), (-40.0, -20.0)] {
+            let drag = Vec2::new(x, y);
+            let ends = |figure: Figure, even, centered| figure.stretch(from, from + drag, even, centered);
+            assert_eq!(ends(Figure::Rectangle, false, false), (from, from + drag));
+            assert_eq!(ends(Figure::Rectangle, false, true), (from - drag, from + drag));
+            let square = Vec2::new(40f32.copysign(x), 40f32.copysign(y));
+            assert_eq!(ends(Figure::Ellipse, true, false), (from, from + square));
+            assert_eq!(ends(Figure::Ellipse, true, true), (from - square, from + square));
+            assert_eq!(ends(Figure::Line, true, false), (from, from + square), "26.6° is nearer 45°");
+        }
+        let line = |x, y| Figure::Line.stretch(Vec2::ZERO, Vec2::new(x, y), true, false).1;
+        assert_eq!(line(40.0, -16.0), Vec2::new(40.0, 0.0), "flat");
+        assert_eq!(line(10.0, -40.0), Vec2::new(0.0, -40.0), "upright");
+    }
+
+    #[test]
+    fn a_drawn_shape_is_one_node_around_its_own_middle() {
+        let project = sample::bounce();
+        let id = NodeId::from_raw(0x11647);
+        let (red, blue) = (Color::rgb8(0xff, 0, 0), Color::rgb8(0, 0, 0xff));
+        let paint = DrawPaint { fill: Some(red), stroke: blue, outlined: true, width: 3.0 };
+        let draw = |project: &Project, figure, ends| {
+            draw_shape(project, STAGE, id, figure, ends, Affine2::IDENTITY, &paint)
+        };
+        let (fill, stroke) = (Some(Paint::Solid(red)), Some(Stroke::solid(blue, 3.0)));
+        // Right to left and upwards, which is the same box.
+        let ends = (Vec2::new(110.0, 80.0), Vec2::new(70.0, 60.0));
+        let half = Vec2::new(20.0, 10.0);
+        let line = vec![PathCmd::MoveTo(half), PathCmd::LineTo(-half)];
+        for (figure, shape) in [
+            (Figure::Rectangle, Shape::rect(-half, half * 2.0, fill.clone(), stroke.clone())),
+            (Figure::Ellipse, Shape::ellipse(Vec2::ZERO, half, fill, stroke.clone())),
+            (Figure::Line, Shape::single(line, None, stroke)),
+        ] {
+            let edited = applied(&project, &draw(&project, figure, ends).unwrap());
+            let stage = &edited.compositions[&STAGE];
+            assert_eq!(stage.nodes[&stage.root].children.last(), Some(&id), "on top");
+            assert_eq!(rest(&edited, id), Vec2::new(90.0, 70.0));
+            assert_eq!(stage.nodes[&id].kind, NodeKind::Shape(shape));
+            assert_eq!(stage.nodes[&id].name, figure.name());
+            assert_eq!(new_name(stage, figure.name()), format!("{} 2", figure.name()));
+            assert_eq!(draw(&edited, figure, ends), None, "the id is taken");
+        }
+    }
+
+    #[test]
+    fn nothing_drawn_is_invisible() {
+        let project = sample::bounce();
+        let draw = |figure, to, paint: &DrawPaint| {
+            let (ends, id) = ((Vec2::ZERO, to), NodeId::from_raw(0x11647));
+            match draw_shape(&project, STAGE, id, figure, ends, Affine2::IDENTITY, paint)? {
+                Command::AddNode { node, .. } => match node.kind {
+                    NodeKind::Shape(shape) => {
+                        Some((shape.paths[0].fill.clone(), shape.paths[0].stroke.clone()))
+                    }
+                    other => panic!("{other:?}"),
+                },
+                other => panic!("{other:?}"),
+            }
+        };
+        let red = Color::rgb8(0xff, 0, 0);
+        let filled = DrawPaint { stroke: red, outlined: false, width: 9.0, ..DrawPaint::default() };
+        let bare = DrawPaint { fill: None, ..filled };
+        let to = Vec2::new(10.0, 10.0);
+        assert_eq!(draw(Figure::Rectangle, to, &filled), Some((filled.fill.map(Paint::Solid), None)));
+        assert_eq!(draw(Figure::Rectangle, to, &bare), Some((None, Some(Stroke::solid(Color::BLACK, 1.0)))));
+        // A line is all stroke, so it always has the current one.
+        assert_eq!(draw(Figure::Line, to, &filled), Some((None, Some(Stroke::solid(red, 9.0)))));
+        for width in [0.0, -2.0, f32::NAN, f32::INFINITY] {
+            let odd = DrawPaint { width, ..filled };
+            assert_eq!(draw(Figure::Line, to, &odd), Some((None, Some(Stroke::solid(red, 1.0)))), "{width}");
+        }
+        // A box with no width is nothing; a flat line is a line.
+        let flat = Vec2::new(10.0, 0.0);
+        assert_eq!(draw(Figure::Rectangle, flat, &filled), None);
+        assert_eq!(draw(Figure::Ellipse, flat, &filled), None);
+        assert!(draw(Figure::Line, flat, &filled).is_some());
+        assert_eq!(draw(Figure::Line, Vec2::ZERO, &filled), None);
+        assert_eq!(draw(Figure::Line, Vec2::splat(f32::MAX) * 2.0, &filled), None, "nowhere");
+    }
+
+    /// Under a root that's turned and unevenly scaled, a square drawn on
+    /// the stage is still that square there.
+    #[test]
+    fn a_square_is_square_under_any_root() {
+        let project = sample::bounce();
+        let id = NodeId::from_raw(0x11647);
+        let world = Affine2::from_scale_angle_translation(Vec2::new(1.3, 0.5), 0.4, Vec2::new(20.0, -7.0));
+        let (from, to) = Figure::Rectangle.stretch(Vec2::ZERO, Vec2::new(10.0, 20.0), true, false);
+        let paint = DrawPaint::default();
+        let command = draw_shape(&project, STAGE, id, Figure::Rectangle, (from, to), world.inverse(), &paint);
+        let edited = applied(&project, &command.unwrap());
+        let NodeKind::Shape(shape) = &edited.compositions[&STAGE].nodes[&id].kind else { panic!() };
+        let at = rest(&edited, id);
+        let corners: Vec<Vec2> = shape.paths[0]
+            .path
+            .iter()
+            .filter_map(|cmd| match cmd {
+                PathCmd::MoveTo(p) | PathCmd::LineTo(p) => Some(world.transform_point2(at + *p)),
+                _ => None,
+            })
+            .collect();
+        for (corner, (x, y)) in corners.iter().zip([(0.0, 0.0), (20.0, 0.0), (20.0, 20.0), (0.0, 20.0)]) {
+            assert!(corner.abs_diff_eq(Vec2::new(x, y), 1e-3), "{corners:?}");
+        }
+        assert_eq!(corners.len(), 4);
     }
 
     #[test]
