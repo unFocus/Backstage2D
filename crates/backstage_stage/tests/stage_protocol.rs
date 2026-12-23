@@ -1275,10 +1275,10 @@ fn the_light_tool_places_a_light_and_selects_it() {
     assert!(node.rest.transform.position.abs_diff_eq(spot, 1e-3), "{:?}", node.rest.transform.position);
     assert_eq!(node.name, "Light");
 
-    // Its marker shows, dark-ringed, where it was put.
     // Its marker shows where it was put: the ray below its centre is dark
     // (7 to 9 logical pixels down, whatever the zoom).
     let (x, y) = stage_to_view(VIEW, spot);
+    stage.send(&ToStage::Pointer(PointerEvent::Leave)); // `edits` may have had the last frame.
     let frame = stage.next_frame();
     let ray = (7..=9).map(|dy| frame.pixel(x as u32, y as u32 + dy));
     assert!(ray.clone().all(|p| p[0] < 0x60), "the marker's ray: {:?}", ray.collect::<Vec<_>>());
@@ -1476,11 +1476,15 @@ fn edited(project: &backstage_core::Project, edits: &[ToTools]) -> backstage_cor
     Document::replay(project.clone(), &[Entry::Do(command)]).unwrap().project().clone()
 }
 
-/// The latest `ToTools::Points` once `ok` holds.
+/// The latest `ToTools::Points` once `ok` holds: one that came while the
+/// test waited for something else (`edits`), or the next.
 fn points_state(
     stage: &mut StageHarness,
     ok: impl Fn(&backstage_protocol::PointsState) -> bool,
 ) -> backstage_protocol::PointsState {
+    if let Some(state) = stage.points.filter(&ok) {
+        return state;
+    }
     stage.recv_until(|m| match m {
         ToTools::Points(state) if ok(state) => Some(*state),
         _ => None,
@@ -1536,6 +1540,9 @@ fn dragging_an_edge_bends_it_live_and_escape_puts_it_back() {
     // One place the drag's first step reaches, and one only the next does.
     let to = mid - Vec2::new(0.0, 60.0);
     let (near, inside) = (mid + Vec2::new(15.0, -15.0), mid + Vec2::new(15.0, -45.0));
+    // A paused stage draws only when something changes, and `edits` may have
+    // had its last frame.
+    stage.send(&ToStage::Pointer(PointerEvent::Leave));
     let bare = {
         let (x, y) = stage_to_view(VIEW, inside);
         stage.next_frame().pixel(x as u32, y as u32)

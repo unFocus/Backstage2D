@@ -95,6 +95,7 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::Arc;
     use std::sync::atomic::AtomicBool;
+    use std::time::{Duration, Instant};
 
     /// A ring file removed when the test ends.
     struct TempRing(PathBuf);
@@ -171,13 +172,21 @@ mod tests {
         let reader = FrameRing::open(&tmp.0, STRIDE, HEIGHT).unwrap();
         let latest = Arc::new(AtomicU64::new(0));
         let done = Arc::new(AtomicBool::new(false));
+        let accepted_one = Arc::new(AtomicBool::new(false));
 
         let writer_thread = {
             let latest = latest.clone();
             let done = done.clone();
+            let accepted_one = accepted_one.clone();
             std::thread::spawn(move || {
                 let mut frame = vec![0u8; (STRIDE * HEIGHT) as usize];
-                for seq in 1..=3000u64 {
+                // On a busy machine the reader may get no turn in time to
+                // accept any of the 3000: keep on until it has one.
+                let deadline = Instant::now() + Duration::from_secs(10);
+                for seq in 1u64.. {
+                    if seq > 3000 && (accepted_one.load(Ordering::Acquire) || Instant::now() > deadline) {
+                        break;
+                    }
                     frame.fill(seq as u8);
                     writer.write((seq % FRAME_SLOTS as u64) as u32, seq, &frame);
                     latest.store(seq, Ordering::Release);
@@ -197,6 +206,7 @@ mod tests {
             match reader.read((seq % FRAME_SLOTS as u64) as u32, seq) {
                 Some(pixels) => {
                     accepted += 1;
+                    accepted_one.store(true, Ordering::Release);
                     assert!(pixels.iter().all(|&b| b == seq as u8), "torn frame for seq {seq}");
                 }
                 None => rejected += 1,

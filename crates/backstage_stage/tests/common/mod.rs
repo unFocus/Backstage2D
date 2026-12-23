@@ -5,7 +5,7 @@
 
 use backstage_core::Entry;
 use backstage_protocol::{
-    AssetBytes, FrameRing, PROTOCOL_VERSION, Snapshot, TOKEN_ENV, ToStage, ToTools, Token, link,
+    AssetBytes, FrameRing, PROTOCOL_VERSION, PointsState, Snapshot, TOKEN_ENV, ToStage, ToTools, Token, link,
     read_message, write_message,
 };
 use std::io;
@@ -51,6 +51,9 @@ pub struct StageHarness {
     pub stream: Option<TcpStream>,
     launch: Launch,
     surface: Option<(u64, FrameRing, u32, u32, u32)>,
+    /// The latest `ToTools::Points`. The stage sends one only when it
+    /// changes, so a test waiting for something else mustn't lose it.
+    pub points: Option<PointsState>,
 }
 
 impl StageHarness {
@@ -63,7 +66,7 @@ impl StageHarness {
         let launch = Launch::new(fallback, Some(&TOKEN.to_hex()));
         let stream = link::accept(&launch.listener, &TOKEN, TIMEOUT).expect("stage did not connect");
         stream.set_read_timeout(Some(TIMEOUT)).unwrap();
-        Self { stream: Some(stream), launch, surface: None }
+        Self { stream: Some(stream), launch, surface: None, points: None }
     }
 
     fn stream(&mut self) -> &mut TcpStream {
@@ -131,6 +134,9 @@ impl StageHarness {
             if let ToTools::Surface { generation, path, width, height, stride } = &msg {
                 let ring = FrameRing::open(Path::new(path), *stride, *height).unwrap();
                 self.surface = Some((*generation, ring, *width, *height, *stride));
+            }
+            if let ToTools::Points(state) = &msg {
+                self.points = Some(*state);
             }
             if let Some(v) = f(&msg) {
                 return v;
