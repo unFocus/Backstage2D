@@ -10,7 +10,7 @@ use crate::play::{Player, PlayerEvent};
 use crate::properties::{self, Properties, PropertiesModel, PropertiesMsg, PropertiesOutput};
 use crate::recovery::{self, Candidate, Recovery};
 use crate::selection::{self, SelectionSync};
-use crate::smoke::{self, SmokeStep, SmokeTest};
+use crate::smoke::{self, FieldInput, SmokeStep, SmokeTest};
 use crate::stage_view::StageView;
 use crate::supervisor::{StageEvent, Supervisor};
 use crate::timeline::{Playhead, Timeline, TimelineModel, TimelineMsg, TimelineOutput, pick_animation};
@@ -154,6 +154,10 @@ relm4::new_stateless_action!(ZoomFitAction, WinActions, "zoom-fit");
 relm4::new_stateless_action!(UndoAction, WinActions, "undo");
 relm4::new_stateless_action!(RedoAction, WinActions, "redo");
 relm4::new_stateless_action!(FullscreenAction, WinActions, "fullscreen");
+
+/// The action that gives the stage the focus. In no menu: a panel's fields
+/// activate it when Enter or Escape leaves them.
+pub const FOCUS_STAGE: &str = "win.focus-stage";
 
 /// What to do once unsaved changes are dealt with.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -323,6 +327,8 @@ pub enum AppMsg {
     /// Smoke test: a moment after File → Close, check nothing is open and
     /// open the startup project again.
     SmokeReopen,
+    /// Fields smoke test: check what the last input to Properties did.
+    SmokeCheckField(FieldInput),
     /// Edit this composition, entered from the current one.
     Enter(CompId),
     /// Go back to this depth of the breadcrumb (0 is the root).
@@ -716,6 +722,12 @@ impl SimpleComponent for App {
         root.add_controller(shortcuts(&sender));
         space_pans(&root, &sender, &model.stage_view);
         register_file_actions(&root, &sender);
+        let focus_stage = gio::SimpleAction::new(FOCUS_STAGE.trim_start_matches("win."), None);
+        let stage = model.stage_view.clone();
+        focus_stage.connect_activate(move |_, _| {
+            stage.grab_focus();
+        });
+        root.add_action(&focus_stage);
         if uses_native_menubar(cfg!(target_os = "macos")) {
             relm4::main_application().set_menubar(Some(&menubar(true)));
         }
@@ -840,6 +852,17 @@ impl SimpleComponent for App {
                 self.run_smoke_step(step, &sender);
             }
             AppMsg::SmokeReopen => self.smoke_reopen(&sender),
+            AppMsg::SmokeCheckField(input) => {
+                let result = self.smoke_check_field(input);
+                self.smoke_shot("field");
+                if let Some(step) = self.smoke.as_mut().and_then(|s| s.field_checked(result)) {
+                    // The next click aims at where a field is, once GTK has
+                    // laid out the panel the wheel's check scrolled back.
+                    glib::timeout_add_local_once(Duration::from_millis(200), move || {
+                        sender.input(AppMsg::SmokeStep(step));
+                    });
+                }
+            }
             AppMsg::Enter(comp) => {
                 let path = path::enter(&self.path, comp);
                 self.edit_path(path);
@@ -1950,6 +1973,17 @@ impl App {
                     input.emit(AppMsg::SmokeShot("import", step));
                 });
             }
+            Some(SmokeStep::Field(input)) => {
+                if let Err(why) = self.smoke_field(input) {
+                    return self.run_smoke_step(Some(SmokeStep::Fail(why)), sender);
+                }
+                // Long enough for the stage to commit, and for an edit that
+                // shouldn't have been sent to arrive too.
+                let s = sender.clone();
+                glib::timeout_add_local_once(Duration::from_millis(500), move || {
+                    s.input(AppMsg::SmokeCheckField(input))
+                });
+            }
             Some(SmokeStep::Kill) => self.supervisor.kill(),
             Some(SmokeStep::Pass) => {
                 self.player.stop();
@@ -2022,6 +2056,81 @@ impl App {
             Some(dir) => self.open_path(Path::new(&dir), false, sender),
             None => self.run_smoke_step(Some(SmokeStep::Fail(format!("{PROJECT_ENV} is not set"))), sender),
         }
+    }
+
+    /// Real input to a field of the document's properties.
+    fn smoke_field(&mut self, input: FieldInput) -> Result<(), String> {
+        let panel = self.properties.widget();
+        let field: gtk::Widget = match input {
+            FieldInput::Title => shown_inside::<gtk::Entry>(panel.upcast_ref()).map(|w| w.upcast()),
+            _ => shown_inside::<gtk::SpinButton>(panel.upcast_ref()).map(|w| w.upcast()),
+        }
+        .ok_or("Properties shows no such field")?;
+        // Near its left end: a spin button's right end has its buttons.
+        let at = gtk::graphene::Point::new(20.0, field.height() as f32 / 2.0);
+        let native = field.native().ok_or("Properties isn't shown")?;
+        let at = field.compute_point(&native, &at).ok_or("the field has no position")?;
+        let (sx, sy) = native.surface_transform();
+        let (x, y) = (sx + at.x() as f64, sy + at.y() as f64);
+        let driver = self.ui_driver.as_mut().ok_or("no UI driver")?;
+        if input == FieldInput::Wheel {
+            driver.send(&format!("move {x:.1} {y:.1}"))?;
+            return driver.send("scroll 1");
+        }
+        driver.send(&format!("click {x:.1} {y:.1}"))?;
+        if input == FieldInput::FocusedWheel {
+            return driver.send("scroll -1");
+        }
+        for command in ["key ctrl down", "key a down", "key a up", "key ctrl up"] {
+            driver.send(command)?;
+        }
+        driver.send(&format!("type {}", input.text()))?;
+        let leave = if input == FieldInput::Escape { "escape" } else { "enter" };
+        driver.send(&format!("key {leave} down"))?;
+        driver.send(&format!("key {leave} up"))?;
+        let tool = input.tool_key();
+        driver.send(&format!("key {tool} down"))?;
+        driver.send(&format!("key {tool} up"))
+    }
+
+    /// What `input` should have done: one edit (none for the wheel without
+    /// the focus), and the focus and keys back with the stage.
+    fn smoke_check_field(&self, input: FieldInput) -> Result<(), String> {
+        let document = self.copy.as_ref().ok_or("no project")?.document();
+        let project = document.project();
+        if document.seq() != input.edits() {
+            return Err(format!("{input:?}: {} edits so far, expected {}", document.seq(), input.edits()));
+        }
+        let shown = match input {
+            FieldInput::Wheel => {
+                let scroller = shown_inside::<gtk::ScrolledWindow>(self.properties.widget().upcast_ref())
+                    .ok_or("Properties has no scroller")?;
+                let adjustment = scroller.vadjustment();
+                if adjustment.value() <= 0.0 {
+                    return Err("the wheel over a field didn't scroll the panel".into());
+                }
+                adjustment.set_value(0.0); // The next field is near the top.
+                return Ok(());
+            }
+            FieldInput::FocusedWheel | FieldInput::Enter | FieldInput::Escape => {
+                project.settings.stage_width.to_string()
+            }
+            FieldInput::Title => project.publish.title.clone(),
+        };
+        if shown != input.text() {
+            return Err(format!("{input:?}: the project has {shown:?}, expected {:?}", input.text()));
+        }
+        if input == FieldInput::FocusedWheel {
+            return Ok(()); // The field keeps the focus.
+        }
+        if !self.stage_view.has_focus() {
+            return Err(format!("{input:?}: the field kept the focus"));
+        }
+        let key = crate::tools::info(self.tools.tool()).key;
+        if !key.eq_ignore_ascii_case(input.tool_key()) {
+            return Err(format!("{input:?}: the tool is {key}, not {}", input.tool_key()));
+        }
+        Ok(())
     }
 
     /// Clicks on the stage with real input, through the UI driver, or drags
@@ -2466,6 +2575,23 @@ fn undo_action(
     } else {
         RelmAction::<UndoAction>::new_stateless(move |_| activate()).into()
     }
+}
+
+/// The first `T` shown under `widget`, for the smoke test to aim at.
+fn shown_inside<T: IsA<gtk::Widget>>(widget: &gtk::Widget) -> Option<T> {
+    let mut child = widget.first_child();
+    while let Some(w) = child {
+        if w.is_mapped() {
+            if let Some(found) = w.downcast_ref::<T>() {
+                return Some(found.clone());
+            }
+            if let Some(found) = shown_inside(&w) {
+                return Some(found);
+            }
+        }
+        child = w.next_sibling();
+    }
+    None
 }
 
 /// Whether the focused widget needs plain keys itself: something you type

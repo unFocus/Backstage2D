@@ -443,14 +443,6 @@ its milestone or "Later".
   replaced with new bytes under a new asset ID (ADR 0004: an ID always
   names the same bytes), with the editor-panels spec's open question on
   edited compositions settled first.
-- **Scrolling Properties over a spin button edits it**
-  (`backstage_tools/src/properties.rs`): GTK spin buttons take the mouse
-  wheel, so scrolling the panel down to its lighting or material fields
-  with the pointer over a field changes that field (a headless session
-  scaled the ground this way). Done: the wheel scrolls the panel unless the
-  field has focus (an `EventControllerScroll` on each spin button passing
-  the event up), with a headless session showing a scroll over the fields
-  edits nothing.
 - **Flipbooks have no material picker** (`MaterialSlot::build` in
   `properties.rs`): shapes and text get one; a flipbook's drawings can name
   materials in RON but not in the editor. Done: a flipbook's picker sets
@@ -475,11 +467,6 @@ its milestone or "Later".
   (`crumbs` in `backstage_tools/src/app.rs`, and its CSS): "Stage ›" is
   dark text with nothing behind it. Done: it has a backing, as the status
   line has, seen in a headless session over dark and light stages.
-- **A field keeps the keys after Enter** (`keys_belong_to_focus` in
-  `backstage_tools/src/app.rs`): once a number is entered, V and L type
-  into the field until the stage is pressed, and Escape doesn't leave it
-  either. Done: Enter or Escape in a Properties field commits and gives the
-  stage the focus, with a smoke check.
 - **Help menu is a stub** (`help_menu_sections` in
   `backstage_tools/src/app.rs`): `app.help` is unregistered, so Help →
   Backstage2D Help is always disabled, and there's no `app.about` or

@@ -270,3 +270,32 @@ fn import_adds_a_composition_and_a_restarted_stage_replays_it() {
         assert!(log.contains(step), "no {step:?}:\n{log}");
     }
 }
+
+/// Properties' fields under a real wheel and keyboard: scrolling over a
+/// number edits nothing, and Enter or Escape commits a field once and gives
+/// the stage the keys back.
+#[test]
+#[ignore = "needs cage; run with --ignored"]
+fn fields_leave_the_wheel_to_the_panel_and_give_the_keys_back() {
+    if Command::new("cage").arg("-v").output().is_err() {
+        eprintln!("skipping: cage is not installed");
+        return;
+    }
+    common::stage_binary();
+    let state = std::env::temp_dir().join(format!("backstage-ui-fields-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&state);
+    let project_dir = state.join("fields.bs2d");
+    // Lit, for its lighting fields: a page well taller than the panel.
+    backstage_core::save(&backstage_core::sample::lit(), &project_dir).unwrap();
+    let shots = Path::new(env!("CARGO_TARGET_TMPDIR")).join("ui-fields-shots");
+    let _ = std::fs::remove_dir_all(&shots);
+    std::fs::create_dir_all(&shots).unwrap();
+    eprintln!("screenshots: {}", shots.display());
+
+    let (passed, log) = run_editor("fields", &state, &project_dir, &shots);
+    let _ = std::fs::remove_dir_all(&state);
+    assert!(passed, "fields smoke test failed:\n{log}");
+    for step in ["Wheel", "FocusedWheel", "Enter", "Escape", "Title"] {
+        assert!(log.contains(&format!("smoke: field input {step} did")), "no {step:?}:\n{log}");
+    }
+}

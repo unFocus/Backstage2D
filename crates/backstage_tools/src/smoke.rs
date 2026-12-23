@@ -28,6 +28,11 @@
 //!   the restarted one must replay the import (its asset's bytes included)
 //!   into a matching document.
 //!
+//! - `BACKSTAGE_SMOKE=fields` (only under `backstage_uidriver`) checks the
+//!   keys and wheel of Properties' fields: the wheel over a number scrolls
+//!   the panel and edits nothing until the field has the focus, and Enter or Escape commits a field once
+//!   and gives the stage the keys back.
+//!
 //! The app calls the hooks below and carries out the [`SmokeStep`]s they
 //! return.
 
@@ -99,6 +104,67 @@ const PICKS: [Pick; 4] = [
 /// stage units right.
 pub const GROUND_DRAGGED_TO: Vec2 = Vec2::new(315.0, 370.0);
 
+/// Real input to one field of the document's properties, in the order the
+/// fields test goes. All but the wheels type a value, leave the field, and
+/// press a tool's key.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum FieldInput {
+    /// The wheel over the stage's width.
+    Wheel,
+    /// The same once the field has the focus: one notch up.
+    FocusedWheel,
+    /// The stage's width, left with Enter.
+    Enter,
+    /// The stage's width, left with Escape.
+    Escape,
+    /// The game's title, left with Enter.
+    Title,
+}
+
+impl FieldInput {
+    fn next(self) -> Option<Self> {
+        match self {
+            Self::Wheel => Some(Self::FocusedWheel),
+            Self::FocusedWheel => Some(Self::Enter),
+            Self::Enter => Some(Self::Escape),
+            Self::Escape => Some(Self::Title),
+            Self::Title => None,
+        }
+    }
+
+    /// What the field holds after it: what it types, or the sample's 550
+    /// one step up.
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::Wheel => "",
+            Self::FocusedWheel => "551",
+            Self::Enter => "640",
+            Self::Escape => "700",
+            Self::Title => "fields",
+        }
+    }
+
+    /// The tool key pressed after leaving: never the tool already chosen.
+    pub fn tool_key(self) -> &'static str {
+        match self {
+            Self::Wheel | Self::FocusedWheel | Self::Escape => "v",
+            Self::Enter => "a",
+            Self::Title => "l",
+        }
+    }
+
+    /// How many edits the document has had after it.
+    pub fn edits(self) -> u64 {
+        match self {
+            Self::Wheel => 0,
+            Self::FocusedWheel => 1,
+            Self::Enter => 2,
+            Self::Escape => 3,
+            Self::Title => 4,
+        }
+    }
+}
+
 /// What the app should do next.
 #[derive(Debug, PartialEq)]
 pub enum SmokeStep {
@@ -138,6 +204,8 @@ pub enum SmokeStep {
     /// Wait a moment, then check that nothing is open (no stage either,
     /// nor one restarting) and open the startup project again.
     Reopen,
+    /// Give a field this input, wait a moment, then check what it did.
+    Field(FieldInput),
     Kill,
     Pass,
     Fail(String),
@@ -198,6 +266,10 @@ enum Phase {
     AwaitImportCheck,
     /// Killed after the import; waiting for a new stage to replay it.
     AwaitImportReplay,
+    /// Fields mode: waiting for the startup project to load.
+    FieldsStartup,
+    /// Gave a field this input; waiting for the check.
+    AwaitField(FieldInput),
     /// Checking the second player still runs a moment later.
     AwaitStillPlaying {
         second: u64,
@@ -247,6 +319,10 @@ impl SmokeTest {
         Self { first_session: None, phase: Phase::ImportStartup, stage_clicks: false }
     }
 
+    fn fields() -> Self {
+        Self { first_session: None, phase: Phase::FieldsStartup, stage_clicks: false }
+    }
+
     /// The smoke test the environment asks for; `stage_clicks` when the
     /// editor runs under the UI driver.
     pub fn from_env(stage_clicks: bool) -> Option<Self> {
@@ -256,6 +332,7 @@ impl SmokeTest {
             "files" => Some(Self::files()),
             "play" => Some(Self::play()),
             "import" => Some(Self::import()),
+            "fields" => Some(Self::fields()),
             _ => None,
         }
     }
@@ -397,6 +474,8 @@ impl SmokeTest {
     /// The editor's copy applied committed entry `seq`.
     pub fn committed(&mut self, seq: u64) -> Option<SmokeStep> {
         match (&self.phase, seq) {
+            // The check counts them.
+            (Phase::AwaitField(_), _) => None,
             (Phase::AwaitImport, 1) => {
                 eprintln!("smoke: the import committed, checking it");
                 self.phase = Phase::AwaitImportCheck;
@@ -426,6 +505,24 @@ impl SmokeTest {
             }
             (Phase::AwaitImportCheck, Err(why)) => Some(SmokeStep::Fail(format!("the import: {why}"))),
             (phase, _) => Some(SmokeStep::Fail(format!("unexpected import check in phase {phase:?}"))),
+        }
+    }
+
+    /// A field's input was checked: `Err` says what's wrong.
+    pub fn field_checked(&mut self, result: Result<(), String>) -> Option<SmokeStep> {
+        match (&self.phase, result) {
+            (&Phase::AwaitField(input), Ok(())) => {
+                eprintln!("smoke: field input {input:?} did what it should");
+                let Some(next) = input.next() else {
+                    eprintln!("smoke: fields passed");
+                    self.phase = Phase::Done;
+                    return Some(SmokeStep::Pass);
+                };
+                self.phase = Phase::AwaitField(next);
+                Some(SmokeStep::Field(next))
+            }
+            (Phase::AwaitField(_), Err(why)) => Some(SmokeStep::Fail(why)),
+            (phase, _) => Some(SmokeStep::Fail(format!("unexpected field check in phase {phase:?}"))),
         }
     }
 
@@ -525,6 +622,11 @@ impl SmokeTest {
                 self.phase = Phase::Done;
                 return Some(SmokeStep::Pass);
             }
+            Phase::FieldsStartup if fresh && !untitled => {
+                eprintln!("smoke: the startup project loaded, scrolling over a field");
+                self.phase = Phase::AwaitField(FieldInput::Wheel);
+                return Some(SmokeStep::Field(FieldInput::Wheel));
+            }
             Phase::PlayStartup if fresh && !untitled => {
                 eprintln!("smoke: the startup project loaded, Play");
                 self.phase = Phase::AwaitPlayer;
@@ -534,6 +636,7 @@ impl SmokeTest {
             | Phase::AwaitBlank
             | Phase::AwaitReopen
             | Phase::PlayStartup
+            | Phase::FieldsStartup
             | Phase::ImportStartup => {
                 return Some(SmokeStep::Fail(format!(
                     "unexpected load {loaded:?} in phase {:?}",
@@ -588,7 +691,9 @@ pub fn stage_point(project: &Project, comp: CompId, time: Time, target: ClickTar
 
 #[cfg(test)]
 mod tests {
-    use super::{ClickTarget, FRAMES_PER_PHASE, Loaded, PICKS, SmokeStep, SmokeTest, Time, stage_point};
+    use super::{
+        ClickTarget, FRAMES_PER_PHASE, FieldInput, Loaded, PICKS, SmokeStep, SmokeTest, Time, stage_point,
+    };
     use backstage_core::sample::{self, ids::*};
     use backstage_core::{NodeId, Vec2};
 
@@ -728,6 +833,23 @@ mod tests {
     fn an_offer_outside_restore_mode_fails() {
         let mut smoke = SmokeTest::new(false);
         assert!(matches!(smoke.restore_offered(), Some(SmokeStep::Fail(_))));
+    }
+
+    #[test]
+    fn fields_mode_gives_each_input_and_stops_at_a_failed_check() {
+        let mut smoke = SmokeTest::fields();
+        assert_eq!(smoke.loaded(1, ok(0)), Some(SmokeStep::Field(FieldInput::Wheel)));
+        assert_eq!(smoke.field_checked(Ok(())), Some(SmokeStep::Field(FieldInput::FocusedWheel)));
+        assert_eq!(smoke.field_checked(Ok(())), Some(SmokeStep::Field(FieldInput::Enter)));
+        assert_eq!(smoke.committed(1), None, "the check counts commits");
+        assert_eq!(smoke.field_checked(Ok(())), Some(SmokeStep::Field(FieldInput::Escape)));
+        assert_eq!(smoke.field_checked(Ok(())), Some(SmokeStep::Field(FieldInput::Title)));
+        assert_eq!(smoke.field_checked(Ok(())), Some(SmokeStep::Pass));
+
+        let mut smoke = SmokeTest::fields();
+        smoke.loaded(1, ok(0));
+        assert!(matches!(smoke.field_checked(Err("kept".into())), Some(SmokeStep::Fail(_))));
+        assert!(matches!(SmokeTest::new(false).field_checked(Ok(())), Some(SmokeStep::Fail(_))));
     }
 
     #[test]

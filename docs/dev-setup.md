@@ -261,7 +261,9 @@ On the stage:
   stage's top left has the same without Alt.
 
 These step aside while a text field or spin button has focus, or a popover
-is open (`keys_belong_to_focus` in `app.rs`).
+is open (`keys_belong_to_focus` in `app.rs`). In Properties, Enter or Escape
+commits the field and gives the keys back to the stage, and the wheel changes a
+number only while its field has the focus.
 
 ## Player keys
 The player keeps F11 (full screen) and Ctrl+Q (quit) for itself. Run with

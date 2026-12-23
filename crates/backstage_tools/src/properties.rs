@@ -15,7 +15,7 @@ use backstage_core::{
     AnimId, BlendMode, Bloom, Color, Command, CompId, EditorPrefs, Entry, Glass, Light, Lighting, Material,
     MaterialId, NodeId, NodeKind, Project, ProjectSettings, Property, Props, PublishSettings, StateId, Value,
 };
-use gtk::{gdk, prelude::*};
+use gtk::{gdk, glib, prelude::*};
 use relm4::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -818,12 +818,7 @@ fn material_fields(
             (!name.is_empty() && name != m.name).then_some(Material { name, ..m })
         }
     }));
-    let rename = Rc::new(rename);
-    let r = rename.clone();
-    name.connect_activate(move |_| r());
-    let focus = gtk::EventControllerFocus::new();
-    focus.connect_leave(move |_| rename());
-    name.add_controller(focus);
+    commit_on_leave(&name, rename);
     let number = |w: &gtk::SpinButton, digits: u32, field: fn(&mut Material) -> &mut f32| {
         let w2 = w.clone();
         let f = edit(Box::new(move |mut m| {
@@ -1490,7 +1485,62 @@ fn spin(min: f64, max: f64, step: f64, digits: u32) -> gtk::SpinButton {
     let spin = gtk::SpinButton::with_range(min, max, step);
     spin.set_digits(digits);
     spin.set_hexpand(true);
+    // Enter goes to the text inside; the spin button's own `activate` isn't
+    // emitted for it.
+    if let Some(text) = spin.delegate().and_downcast::<gtk::Text>() {
+        text.connect_activate(leave_field);
+    }
+    wheel_needs_focus(&spin);
     spin
+}
+
+/// Gives the stage the focus: a field left commits what was typed, and
+/// plain keys are shortcuts again.
+fn leave_field(field: &impl IsA<gtk::Widget>) {
+    let _ = field.activate_action(crate::app::FOCUS_STAGE, None);
+}
+
+/// Has `entry` call `commit` when it's left, which Enter does too. Only
+/// then: committing on Enter as well would send the edit twice, before the
+/// stage has answered the first.
+fn commit_on_leave(entry: &gtk::Entry, commit: impl Fn() + 'static) {
+    entry.connect_activate(leave_field);
+    let focus = gtk::EventControllerFocus::new();
+    focus.connect_leave(move |_| commit());
+    entry.add_controller(focus);
+}
+
+/// Turns off the spin button's own wheel handling unless it has the focus,
+/// so scrolling the panel with the pointer over a field scrolls the panel.
+fn wheel_needs_focus(spin: &gtk::SpinButton) {
+    let wheels: Vec<gtk::EventControllerScroll> =
+        spin.observe_controllers().iter::<glib::Object>().filter_map(|c| c.ok()?.downcast().ok()).collect();
+    let set = move |on: bool| {
+        let phase = if on { gtk::PropagationPhase::Bubble } else { gtk::PropagationPhase::None };
+        wheels.iter().for_each(|w| w.set_propagation_phase(phase));
+    };
+    set(false);
+    let focus = gtk::EventControllerFocus::new();
+    focus.connect_contains_focus_notify(move |f| set(f.contains_focus()));
+    spin.add_controller(focus);
+}
+
+/// Escape leaves a text field or spin button, as Enter does. Not in the
+/// capture phase: an input method composing text gets the key first.
+fn escape_leaves_fields() -> gtk::EventControllerKey {
+    let keys = gtk::EventControllerKey::new();
+    keys.connect_key_pressed(|c, key, _, _| {
+        let typing =
+            c.widget().and_then(|w| w.root()).and_then(|r| r.focus()).filter(|focus| focus.is::<gtk::Text>());
+        match typing {
+            Some(text) if key == gdk::Key::Escape => {
+                leave_field(&text);
+                glib::Propagation::Stop
+            }
+            _ => glib::Propagation::Proceed,
+        }
+    });
+    keys
 }
 
 impl Properties {
@@ -1554,12 +1604,8 @@ impl SimpleComponent for Properties {
         let node_grid = grid();
         let name = gtk::Entry::new();
         name.set_hexpand(true);
-        let s = sender.clone();
-        name.connect_activate(move |e| s.input(PropertiesMsg::Renamed(e.text().to_string())));
-        let focus = gtk::EventControllerFocus::new();
         let (s, entry) = (sender.clone(), name.clone());
-        focus.connect_leave(move |_| s.input(PropertiesMsg::Renamed(entry.text().to_string())));
-        name.add_controller(focus);
+        commit_on_leave(&name, move || s.input(PropertiesMsg::Renamed(entry.text().to_string())));
         let kind = gtk::Label::new(None);
         kind.set_xalign(0.0);
         node_grid.attach(&key_label("Name"), 0, 0, 1, 1);
@@ -1670,12 +1716,8 @@ impl SimpleComponent for Properties {
         // Publish settings: the entries commit on Enter or leaving them.
         let commit_entry = |entry: &gtk::Entry, msg: fn(String) -> PropertiesMsg| {
             entry.set_hexpand(true);
-            let s = sender.clone();
-            entry.connect_activate(move |e| s.input(msg(e.text().to_string())));
-            let focus = gtk::EventControllerFocus::new();
             let (s, e) = (sender.clone(), entry.clone());
-            focus.connect_leave(move |_| s.input(msg(e.text().to_string())));
-            entry.add_controller(focus);
+            commit_on_leave(entry, move || s.input(msg(e.text().to_string())));
         };
         let publish_title = gtk::Entry::new();
         publish_title.set_tooltip_text(Some("The game window's title"));
@@ -1779,6 +1821,7 @@ impl SimpleComponent for Properties {
         scroller.set_vexpand(true);
         scroller.set_child(Some(&stack));
         root.append(&scroller);
+        root.add_controller(escape_leaves_fields());
 
         let widgets = PropertiesWidgets {
             stack,
