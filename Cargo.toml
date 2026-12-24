@@ -22,6 +22,7 @@ repository = "https://github.com/unFocus/Backstage2D"
 [workspace.dependencies]
 backstage_audio = { path = "crates/backstage_audio" }
 backstage_core = { path = "crates/backstage_core" }
+backstage_edit = { path = "crates/backstage_edit" }
 backstage_protocol = { path = "crates/backstage_protocol" }
 backstage_player = { path = "crates/backstage_player" }
 backstage_render = { path = "crates/backstage_render" }

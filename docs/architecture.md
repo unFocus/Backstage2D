@@ -15,7 +15,8 @@
 │  recovery log        │ <──frames─────  │   transform, snapping        │
 └─────────┬────────────┘    (opt. B/C)   └─────────────┬────────────────┘
           │                                            │
-          └──> backstage_core, backstage_protocol <────┘
+          └──> backstage_core, backstage_edit,   <─────┘
+                    backstage_protocol
 
  Play: backstage_player process (runs game code), started from the document
 ```
@@ -73,7 +74,9 @@ track ([ADR 0009](adr/0009-game-code.md)). See the [roadmap](roadmap.md).
 
 Rules:
 1. `backstage_core` has **no** GPU, windowing, or GUI dependencies. It can be
-   tested headless.
+   tested headless. `backstage_edit` (commands, undo, on-stage edits) is
+   as pure, and only the editor links it: protocol, stage, and tools, never
+   the player or a game.
 2. `backstage_render` draws the flat `Scene` that `backstage_core::evaluate`
    produces. It never walks the document tree or samples animations itself.
    It reads only the project settings it needs to frame the stage.
@@ -82,7 +85,7 @@ Rules:
 4. The GUI framework only matters to the editor crate. Changing it should
    never touch core or render.
 5. The tools process never links wgpu or the script VM. It only speaks the
-   protocol. Runtime-side crates (core, protocol, render, script, stage,
+   protocol. Runtime-side crates (core, edit, protocol, render, script, stage,
    player) never depend on `backstage_tools` or on GTK/Relm4. Check with
    `cargo tree -p backstage_tools` and `cargo tree -p backstage_stage`.
 6. The stage decides the order of edits. The tools process keeps a copy of

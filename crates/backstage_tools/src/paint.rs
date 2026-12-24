@@ -9,9 +9,10 @@ use crate::properties::moved;
 use crate::relief::control_box;
 use backstage_core::shape::MAX_GRADIENT_STOPS;
 use backstage_core::{
-    Color, Command, CompId, Entry, GradientStop, LineCap, LineJoin, NodeId, NodeKind, Paint, PathCmd,
-    Project, Stroke, StyledPath, Vec2,
+    Color, CompId, GradientStop, LineCap, LineJoin, NodeId, NodeKind, Paint, PathCmd, Project, Stroke,
+    StyledPath, Vec2,
 };
+use backstage_edit::{Command, Entry};
 
 /// Which of a path's paints.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

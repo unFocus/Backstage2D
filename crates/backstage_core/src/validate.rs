@@ -1,5 +1,5 @@
 //! Structural checks on a project. `load` runs them, and edit commands
-//! ([`Command`](crate::Command)) check them after every change.
+//! (`backstage_edit::Command`) check them after every change.
 
 use crate::animation::{Property, Value, ValueKind};
 use crate::id::{AnimId, AssetId, ClockId, CompId, MaterialId, NodeId, SoundId, StateId};
@@ -173,7 +173,7 @@ impl Project {
     /// (plus composition recursion, which any composition can introduce).
     /// Commands use it after each change: they only touch one composition,
     /// and the rest of the project was already valid.
-    pub(crate) fn validate_composition(&self, id: CompId) -> Result<(), Vec<ValidationError>> {
+    pub fn validate_composition(&self, id: CompId) -> Result<(), Vec<ValidationError>> {
         let mut errors = Vec::new();
         if let Some(comp) = self.compositions.get(&id) {
             check_tree(comp, &mut errors);
@@ -187,14 +187,14 @@ impl Project {
 
     /// Like [`validate`](Self::validate), but only checks the materials'
     /// own numbers.
-    pub(crate) fn validate_materials(&self) -> Result<(), Vec<ValidationError>> {
+    pub fn validate_materials(&self) -> Result<(), Vec<ValidationError>> {
         let mut errors = Vec::new();
         check_materials(self, &mut errors);
         if errors.is_empty() { Ok(()) } else { Err(errors) }
     }
 
     /// Like [`validate`](Self::validate), but only checks `settings`.
-    pub(crate) fn validate_settings(&self) -> Result<(), Vec<ValidationError>> {
+    pub fn validate_settings(&self) -> Result<(), Vec<ValidationError>> {
         let mut errors = Vec::new();
         check_settings(self, &mut errors);
         if errors.is_empty() { Ok(()) } else { Err(errors) }

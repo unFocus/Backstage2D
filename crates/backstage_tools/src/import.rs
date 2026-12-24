@@ -6,9 +6,9 @@
 //! [`Import::entry`].
 
 use backstage_core::{
-    Asset, AssetFiles, AssetId, AssetKind, Command, CompId, Entry, Instance, Node, NodeId, NodeKind, Project,
-    TimeMode,
+    Asset, AssetFiles, AssetId, AssetKind, CompId, Instance, Node, NodeId, NodeKind, Project, TimeMode,
 };
+use backstage_edit::{Command, Entry};
 use backstage_svg::Warning;
 use std::path::{Path, PathBuf};
 
@@ -98,8 +98,9 @@ pub fn warnings_text(warnings: &[Warning]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use backstage_core::NodeKind;
     use backstage_core::sample::{self, ids::*};
-    use backstage_core::{Document, NodeKind};
+    use backstage_edit::Document;
 
     const ART: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20">
         <g id="body"><rect id="slab" width="40" height="20" fill="#888"/></g>

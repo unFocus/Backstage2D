@@ -1,15 +1,15 @@
 //! The Points tool (DE-4): which of a shape's points, handles, and edges
 //! the pointer is on, which points are selected, and what a drag or a
 //! button does to them. Pure: the stage draws the marks and commits the
-//! edits, which are `backstage_core::outline`'s.
+//! edits, which are `backstage_edit::outline`'s.
 //!
 //! The selected points are stage state (ADR 0005), like the hover: never
 //! saved, and lost with the stage. They're forgotten once the shape has
 //! other points than those they were chosen among (an undo, say).
 
-use backstage_core::edit;
-use backstage_core::outline::{Outline, PointEdit, PointId, Side, along, edited, structure};
-use backstage_core::{Command, CompId, NodeId, NodeKind, Project, Scene, Shape, Vec2};
+use backstage_core::{CompId, NodeId, NodeKind, Project, Scene, Shape, Vec2};
+use backstage_edit::outline::{Outline, PointEdit, PointId, Side, along, edited, structure};
+use backstage_edit::{self as edit, Command};
 use backstage_protocol::{PointsAction, PointsState};
 use backstage_render::{Overlay, POINT_HALF, PointMark, SELECTION};
 use glam::Affine2;
@@ -374,7 +374,7 @@ mod tests {
         assert_eq!(selected.within(&moved).len(), 2, "the same points, elsewhere");
         let split = PointEdit::Split { edges: vec![id(0)], t: 0.5 };
         let mut other = t.clone();
-        other.shape = backstage_core::outline::edited(&t.shape, &split).unwrap();
+        other.shape = backstage_edit::outline::edited(&t.shape, &split).unwrap();
         assert!(selected.within(&other).is_empty());
         assert!(selected.within(&Target { node: FREE_BALL, ..t }).is_empty());
     }

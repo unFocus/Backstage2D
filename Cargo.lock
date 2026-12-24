@@ -179,6 +179,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "backstage_edit"
+version = "0.1.0"
+dependencies = [
+ "backstage_core",
+ "glam",
+ "proptest",
+ "ron",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "backstage_player"
 version = "0.1.0"
 dependencies = [
@@ -201,6 +213,7 @@ name = "backstage_protocol"
 version = "0.1.0"
 dependencies = [
  "backstage_core",
+ "backstage_edit",
  "insta",
  "memmap2",
  "postcard",
@@ -213,6 +226,7 @@ name = "backstage_render"
 version = "0.1.0"
 dependencies = [
  "backstage_core",
+ "backstage_edit",
  "backstage_render",
  "bytemuck",
  "glam",
@@ -239,6 +253,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "backstage_core",
+ "backstage_edit",
  "backstage_protocol",
  "backstage_render",
  "glam",
@@ -265,6 +280,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "backstage_core",
+ "backstage_edit",
  "backstage_protocol",
  "backstage_svg",
  "getrandom 0.4.3",
@@ -368,6 +384,7 @@ dependencies = [
  "anyhow",
  "backstage_audio",
  "backstage_core",
+ "backstage_edit",
  "backstage_player",
  "backstage_render",
  "backstage_script",

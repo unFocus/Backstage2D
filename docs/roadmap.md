@@ -396,6 +396,15 @@ aren't lost in a conversation. Each says where it is and what done looks
 like; the commit that fixes one deletes it. Bigger deferred work goes under
 its milestone or "Later".
 
+- **Four source files are too long to find things in** (noted 2026-12-24):
+  `app.rs` and `properties.rs` in `backstage_tools/src/` (about 3,000 lines
+  each), `backstage_player/src/lib.rs`, and `backstage_stage/src/main.rs`
+  (about 1,500 each). They need modules, not crates. Done, one file per PR
+  and with no behaviour change: `app.rs` split by message area;
+  `properties.rs` into material, lighting, relief, and paint sections with
+  their pure models apart from the GTK; the player into arguments, input,
+  sound, web, and the app; the stage's gestures and drags out of its main
+  loop.
 - **Flaky `recovery::tests::resume_refuses_a_directory_in_use`**
   (`backstage_tools/src/recovery.rs`; failed once in `scripts/check.sh` on
   2026-12-11, then passed five reruns): after `drop(live)`, `resume` still

@@ -19,10 +19,10 @@ pub mod runtime;
 pub use frame_ring::{FRAME_SLOTS, FrameRing};
 pub use link::{TOKEN_ENV, Token};
 
-use backstage_core::edit::{DrawPaint, Figure};
 use backstage_core::{
-    AnimId, AssetFiles, AssetId, CompId, EditorPrefs, Entry, LoadError, NodeId, Project, SaveError, Time,
+    AnimId, AssetFiles, AssetId, CompId, EditorPrefs, LoadError, NodeId, Project, SaveError, Time,
 };
+use backstage_edit::{DrawPaint, Entry, Figure};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
@@ -508,8 +508,9 @@ pub fn runtime_dir() -> io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use backstage_core::Props;
     use backstage_core::sample::{self, ids};
-    use backstage_core::{Command, Props};
+    use backstage_edit::Command;
     use proptest::prelude::*;
 
     fn round_trip<T: Serialize + DeserializeOwned>(msg: &T) -> T {

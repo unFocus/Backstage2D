@@ -5,9 +5,9 @@ mod common;
 
 use backstage_core::sample::{self, ids};
 use backstage_core::{
-    Asset, AssetId, AssetKind, Color, Command, Document, Entry, Node, NodeId, NodeKind, ProjectSettings,
-    Props, Text, Time,
+    Asset, AssetId, AssetKind, Color, Node, NodeId, NodeKind, ProjectSettings, Props, Text, Time,
 };
+use backstage_edit::{Command, Document, Entry};
 use backstage_protocol::{AssetBytes, PointerAt, PointerEvent, Snapshot, ToStage, ToTools, Token, link};
 use backstage_render::{HOVER, PASTEBOARD};
 use common::{Launch, StageHarness, color_close};
@@ -1232,7 +1232,7 @@ fn the_preview_light_follows_the_pointer_and_the_view_switches() {
     let dim = backstage_core::Light::new(Color::BLACK, 0.0, 10.0, 10.0);
     let (at, id) = (backstage_core::Vec2::new(500.0, 380.0), NodeId::from_raw(0x77));
     let project = sample::bounce();
-    let light = backstage_core::edit::place_light(&project, ids::STAGE, id, at, dim).unwrap();
+    let light = backstage_edit::place_light(&project, ids::STAGE, id, at, dim).unwrap();
     assert!(matches!(stage.submit(2, Entry::Do(light)), ToTools::Committed { .. }));
     assert!(interior_shows(&mut stage, |p| p == dark).is_some(), "beside another light, it goes");
 
@@ -1311,7 +1311,7 @@ fn drawn(
 
 /// How far a path's points reach from its node's origin, each way.
 fn reach(path: &[backstage_core::PathCmd]) -> backstage_core::Vec2 {
-    let outline = backstage_core::outline::Outline::of(path);
+    let outline = backstage_edit::outline::Outline::of(path);
     outline.contours.iter().flat_map(|c| c.points()).fold(backstage_core::Vec2::ZERO, |r, p| r.max(p.abs()))
 }
 
@@ -1320,8 +1320,8 @@ fn reach(path: &[backstage_core::PathCmd]) -> backstage_core::Vec2 {
 /// nothing.
 #[test]
 fn each_drawing_tool_draws_one_shape_and_selects_it() {
-    use backstage_core::edit::DrawPaint;
     use backstage_core::{Paint, Stroke, Vec2};
+    use backstage_edit::DrawPaint;
     use backstage_protocol::{CursorKind, Modifiers, Tool};
     let mut stage = ready_to_click();
     let (red, blue) = (Color::rgb8(0xff, 0, 0), Color::rgb8(0, 0, 0xff));
@@ -1372,7 +1372,7 @@ fn each_drawing_tool_draws_one_shape_and_selects_it() {
 #[test]
 fn drawing_previews_live_and_escape_puts_it_back() {
     use backstage_core::Vec2;
-    use backstage_core::edit::DrawPaint;
+    use backstage_edit::DrawPaint;
     use backstage_protocol::Tool;
     let mut stage = ready_to_click();
     stage.send(&ToStage::Tool(Tool::Rectangle));
@@ -1462,7 +1462,7 @@ fn drawing_snaps_and_works_zoomed_in_inside_a_composition() {
 
 /// The Pen tool, with a red fill and no stroke on closed paths.
 fn ready_to_draw_paths() -> StageHarness {
-    use backstage_core::edit::DrawPaint;
+    use backstage_edit::DrawPaint;
     let mut stage = ready_to_click();
     stage.send(&ToStage::Tool(backstage_protocol::Tool::Pen));
     let fill = Some(Color::rgb8(0xff, 0, 0));
@@ -1744,7 +1744,7 @@ fn entering_a_composition_frames_its_art_and_holds_it() {
     assert_ne!(entered.0, home, "the ball's art, not the whole stage");
 
     let project = sample::bounce();
-    let at = backstage_core::edit::At { anim: None, clock: Time::from_secs_f64(0.5) };
+    let at = backstage_edit::At { anim: None, clock: Time::from_secs_f64(0.5) };
     let state = at.state(ids::BALL);
     let scene = backstage_core::evaluate_from(&project, &state, ids::BALL, at.clock);
     let typesetter = backstage_render::text::Typesetter::new();
@@ -1834,7 +1834,8 @@ fn the_cursor_follows_a_zoom_under_a_still_pointer() {
 
 /// Where the ground's points are on the stage, in `project`.
 fn ground_points(project: &backstage_core::Project) -> Vec<backstage_core::Vec2> {
-    use backstage_core::{NodeKind, World, evaluate, outline::Outline};
+    use backstage_core::{NodeKind, World, evaluate};
+    use backstage_edit::outline::Outline;
     let scene = evaluate(project, &World::default(), Time::ZERO);
     let item = scene.items.iter().find(|i| i.top == ids::GROUND).unwrap();
     let NodeKind::Shape(shape) = &project.compositions[&ids::STAGE].nodes[&ids::GROUND].kind else {
@@ -1907,7 +1908,8 @@ fn dragging_a_point_moves_it_as_one_undoable_edit() {
 
 #[test]
 fn dragging_an_edge_bends_it_live_and_escape_puts_it_back() {
-    use backstage_core::{NodeKind, Vec2, outline::Outline};
+    use backstage_core::{NodeKind, Vec2};
+    use backstage_edit::outline::Outline;
     use backstage_protocol::Modifiers;
     let mut stage = ready_to_edit_points();
     let start = sample::bounce();
@@ -1978,7 +1980,8 @@ fn alt_adds_and_switches_points_and_the_buttons_act_on_them() {
 
 #[test]
 fn alt_pressed_while_dragging_a_handle_frees_it_from_its_partner() {
-    use backstage_core::{NodeKind, Project, Vec2, outline::Outline, outline::Side};
+    use backstage_core::{NodeKind, Project, Vec2};
+    use backstage_edit::outline::{Outline, Side};
     use backstage_protocol::{Modifiers, PointsAction};
     let contour = |project: &Project| {
         let NodeKind::Shape(shape) = &project.compositions[&ids::STAGE].nodes[&ids::GROUND].kind else {

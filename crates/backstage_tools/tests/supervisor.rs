@@ -4,7 +4,8 @@
 mod common;
 
 use backstage_core::sample::ids;
-use backstage_core::{AssetFiles, Command, Entry, Props};
+use backstage_core::{AssetFiles, Props};
+use backstage_edit::{Command, Entry};
 use backstage_protocol::{Snapshot, ToStage};
 use backstage_tools::recovery::Recovery;
 use backstage_tools::supervisor::{StageEvent, Supervisor};

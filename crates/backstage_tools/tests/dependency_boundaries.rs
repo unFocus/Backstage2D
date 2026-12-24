@@ -90,6 +90,7 @@ fn runtime_crates_never_link_the_gui() {
     let graph = graph();
     for root in [
         "backstage_core",
+        "backstage_edit",
         "backstage_protocol",
         "backstage_render",
         "backstage_script",
@@ -113,6 +114,7 @@ fn nothing_ships_the_ui_test_driver() {
     let graph = graph();
     for root in [
         "backstage_core",
+        "backstage_edit",
         "backstage_protocol",
         "backstage_render",
         "backstage_script",
@@ -132,6 +134,7 @@ fn only_the_editor_links_svg_import() {
     let graph = graph();
     for root in [
         "backstage_core",
+        "backstage_edit",
         "backstage_protocol",
         "backstage_render",
         "backstage_script",
@@ -145,12 +148,32 @@ fn only_the_editor_links_svg_import() {
 }
 
 #[test]
+fn only_the_editor_links_editing() {
+    // ADR 0004: commands, undo, and the on-stage edits are the editor's
+    // (protocol, stage, and tools). Games and the player never carry them,
+    // and core never comes to need them.
+    let graph = graph();
+    for root in [
+        "backstage_core",
+        "backstage_render",
+        "backstage_audio",
+        "backstage_script",
+        "backstage_player",
+        "backstage_web",
+        "brick_breaker",
+    ] {
+        assert_excludes(graph, root, &["backstage_edit"]);
+    }
+}
+
+#[test]
 fn only_the_player_links_audio() {
     // ADR 0012: decoding and the mixer are the player's; the editor's tools
     // never link audio, and the stage stays silent for now.
     let graph = graph();
     for root in [
         "backstage_core",
+        "backstage_edit",
         "backstage_protocol",
         "backstage_render",
         "backstage_script",
@@ -174,8 +197,11 @@ fn only_the_player_links_audio() {
 
 #[test]
 fn core_is_pure_data() {
-    // The document model is shared by every process and must stay headless.
-    assert_excludes(graph(), "backstage_core", &["wgpu", "gtk4", "relm4", "lyon", "winit"]);
+    // The document model, and the edits to it, are shared by several
+    // processes and must stay headless.
+    for root in ["backstage_core", "backstage_edit"] {
+        assert_excludes(graph(), root, &["wgpu", "gtk4", "relm4", "lyon", "winit"]);
+    }
 }
 
 #[test]
@@ -185,6 +211,7 @@ fn nothing_depends_on_a_game() {
     let graph = graph();
     for root in [
         "backstage_core",
+        "backstage_edit",
         "backstage_protocol",
         "backstage_render",
         "backstage_script",
@@ -324,10 +351,11 @@ fn license_and_cla_workflow_name_the_editor_crates() {
 }
 
 /// Workspace crates that are desktop/host-only (editor, stage subprocess,
-/// SVG importer, wire protocol, subset lint, Wayland UI test driver); every
-/// other workspace crate (runtime crates and games) must stay linted for
-/// `wasm32-unknown-unknown` in `scripts/check.sh`.
+/// SVG importer, edit commands, wire protocol, subset lint, Wayland UI test
+/// driver); every other workspace crate (runtime crates and games) must stay
+/// linted for `wasm32-unknown-unknown` in `scripts/check.sh`.
 const HOST_ONLY_WORKSPACE_CRATES: &[&str] = &[
+    "backstage_edit",
     "backstage_protocol",
     "backstage_script",
     "backstage_stage",

@@ -3,8 +3,8 @@
 //! draws over many presses, is `pen.rs`; both show a [`Sketch`].
 
 use crate::snap_spacing;
-use backstage_core::edit::{self, DrawPaint, Figure};
-use backstage_core::{Command, CompId, EditorPrefs, NodeId, NodeKind, Project, Shape, Vec2};
+use backstage_core::{CompId, EditorPrefs, NodeId, NodeKind, Project, Shape, Vec2};
+use backstage_edit::{self as edit, Command, DrawPaint, Figure};
 use backstage_protocol::Modifiers;
 use glam::Affine2;
 

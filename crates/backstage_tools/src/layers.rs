@@ -5,7 +5,8 @@
 //! [`crate::tree::visible_rows`], the same ones the timeline's keys follow.
 
 use crate::tree::TreeRow;
-use backstage_core::{Command, CompId, Entry, NodeId, Project, editor};
+use backstage_core::{CompId, NodeId, Project, editor};
+use backstage_edit::{Command, Entry};
 use gtk::{gdk, glib, prelude::*};
 use relm4::prelude::*;
 use std::cell::Cell;

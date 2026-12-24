@@ -6,19 +6,19 @@
 //! track for gets a key at the playhead; any other property changes the
 //! node's rest value.
 
-use crate::animation::{Animation, Key, Property, Value};
 use crate::command::Command;
-use crate::eval::clock::local_time;
-use crate::eval::evaluate_from;
-use crate::geom::{Color, Vec2};
-use crate::id::{AnimId, CompId, NodeId};
-use crate::lighting::Light;
-use crate::node::{Node, NodeKind, Props, Repeat};
 use crate::outline::{self, PointEdit};
-use crate::project::{Composition, Project};
-use crate::shape::{Paint, PathCmd, Shape, Stroke, ellipse_path, rect_path};
-use crate::time::Time;
-use crate::world::{Mixer, World};
+use backstage_core::animation::{Animation, Key, Property, Value};
+use backstage_core::eval::clock::local_time;
+use backstage_core::eval::evaluate_from;
+use backstage_core::geom::{Color, Vec2};
+use backstage_core::id::{AnimId, CompId, NodeId};
+use backstage_core::lighting::Light;
+use backstage_core::node::{Node, NodeKind, Props, Repeat};
+use backstage_core::project::{Composition, Project};
+use backstage_core::shape::{Paint, PathCmd, Shape, Stroke, ellipse_path, rect_path};
+use backstage_core::time::Time;
+use backstage_core::world::{Mixer, World};
 use glam::Affine2;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
@@ -135,7 +135,7 @@ pub fn move_nodes(
 /// Where a node is at a playhead, for transforming it: its evaluated
 /// transform, and its parent's world transform (stage ← parent space).
 struct Placed {
-    transform: crate::geom::Transform,
+    transform: backstage_core::geom::Transform,
     parent: Affine2,
 }
 
@@ -151,9 +151,10 @@ fn placed(project: &Project, comp: CompId, at: &At, node: NodeId) -> Option<Plac
 
 /// A node's rotation and skew, without its scale: `local_matrix` is
 /// `T(position) · rotate_skew · S(scale) · T(-pivot)`.
-fn rotate_skew(t: &crate::geom::Transform) -> glam::Mat2 {
-    let bare = crate::geom::Transform { position: Vec2::ZERO, scale: Vec2::ONE, pivot: Vec2::ZERO, ..*t };
-    crate::eval::local_matrix(&bare).matrix2
+fn rotate_skew(t: &backstage_core::geom::Transform) -> glam::Mat2 {
+    let bare =
+        backstage_core::geom::Transform { position: Vec2::ZERO, scale: Vec2::ONE, pivot: Vec2::ZERO, ..*t };
+    backstage_core::eval::local_matrix(&bare).matrix2
 }
 
 /// Scales `node` by dragging its box: the point `handle` of its local
@@ -622,8 +623,8 @@ fn batch(mut commands: Vec<Command>) -> Option<Command> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::animation::Ease;
-    use crate::sample::{self, ids::*};
+    use backstage_core::animation::Ease;
+    use backstage_core::sample::{self, ids::*};
 
     fn at(secs: i64) -> At {
         At { anim: None, clock: Time::from_secs(secs) }
@@ -961,7 +962,7 @@ mod tests {
     }
 
     /// The sample with the stage's root group transformed by `transform`.
-    fn with_root(transform: impl FnOnce(&mut crate::geom::Transform)) -> Project {
+    fn with_root(transform: impl FnOnce(&mut backstage_core::geom::Transform)) -> Project {
         let mut project = sample::bounce();
         let comp = project.compositions.get_mut(&STAGE).unwrap();
         transform(&mut comp.nodes.get_mut(&STAGE_ROOT).unwrap().rest.transform);

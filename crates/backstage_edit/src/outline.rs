@@ -13,7 +13,7 @@
 //!   points there are), and those that add or remove them don't move the
 //!   rest, so an edit can be repeated on other versions of a drawing.
 
-use crate::shape::{PathCmd, ReliefLayer, Shape};
+use backstage_core::shape::{PathCmd, ReliefLayer, Shape};
 use glam::{Affine2, Vec2};
 use std::collections::BTreeMap;
 
@@ -582,8 +582,8 @@ fn outline_mut(layer: &mut ReliefLayer) -> Option<&mut Vec<PathCmd>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shape::{ellipse_path, rect_path};
-    use crate::{Color, Paint, StyledPath};
+    use backstage_core::shape::{ellipse_path, rect_path};
+    use backstage_core::{Color, Paint, StyledPath};
     use proptest::prelude::*;
 
     fn v(x: f32, y: f32) -> Vec2 {

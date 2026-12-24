@@ -11,7 +11,7 @@
 //! - Pen (P): clicks and drags place a path's points (DE-2).
 //! - Light (L): a click places a light, a drag sets its radius (DE-40).
 
-use backstage_core::edit::Figure;
+use backstage_edit::Figure;
 use backstage_protocol::{ToStage, Tool};
 use gtk::prelude::*;
 use relm4::prelude::*;

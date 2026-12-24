@@ -23,11 +23,11 @@ use crate::view_bar::{ViewBar, ViewBarModel, ViewBarOutput};
 use crate::web_publish;
 use crate::working_copy::{self, CommitError, PutError, SaveToError, WorkingCopy};
 use crate::zoom::{self, Framing, PanAction, PanBy, PanInput, Panning, TouchPress, ZoomBy, ZoomState};
-use backstage_core::edit::{self, At};
 use backstage_core::{
-    Animation, AssetFiles, AssetId, CompId, EditorPrefs, Entry, MaterialId, NodeId, NodeKind, Project, Time,
+    Animation, AssetFiles, AssetId, CompId, EditorPrefs, MaterialId, NodeId, NodeKind, Project, Time,
     TimeGrid, Vec2, ViewMode,
 };
+use backstage_edit::{self as edit, At, Entry};
 use backstage_protocol::{
     CursorKind, Modifiers, PenAction, PenState, PointerAt, PointerEvent, PointsAction, PointsState, ToStage,
     Tool,

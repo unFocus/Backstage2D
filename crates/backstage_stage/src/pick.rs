@@ -186,9 +186,8 @@ impl<'c> Picker<'c> {
 mod tests {
     use super::{Picker, Typesetter};
     use backstage_core::sample::{self, ids::*};
-    use backstage_core::{
-        Command, Node, NodeFlags, NodeId, NodeKind, Project, Scene, Time, Vec2, World, evaluate,
-    };
+    use backstage_core::{Node, NodeFlags, NodeId, NodeKind, Project, Scene, Time, Vec2, World, evaluate};
+    use backstage_edit::Command;
     use backstage_render::pick::item_bounds;
 
     const GROUP: NodeId = NodeId::from_raw(0x9999);
@@ -335,8 +334,8 @@ mod tests {
     /// `grouped`.
     fn with_lamp(grouped: bool) -> Project {
         let mut project = if grouped { self::grouped() } else { sample::bounce() };
-        let light = backstage_core::edit::new_light(Vec2::new(550.0, 400.0));
-        backstage_core::edit::place_light(&project, STAGE, LAMP, LAMP_AT, light)
+        let light = backstage_edit::new_light(Vec2::new(550.0, 400.0));
+        backstage_edit::place_light(&project, STAGE, LAMP, LAMP_AT, light)
             .unwrap()
             .apply(&mut project)
             .unwrap();

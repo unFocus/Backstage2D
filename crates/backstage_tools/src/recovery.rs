@@ -15,7 +15,8 @@
 //! Windows, where file locks are mandatory. See
 //! `docs/adr/0004-commands-and-document-authority.md`.
 
-use backstage_core::{AssetFiles, AssetId, Document, Entry, Project};
+use backstage_core::{AssetFiles, AssetId, Project};
+use backstage_edit::{Document, Entry};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Read, Write};
@@ -333,8 +334,9 @@ fn inspect(dir: &Path) -> Result<Option<Candidate>, Skip> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use backstage_core::Props;
     use backstage_core::sample::{self, ids::*};
-    use backstage_core::{Command, Props};
+    use backstage_edit::Command;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::Duration;
 

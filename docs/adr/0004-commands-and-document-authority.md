@@ -194,6 +194,20 @@ fsync, and every replay.
 - **Restore** reads the base's assets from the project folder, as before,
   and the added ones from the recovery directory.
 
+### 7. Editing is its own crate (added 2026-12-24)
+Commands, the document and its undo history, and the pure functions behind
+drags and drawing live in `backstage_edit`, on top of `backstage_core`. They
+began in core, where the runtime never used them, and the drawing tools were
+growing there.
+
+- **Core says what a project is; `backstage_edit` changes one.** Validation
+  stays in core, since loading a project needs it too.
+- **Only the editor links it:** protocol, stage, and tools. Core can't come
+  to depend on it, and `dependency_boundaries.rs` keeps it out of the player,
+  the renderer, and games. Tests may use it as a dev-dependency.
+- **It's `MIT OR Apache-2.0`** (ADR 0014), as the code was in core:
+  `backstage_protocol` is permissive and depends on it.
+
 ## Consequences
 - **Every future editing feature only produces entries:** timeline and
   property panels (M3), on-stage drags (M4), and Save. Undo, crash

@@ -5,7 +5,8 @@
 //! the whole shape, which undoes exactly. The model and the edits are plain
 //! data, tested without GTK; [`crate::properties`] shows them.
 
-use backstage_core::{Command, CompId, Entry, NodeId, NodeKind, PathCmd, Project, ReliefLayer, Shape, Vec2};
+use backstage_core::{CompId, NodeId, NodeKind, PathCmd, Project, ReliefLayer, Shape, Vec2};
+use backstage_edit::{Command, Entry};
 
 /// A relief layer's kind, in the order the kind dropdown lists them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

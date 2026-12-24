@@ -1,0 +1,17 @@
+[package]
+name = "backstage_edit"
+version.workspace = true
+edition.workspace = true
+license = "MIT OR Apache-2.0"
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+backstage_core.workspace = true
+glam.workspace = true
+ron.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

@@ -9,6 +9,7 @@ repository.workspace = true
 [dependencies]
 anyhow.workspace = true
 backstage_core.workspace = true
+backstage_edit.workspace = true
 backstage_protocol.workspace = true
 backstage_render.workspace = true
 glam.workspace = true

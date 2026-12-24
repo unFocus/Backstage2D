@@ -7,14 +7,14 @@
 //! `apply`, so replaying the same commands always gives the same project.
 //! See `docs/adr/0002-stage-process-isolation.md`.
 
-use crate::animation::{Key, LoopMode, Property, Track};
-use crate::id::{AnimId, AssetId, CompId, MaterialId, NodeId, StateId};
-use crate::lighting::{Lighting, Material};
-use crate::node::{Node, NodeFlags, NodeKind, Props};
-use crate::project::{Asset, Composition, Project, ProjectSettings, PublishSettings};
-use crate::sound::SoundSource;
-use crate::time::Time;
-use crate::validate::ValidationError;
+use backstage_core::animation::{Key, LoopMode, Property, Track};
+use backstage_core::id::{AnimId, AssetId, CompId, MaterialId, NodeId, StateId};
+use backstage_core::lighting::{Lighting, Material};
+use backstage_core::node::{Node, NodeFlags, NodeKind, Props};
+use backstage_core::project::{Asset, Composition, Project, ProjectSettings, PublishSettings};
+use backstage_core::sound::SoundSource;
+use backstage_core::time::Time;
+use backstage_core::validate::ValidationError;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -441,7 +441,7 @@ impl Command {
                 if project.assets.contains_key(&id) {
                     return Err(CommandError::AssetExists(id));
                 }
-                if !crate::project::asset_path_is_inside(&asset.path) {
+                if !backstage_core::project::asset_path_is_inside(&asset.path) {
                     return Err(CommandError::AssetPath { asset: id, path: asset.path.clone() });
                 }
                 if let Some((&other, _)) = project.assets.iter().find(|(_, a)| a.path == asset.path) {
@@ -604,12 +604,12 @@ fn node_mut(c: &mut Composition, node: NodeId) -> Result<&mut Node, CommandError
     c.nodes.get_mut(&node).ok_or(CommandError::MissingNode { comp, node })
 }
 
-fn animation_mut(c: &mut Composition, anim: AnimId) -> Result<&mut crate::Animation, CommandError> {
+fn animation_mut(c: &mut Composition, anim: AnimId) -> Result<&mut backstage_core::Animation, CommandError> {
     let comp = c.id;
     c.animations.get_mut(&anim).ok_or(CommandError::MissingAnimation { comp, anim })
 }
 
-fn track_index(a: &crate::Animation, node: NodeId, property: Property) -> Option<usize> {
+fn track_index(a: &backstage_core::Animation, node: NodeId, property: Property) -> Option<usize> {
     a.tracks.iter().position(|t| t.node == node && t.property == property)
 }
 
@@ -662,16 +662,16 @@ fn readd(c: &Composition, id: NodeId, parent: NodeId, index: usize, out: &mut Ve
 #[cfg(test)]
 mod tests {
     use super::{Command, Command::*, CommandError as E};
-    use crate::animation::{Ease, Key, LoopMode, Property, Track, Value};
-    use crate::geom::Color;
-    use crate::id::{AnimId, AssetId, CompId, MaterialId, NodeId, SoundId};
-    use crate::lighting::{Lighting, Material};
-    use crate::node::{Instance, Node, NodeFlags, NodeKind, Props, Text, TimeMode};
-    use crate::project::{Asset, AssetKind, Composition, Project, ProjectSettings, PublishSettings};
-    use crate::sample::{self, ids::*};
-    use crate::sound::Sound;
-    use crate::time::Time;
-    use crate::validate::ValidationError;
+    use backstage_core::animation::{Ease, Key, LoopMode, Property, Track, Value};
+    use backstage_core::geom::Color;
+    use backstage_core::id::{AnimId, AssetId, CompId, MaterialId, NodeId, SoundId};
+    use backstage_core::lighting::{Lighting, Material};
+    use backstage_core::node::{Instance, Node, NodeFlags, NodeKind, Props, Text, TimeMode};
+    use backstage_core::project::{Asset, AssetKind, Composition, Project, ProjectSettings, PublishSettings};
+    use backstage_core::sample::{self, ids::*};
+    use backstage_core::sound::Sound;
+    use backstage_core::time::Time;
+    use backstage_core::validate::ValidationError;
 
     const NEW: NodeId = NodeId::from_raw(0x00ee_0001);
 
@@ -893,9 +893,9 @@ mod tests {
             background: Color::BLACK,
             pixel_art: true,
             tick_rate: 30,
-            lighting: Some(crate::Lighting {
-                bloom: Some(crate::Bloom::default()),
-                ..crate::Lighting::new(Color::rgb8(20, 20, 40))
+            lighting: Some(backstage_core::Lighting {
+                bloom: Some(backstage_core::Bloom::default()),
+                ..backstage_core::Lighting::new(Color::rgb8(20, 20, 40))
             }),
         };
         let (p, _) = round_trip(SetSettings(settings));
@@ -1265,6 +1265,8 @@ mod tests {
     mod random_edits {
         use super::*;
         use crate::test_util::{pick, seed};
+        use backstage_core::AssetFiles;
+        use backstage_core::movie::{publish, read_movie, strip_for_publishing};
         use proptest::prelude::*;
 
         proptest! {
@@ -1299,6 +1301,34 @@ mod tests {
                     inverse.apply(&mut p).unwrap();
                 }
                 prop_assert_eq!(p, original);
+            }
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(32))]
+
+            /// Whatever editing leads to, it publishes and reads back.
+            #[test]
+            fn edited_projects_round_trip(seeds in proptest::collection::vec(seed(), 1..30)) {
+                let mut project = sample::bounce();
+                for seed in seeds {
+                    let _ = pick(&project, &seed).apply(&mut project);
+                }
+                // Assets added along the way carry some bytes, as the editor's do.
+                let mut files = AssetFiles::new();
+                for &id in project.assets.keys() {
+                    files.insert(id, &b"bytes"[..]);
+                }
+                let movie = publish(&project, &files).unwrap();
+                let read = read_movie(&movie).unwrap();
+                prop_assert_eq!(read.project, strip_for_publishing(&project));
+                // Sources stay behind.
+                let shipped: AssetFiles = files
+                    .iter()
+                    .filter(|(id, _)| project.assets[id].kind.ships())
+                    .map(|(id, bytes)| (id, bytes.to_vec()))
+                    .collect();
+                prop_assert_eq!(read.files, shipped);
             }
         }
     }
@@ -1406,7 +1436,7 @@ mod tests {
         assert_eq!(p.director.states[&scene].lighting, Some(own));
         assert_eq!(inverse, SetSceneLighting { scene, lighting: None });
 
-        let missing = crate::id::StateId::from_raw(0x5ce);
+        let missing = backstage_core::id::StateId::from_raw(0x5ce);
         assert_eq!(fails(SetSceneLighting { scene: missing, lighting: None }), E::MissingScene(missing));
         let bad = Lighting { exposure: -1.0, ..own };
         assert!(matches!(

@@ -407,9 +407,7 @@ pub fn read_movie(bytes: &[u8]) -> Result<Movie, MovieError> {
 mod tests {
     use super::*;
     use crate::sample::{self, ids::*};
-    use crate::test_util::{pick, seed};
     use crate::{Time, World, evaluate};
-    use proptest::prelude::*;
     use std::path::PathBuf;
 
     /// The sample with editor-only data set: flags on a top-level node and
@@ -831,33 +829,5 @@ mod tests {
             want == got,
             "payload differs (bless to update):\n--- checked in\n{want}\n--- published\n{got}"
         );
-    }
-
-    proptest! {
-        #![proptest_config(ProptestConfig::with_cases(32))]
-
-        /// Whatever editing leads to, it publishes and reads back.
-        #[test]
-        fn edited_projects_round_trip(seeds in proptest::collection::vec(seed(), 1..30)) {
-            let mut project = sample::bounce();
-            for seed in seeds {
-                let _ = pick(&project, &seed).apply(&mut project);
-            }
-            // Assets added along the way carry some bytes, as the editor's do.
-            let mut files = AssetFiles::new();
-            for &id in project.assets.keys() {
-                files.insert(id, &b"bytes"[..]);
-            }
-            let movie = publish(&project, &files).unwrap();
-            let read = read_movie(&movie).unwrap();
-            prop_assert_eq!(read.project, strip_for_publishing(&project));
-            // Sources stay behind.
-            let shipped: AssetFiles = files
-                .iter()
-                .filter(|(id, _)| project.assets[id].kind.ships())
-                .map(|(id, bytes)| (id, bytes.to_vec()))
-                .collect();
-            prop_assert_eq!(read.files, shipped);
-        }
     }
 }

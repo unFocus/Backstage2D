@@ -122,9 +122,12 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
 
 ## Architecture rules (enforced by `dependency_boundaries.rs`)
 - `backstage_core` is pure data and logic. No GPU, GUI, windowing, or lyon.
+- `backstage_edit` (commands, undo, on-stage edits) is as pure, and only the
+  editor links it (protocol, stage, tools): never core, the player, the
+  renderer, or a game, except as a dev-dependency for tests.
 - The tools crate (GTK) never links wgpu, lyon, the renderer, or the script
   crate. It talks to the stage only through `backstage_protocol`.
-- Runtime crates (core, protocol, render, script, stage, player) never
+- Runtime crates (core, edit, protocol, render, script, stage, player) never
   depend on the tools crate, GTK, or Relm4.
 - Only the editor links `backstage_svg` (SVG import, on usvg); runtime
   crates never do.
@@ -237,7 +240,7 @@ What the runtime does is in the specs: [game runtime](docs/specs/game-runtime.md
   deterministic.
 - **A new command needs:** an exact inverse (the round-trip tests compare
   whole projects), lookups before any change, and a case in the
-  random-edit proptest picker (`backstage_core/src/test_util.rs`).
+  random-edit proptest picker (`backstage_edit/src/test_util.rs`).
 
 ## Editor panels (M3; roles in `docs/specs/editor-panels.md`)
 - The timeline holds the outliner (`layers.rs`, a child component of

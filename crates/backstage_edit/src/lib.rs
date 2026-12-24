@@ -1,0 +1,21 @@
+//! Editing a project: commands and their inverses, the document (a project
+//! plus its undo history), and the pure functions that turn work on the
+//! stage into commands. The editor's tools and stage share it. Games and the
+//! player never link it. See `docs/adr/0004-commands-and-document-authority.md`.
+//!
+//! What a project *is* lives in `backstage_core`; this crate only changes one.
+
+mod command;
+mod document;
+mod edit;
+pub mod outline;
+
+pub use command::{Command, CommandError};
+pub use document::{Document, Entry, EntryError, ReplayError};
+pub use edit::{
+    At, DrawPaint, Figure, PenPoint, draw_path, draw_shape, edit_points, move_nodes, new_light, new_name,
+    pen_path, place_light, rotate_node, scale_node, set_values, snap, snapped_move, transform_nodes,
+};
+
+#[cfg(test)]
+mod test_util;

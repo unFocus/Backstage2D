@@ -13,6 +13,7 @@ and the third-party assets in section 4 is dual-licensed under the MIT
 License or the Apache License, Version 2.0, at your option. That includes:
 
 - `crates/backstage_core`
+- `crates/backstage_edit`
 - `crates/backstage_render`
 - `crates/backstage_audio`
 - `crates/backstage_player`

@@ -724,7 +724,8 @@ fn point_marks() {
 /// once the renderer is told, though its address is the same.
 #[test]
 fn a_shape_changed_in_place_is_redrawn() {
-    use backstage_core::{NodeKind, Vec2, outline, sample::ids};
+    use backstage_core::{NodeKind, Vec2, sample::ids};
+    use backstage_edit::outline;
     use backstage_render::{OFFSCREEN_FORMAT, OffscreenTarget, Renderer};
     let gpu = golden::gpu();
     let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);

@@ -16,10 +16,10 @@ use crate::paint::{
 };
 use crate::relief::{Measure, ReliefEdit, ReliefKind, ReliefSlot};
 use backstage_core::{
-    AnimId, BlendMode, Bloom, Color, Command, CompId, EditorPrefs, Entry, Glass, Light, Lighting, LineJoin,
-    Material, MaterialId, NodeId, NodeKind, Project, ProjectSettings, Property, Props, PublishSettings,
-    StateId, Value,
+    AnimId, BlendMode, Bloom, Color, CompId, EditorPrefs, Glass, Light, Lighting, LineJoin, Material,
+    MaterialId, NodeId, NodeKind, Project, ProjectSettings, Property, Props, PublishSettings, StateId, Value,
 };
+use backstage_edit::{Command, Entry};
 use gtk::{gdk, glib, prelude::*};
 use relm4::prelude::*;
 use std::cell::{Cell, RefCell};

@@ -7,9 +7,9 @@
 
 use crate::draw::Sketch;
 use crate::points::{GRAB_SLOP, Target, edge_marks};
-use backstage_core::edit::{self, DrawPaint, Figure, PenPoint, pen_path};
-use backstage_core::outline::PointId;
 use backstage_core::{CompId, Project, Shape, Vec2};
+use backstage_edit::outline::PointId;
+use backstage_edit::{self as edit, DrawPaint, Figure, PenPoint, pen_path};
 use backstage_protocol::{Modifiers, PenState};
 use backstage_render::{Overlay, POINT_HALF, PointMark, SELECTION};
 use glam::Affine2;

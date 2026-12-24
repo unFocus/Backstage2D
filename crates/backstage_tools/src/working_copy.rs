@@ -8,7 +8,8 @@
 //! `docs/adr/0004-commands-and-document-authority.md`.
 
 use crate::recovery::{self, Recovery, RecoveryMeta};
-use backstage_core::{AssetFiles, Document, EditorPrefs, Entry, Project, SaveError};
+use backstage_core::{AssetFiles, EditorPrefs, Project, SaveError};
+use backstage_edit::{Document, Entry};
 use backstage_protocol::{AssetBytes, Snapshot, ToStage};
 use std::fs;
 use std::io;
@@ -373,8 +374,9 @@ pub fn publish_target(picked: &Path) -> Result<PathBuf, String> {
 mod tests {
     use super::*;
     use crate::recovery::{LOG_FILE, META_FILE, read_recovery};
+    use backstage_core::Props;
     use backstage_core::sample::{self, ids::*};
-    use backstage_core::{Command, Props};
+    use backstage_edit::Command;
     use std::io::Write;
     use std::sync::atomic::{AtomicU32, Ordering};
 

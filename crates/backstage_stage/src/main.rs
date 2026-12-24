@@ -18,12 +18,9 @@ mod transport;
 mod view;
 
 use anyhow::{Context, Result, bail};
-use backstage_core::edit::DrawPaint;
-use backstage_core::edit::{self, At};
-use backstage_core::outline::PointEdit;
-use backstage_core::{
-    AssetFiles, Color, Command, CompId, EditorPrefs, Entry, NodeId, Project, Scene, Vec2, evaluate_from,
-};
+use backstage_core::{AssetFiles, Color, CompId, EditorPrefs, NodeId, Project, Scene, Vec2, evaluate_from};
+use backstage_edit::outline::PointEdit;
+use backstage_edit::{self as edit, At, Command, DrawPaint, Entry};
 use backstage_protocol::{
     CursorKind, FRAME_SLOTS, FrameRing, Modifiers, PROTOCOL_VERSION, PenAction, PenState, PickMode,
     PointerAt, PointerEvent, PointsState, TOKEN_ENV, ToStage, ToTools, Token, Tool, Zoom, read_message,

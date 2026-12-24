@@ -22,6 +22,7 @@ pollster = { workspace = true, optional = true }
 golden = ["dep:image", "dep:pollster"]
 
 [dev-dependencies]
+backstage_edit.workspace = true
 backstage_render = { path = ".", features = ["golden"] }
 image.workspace = true
 pollster.workspace = true

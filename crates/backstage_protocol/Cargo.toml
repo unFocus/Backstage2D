@@ -8,6 +8,7 @@ repository.workspace = true
 
 [dependencies]
 backstage_core.workspace = true
+backstage_edit.workspace = true
 memmap2.workspace = true
 postcard.workspace = true
 serde.workspace = true

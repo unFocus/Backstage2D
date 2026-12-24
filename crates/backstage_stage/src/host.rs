@@ -3,7 +3,8 @@
 //! numbers it, and reports it with `Committed`, which the editor copies.
 //! See `docs/adr/0002-stage-process-isolation.md`.
 
-use backstage_core::{AssetFiles, Document, Entry, Project};
+use backstage_core::{AssetFiles, Project};
+use backstage_edit::{Document, Entry};
 use backstage_protocol::{Snapshot, ToTools};
 
 #[derive(Default)]
@@ -57,7 +58,8 @@ impl DocumentHost {
 mod tests {
     use super::DocumentHost;
     use backstage_core::sample::{self, ids::*};
-    use backstage_core::{AssetFiles, Command, Document, Entry, Props};
+    use backstage_core::{AssetFiles, Props};
+    use backstage_edit::{Command, Document, Entry};
     use backstage_protocol::{Snapshot, ToTools};
 
     fn sample_snapshot() -> Snapshot {

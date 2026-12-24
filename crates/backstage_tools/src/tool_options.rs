@@ -15,7 +15,7 @@
 
 use crate::properties::{escape_leaves_fields, from_rgba, moved, show_color, show_number, spin};
 use backstage_core::Color;
-use backstage_core::edit::{DrawPaint, Figure};
+use backstage_edit::{DrawPaint, Figure};
 use backstage_protocol::{PenAction, PenState, PointsAction, PointsState, ToStage, Tool};
 use gtk::prelude::*;
 use relm4::prelude::*;

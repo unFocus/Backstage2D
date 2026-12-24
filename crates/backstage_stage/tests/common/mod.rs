@@ -3,7 +3,7 @@
 
 #![allow(dead_code)] // each test binary uses a different subset
 
-use backstage_core::Entry;
+use backstage_edit::Entry;
 use backstage_protocol::{
     AssetBytes, FrameRing, PROTOCOL_VERSION, PenState, PointsState, Snapshot, TOKEN_ENV, ToStage, ToTools,
     Token, link, read_message, write_message,

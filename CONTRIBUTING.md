@@ -9,7 +9,7 @@ Backstage2D uses a split license (see [LICENSE](LICENSE) and
 
 | Area | Paths | License | CLA required? |
 |---|---|---|---|
-| Runtime, templates, samples, test tooling, docs | `crates/backstage_core`, `backstage_render`, `backstage_audio`, `backstage_player`, `backstage_web`, `backstage_script`, `backstage_protocol`, `backstage_uidriver`, `games/`, `samples/`, `docs/`, `scripts/` | `MIT OR Apache-2.0` | **No** |
+| Runtime, templates, samples, test tooling, docs | `crates/backstage_core`, `backstage_edit`, `backstage_render`, `backstage_audio`, `backstage_player`, `backstage_web`, `backstage_script`, `backstage_protocol`, `backstage_uidriver`, `games/`, `samples/`, `docs/`, `scripts/` | `MIT OR Apache-2.0` | **No** |
 | Visual editor | `crates/backstage_tools`, `crates/backstage_stage`, `crates/backstage_svg` | `GPL-3.0-only` | **Yes** ([CLA.md](CLA.md)) |
 
 ### How the CLA check works

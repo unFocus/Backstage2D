@@ -31,6 +31,7 @@ the [`archive`](https://github.com/unFocus/Backstage2D/tree/archive) branch.
 | Path | Purpose |
 |---|---|
 | `crates/backstage_core` | Document model (projects, compositions, animations), time, project files, `evaluate`, and the mixer. No GPU or GUI dependencies. |
+| `crates/backstage_edit` | Editing a project: commands, undo, and what drags and drawing on the stage do. Only the editor uses it. |
 | `crates/backstage_render` | Draws an evaluated scene with wgpu (lyon meshes, gradients, MSAA). |
 | `crates/backstage_script` | The game-code language ([ADR 0009](docs/adr/0009-game-code.md)): so far, an early lint of the subset. |
 | `crates/backstage_protocol` | Messages and shared-memory frames between stage and tools. |
@@ -84,7 +85,7 @@ Backstage2D uses a split license ([LICENSE](LICENSE),
 [ADR 0014](docs/adr/0014-licensing-and-cla.md)):
 
 - **Runtime, templates, samples, test tooling, scripts, and docs**
-  (`backstage_core`, `backstage_render`, `backstage_audio`,
+  (`backstage_core`, `backstage_edit`, `backstage_render`, `backstage_audio`,
   `backstage_player`, `backstage_web`, `backstage_script`,
   `backstage_protocol`, `backstage_uidriver`, `games/`, `samples/`):
   dual-licensed under **MIT OR Apache-2.0** ([LICENSE-MIT](LICENSE-MIT),

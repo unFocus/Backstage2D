@@ -28,7 +28,8 @@ We want:
 ## Decision
 
 ### 1. Runtime, templates, samples, and test tooling: `MIT OR Apache-2.0`
-`backstage_core`, `backstage_render`, `backstage_audio`, `backstage_player`,
+`backstage_core`, `backstage_edit` (since 2026-12-24),
+`backstage_render`, `backstage_audio`, `backstage_player`,
 `backstage_web`, `backstage_script`, `backstage_protocol`,
 `backstage_uidriver`, `games/*`, `samples/`, `web/`, `docs/`, and `scripts/`
 are dual-licensed under `MIT OR Apache-2.0` (standard Rust ecosystem terms).

@@ -4,7 +4,8 @@
 //! their session number so the UI can ignore them after a restart.
 
 use crate::stderr_tail::StderrTail;
-use backstage_core::{CompId, Entry, NodeId};
+use backstage_core::{CompId, NodeId};
+use backstage_edit::Entry;
 use backstage_protocol::{
     CursorKind, FrameRing, PROTOCOL_VERSION, PenState, PickMode, PointsState, TOKEN_ENV, ToStage, ToTools,
     Token, link, read_message, write_message,

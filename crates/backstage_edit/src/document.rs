@@ -8,9 +8,9 @@
 //! `docs/adr/0002-stage-process-isolation.md`.
 
 use crate::command::{Command, CommandError};
-use crate::fnv::Fnv1a;
-use crate::io;
-use crate::project::Project;
+use backstage_core::fnv::Fnv1a;
+use backstage_core::io;
+use backstage_core::project::Project;
 use serde::{Deserialize, Serialize};
 
 /// One step in the command log.
@@ -150,9 +150,9 @@ impl Document {
 mod tests {
     use super::{Document, Entry, EntryError, ReplayError};
     use crate::command::{Command, CommandError};
-    use crate::node::Props;
-    use crate::sample::{self, ids::*};
     use crate::test_util::{pick, seed};
+    use backstage_core::node::Props;
+    use backstage_core::sample::{self, ids::*};
     use proptest::prelude::*;
 
     fn nudge(x: f32) -> Entry {

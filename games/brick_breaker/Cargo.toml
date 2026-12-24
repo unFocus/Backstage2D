@@ -15,6 +15,7 @@ serde.workspace = true
 
 [dev-dependencies]
 backstage_audio.workspace = true
+backstage_edit.workspace = true
 backstage_render = { workspace = true, features = ["golden"] }
 backstage_script.workspace = true
 ron.workspace = true

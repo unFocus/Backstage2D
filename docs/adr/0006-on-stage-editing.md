@@ -50,7 +50,7 @@ itself and broadcasts `Committed { request: None }`. The editor's
 reverses it.
 
 ### Where values go: keys on animated properties
-`backstage_core::edit` holds the rule, so the stage's drags and the
+`backstage_edit` holds the rule, so the stage's drags and the
 editor's arrow-key nudges write the same thing:
 - **A property with a track in the shown animation** gets a key at the
   playhead's animation-local time. A key already there keeps its ease; a
@@ -174,8 +174,8 @@ The Points tool (DE-4) edits one shape's points, handles, and edges with the
 same gesture: a preview on a copy, one command on release, the same
 cancelling.
 
-- **The edits are `backstage_core::outline`'s,** pure functions on a shape.
-  Each becomes a `SetNodeKind` (`edit::edit_points`), so there's no new
+- **The edits are `backstage_edit::outline`'s,** pure functions on a shape.
+  Each becomes a `SetNodeKind` (`edit_points`), so there's no new
   command. A drawing isn't animated, so no key is written; animating points
   is a milestone of its own (the roadmap's "Animated drawings").
 - **The points selected are stage state,** like the hover, not edit state:
@@ -200,7 +200,7 @@ The drawing tools (DE-2) are the same kind of gesture: a preview on a copy,
 one `AddNode` on release, and the same cancelling. The new node is then
 selected.
 
-- **The figure is `backstage_core::edit`'s** (`Figure::stretch` and
+- **The figure is `backstage_edit`'s** (`Figure::stretch` and
   `draw_shape`): pure functions of the drag's two ends and the current paint.
 - **Both ends snap** to the grid when it's on, before Shift evens them out.
   Both happen in stage space, and the finished outline is then mapped into
@@ -227,7 +227,7 @@ selected.
 ## Consequences
 - `Scene` has `nodes` (the evaluated composition's own nodes).
   `evaluate` stays pure.
-- `backstage_core::edit` (`At`, `set_values`, `move_nodes`) is the shared
+- `backstage_edit` (`At`, `set_values`, `move_nodes`) is the shared
   home for direct-manipulation edits. Step 5's handles will add rotate and
   scale there.
 - The editor's Properties panel still edits rest values. Switching it to

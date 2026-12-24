@@ -813,7 +813,7 @@ mod tests {
             let mut seen = 0;
             let mut t = Time::ZERO;
             while t <= BREAK_LENGTH {
-                let at = backstage_core::edit::At { anim: Some(break_clip(comp)), clock: t };
+                let at = backstage_edit::At { anim: Some(break_clip(comp)), clock: t };
                 let scene = backstage_core::evaluate_from(&project, &at.state(comp), comp, t);
                 for item in scene.items.iter().filter(|i| shards.contains(&i.node)) {
                     seen += 1;
@@ -861,7 +861,7 @@ mod tests {
         let blast = c.node_named("blast").unwrap();
         assert!(!c.nodes[&blast].rest.visible);
         let blast_at = |t: Time| {
-            let at = backstage_core::edit::At { anim: Some(break_clip(comp)), clock: t };
+            let at = backstage_edit::At { anim: Some(break_clip(comp)), clock: t };
             let scene = backstage_core::evaluate_from(&project, &at.state(comp), comp, t);
             scene.lights.iter().find(|l| l.node == blast).map(|l| (l.radius, l.intensity))
         };
