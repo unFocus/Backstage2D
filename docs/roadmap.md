@@ -499,6 +499,18 @@ its milestone or "Later".
   Done: a selected shape's gradient shows its ends (or centre and radius) as
   handles on the stage, each drag one committed entry, with a stage protocol
   test.
+- **The Bucket paints solid colours only** (`fill_path` in
+  `backstage_edit/src/edit.rs`, DE-6): the current fill has no gradient, so
+  a click replaces one with a colour. Done: the current fill can be a
+  gradient, chosen in the options bar, and the Bucket fits it to the path
+  clicked as Properties does (`set_kind` in `backstage_tools/src/paint.rs`),
+  with a stage protocol test.
+- **The Bucket fills a path's open contours along with its closed ones**
+  (`fill_path` in `backstage_edit/src/edit.rs`, DE-6): a fill belongs to the
+  whole path, so filling a closed outline also covers an open curve stored in
+  the same path (imported art can have these). Done: only the closed contours
+  are filled, the open ones moving to a path of their own with the same
+  stroke and with relief kept, in one undoable entry, with tests.
 - **Flipbook drawings' paints can't be edited** (`PaintSlot::build` in
   `backstage_tools/src/paint.rs`): Properties shows a shape's fills and
   strokes only. Done: it edits the drawing shown at the playhead, with tests.
@@ -615,7 +627,7 @@ on its own:
   stroke, solid or gradient (stops, ends, or centre and radius), and the
   stroke's width, cap, join, and miter limit, each change one
   `SetNodeKind`. A new gradient fades the colour out across the path.
-- [ ] **Draw shapes and lines** (DE-2, DE-6): rectangle, ellipse, line, and pen
+- [x] **Draw shapes and lines** (DE-2, DE-6): rectangle, ellipse, line, and pen
   tools in the tool strip. Done: each makes its own shape node, with the
   current fill and stroke, in one undoable entry.
   - [x] **Rectangle, ellipse, and line** (R, O, N), with the current fill
@@ -626,8 +638,9 @@ on its own:
     closed on its first point, or finished open. It's stage state until
     finished, then one entry. Protocol v20; decisions in the addenda of ADRs
     0005 and 0006.
-  - [ ] **The fill bucket** (DE-6): paints the path clicked with the current
-    fill.
+  - [x] **The fill bucket** (K, DE-6): a click gives the path there the
+    current fill, a solid colour, as one entry. Protocol v21; decisions in
+    the addenda of ADRs 0005 and 0006. Gradients are a loose end.
 - [ ] **Grooves and ridges from lines** (DE-21's second half): a relief
   Line can't be made in the editor at all, and since an import makes each
   path its own node, a body's relief can only start from its own outline.

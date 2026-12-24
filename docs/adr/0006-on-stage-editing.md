@@ -257,3 +257,21 @@ copy of the document as a drawing is.
   editor's selection has moved on.
 - **An open path has only the stroke.** The current fill would cover every
   open curve, and curves are what grooves are made from.
+
+## Addendum (2026-12-24): the bucket
+The Bucket (DE-6) has no drag to preview, so it isn't a gesture: the press
+itself commits one `SetNodeKind`.
+
+- **It paints a path, not a shape.** Imported art can have many paths in one
+  node, so the stage looks for the path hit, not only the node.
+- **What it can paint differs from what a click picks.** A closed path counts
+  without a fill, or an outline could never be filled. An open one without a
+  fill doesn't: it's a line, and a fill would cover its curves. Contours are
+  judged one by one, and a closed one that encloses nothing is a line too.
+- **A path with no paint lets the click through,** as it does for Select:
+  filling something unseen would cover what was clicked.
+- **Art of another composition is in the way,** rather than let through:
+  painting something hidden under what was clicked would surprise. Entering
+  the instance paints its art.
+- **The selection stays,** so painting several paths in a row doesn't disturb
+  what's being worked on.

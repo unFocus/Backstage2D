@@ -1325,7 +1325,13 @@ fn each_drawing_tool_draws_one_shape_and_selects_it() {
     use backstage_protocol::{CursorKind, Modifiers, Tool};
     let mut stage = ready_to_click();
     let (red, blue) = (Color::rgb8(0xff, 0, 0), Color::rgb8(0, 0, 0xff));
-    stage.send(&ToStage::Paint(DrawPaint { fill: Some(red), stroke: blue, outlined: true, width: 4.0 }));
+    stage.send(&ToStage::Paint(DrawPaint {
+        fill: red,
+        filled: true,
+        stroke: blue,
+        outlined: true,
+        width: 4.0,
+    }));
     let from = centre_of(ids::GROUND);
     let (x, y) = stage_to_view(VIEW, from);
     stage.send(&move_to(x, y));
@@ -1376,7 +1382,7 @@ fn drawing_previews_live_and_escape_puts_it_back() {
     use backstage_protocol::Tool;
     let mut stage = ready_to_click();
     stage.send(&ToStage::Tool(Tool::Rectangle));
-    let fill = Some(Color::rgb8(0xff, 0, 0));
+    let fill = Color::rgb8(0xff, 0, 0);
     stage.send(&ToStage::Paint(DrawPaint { fill, outlined: false, ..Default::default() }));
     stage.send(&ToStage::Selection { comp: ids::STAGE, nodes: vec![ids::FREE_BALL] });
     let red = |p| color_close(p, [1.0, 0.0, 0.0, 1.0]);
@@ -1460,12 +1466,67 @@ fn drawing_snaps_and_works_zoomed_in_inside_a_composition() {
     assert!(reach(&path.path).abs_diff_eq(Vec2::new(3.0, 1.0), 1e-3), "{:?}", path.path);
 }
 
+/// The Bucket (DE-6): a click gives the path there the current fill, also when
+/// new shapes get none, as one entry, and leaves the selection alone.
+#[test]
+fn the_bucket_fills_the_path_clicked() {
+    use backstage_core::{Paint, Vec2};
+    use backstage_edit::DrawPaint;
+    use backstage_protocol::{CursorKind, Modifiers, Tool};
+    let mut stage = ready_to_click();
+    let fill = Color::rgb8(0xff, 0, 0);
+    let red = |p| color_close(p, [1.0, 0.0, 0.0, 1.0]);
+    stage.send(&ToStage::Tool(Tool::Bucket));
+    stage.send(&ToStage::Paint(DrawPaint { fill, filled: false, ..Default::default() }));
+    let filled = |command: Command| {
+        let Command::SetNodeKind { comp, node, kind } = command else { panic!("{command:?}") };
+        let NodeKind::Shape(shape) = *kind else { panic!("{kind:?}") };
+        (comp, node, shape.paths[0].fill.clone())
+    };
+    let ground = centre_of(ids::GROUND);
+    let (x, y) = stage_to_view(VIEW, ground);
+    stage.send(&move_to(x, y));
+    assert_eq!(cursor(&mut stage), CursorKind::Crosshair, "something to fill");
+    click(&mut stage, ground, Modifiers::default());
+    let after = edits(&mut stage);
+    assert_eq!(after.len(), 1, "nothing is picked: {after:?}");
+    assert_eq!(filled(drag_commit(&after)), (ids::STAGE, ids::GROUND, Some(Paint::Solid(fill))));
+    assert!(frames_show(&mut stage, ground, red));
+    click(&mut stage, ground, Modifiers::default());
+    assert_eq!(edits(&mut stage), [], "it has that fill already");
+    let (x, y) = stage_to_view(VIEW, Vec2::new(10.0, 10.0));
+    stage.send(&move_to(x, y));
+    assert_eq!(cursor(&mut stage), CursorKind::Default, "nothing there");
+    click(&mut stage, centre_of(ids::FREE_BALL), Modifiers::default());
+    assert_eq!(edits(&mut stage), [], "an instance's art is another composition's");
+
+    // Zoomed in, inside the ball's own composition.
+    show(&mut stage, Some(ids::BALL), None, 0.5, false);
+    let centre = Vec2::new(275.0, 200.0);
+    let (origin, scale) = zoom_to(&mut stage, centre, 8.0);
+    let p = Vec2::from(origin) + centre * scale;
+    for event in [PointerEvent::Down, PointerEvent::Up] {
+        stage.send(&ToStage::Pointer(event(PointerAt::new(p.x, p.y))));
+    }
+    let (comp, _, paint) = filled(drag_commit(&edits(&mut stage)));
+    assert_eq!((comp, paint), (ids::BALL, Some(Paint::Solid(fill))));
+
+    // An entry each. Back to the stage first: `show` needs nothing to redo.
+    show(&mut stage, None, None, 0.0, false);
+    send_zoom(&mut stage, backstage_protocol::Zoom::Fit);
+    for n in 0..2 {
+        assert!(matches!(stage.submit(n, Entry::Undo), ToTools::Committed { .. }));
+    }
+    assert!(frames_show(&mut stage, ground, green), "undone");
+    assert!(matches!(stage.submit(2, Entry::Undo), ToTools::Rejected { .. }), "and no more");
+}
+
 /// The Pen tool, with a red fill and no stroke on closed paths.
 fn ready_to_draw_paths() -> StageHarness {
     use backstage_edit::DrawPaint;
     let mut stage = ready_to_click();
     stage.send(&ToStage::Tool(backstage_protocol::Tool::Pen));
-    let fill = Some(Color::rgb8(0xff, 0, 0));
+    let fill = Color::rgb8(0xff, 0, 0);
     stage.send(&ToStage::Paint(DrawPaint { fill, outlined: false, width: 12.0, ..Default::default() }));
     stage
 }
