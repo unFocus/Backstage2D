@@ -6,8 +6,8 @@
 use crate::stderr_tail::StderrTail;
 use backstage_core::{CompId, Entry, NodeId};
 use backstage_protocol::{
-    CursorKind, FrameRing, PROTOCOL_VERSION, PickMode, PointsState, TOKEN_ENV, ToStage, ToTools, Token, link,
-    read_message, write_message,
+    CursorKind, FrameRing, PROTOCOL_VERSION, PenState, PickMode, PointsState, TOKEN_ENV, ToStage, ToTools,
+    Token, link, read_message, write_message,
 };
 use gtk::glib;
 use relm4::gtk;
@@ -65,6 +65,8 @@ pub enum StageEvent {
     Cursor(CursorKind),
     /// The points selected on the stage: see `ToTools::Points`.
     Points(PointsState),
+    /// The path being drawn on the stage: see `ToTools::Pen`.
+    Pen(PenState),
     /// Nodes picked on the stage: see `ToTools::Picked`.
     Picked {
         comp: CompId,
@@ -285,6 +287,7 @@ fn run_session(
             ToTools::Framing { origin, scale, zoom } => emit(StageEvent::Framing { origin, scale, zoom }),
             ToTools::Cursor(cursor) => emit(StageEvent::Cursor(cursor)),
             ToTools::Points(points) => emit(StageEvent::Points(points)),
+            ToTools::Pen(pen) => emit(StageEvent::Pen(pen)),
         }
     }
 }

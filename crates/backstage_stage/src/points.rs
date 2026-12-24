@@ -16,7 +16,7 @@ use glam::Affine2;
 
 /// How far past a point's or handle's mark a press still grabs it, and how
 /// far off an edge, in logical pixels.
-const GRAB_SLOP: f32 = 3.0;
+pub const GRAB_SLOP: f32 = 3.0;
 const EDGE_SLOP: f32 = 4.0;
 /// A curve is drawn in straight pieces about this long, in logical pixels.
 const PIECE: f32 = 6.0;
@@ -127,24 +127,10 @@ impl Target {
     pub fn marks(&self, selected: &[PointId], view: Affine2, px: f32) -> Vec<Overlay> {
         let outlines = self.outlines();
         let on_stage = |p: Vec2| self.world.transform_point2(p);
-        let to_screen = view * self.world;
         let mut marks = Vec::new();
         for contour in outlines.iter().flat_map(|o| &o.contours) {
             for e in 0..contour.edge_count() {
-                let curve = contour.curve(e);
-                let pieces = if contour.is_line(e) {
-                    1
-                } else {
-                    let s = curve.map(|p| to_screen.transform_point2(p));
-                    let length: f32 = s.windows(2).map(|w| w[0].distance(w[1])).sum();
-                    ((length / (PIECE * px)).ceil() as usize).clamp(4, 128)
-                };
-                let at = |i: usize| on_stage(along(curve, i as f32 / pieces as f32));
-                marks.extend((0..pieces).map(|i| Overlay::Segment {
-                    from: at(i),
-                    to: at(i + 1),
-                    color: SELECTION,
-                }));
+                marks.extend(edge_marks(contour.curve(e).map(on_stage), contour.is_line(e), view, px));
             }
         }
         for id in selected {
@@ -255,6 +241,19 @@ pub fn after(edit: &PointEdit) -> Option<Vec<PointId>> {
         edges.iter().filter(|o| (o.path, o.contour) == (e.path, e.contour) && o.point < e.point).count()
     };
     Some(edges.iter().map(|e| PointId { point: e.point + 1 + made_before(e), ..*e }).collect())
+}
+
+/// The edge along `curve` (in stage coordinates), in straight pieces.
+pub fn edge_marks(curve: [Vec2; 4], line: bool, view: Affine2, px: f32) -> impl Iterator<Item = Overlay> {
+    let pieces = if line {
+        1
+    } else {
+        let s = curve.map(|p| view.transform_point2(p));
+        let length: f32 = s.windows(2).map(|w| w[0].distance(w[1])).sum();
+        ((length / (PIECE * px)).ceil() as usize).clamp(4, 128)
+    };
+    let at = move |i: usize| along(curve, i as f32 / pieces as f32);
+    (0..pieces).map(move |i| Overlay::Segment { from: at(i), to: at(i + 1), color: SELECTION })
 }
 
 /// Every point of `outlines`, where it is, and whether it's smooth.

@@ -167,6 +167,13 @@ each change and after every `Load`. They're session state too, and selecting
 a shape doesn't change them. They're solid colours only: a gradient's ends
 are in the shape's own units, so it's given one in Properties once drawn.
 
+Since 2026-12-23 a path being drawn with the Pen tool is stage state, as the
+selected points are: never saved, and lost with the stage. The stage reports
+how far along it is with `ToTools::Pen` (protocol v20), because some keys
+belong to the path while there is one (Enter, Escape, Backspace, undo, and
+redo). The editor turns those, and the options bar's buttons, into
+`ToStage::Pen`.
+
 ## Addendum (2026-12-19): the zoom is edit state, and the stage fits it
 What of the stage the section shows (EP-18) is session state like the tool:
 the editor owns it and the stage mirrors it with `ToStage::Zoom` (protocol

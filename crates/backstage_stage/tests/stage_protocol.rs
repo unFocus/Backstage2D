@@ -1460,6 +1460,215 @@ fn drawing_snaps_and_works_zoomed_in_inside_a_composition() {
     assert!(reach(&path.path).abs_diff_eq(Vec2::new(3.0, 1.0), 1e-3), "{:?}", path.path);
 }
 
+/// The Pen tool, with a red fill and no stroke on closed paths.
+fn ready_to_draw_paths() -> StageHarness {
+    use backstage_core::edit::DrawPaint;
+    let mut stage = ready_to_click();
+    stage.send(&ToStage::Tool(backstage_protocol::Tool::Pen));
+    let fill = Some(Color::rgb8(0xff, 0, 0));
+    stage.send(&ToStage::Paint(DrawPaint { fill, outlined: false, width: 12.0, ..Default::default() }));
+    stage
+}
+
+/// Waits until the stage says the path has `points`.
+fn pen_has(stage: &mut StageHarness, points: u32) {
+    if stage.pen.points != points {
+        stage.recv_until(|m| matches!(m, ToTools::Pen(state) if state.points == points).then_some(()));
+    }
+}
+
+/// Clicks at each of `at` with the Pen tool.
+fn pen_clicks(stage: &mut StageHarness, at: &[(f32, f32)]) {
+    for &p in at {
+        click(stage, p.into(), backstage_protocol::Modifiers::default());
+    }
+}
+
+/// How many commits are among `edits`.
+fn commits(edits: &[ToTools]) -> usize {
+    edits.iter().filter(|m| matches!(m, ToTools::Committed { .. })).count()
+}
+
+const BEND: [(f32, f32); 3] = [(40.0, 40.0), (140.0, 40.0), (140.0, 140.0)];
+
+/// The pen (DE-2): clicks make corners and a drag a curve, nothing is
+/// committed until the path is finished, and then it's one entry: closed on
+/// the first point with the fill, or open with the stroke alone.
+#[test]
+fn the_pen_draws_one_path_closed_or_open() {
+    use backstage_core::{Paint, PathCmd, Stroke, Vec2};
+    use backstage_protocol::{Modifiers, PenAction, PenState};
+    let mut stage = ready_to_draw_paths();
+    let red = Some(Paint::Solid(Color::rgb8(0xff, 0, 0)));
+    let stroke = Some(Stroke::solid(Color::BLACK, 12.0));
+
+    pen_clicks(&mut stage, &BEND);
+    assert_eq!(edits(&mut stage), [], "nothing yet, and nothing picked");
+    pen_has(&mut stage, 3);
+    assert_eq!(stage.pen, PenState { points: 3, drawable: true });
+    pen_clicks(&mut stage, &BEND[..1]);
+    let (name, at, path) = drawn(&edits(&mut stage), ids::STAGE);
+    assert_eq!((name.as_str(), path.fill, path.stroke), ("Path", red, None));
+    assert!(at.abs_diff_eq(Vec2::splat(90.0), 1e-2), "its middle: {at}");
+    assert_eq!(path.path.len(), 4, "{:?}", path.path);
+    assert_eq!(path.path.last(), Some(&PathCmd::Close));
+    pen_has(&mut stage, 0);
+
+    // A curve: straight down out of the second point, so out to the right.
+    pen_clicks(&mut stage, &BEND[..1]);
+    drag(&mut stage, Vec2::new(140.0, 40.0), Vec2::new(140.0, 80.0), Modifiers::default());
+    pen_clicks(&mut stage, &[(40.0, 90.0)]);
+    stage.send(&ToStage::Pen(PenAction::Finish));
+    let (name, at, path) = drawn(&edits(&mut stage), ids::STAGE);
+    assert_eq!((name.as_str(), path.fill, path.stroke), ("Path 2", None, stroke));
+    let [PathCmd::MoveTo(_), PathCmd::CubicTo(_, before, p), PathCmd::CubicTo(after, ..)] = path.path[..]
+    else {
+        panic!("{:?}", path.path)
+    };
+    assert!((at + p).abs_diff_eq(Vec2::new(140.0, 40.0), 1e-2));
+    assert!((before - p).abs_diff_eq(Vec2::new(0.0, -40.0), 1e-2), "{before}");
+    assert!((after - p).abs_diff_eq(Vec2::new(0.0, 40.0), 1e-2), "{after}");
+
+    // The button closes too, and a second finish has nothing to end.
+    pen_clicks(&mut stage, &BEND);
+    stage.send(&ToStage::Pen(PenAction::Close));
+    stage.send(&ToStage::Pen(PenAction::Finish));
+    let (_, _, path) = drawn(&edits(&mut stage), ids::STAGE);
+    assert_eq!(path.path.last(), Some(&PathCmd::Close));
+    for n in 0..3 {
+        assert!(matches!(stage.submit(n, Entry::Undo), ToTools::Committed { .. }), "an entry each");
+    }
+    assert!(matches!(stage.submit(3, Entry::Undo), ToTools::Rejected { .. }), "and no more");
+}
+
+/// The path shows as it grows, with its fill while a press closes it.
+/// Escape during that press opens it again; taking back every point leaves
+/// nothing.
+#[test]
+fn a_pen_press_can_be_cancelled_and_points_taken_back() {
+    use backstage_core::Vec2;
+    use backstage_protocol::PenAction;
+    let mut stage = ready_to_draw_paths();
+    let red = |p| color_close(p, [1.0, 0.0, 0.0, 1.0]);
+    let black = |p| color_close(p, [0.0, 0.0, 0.0, 1.0]);
+    let (inside, edge) = (Vec2::new(120.0, 60.0), Vec2::new(136.0, 90.0));
+    pen_clicks(&mut stage, &BEND);
+    assert!(frames_show(&mut stage, edge, black), "the stroke so far");
+    press_and_move(&mut stage, Vec2::new(40.0, 40.0), Vec2::new(41.0, 40.0));
+    assert!(frames_show(&mut stage, inside, red), "closed while held");
+    stage.send(&ToStage::CancelGesture);
+    assert!(frames_show(&mut stage, inside, |p| !red(p)), "open again");
+    release(&mut stage, Vec2::new(40.0, 40.0));
+    assert_eq!(edits(&mut stage), [], "the cancelled press closed nothing");
+    pen_has(&mut stage, 3);
+
+    stage.send(&ToStage::Pen(PenAction::RemoveLast));
+    pen_has(&mut stage, 2);
+    assert!(frames_show(&mut stage, edge, |p| !black(p)), "its edge went");
+    stage.send(&ToStage::Pen(PenAction::RemoveLast));
+    stage.send(&ToStage::Pen(PenAction::Finish));
+    pen_has(&mut stage, 0);
+    assert_eq!(edits(&mut stage), [], "a lone point is nothing");
+    // A first press cancelled leaves no path either.
+    press_and_move(&mut stage, Vec2::new(40.0, 40.0), Vec2::new(60.0, 40.0));
+    pen_has(&mut stage, 1);
+    stage.send(&ToStage::CancelGesture);
+    pen_has(&mut stage, 0);
+}
+
+/// A panel's edit, a zoom, and playing leave the path being drawn; another
+/// tool, or another composition, finishes it.
+#[test]
+fn a_path_outlasts_edits_and_zooms_and_is_finished_by_leaving() {
+    use backstage_core::Vec2;
+    use backstage_protocol::{Tool, Zoom};
+    let mut stage = ready_to_draw_paths();
+    pen_clicks(&mut stage, &BEND[..2]);
+    assert!(matches!(stage.submit(1, set_background(Color::WHITE)), ToTools::Committed { .. }));
+    assert!(
+        frames_show(&mut stage, Vec2::new(90.0, 44.0), |p| color_close(p, [0.0, 0.0, 0.0, 1.0])),
+        "still there"
+    );
+    transport(&mut stage, None, 0.5, true);
+    transport(&mut stage, None, 0.0, false);
+    // Zoomed in, the next point still lands where it's clicked.
+    let (origin, scale) = zoom_to(&mut stage, Vec2::new(140.0, 140.0), 4.0);
+    let p = Vec2::from(origin) + Vec2::new(140.0, 140.0) * scale;
+    for event in [PointerEvent::Down, PointerEvent::Up] {
+        stage.send(&ToStage::Pointer(event(PointerAt::new(p.x, p.y))));
+    }
+    send_zoom(&mut stage, Zoom::Fit);
+    assert_eq!(edits(&mut stage), []);
+    stage.send(&ToStage::Tool(Tool::Points));
+    let (_, at, path) = drawn(&edits(&mut stage), ids::STAGE);
+    assert!(at.abs_diff_eq(Vec2::splat(90.0), 1e-2), "{at}");
+    assert_eq!(path.path.len(), 3, "open: {:?}", path.path);
+
+    stage.send(&ToStage::Tool(Tool::Pen));
+    pen_clicks(&mut stage, &BEND);
+    stage.send(&ToStage::Transport {
+        composition: Some(ids::BALL),
+        animation: None,
+        time: backstage_core::Time::ZERO,
+        playing: false,
+    });
+    let after = edits(&mut stage);
+    assert!(matches!(drag_commit(&after), Command::AddNode { comp: ids::STAGE, .. }), "where it was drawn");
+    assert_eq!((after.len(), commits(&after)), (1, 1), "and not selected in the other: {after:?}");
+}
+
+/// A path goes where it was clicked, also when an animation moves the root
+/// between its points: finished by a key, or by leaving the composition.
+#[test]
+fn a_path_stays_where_it_was_clicked_when_the_root_moves() {
+    use backstage_core::animation::{Ease, Key, LoopMode, Property, Track, Value};
+    use backstage_core::{AnimId, Animation, Vec2};
+    use backstage_protocol::PenAction;
+    let mut project = sample::bounce();
+    let slide = AnimId::new();
+    let comp = project.compositions.get_mut(&ids::STAGE).unwrap();
+    let mut animation = Animation::new("slide", Time::from_secs_f64(1.0), LoopMode::Once);
+    let key = |secs, x| Key::new(Time::from_secs_f64(secs), Value::Number(x), Ease::Linear);
+    let keys = vec![key(0.0, 0.0), key(1.0, 100.0)];
+    animation.tracks.push(Track { node: comp.root, property: Property::X, keys });
+    comp.animations.insert(slide, animation);
+    let mut stage = ready_to_draw_paths();
+    stage.load(Snapshot::of(&project).unwrap(), vec![]);
+
+    // Where the root is at 1 s, the clicks are 100 further left in it.
+    let there = Vec2::new(-10.0, 90.0);
+    for leave in [false, true] {
+        transport(&mut stage, Some(slide), 0.0, false);
+        pen_clicks(&mut stage, &BEND);
+        pen_has(&mut stage, 3);
+        if leave {
+            // No frame between the two: not `transport`, which waits.
+            let time = Time::from_secs_f64(1.0);
+            stage.send(&ToStage::Transport {
+                composition: None,
+                animation: Some(slide),
+                time,
+                playing: false,
+            });
+            stage.send(&ToStage::Transport {
+                composition: Some(ids::BALL),
+                animation: None,
+                time: Time::ZERO,
+                playing: false,
+            });
+        } else {
+            transport(&mut stage, Some(slide), 1.0, false);
+            let ink = |p| color_close(p, [0.0, 0.0, 0.0, 1.0]);
+            assert!(frames_show(&mut stage, Vec2::new(136.0, 90.0), ink), "shown there meanwhile");
+            stage.send(&ToStage::Pen(PenAction::Finish));
+        }
+        let edits = edits(&mut stage);
+        let Command::AddNode { node, .. } = drag_commit(&edits) else { panic!("{edits:?}") };
+        let at = node.rest.transform.position;
+        assert!(at.abs_diff_eq(there, 1e-2), "leaving {leave}: {at}");
+    }
+}
+
 /// Zooms so that stage point `center` is in the middle and waits for the
 /// stage to say it did (an earlier framing can still be on its way):
 /// where it sits then.

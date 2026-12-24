@@ -14,6 +14,7 @@ pub mod layers;
 pub mod library;
 pub mod paint;
 pub mod path;
+pub mod pen;
 pub mod play;
 pub mod properties;
 pub mod recovery;

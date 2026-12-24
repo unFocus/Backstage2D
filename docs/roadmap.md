@@ -493,6 +493,10 @@ its milestone or "Later".
 - **Flipbook drawings' paints can't be edited** (`PaintSlot::build` in
   `backstage_tools/src/paint.rs`): Properties shows a shape's fills and
   strokes only. Done: it edits the drawing shown at the playhead, with tests.
+- **An open path can't be continued** (`backstage_stage/src/pen.rs`, DE-2):
+  the pen only starts new paths. Done: with an open path selected, a press
+  on either of its ends goes on from there, finishing as one entry that
+  changes that shape, with a stage protocol test.
 - **Shift and Alt wait for the pointer to move** (`on_pointer` in
   `backstage_stage/src/main.rs`): pressed or let go during a drag held
   still, they change the preview only at the next move. The drawing tools
@@ -602,15 +606,17 @@ on its own:
   stroke, solid or gradient (stops, ends, or centre and radius), and the
   stroke's width, cap, join, and miter limit, each change one
   `SetNodeKind`. A new gradient fades the colour out across the path.
-- [ ] **Draw shapes and lines** (DE-2): rectangle, ellipse, line, and pen
+- [ ] **Draw shapes and lines** (DE-2, DE-6): rectangle, ellipse, line, and pen
   tools in the tool strip. Done: each makes its own shape node, with the
   current fill and stroke, in one undoable entry.
   - [x] **Rectangle, ellipse, and line** (R, O, N), with the current fill
     and stroke in the tool's options bar: solid colours, since a gradient
     needs the shape's size and is given in Properties (EP-19). Protocol v19;
     decisions in the addenda of ADRs 0005 and 0006.
-  - [ ] **The pen:** a click places a corner, a drag a curve; the path is
-    closed on its first point, or finished open.
+  - [x] **The pen** (P): a click places a corner, a drag a curve; the path is
+    closed on its first point, or finished open. It's stage state until
+    finished, then one entry. Protocol v20; decisions in the addenda of ADRs
+    0005 and 0006.
   - [ ] **The fill bucket** (DE-6): paints the path clicked with the current
     fill.
 - [ ] **Grooves and ridges from lines** (DE-21's second half): a relief

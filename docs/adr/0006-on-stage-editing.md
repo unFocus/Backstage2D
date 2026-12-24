@@ -235,3 +235,25 @@ selected.
 - Projects are cloned once per drag. If documents grow large enough for
   that to matter, the preview can switch to applying and undoing commands
   on the document itself.
+
+## Addendum (2026-12-23): the pen
+The Pen tool (DE-2) draws one path over many presses, so it can't be a gesture
+that ends with a release. The path is held beside the gesture, and shown on a
+copy of the document as a drawing is.
+
+- **One entry, when it's finished.** An entry a point would leave half-drawn
+  paths in the undo history. The cost is that a save leaves the path out and a
+  stage crash loses it. New, Open, Close, and Quit would lose it for good, so
+  they finish it first, and ask about unsaved changes once it's committed.
+- **`CancelGesture` drops only the press held,** putting the points back as
+  they were before it.
+- **Escape between presses finishes the path** instead of throwing it away:
+  it was never in the document, so undo couldn't bring it back. A finished
+  path that isn't wanted is one undo away.
+- **An edit committed meanwhile doesn't cancel it.** Its points are in stage
+  coordinates, so the preview is made again on the new document, and follows
+  a root that moves with the playhead. Another tool
+  or composition finishes it; in the second case it isn't selected, since the
+  editor's selection has moved on.
+- **An open path has only the stroke.** The current fill would cover every
+  open curve, and curves are what grooves are made from.

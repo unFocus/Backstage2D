@@ -8,6 +8,7 @@
 //!   (`tool_options.rs`).
 //! - Rectangle (R), Ellipse (O), and Line (N): a drag draws one (DE-2),
 //!   painted with the fill and stroke in the tool's bar.
+//! - Pen (P): clicks and drags place a path's points (DE-2).
 //! - Light (L): a click places a light, a drag sets its radius (DE-40).
 
 use backstage_core::edit::Figure;
@@ -38,6 +39,8 @@ pub enum Icon {
     HollowArrow,
     /// The figure itself, in outline.
     Figure(Figure),
+    /// A fountain pen's nib.
+    Nib,
 }
 
 /// The strip's tools, top to bottom.
@@ -54,6 +57,7 @@ pub fn info(tool: Tool) -> ToolInfo {
         }
         Tool::Ellipse => ToolInfo { tool, name: "Ellipse", key: "o", icon: Icon::Figure(Figure::Ellipse) },
         Tool::Line => ToolInfo { tool, name: "Line", key: "n", icon: Icon::Figure(Figure::Line) },
+        Tool::Pen => ToolInfo { tool, name: "Pen", key: "p", icon: Icon::Nib },
         Tool::Light => {
             ToolInfo { tool, name: "Light", key: "l", icon: Icon::Named("display-brightness-symbolic") }
         }
@@ -137,6 +141,7 @@ impl SimpleComponent for ToolStrip {
                 Icon::Arrow => button.set_child(Some(&arrow_icon(true))),
                 Icon::HollowArrow => button.set_child(Some(&arrow_icon(false))),
                 Icon::Figure(figure) => button.set_child(Some(&figure_icon(figure))),
+                Icon::Nib => button.set_child(Some(&nib_icon())),
             }
             button.set_tooltip_text(Some(&tooltip(&info)));
             button.update_property(&[gtk::accessible::Property::Label(info.name)]);
@@ -216,6 +221,38 @@ fn figure_icon(figure: Figure) -> gtk::DrawingArea {
                 cr.line_to(13.5, 2.5);
             }
         }
+        let _ = cr.stroke();
+    });
+    area
+}
+
+/// A 16 px pen nib, point down to the left, in the theme's foreground
+/// colour.
+fn nib_icon() -> gtk::DrawingArea {
+    let area = gtk::DrawingArea::new();
+    area.set_content_width(16);
+    area.set_content_height(16);
+    area.set_draw_func(move |area, cr, _, _| {
+        let c = area.color();
+        cr.set_source_rgba(c.red() as f64, c.green() as f64, c.blue() as f64, c.alpha() as f64);
+        cr.set_line_width(1.3);
+        // The nib's outline, from its point round the shoulders.
+        cr.move_to(1.8, 14.2);
+        cr.line_to(4.2, 5.8);
+        cr.line_to(9.0, 3.6);
+        cr.line_to(12.4, 7.0);
+        cr.line_to(10.2, 11.8);
+        cr.close_path();
+        let _ = cr.stroke();
+        // The slit and its hole, and the holder's end.
+        cr.move_to(1.8, 14.2);
+        cr.line_to(6.6, 9.4);
+        let _ = cr.stroke();
+        cr.arc(7.2, 8.8, 1.3, 0.0, std::f64::consts::TAU);
+        let _ = cr.fill();
+        cr.set_line_width(2.2);
+        cr.move_to(9.8, 1.8);
+        cr.line_to(14.2, 6.2);
         let _ = cr.stroke();
     });
     area

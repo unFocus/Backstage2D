@@ -427,6 +427,21 @@ impl Default for DrawPaint {
     }
 }
 
+impl DrawPaint {
+    /// The fill and stroke a new shape gets: only the stroke, and always,
+    /// for a `line`; and never neither, which nobody could see.
+    fn on(&self, line: bool) -> (Option<Paint>, Option<Stroke>) {
+        let width = if self.width.is_finite() && self.width > 0.0 { self.width } else { 1.0 };
+        let current = Some(Stroke::solid(self.stroke, width));
+        match self.fill.map(Paint::Solid) {
+            _ if line => (None, current),
+            fill if self.outlined => (fill, current),
+            None => (None, Some(Stroke::solid(Color::BLACK, 1.0))),
+            fill => (fill, None),
+        }
+    }
+}
+
 /// Draws `figure` between `from` and `to` (as [`Figure::stretch`] gives
 /// them, in stage coordinates) as new node `id` of `comp`: on top of the
 /// root's children, its origin at the figure's middle, so it turns and
@@ -452,32 +467,136 @@ pub fn draw_shape(
     if !into_root.is_finite() || !middle.is_finite() || !half.is_finite() || seen < 1e-3 {
         return None;
     }
-    let width = if paint.width.is_finite() && paint.width > 0.0 { paint.width } else { 1.0 };
-    let current = Some(Stroke::solid(paint.stroke, width));
-    let (fill, stroke) = match (figure, paint.fill.map(Paint::Solid)) {
-        (Figure::Line, _) => (None, current),
-        (_, fill) if paint.outlined => (fill, current),
-        (_, None) => (None, Some(Stroke::solid(Color::BLACK, 1.0))),
-        (_, fill) => (fill, None),
-    };
+    let (fill, stroke) = paint.on(figure == Figure::Line);
     let path = match figure {
         Figure::Rectangle => rect_path(-size, size * 2.0),
         Figure::Ellipse => ellipse_path(Vec2::ZERO, size),
         Figure::Line => vec![PathCmd::MoveTo(-half), PathCmd::LineTo(half)],
     };
-    let turn = |p: Vec2| into_root.matrix2 * p;
-    let path = path
-        .into_iter()
+    let shape = Shape::single(mapped(path, |p| into_root.matrix2 * p), fill, stroke);
+    add_on_top(project, comp, id, figure.name(), middle, NodeKind::Shape(shape))
+}
+
+/// `path` with each of its points and control points through `to`.
+fn mapped(path: Vec<PathCmd>, to: impl Fn(Vec2) -> Vec2) -> Vec<PathCmd> {
+    path.into_iter()
         .map(|cmd| match cmd {
-            PathCmd::MoveTo(p) => PathCmd::MoveTo(turn(p)),
-            PathCmd::LineTo(p) => PathCmd::LineTo(turn(p)),
-            PathCmd::QuadTo(c, p) => PathCmd::QuadTo(turn(c), turn(p)),
-            PathCmd::CubicTo(a, b, p) => PathCmd::CubicTo(turn(a), turn(b), turn(p)),
+            PathCmd::MoveTo(p) => PathCmd::MoveTo(to(p)),
+            PathCmd::LineTo(p) => PathCmd::LineTo(to(p)),
+            PathCmd::QuadTo(c, p) => PathCmd::QuadTo(to(c), to(p)),
+            PathCmd::CubicTo(a, b, p) => PathCmd::CubicTo(to(a), to(b), to(p)),
             PathCmd::Close => PathCmd::Close,
         })
-        .collect();
-    let shape = Shape::single(path, fill, stroke);
-    add_on_top(project, comp, id, figure.name(), middle, NodeKind::Shape(shape))
+        .collect()
+}
+
+/// A point the pen placed (DE-2), and its handles, each as far as it
+/// reaches from the point: zero for none.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct PenPoint {
+    pub at: Vec2,
+    /// The handle on the edge that arrives.
+    pub before: Vec2,
+    /// The handle on the edge that leaves.
+    pub after: Vec2,
+}
+
+impl PenPoint {
+    /// The edge from here to `to`, as a cubic.
+    pub fn edge(&self, to: &PenPoint) -> [Vec2; 4] {
+        [self.at, self.at + self.after, to.at + to.before, to.at]
+    }
+
+    /// Whether the edge to `to` is straight: neither has a handle on it.
+    fn straight(&self, to: &PenPoint) -> bool {
+        self.after == Vec2::ZERO && to.before == Vec2::ZERO
+    }
+}
+
+/// The edges between `points` in order, and back to the first if `closed`.
+fn pen_edges(points: &[PenPoint], closed: bool) -> impl Iterator<Item = (&PenPoint, &PenPoint)> {
+    let back = points.last().zip(points.first()).filter(|_| closed && points.len() > 1);
+    points.windows(2).map(|w| (&w[0], &w[1])).chain(back)
+}
+
+/// The path through `points`, in their own coordinates.
+pub fn pen_path(points: &[PenPoint], closed: bool) -> Vec<PathCmd> {
+    let mut path: Vec<PathCmd> = points.first().map(|p| PathCmd::MoveTo(p.at)).into_iter().collect();
+    let edges = points.len().saturating_sub(1);
+    for (i, (from, to)) in pen_edges(points, closed).enumerate() {
+        match from.edge(to) {
+            // `Close` draws a straight edge back by itself.
+            [_, _, _, p] if from.straight(to) => path.extend((i < edges).then_some(PathCmd::LineTo(p))),
+            [_, a, b, p] => path.push(PathCmd::CubicTo(a, b, p)),
+        }
+    }
+    if closed && edges > 0 {
+        path.push(PathCmd::Close);
+    }
+    path
+}
+
+/// The box around the curves through `points` themselves, not their
+/// handles: its two corners.
+fn pen_bounds(points: &[PenPoint], closed: bool) -> Option<(Vec2, Vec2)> {
+    let turns = pen_edges(points, closed).flat_map(|(from, to)| {
+        let p = from.edge(to);
+        // Where the curve stops going one way along an axis: the roots of
+        // its derivative, a t² + b t + c.
+        let (a, b, c) = (p[3] - p[0] + 3.0 * (p[1] - p[2]), 2.0 * (p[0] - 2.0 * p[1] + p[2]), p[1] - p[0]);
+        let axes = [(a.x, b.x, c.x), (a.y, b.y, c.y)];
+        axes.into_iter().flat_map(|(a, b, c)| roots(a, b, c)).map(move |t| outline::along(p, t))
+    });
+    points.iter().map(|p| p.at).chain(turns).fold(None, |bounds, p| {
+        let (min, max) = bounds.unwrap_or((p, p));
+        Some((min.min(p), max.max(p)))
+    })
+}
+
+/// Where a t² + b t + c is zero between 0 and 1. The form that divides by
+/// the larger term stays exact as `a` goes to nothing.
+fn roots(a: f32, b: f32, c: f32) -> impl Iterator<Item = f32> {
+    let q = -0.5 * (b + (b * b - 4.0 * a * c).sqrt().copysign(b));
+    // No real root, or a division by zero, isn't within 0 to 1 either.
+    [q / a, c / q].into_iter().filter(|t| *t > 0.0 && *t < 1.0)
+}
+
+/// Whether `points` and their handles all lie on one line, so a path
+/// through them encloses nothing.
+fn pen_flat(points: &[PenPoint]) -> bool {
+    let Some(first) = points.first() else { return true };
+    let all = || points.iter().flat_map(|p| [p.at, p.at + p.before, p.at + p.after]).map(|p| p - first.at);
+    let far = all().max_by(|a, b| a.length_squared().total_cmp(&b.length_squared())).unwrap_or_default();
+    let along = far.normalize_or_zero();
+    all().all(|p| along.perp_dot(p).abs() < 1e-3)
+}
+
+/// Draws the pen's path through `points` (in stage coordinates), open or
+/// back to the first, as new node `id` of `comp`: "Path", placed as
+/// [`draw_shape`] places a figure, about the middle of its curves.
+///
+/// An open path has only the stroke, as a line does, and so does a closed
+/// one that encloses nothing. `None` if there'd be nothing to see, without
+/// that composition, or if `id` is taken.
+pub fn draw_path(
+    project: &Project,
+    comp: CompId,
+    id: NodeId,
+    points: &[PenPoint],
+    closed: bool,
+    into_root: Affine2,
+    paint: &DrawPaint,
+) -> Option<Command> {
+    let (min, max) = pen_bounds(points, closed)?;
+    let middle = min + (max - min) / 2.0;
+    let at = into_root.transform_point2(middle);
+    let finite = points.iter().all(|p| p.at.is_finite() && p.before.is_finite() && p.after.is_finite());
+    if !finite || !into_root.is_finite() || !at.is_finite() || (max - min).max_element() < 1e-3 {
+        return None;
+    }
+    let (fill, stroke) = paint.on(!closed || pen_flat(points));
+    let path = mapped(pen_path(points, closed), |p| into_root.matrix2 * (p - middle));
+    add_on_top(project, comp, id, "Path", at, NodeKind::Shape(Shape::single(path, fill, stroke)))
 }
 
 /// Edits the points of shape `node` (DE-4), and the relief made from them:
@@ -657,6 +776,99 @@ mod tests {
         assert!(draw(Figure::Line, flat, &filled).is_some());
         assert_eq!(draw(Figure::Line, Vec2::ZERO, &filled), None);
         assert_eq!(draw(Figure::Line, Vec2::splat(f32::MAX) * 2.0, &filled), None, "nowhere");
+    }
+
+    fn corner(x: f32, y: f32) -> PenPoint {
+        PenPoint { at: Vec2::new(x, y), ..Default::default() }
+    }
+
+    #[test]
+    fn a_pen_path_is_one_node_around_its_curves() {
+        let project = sample::bounce();
+        let id = NodeId::from_raw(0x11647);
+        let world = Affine2::from_scale_angle_translation(Vec2::new(1.3, 0.5), 0.4, Vec2::new(20.0, -7.0));
+        let red = Color::rgb8(0xff, 0, 0);
+        let paint = DrawPaint { fill: Some(red), width: 3.0, ..DrawPaint::default() };
+        let stroke = Some(Stroke::solid(paint.stroke, 3.0));
+        // Up to a rounded top and down again: the curve rises 30 of its
+        // handles' 40.
+        let mut points = [corner(0.0, 0.0), corner(20.0, 0.0), corner(20.0, 60.0)];
+        (points[0].after, points[1].before) = (Vec2::new(0.0, -40.0), Vec2::new(0.0, -40.0));
+        for (closed, middle, fill) in
+            [(false, Vec2::new(10.0, 15.0), None), (true, Vec2::new(10.0, 15.0), Some(Paint::Solid(red)))]
+        {
+            let command = draw_path(&project, STAGE, id, &points, closed, world.inverse(), &paint).unwrap();
+            let mut edited = applied(&project, &command);
+            let stage = &edited.compositions[&STAGE];
+            assert_eq!(stage.nodes[&stage.root].children.last(), Some(&id), "on top");
+            assert_eq!(stage.nodes[&id].name, "Path");
+            let at = rest(&edited, id);
+            assert!(world.transform_point2(at).abs_diff_eq(middle, 1e-3), "{at}");
+            let NodeKind::Shape(shape) = &stage.nodes[&id].kind else { panic!() };
+            assert_eq!((&shape.paths[0].fill, &shape.paths[0].stroke), (&fill, &stroke));
+            // Where it was drawn, whatever the root does.
+            let drawn = mapped(shape.paths[0].path.clone(), |p| world.transform_point2(at + p));
+            let expected = pen_path(&points, closed);
+            assert_eq!(drawn.len(), expected.len());
+            for (d, e) in drawn.iter().zip(&expected) {
+                match (d, e) {
+                    (PathCmd::CubicTo(a, b, p), PathCmd::CubicTo(c, d, q)) => {
+                        assert!([(a, c), (b, d), (p, q)].iter().all(|(a, b)| a.abs_diff_eq(**b, 1e-3)));
+                    }
+                    (PathCmd::MoveTo(p), PathCmd::MoveTo(q)) | (PathCmd::LineTo(p), PathCmd::LineTo(q)) => {
+                        assert!(p.abs_diff_eq(*q, 1e-3), "{drawn:?}");
+                    }
+                    _ => assert_eq!((d, e), (&PathCmd::Close, &PathCmd::Close)),
+                }
+            }
+            command.apply(&mut project.clone()).unwrap().apply(&mut edited).unwrap();
+            assert_eq!(edited, project, "undone exactly");
+        }
+    }
+
+    #[test]
+    fn a_pen_paths_edges_are_as_its_handles_say() {
+        let (a, b) = (corner(0.0, 0.0), corner(10.0, 0.0));
+        let line = PathCmd::LineTo(b.at);
+        assert_eq!(pen_path(&[], true), []);
+        assert_eq!(pen_path(&[a], true), [PathCmd::MoveTo(a.at)]);
+        assert_eq!(pen_path(&[a, b], false), [PathCmd::MoveTo(a.at), line]);
+        assert_eq!(pen_path(&[a, b], true), [PathCmd::MoveTo(a.at), line, PathCmd::Close]);
+        let up = Vec2::new(0.0, -5.0);
+        // The handle before the first point is the closing edge's.
+        let bent = PenPoint { before: up, ..a };
+        let back = PathCmd::CubicTo(b.at, up, a.at);
+        assert_eq!(pen_path(&[bent, b], false), [PathCmd::MoveTo(a.at), line]);
+        assert_eq!(pen_path(&[bent, b], true), [PathCmd::MoveTo(a.at), line, back, PathCmd::Close]);
+    }
+
+    #[test]
+    fn no_pen_path_is_invisible() {
+        let project = sample::bounce();
+        let draw = |points: &[PenPoint], closed, paint: &DrawPaint| {
+            let id = NodeId::from_raw(0x11647);
+            match draw_path(&project, STAGE, id, points, closed, Affine2::IDENTITY, paint)? {
+                Command::AddNode { node, .. } => match node.kind {
+                    NodeKind::Shape(s) => Some((s.paths[0].fill.is_some(), s.paths[0].stroke.clone())),
+                    other => panic!("{other:?}"),
+                },
+                other => panic!("{other:?}"),
+            }
+        };
+        let filled = DrawPaint { outlined: false, width: 9.0, ..DrawPaint::default() };
+        let stroke = || Some(Stroke::solid(filled.stroke, 9.0));
+        let bend = [corner(0.0, 0.0), corner(10.0, 10.0), corner(0.0, 20.0)];
+        let flat = [corner(0.0, 0.0), corner(10.0, 10.0), corner(20.0, 20.0)];
+        assert_eq!(draw(&bend, true, &filled), Some((true, None)));
+        assert_eq!(draw(&bend, false, &filled), Some((false, stroke())), "open: a line");
+        assert_eq!(draw(&flat, true, &filled), Some((false, stroke())), "encloses nothing");
+        let bare = DrawPaint { fill: None, ..filled };
+        assert_eq!(draw(&bend, true, &bare), Some((false, Some(Stroke::solid(Color::BLACK, 1.0)))));
+        assert_eq!(draw(&[], false, &filled), None);
+        assert_eq!(draw(&bend[..1], false, &filled), None, "a lone point");
+        assert_eq!(draw(&[bend[0], bend[0]], true, &filled), None, "no length");
+        assert_eq!(draw(&[bend[0], corner(f32::NAN, 0.0)], false, &filled), None);
+        assert_eq!(draw(&[bend[0], corner(f32::INFINITY, 0.0)], false, &filled), None);
     }
 
     /// Under a root that's turned and unevenly scaled, a square drawn on

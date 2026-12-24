@@ -28,7 +28,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
 /// Bumped on any incompatible change to the messages below.
-pub const PROTOCOL_VERSION: u32 = 19;
+pub const PROTOCOL_VERSION: u32 = 20;
 
 /// Upper bound on a single control message, to reject garbage early. Big
 /// enough for a project snapshot.
@@ -153,6 +153,9 @@ pub enum ToStage {
     /// mirrors (ADR 0005). Session state, never saved. Sent on every change
     /// and after every `Load`.
     Paint(DrawPaint),
+    /// Does something to the path being drawn with the Pen tool (DE-2).
+    /// Ignored without one; a press held is dropped first.
+    Pen(PenAction),
     /// How far the editor is zoomed in, and on what, which the stage
     /// mirrors (ADR 0005). Session state, never saved. Sent on every change
     /// and after every `Load` (which fits). Answered with a `Framing`, even
@@ -200,27 +203,49 @@ pub enum Tool {
     Rectangle,
     Ellipse,
     Line,
+    /// Draw a path point by point (DE-2).
+    Pen,
 }
 
 impl Tool {
     /// In the strip's order.
-    pub const ALL: [Tool; 6] =
-        [Tool::Select, Tool::Points, Tool::Rectangle, Tool::Ellipse, Tool::Line, Tool::Light];
+    pub const ALL: [Tool; 7] =
+        [Tool::Select, Tool::Points, Tool::Rectangle, Tool::Ellipse, Tool::Line, Tool::Pen, Tool::Light];
 
-    /// What it draws, if it's a drawing tool.
+    /// What it draws, if it draws across a drag.
     pub fn figure(self) -> Option<Figure> {
         match self {
             Tool::Rectangle => Some(Figure::Rectangle),
             Tool::Ellipse => Some(Figure::Ellipse),
             Tool::Line => Some(Figure::Line),
-            Tool::Select | Tool::Points | Tool::Light => None,
+            Tool::Select | Tool::Points | Tool::Pen | Tool::Light => None,
         }
     }
 
     /// A press makes something new, and never picks what's there.
     pub fn makes(self) -> bool {
-        self == Tool::Light || self.figure().is_some()
+        matches!(self, Tool::Light | Tool::Pen) || self.figure().is_some()
     }
+}
+
+/// What the Pen tool's keys and buttons do to the path being drawn. Nothing
+/// if there's none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PenAction {
+    /// Ends it open.
+    Finish,
+    /// Joins its last point to its first, and ends it.
+    Close,
+    /// Takes back its last point.
+    RemoveLast,
+}
+
+/// The path being drawn with the Pen tool: none, with no points.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct PenState {
+    pub points: u32,
+    /// There are enough points to finish it with, or close it.
+    pub drawable: bool,
 }
 
 /// What the Points tool's buttons and keys do to the selected points.
@@ -367,6 +392,9 @@ pub enum ToTools {
     /// The points selected on the stage, for the Points tool's buttons.
     /// Sent when it changes (nothing is selected until then).
     Points(PointsState),
+    /// The path being drawn with the Pen tool, for its buttons and keys.
+    /// Sent when it changes (there's none until then).
+    Pen(PenState),
 }
 
 /// Pointer cursors the stage asks for.
@@ -838,6 +866,10 @@ mod tests {
             ToStage::Tool(Tool::Rectangle),
             ToStage::Tool(Tool::Ellipse),
             ToStage::Tool(Tool::Line),
+            ToStage::Tool(Tool::Pen),
+            ToStage::Pen(PenAction::Finish),
+            ToStage::Pen(PenAction::Close),
+            ToStage::Pen(PenAction::RemoveLast),
             ToStage::Paint(DrawPaint::default()),
             ToStage::Paint(DrawPaint { fill: None, outlined: false, width: 2.5, ..Default::default() }),
             ToStage::Zoom { id: 300, zoom: Zoom::At { center: (275.0, 200.5), scale: 8.0 } },
@@ -870,6 +902,7 @@ mod tests {
                 corner: false,
                 smooth: true,
             }),
+            ToTools::Pen(PenState { points: 3, drawable: true }),
         ] {
             out += &format!("{msg:?} => {}\n", hex(&msg));
         }

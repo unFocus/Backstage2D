@@ -6,6 +6,7 @@ use crate::imports::{Imports, ImportsModel, ImportsMsg};
 use crate::layers::{self, LayersModel, LayersOutput};
 use crate::library::{Library, LibraryModel, LibraryMsg, LibraryOutput};
 use crate::path;
+use crate::pen;
 use crate::play::{Player, PlayerEvent};
 use crate::properties::{self, Properties, PropertiesModel, PropertiesMsg, PropertiesOutput};
 use crate::recovery::{self, Candidate, Recovery};
@@ -28,7 +29,8 @@ use backstage_core::{
     TimeGrid, Vec2, ViewMode,
 };
 use backstage_protocol::{
-    CursorKind, Modifiers, PointerAt, PointerEvent, PointsAction, PointsState, ToStage, Tool,
+    CursorKind, Modifiers, PenAction, PenState, PointerAt, PointerEvent, PointsAction, PointsState, ToStage,
+    Tool,
 };
 use gtk::{gdk, gio, glib, prelude::*};
 use relm4::actions::{AccelsPlus, ActionName, RelmAction};
@@ -223,6 +225,10 @@ pub struct App {
     tool_options: Controller<ToolOptions>,
     /// The points selected on the stage (DE-4), as it last said.
     points: PointsState,
+    /// The path being drawn on the stage (DE-2), as it last said.
+    pen: PenState,
+    /// New, Open, Close, or Quit, waiting for that path to be finished.
+    leaving: pen::Leaving<Then>,
     /// The tool: the editor's, which the stage mirrors (ADR 0005).
     tools: ToolState,
     /// What the drawing tools paint new shapes with.
@@ -311,6 +317,10 @@ pub enum AppMsg {
     SetTool(Tool),
     /// A button or key of the Points tool.
     Points(PointsAction),
+    /// A button of the Pen tool.
+    Pen(PenAction),
+    /// Delete or Backspace on the stage.
+    DeletePoints,
     /// The fill or stroke new shapes get, from the tool's bar.
     Paint(PaintChange),
     /// Arrow keys: move the selection by this many stage pixels.
@@ -378,6 +388,8 @@ pub enum AppMsg {
     },
     /// The window's close button, or File → Quit.
     CloseRequested,
+    /// The path being drawn is finished: carries on with what waited for it.
+    CheckUnsaved(Then),
     /// Answer to "Save changes?": `None` is Cancel, `Some(true)` Save,
     /// `Some(false)` Don't Save.
     UnsavedAnswer(Then, Option<bool>),
@@ -431,14 +443,14 @@ impl SimpleComponent for App {
                     set_icon_name: "edit-undo-symbolic",
                     set_tooltip_text: Some(&format!("Undo ({})", primary_shortcut(false, "Z"))),
                     #[watch]
-                    set_sensitive: model.can_edit(|c| c.document().can_undo()),
+                    set_sensitive: model.can_step(false),
                     connect_clicked => AppMsg::Undo,
                 },
                 pack_start = &gtk::Button {
                     set_icon_name: "edit-redo-symbolic",
                     set_tooltip_text: Some(&format!("Redo ({})", primary_shortcut(true, "Z"))),
                     #[watch]
-                    set_sensitive: model.can_edit(|c| c.document().can_redo()),
+                    set_sensitive: model.can_step(true),
                     connect_clicked => AppMsg::Redo,
                 },
                 pack_end = &gtk::Button {
@@ -651,9 +663,12 @@ impl SimpleComponent for App {
             properties: Properties::builder().launch(()).forward(sender.input_sender(), AppMsg::Properties),
             tool_options: ToolOptions::builder().launch(()).forward(sender.input_sender(), |out| match out {
                 ToolOptionsOutput::Points(action) => AppMsg::Points(action),
+                ToolOptionsOutput::Pen(action) => AppMsg::Pen(action),
                 ToolOptionsOutput::Paint(change) => AppMsg::Paint(change),
             }),
             points: PointsState::default(),
+            pen: PenState::default(),
+            leaving: pen::Leaving::default(),
             tool_strip: ToolStrip::builder().launch(()).forward(sender.input_sender(), |out| match out {
                 ToolStripOutput::Chose(tool) => AppMsg::SetTool(tool),
             }),
@@ -827,11 +842,18 @@ impl SimpleComponent for App {
             AppMsg::RestartStage => self.start_stage(&sender, true),
             AppMsg::AutoRestartStage => self.start_stage(&sender, false),
             AppMsg::KillStage => self.supervisor.kill(),
+            AppMsg::Undo if self.pen_key(pen::Key::Undo) => {}
+            AppMsg::Redo if self.pen_key(pen::Key::Redo) => {}
             AppMsg::Undo => self.submit(Entry::Undo),
             AppMsg::Redo => self.submit(Entry::Redo),
             AppMsg::SetTool(tool) => self.set_tool(tool),
             AppMsg::Points(action) => {
                 self.points_action(action);
+            }
+            AppMsg::Pen(action) => self.supervisor.send(&ToStage::Pen(action)),
+            AppMsg::DeletePoints if self.pen_key(pen::Key::Delete) => {}
+            AppMsg::DeletePoints => {
+                self.points_action(PointsAction::Delete);
             }
             AppMsg::Paint(change) => {
                 if let Some(msg) = self.paint.set(change) {
@@ -841,10 +863,12 @@ impl SimpleComponent for App {
             }
             AppMsg::Nudge(dx, dy) => self.update_nudge(dx, dy),
             AppMsg::Timeline(out) => self.on_timeline(out),
+            AppMsg::TogglePlay if self.pen_key(pen::Key::Enter) => {}
             AppMsg::TogglePlay => self.toggle_play(),
             AppMsg::Properties(out) => self.on_properties(out),
             AppMsg::Library(out) => self.on_library(out),
             AppMsg::Escape if self.stage_held => self.supervisor.send(&ToStage::CancelGesture),
+            AppMsg::Escape if self.pen_key(pen::Key::Escape) => {}
             AppMsg::Escape => self.select(None),
             AppMsg::ToggleGridSnap => self.set_prefs(|p| p.spatial_snap = !p.spatial_snap),
             AppMsg::NextView => {
@@ -922,6 +946,7 @@ impl SimpleComponent for App {
             AppMsg::PublishWebTo { runtime, output } => self.publish_web_to(&runtime, &output),
             AppMsg::OpenPath { path, discard } => self.open_path(&path, discard, &sender),
             AppMsg::CloseRequested => self.check_unsaved(Then::Quit, &sender),
+            AppMsg::CheckUnsaved(then) => self.check_unsaved(then, &sender),
             AppMsg::UnsavedAnswer(_, None) => {}
             AppMsg::UnsavedAnswer(then, Some(true)) => self.save(Some(then), &sender),
             AppMsg::UnsavedAnswer(then, Some(false)) => self.proceed(then, true, &sender),
@@ -953,10 +978,8 @@ impl App {
     /// (they act on it), else as the header bar's buttons are.
     fn sync_edit_actions(&self) {
         let text = focused_text(&self.window).is_some();
-        for (name, enabled) in [
-            ("undo", text || self.can_edit(|c| c.document().can_undo())),
-            ("redo", text || self.can_edit(|c| c.document().can_redo())),
-        ] {
+        for (name, enabled) in [("undo", text || self.can_step(false)), ("redo", text || self.can_step(true))]
+        {
             if let Some(action) =
                 self.window.lookup_action(name).and_then(|a| a.downcast::<gio::SimpleAction>().ok())
             {
@@ -1082,8 +1105,12 @@ impl App {
     }
 
     /// Carries on with `then`, first asking to save if there are unsaved
-    /// changes.
+    /// changes. A path being drawn isn't in the document, so it's finished
+    /// first, and this runs again once it's there.
     fn check_unsaved(&mut self, then: Then, sender: &ComponentSender<Self>) {
+        let Some(then) = self.leaving.ask(self.pen, then) else {
+            return self.supervisor.send(&ToStage::Pen(PenAction::Finish));
+        };
         let Some(copy) = self.copy.as_ref().filter(|c| c.is_dirty()) else {
             return self.proceed(then, false, sender);
         };
@@ -1470,8 +1497,39 @@ impl App {
             open,
             tool: self.tools.tool(),
             points: self.points,
+            pen: self.pen,
             paint: self.paint,
         });
+    }
+
+    /// The path being drawn on the stage is as far as `pen` says. Once
+    /// there's none, what waited for it goes on.
+    fn set_pen(&mut self, pen: PenState) {
+        self.pen = pen;
+        self.show_tool_options();
+        if let Some(then) = self.leaving.ready(pen) {
+            self.input.emit(AppMsg::CheckUnsaved(then));
+        }
+    }
+
+    /// Gives `key` to the path being drawn, if there is one: whether it
+    /// took it.
+    fn pen_key(&mut self, key: pen::Key) -> bool {
+        let answer = pen::answer(self.pen, key);
+        if let Some(pen::Answer::Act(action)) = answer {
+            self.supervisor.send(&ToStage::Pen(action));
+        }
+        answer.is_some()
+    }
+
+    /// The document's own undo or redo has something to do, or for undo,
+    /// the path being drawn has a point to take back.
+    fn can_step(&self, redo: bool) -> bool {
+        let drawing = self.pen.points > 0;
+        self.can_edit(|c| match redo {
+            true => !drawing && c.document().can_redo(),
+            false => drawing || c.document().can_undo(),
+        })
     }
 
     /// Does `action` to the points selected on the stage: whether there
@@ -1554,7 +1612,7 @@ impl App {
         self.stage_ready = false;
         self.stage_held = false;
         self.points = PointsState::default();
-        self.show_tool_options();
+        self.set_pen(PenState::default());
         self.zoom.clear();
         self.panning = Panning::default();
         self.cursor = CursorKind::default();
@@ -2243,7 +2301,7 @@ impl App {
     fn start_stage(&mut self, sender: &ComponentSender<Self>, manual: bool) {
         self.stage_ready = false;
         self.points = PointsState::default();
-        self.show_tool_options();
+        self.set_pen(PenState::default());
         self.health.started(Instant::now(), manual);
         self.status = "Stage starting…".into();
         let input = sender.input_sender().clone();
@@ -2397,12 +2455,15 @@ impl App {
                 self.points = points;
                 self.show_tool_options();
             }
+            StageEvent::Pen(pen) => self.set_pen(pen),
             StageEvent::Cursor(cursor) => {
                 self.cursor = cursor;
                 self.show_cursor();
             }
             StageEvent::Exited(reason) => {
                 self.stage_ready = false;
+                // The path went with it.
+                self.set_pen(PenState::default());
                 self.supervisor.reap();
                 self.stage_view.clear_frame();
                 if self.health.exited(Instant::now()) == AfterExit::GiveUp {
@@ -2424,7 +2485,7 @@ impl App {
 
 /// Ctrl+Z / Ctrl+Shift+Z, Enter to play or pause, Escape to cancel a stage
 /// drag or deselect, Ctrl+' for grid snapping, Ctrl+= / Ctrl+- / Ctrl+0 /
-/// Ctrl+1 to zoom, the tools' keys (V, A, R, O, N, L), and the arrow keys to nudge
+/// Ctrl+1 to zoom, the tools' keys (V, A, R, O, N, P, L), and the arrow keys to nudge
 /// the selection (1 px, or 10 px with Shift). Capture
 /// phase, so focused buttons don't swallow the arrows; but a text field or
 /// spin button being typed in, or an open popover (a dropdown's list),
@@ -2503,7 +2564,8 @@ fn shortcuts(sender: &ComponentSender<App>) -> gtk::ShortcutController {
     controller
 }
 
-/// Delete or Backspace on the stage deletes the selected points. Only while
+/// Delete or Backspace on the stage deletes the selected points, or takes
+/// back the last one of the path being drawn. Only while
 /// the stage has the focus: in the Library, Delete removes a row.
 fn delete_points(sender: &ComponentSender<App>) -> gtk::EventControllerKey {
     let controller = gtk::EventControllerKey::new();
@@ -2512,7 +2574,7 @@ fn delete_points(sender: &ComponentSender<App>) -> gtk::EventControllerKey {
         if !matches!(key, gdk::Key::Delete | gdk::Key::KP_Delete | gdk::Key::BackSpace) {
             return glib::Propagation::Proceed;
         }
-        s.input(AppMsg::Points(PointsAction::Delete));
+        s.input(AppMsg::DeletePoints);
         glib::Propagation::Stop
     });
     controller
@@ -2692,6 +2754,7 @@ fn tool_status(tool: Tool) -> &'static str {
         Tool::Rectangle => "Rectangle: drag (Shift square, Alt centre)",
         Tool::Ellipse => "Ellipse: drag (Shift circle, Alt centre)",
         Tool::Line => "Line: drag (Shift 45° steps, Alt centre)",
+        Tool::Pen => "Pen: click or drag, Enter to finish",
         Tool::Light => "Light: click to place a light, or drag to set its radius",
     }
 }

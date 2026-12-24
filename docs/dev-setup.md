@@ -226,10 +226,14 @@ starts, the files of any owner whose lock is free (a process that died).
   The numeric keypad's +, -, 0, and 1 work too.
   The view bar at the stage's bottom right has these too, and the preview
   light.
-- **V / A / R / O / N / L:** the tool strip at the stage's left edge: Select,
-  Points, Rectangle, Ellipse, Line, or Light.
+- **V / A / R / O / N / P / L:** the tool strip at the stage's left edge:
+  Select, Points, Rectangle, Ellipse, Line, Pen, or Light.
 - **Delete** (or Backspace), with the Points tool and the stage focused:
   deletes the selected points.
+- **While a path is being drawn** with the Pen tool, **Enter** or **Escape**
+  finishes it, **Backspace**, Delete, or undo takes back its last point, and
+  redo does nothing. New, Open, Close, and Quit finish it before asking about
+  unsaved changes.
 
 On the stage:
 - **Wheel** (or two fingers on a touchpad) pans, with Shift sideways;
@@ -257,6 +261,11 @@ On the stage:
   draws one on top of the edited composition: Shift for a square, a circle,
   or 45° steps, Alt from the middle, Escape to cancel. The bar at the
   stage's top left sets the fill and stroke new shapes get.
+- With the **Pen** (P), a click adds a corner to a path and a drag a smooth
+  point: Shift for 45° steps, Alt to pull only the next edge's handle, Escape
+  during a press to take it back. Press the first point to close the path, or
+  click the last to drop its next handle. The bar has finish, close, and take
+  back a point.
 - With the **Points tool** (A), click a shape (inside a group too), then drag
   its points, its edges (which bend), or a selected point's handles.
   Shift+click selects several points; a click on an edge selects its ends.

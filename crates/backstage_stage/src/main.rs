@@ -10,6 +10,7 @@
 mod draw;
 mod handles;
 mod host;
+mod pen;
 mod pick;
 mod points;
 mod selection;
@@ -24,16 +25,18 @@ use backstage_core::{
     AssetFiles, Color, Command, CompId, EditorPrefs, Entry, NodeId, Project, Scene, Vec2, evaluate_from,
 };
 use backstage_protocol::{
-    CursorKind, FRAME_SLOTS, FrameRing, Modifiers, PROTOCOL_VERSION, PickMode, PointerAt, PointerEvent,
-    PointsState, TOKEN_ENV, ToStage, ToTools, Token, Tool, Zoom, read_message, write_message,
+    CursorKind, FRAME_SLOTS, FrameRing, Modifiers, PROTOCOL_VERSION, PenAction, PenState, PickMode,
+    PointerAt, PointerEvent, PointsState, TOKEN_ENV, ToStage, ToTools, Token, Tool, Zoom, read_message,
+    write_message,
 };
 use backstage_render::pick::Rect;
 use backstage_render::{
     Frame, Framing, HOVER, HeadlessGpu, LIGHT_MARKER_RADIUS, MARQUEE, OFFSCREEN_FORMAT, OffscreenTarget,
     Overlay, Presentation, Renderer, SELECTION, STAGE_MARGIN, frame_stage,
 };
-use draw::Drawing;
+use draw::{Drawing, Sketch};
 use handles::{Grip, Handles};
+use pen::{Aim, On, Pen};
 use points::{Grab, PointDrag, Selected, Target as Points};
 use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
@@ -178,6 +181,11 @@ struct Stage {
     pointer: Option<PointerAt>,
     /// The press-drag-release in progress, if any (stage state).
     gesture: Option<Gesture>,
+    /// The path being drawn with the Pen tool, from its first point until
+    /// it's finished (stage state): unlike a gesture, it outlasts a release.
+    pen: Option<Pen>,
+    /// The last `ToTools::Pen` sent.
+    pen_sent: PenState,
     /// The cursor the editor was last asked for.
     cursor: CursorKind,
     transport: transport::Transport,
@@ -224,6 +232,8 @@ impl Stage {
             hover: None,
             pointer: None,
             gesture: None,
+            pen: None,
+            pen_sent: PenState::default(),
             cursor: CursorKind::Default,
             transport: transport::Transport::new(Instant::now()),
             selection: selection::Selection::default(),
@@ -275,6 +285,7 @@ impl Stage {
             ToStage::Pointer(event) => self.on_pointer(event)?,
             ToStage::CancelGesture => {
                 self.gesture = None;
+                self.cancel_pen_press();
                 self.dirty = true;
             }
             ToStage::Selection { comp, nodes } => {
@@ -291,12 +302,16 @@ impl Stage {
                 self.transport =
                     transport::Transport::set(composition, animation, time, playing, Instant::now());
                 self.dirty = true;
+                // Now, not at the next frame: the next message may leave.
+                self.follow_root();
+                self.leave_pen()?;
             }
             ToStage::Load { base, assets, log } => match self.host.load(&base, &log) {
                 Ok(reply) => {
                     self.assets = assets.files();
                     self.renderer.typesetter().set_files(&self.assets);
                     self.gesture = None;
+                    self.pen = None;
                     self.points = Selected::default();
                     self.zoom = Zoom::Fit;
                     self.fitted = None;
@@ -313,7 +328,8 @@ impl Stage {
             },
             ToStage::Submit { request, entry } => {
                 let reply = self.host.submit(request, &entry, &self.assets);
-                if matches!(reply, ToTools::Committed { .. }) {
+                let committed = matches!(reply, ToTools::Committed { .. });
+                if committed {
                     // Meshes are cached by shape address, which adding or
                     // removing nodes can move or reuse.
                     self.renderer.clear_cache();
@@ -322,6 +338,11 @@ impl Stage {
                     self.cancel_edit();
                 }
                 self.send(&reply)?;
+                if committed {
+                    // A path being drawn goes on, on the new document.
+                    self.leave_pen()?;
+                    self.rebase_pen();
+                }
             }
             ToStage::PutAssets(bytes) => {
                 if let Err(id) = self.assets.put(&bytes.files()) {
@@ -337,6 +358,7 @@ impl Stage {
             }
             ToStage::Tool(tool) => {
                 if tool != self.tool {
+                    self.finish_pen(false, true)?;
                     self.tool = tool;
                     // A gesture belongs to the tool that started it.
                     self.gesture = None;
@@ -349,9 +371,11 @@ impl Stage {
                 }
             }
             ToStage::Paint(paint) => {
-                // Nothing shows it until the next move of a drawing.
+                // Another drawing tool's shape shows it at the next move.
                 self.paint = paint;
+                self.show_pen();
             }
+            ToStage::Pen(action) => self.pen_action(action)?,
             ToStage::Points(action) => {
                 let target = self.points_target().filter(|_| self.gesture.is_none());
                 if let Some((target, _)) = target
@@ -393,8 +417,12 @@ impl Stage {
                     self.gesture = self.start_placing(&hit).map(|p| Gesture::Place(Box::new(p)));
                     return Ok(());
                 }
+                if self.tool == Tool::Pen {
+                    self.press_pen(&hit, at.modifiers);
+                    return Ok(());
+                }
                 if let Some(figure) = self.tool.figure() {
-                    self.gesture = self.stage_to_root(&hit).map(|into_root| {
+                    self.gesture = self.stage_to_root(hit.comp, hit.origin).map(|into_root| {
                         let drawing = Drawing::new(hit.comp, figure, hit.point, hit.origin, into_root);
                         Gesture::Draw(Box::new(drawing))
                     });
@@ -473,6 +501,7 @@ impl Stage {
             }
             PointerEvent::Move(at) => {
                 let Some(hit) = self.hit(at) else { return Ok(()) };
+                self.drag_pen(&hit, at.modifiers);
                 match &mut self.gesture {
                     Some(Gesture::Marquee { from, to, deep, live, .. }) => {
                         *to = hit.point;
@@ -523,6 +552,14 @@ impl Stage {
                 {
                     self.draw_to(&hit, at.modifiers);
                 }
+                if self.pen.is_some() {
+                    if let Some(hit) = self.hit(at) {
+                        self.drag_pen(&hit, at.modifiers);
+                    }
+                    if self.pen.as_mut().is_some_and(Pen::release) {
+                        self.finish_pen(true, true)?;
+                    }
+                }
                 match self.gesture.take() {
                     Some(Gesture::Marquee { comp, from, to, shift, deep, live: true }) => {
                         if let Some(picked) =
@@ -533,13 +570,14 @@ impl Stage {
                     }
                     Some(Gesture::Place(placing)) => {
                         if let Some(command) = self.host.project().and_then(|d| placing.command(d)) {
-                            self.commit_new(command, placing.comp, placing.id)?;
+                            self.commit_new(command, placing.comp, placing.id, true)?;
                         }
                     }
                     Some(Gesture::Draw(drawing)) => {
                         // A click, or a drag with no size, draws nothing.
-                        if let Some(command) = drawing.command {
-                            self.commit_new(command, drawing.comp, drawing.id)?;
+                        let Sketch { comp, id, command, .. } = drawing.sketch;
+                        if let Some(command) = command {
+                            self.commit_new(command, comp, id, true)?;
                         }
                     }
                     Some(Gesture::Points(drag)) => self.release_points(*drag)?,
@@ -568,7 +606,7 @@ impl Stage {
     /// copy of the document until the release places it. `None` with no
     /// document, or no root to put it under.
     fn start_placing(&self, hit: &Hit) -> Option<Placing> {
-        let into_root = self.stage_to_root(hit)?;
+        let into_root = self.stage_to_root(hit.comp, hit.origin)?;
         let document = self.host.project()?;
         let s = &document.settings;
         let light = edit::new_light(Vec2::new(s.stage_width as f32, s.stage_height as f32));
@@ -597,24 +635,157 @@ impl Stage {
             // Meshes go by address, which an earlier preview's may have been.
             self.renderer.clear_cache();
         }
-        if let (Some(shown), Some(shape)) = (drawing.preview(), drawing.shape()) {
+        if let (Some(shown), Some(shape)) = (drawing.sketch.preview(), drawing.sketch.shape()) {
             self.renderer.redraft_shape(shown, shape);
         }
     }
 
-    /// Stage coordinates to the root's own, as drawn (moved to the origin,
+    /// The pointer over the stage, for the pen.
+    fn aim(&self, at: Vec2, per_pixel: f32, modifiers: Modifiers) -> Aim {
+        Aim { at, modifiers, spacing: snap_spacing(&self.prefs), per_pixel }
+    }
+
+    /// A press with the Pen tool: starts a path, or goes on with it.
+    fn press_pen(&mut self, hit: &Hit, modifiers: Modifiers) {
+        if self.pen.is_none() {
+            let into_root = self.stage_to_root(hit.comp, hit.origin);
+            self.pen = into_root.map(|into_root| Pen::new(hit.comp, hit.origin, into_root));
+        }
+        let aim = self.aim(hit.point, hit.per_pixel, modifiers);
+        if let Some(pen) = &mut self.pen {
+            pen.press(&aim);
+            self.show_pen();
+        }
+    }
+
+    /// The pointer is at `hit` with the button down.
+    fn drag_pen(&mut self, hit: &Hit, modifiers: Modifiers) {
+        let aim = self.aim(hit.point, hit.per_pixel, modifiers);
+        if let Some(pen) = &mut self.pen {
+            pen.drag(&aim, DRAG_THRESHOLD);
+            self.show_pen();
+        }
+    }
+
+    /// Keeps the path where it was clicked, also when the playhead has
+    /// moved the root since. Whether that changed where it goes. Once
+    /// another composition is shown, it stays as it last was.
+    fn place_pen(&mut self) -> bool {
+        let (Some(pen), Some(document)) = (&self.pen, self.host.project()) else { return false };
+        let (comp, origin) = (pen.sketch.comp, pen.origin);
+        if Shown::now(document, &self.transport).comp != comp {
+            return false;
+        }
+        let into_root = self.stage_to_root(comp, origin);
+        match (&mut self.pen, into_root) {
+            (Some(pen), Some(into_root)) if pen.into_root != into_root => {
+                pen.into_root = into_root;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The playhead may have moved the root under the path being drawn:
+    /// shows the path where it was.
+    fn follow_root(&mut self) {
+        if self.place_pen() {
+            self.show_pen();
+        }
+    }
+
+    /// Shows the path being drawn as it is now.
+    fn show_pen(&mut self) {
+        self.place_pen();
+        let (Some(pen), Some(document)) = (&mut self.pen, self.host.project()) else { return };
+        self.dirty = true;
+        if pen.show(document, &self.paint, false) {
+            // Meshes go by address, which an earlier preview's may have been.
+            self.renderer.clear_cache();
+        }
+        if let (Some(shown), Some(shape)) = (pen.sketch.preview(), pen.sketch.shape()) {
+            self.renderer.redraft_shape(shown, shape);
+        }
+    }
+
+    /// Drops the pen's press, if one is held, and the path if that was its
+    /// first point: whether one was.
+    fn cancel_pen_press(&mut self) -> bool {
+        let held = self.pen.as_mut().is_some_and(Pen::cancel_press);
+        self.pen.take_if(|pen| pen.is_empty());
+        self.show_pen();
+        held
+    }
+
+    /// A key or button of the Pen tool. With a press held, taking back the
+    /// last point takes back the press.
+    fn pen_action(&mut self, action: PenAction) -> Result<()> {
+        match action {
+            PenAction::Finish => self.finish_pen(false, true),
+            PenAction::Close => self.finish_pen(true, true),
+            PenAction::RemoveLast => {
+                if !self.cancel_pen_press()
+                    && let Some(pen) = &mut self.pen
+                {
+                    pen.remove_last();
+                    self.pen.take_if(|pen| pen.is_empty());
+                    self.show_pen();
+                }
+                self.dirty = true;
+                Ok(())
+            }
+        }
+    }
+
+    /// Ends the path being drawn, if there is one, without the press held:
+    /// commits it as one entry, and with `select` selects it. A lone point
+    /// is dropped.
+    fn finish_pen(&mut self, closed: bool, select: bool) -> Result<()> {
+        self.place_pen();
+        let Some(mut pen) = self.pen.take() else { return Ok(()) };
+        pen.cancel_press();
+        self.dirty = true;
+        if let Some(document) = self.host.project() {
+            pen.show(document, &self.paint, closed);
+        }
+        let Sketch { comp, id, command, .. } = pen.sketch;
+        match command {
+            Some(command) => self.commit_new(command, comp, id, select),
+            None => Ok(()),
+        }
+    }
+
+    /// Finishes the path if its composition isn't the one shown any more.
+    /// It isn't selected: the editor's selection is in the new one.
+    fn leave_pen(&mut self) -> Result<()> {
+        let left = self
+            .pen
+            .as_ref()
+            .zip(self.host.project())
+            .is_some_and(|(pen, project)| Shown::now(project, &self.transport).comp != pen.sketch.comp);
+        if left { self.finish_pen(false, false) } else { Ok(()) }
+    }
+
+    /// The document changed under the path being drawn: shows it there.
+    fn rebase_pen(&mut self) {
+        let Some(pen) = &mut self.pen else { return };
+        pen.sketch.stale();
+        self.show_pen();
+    }
+
+    /// Stage coordinates to the root's own, as drawn (moved to `origin`,
     /// and by any transform the root has). `None` with no document or root.
-    fn stage_to_root(&self, hit: &Hit) -> Option<glam::Affine2> {
+    fn stage_to_root(&self, comp: CompId, origin: Vec2) -> Option<glam::Affine2> {
         let document = self.host.project()?;
         let shown = Shown::now(document, &self.transport);
-        let root = document.compositions.get(&hit.comp)?.root;
+        let root = document.compositions.get(&comp)?.root;
         let world = shown.scene.nodes.get(&root).map(|s| s.world);
-        Some(world.unwrap_or(glam::Affine2::from_translation(hit.origin)).inverse())
+        Some(world.unwrap_or(glam::Affine2::from_translation(origin)).inverse())
     }
 
     /// Commits `command`, which makes node `id` of `comp` (the stage is the
-    /// document's only writer, ADR 0004), and selects it.
-    fn commit_new(&mut self, command: Command, comp: CompId, id: NodeId) -> Result<()> {
+    /// document's only writer, ADR 0004), and with `select` selects it.
+    fn commit_new(&mut self, command: Command, comp: CompId, id: NodeId, select: bool) -> Result<()> {
         let reply = match self.host.commit(&Entry::Do(command)) {
             Ok(committed) => committed,
             Err(e) => {
@@ -623,6 +794,9 @@ impl Stage {
         };
         self.renderer.clear_cache();
         self.send(&reply)?;
+        if !select {
+            return Ok(());
+        }
         let nodes = vec![id];
         self.selection = selection::Selection::set(comp, nodes.clone());
         self.send(&ToTools::Picked { comp, nodes, mode: PickMode::Replace })
@@ -634,7 +808,7 @@ impl Stage {
         if self.tool != Tool::Points {
             return None;
         }
-        let project = shown_project(&self.gesture, &self.host)?;
+        let project = shown_project(&self.gesture, &self.pen, &self.host)?;
         let shown = Shown::now(project, &self.transport);
         let [node] = self.selection.shown(project, shown.comp)[..] else { return None };
         Some((Points::of(project, &shown.scene, shown.comp, node)?, self.framing(project)?.view))
@@ -770,7 +944,7 @@ impl Stage {
     /// The selection's handles, and the nodes they act on: one node's own,
     /// or several nodes' shared box.
     fn selection_handles(&self) -> Option<(Handles, Vec<NodeId>)> {
-        let project = shown_project(&self.gesture, &self.host)?;
+        let project = shown_project(&self.gesture, &self.pen, &self.host)?;
         let shown = Shown::now(project, &self.transport);
         let nodes = self.selection.shown(project, shown.comp);
         let view = self.framing(project)?.view;
@@ -792,7 +966,11 @@ impl Stage {
     /// if that changed: a handle's, or whether a press would move or pick.
     fn update_cursor(&mut self, at: PointerAt) -> Result<()> {
         if self.tool.makes() {
-            return self.set_cursor(CursorKind::Crosshair);
+            // Over the first point, a press closes the pen's path.
+            let closes = self.hit(at).zip(self.pen.as_ref()).is_some_and(|(hit, pen)| {
+                pen.on(&self.aim(hit.point, hit.per_pixel, at.modifiers)) == On::First
+            });
+            return self.set_cursor(if closes { CursorKind::Pointer } else { CursorKind::Crosshair });
         }
         if self.tool == Tool::Points {
             return self.set_cursor(match self.grab_at(at) {
@@ -828,7 +1006,7 @@ impl Stage {
     /// What's under the pointer, or `None` with nothing to pick from yet
     /// (no document or surface).
     fn hit(&self, at: PointerAt) -> Option<Hit> {
-        let project = shown_project(&self.gesture, &self.host)?;
+        let project = shown_project(&self.gesture, &self.pen, &self.host)?;
         let framing = self.framing(project)?;
         let shown = Shown::now(project, &self.transport);
         let marker = marker_reach(framing.view, self.scale as f32);
@@ -933,6 +1111,7 @@ impl Stage {
         if let (Zoom::Fit, Some(project), Some(size)) = (self.zoom, self.host.project(), size) {
             self.fitted = self.fit_art(project, size);
         }
+        self.follow_root();
         // Tell the editor where the stage is first, if that changed, so it
         // can map what this frame shows.
         let framing = self.host.project().and_then(|p| self.framing(p));
@@ -956,7 +1135,17 @@ impl Stage {
             self.send(&ToTools::Points(state))?;
             self.points_sent = state;
         }
-        let project = shown_project(&self.gesture, &self.host);
+        // And how far along the pen's path is, for its keys and buttons.
+        let state = self.pen.as_ref().map(Pen::state).unwrap_or_default();
+        if state != self.pen_sent {
+            self.send(&ToTools::Pen(state))?;
+            self.pen_sent = state;
+        }
+        let aim = self.pointer.zip(framing).map(|(at, framing)| {
+            let point = framing.view.inverse().transform_point2(self.screen(at));
+            self.aim(point, self.scale as f32 / framing.view.matrix2.x_axis.x, at.modifiers)
+        });
+        let project = shown_project(&self.gesture, &self.pen, &self.host);
         let (Some(t), Some(project), Some(framing)) = (self.target.as_mut(), project, framing) else {
             return Ok(());
         };
@@ -1015,6 +1204,9 @@ impl Stage {
         }
         if let Some(target) = &points {
             overlay.extend(target.marks(self.points.within(target), view, self.scale as f32));
+        }
+        if let Some(pen) = &self.pen {
+            overlay.extend(pen.marks(aim.as_ref(), view, self.scale as f32));
         }
         if let Some((rect, _)) = marquee {
             overlay.push(Overlay::Fill { rect, color: MARQUEE });
@@ -1343,15 +1535,19 @@ fn shared_handles_for(
     Some(Handles { local: rect, pad, world: glam::Affine2::IDENTITY, pivot: centre, corners_only: true })
 }
 
-/// What the stage shows: the drag's preview while a move is live, or the
-/// document.
-fn shown_project<'a>(gesture: &'a Option<Gesture>, host: &'a host::DocumentHost) -> Option<&'a Project> {
+/// What the stage shows: the drag's preview while a move is live, the
+/// document with the path being drawn, or the document.
+fn shown_project<'a>(
+    gesture: &'a Option<Gesture>,
+    pen: &'a Option<Pen>,
+    host: &'a host::DocumentHost,
+) -> Option<&'a Project> {
     match gesture {
         Some(Gesture::Edit(drag)) if drag.preview.is_some() => drag.preview.as_ref().map(|p| &p.project),
         Some(Gesture::Place(placing)) => Some(&placing.preview),
-        Some(Gesture::Draw(drawing)) => drawing.preview().or(host.project()),
+        Some(Gesture::Draw(drawing)) => drawing.sketch.preview().or(host.project()),
         Some(Gesture::Points(drag)) if drag.preview.is_some() => drag.preview.as_ref().map(|p| &p.project),
-        _ => host.project(),
+        _ => pen.as_ref().and_then(|pen| pen.sketch.preview()).or(host.project()),
     }
 }
 

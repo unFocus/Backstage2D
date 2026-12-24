@@ -7,13 +7,16 @@
 //!   The stage says which have something to do (`ToTools::Points`).
 //! - Rectangle, Ellipse, and Line (DE-2): the fill and stroke new shapes
 //!   get ([`CurrentPaint`]). A line has only a stroke, and always has it.
+//! - Pen (DE-2): the same, and finish, close, and take back a point, for
+//!   the path being drawn (`ToTools::Pen`). An open path is a line; a closed
+//!   one can go without the stroke.
 //!
 //! Tools without options show no bar.
 
 use crate::properties::{escape_leaves_fields, from_rgba, moved, show_color, show_number, spin};
 use backstage_core::Color;
 use backstage_core::edit::{DrawPaint, Figure};
-use backstage_protocol::{PointsAction, PointsState, ToStage, Tool};
+use backstage_protocol::{PenAction, PenState, PointsAction, PointsState, ToStage, Tool};
 use gtk::prelude::*;
 use relm4::prelude::*;
 use std::cell::Cell;
@@ -93,43 +96,67 @@ pub struct ToolOptionsModel {
     pub open: bool,
     pub tool: Tool,
     pub points: PointsState,
+    pub pen: PenState,
     pub paint: CurrentPaint,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ToolOptionsOutput {
     Points(PointsAction),
+    Pen(PenAction),
     Paint(PaintChange),
+}
+
+/// What a button does, with the tool it belongs to.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Action {
+    Points(PointsAction),
+    Pen(PenAction),
 }
 
 /// One of the bar's buttons.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Button {
-    action: PointsAction,
+    action: Action,
     name: &'static str,
     tooltip: &'static str,
 }
 
-const BUTTONS: [Button; 4] = [
+const BUTTONS: [Button; 7] = [
     Button {
-        action: PointsAction::Add,
+        action: Action::Points(PointsAction::Add),
         name: "Add point",
         tooltip: "Add a point between the selected ones (or Alt-click an edge)",
     },
     Button {
-        action: PointsAction::Delete,
+        action: Action::Points(PointsAction::Delete),
         name: "Delete points",
         tooltip: "Delete the selected points (Delete)",
     },
     Button {
-        action: PointsAction::Corner,
+        action: Action::Points(PointsAction::Corner),
         name: "Corner",
         tooltip: "Make the selected points corners (or Alt-click one)",
     },
     Button {
-        action: PointsAction::Smooth,
+        action: Action::Points(PointsAction::Smooth),
         name: "Smooth",
         tooltip: "Make the selected points smooth (or Alt-click one)",
+    },
+    Button {
+        action: Action::Pen(PenAction::Finish),
+        name: "Finish path",
+        tooltip: "Finish the path, open (Enter or Escape)",
+    },
+    Button {
+        action: Action::Pen(PenAction::Close),
+        name: "Close path",
+        tooltip: "Close the path (or click its first point)",
+    },
+    Button {
+        action: Action::Pen(PenAction::RemoveLast),
+        name: "Remove last point",
+        tooltip: "Take back the last point (Backspace)",
     },
 ];
 
@@ -142,17 +169,34 @@ impl ToolOptionsModel {
         self.tool == Tool::Points
     }
 
+    fn pen(&self) -> bool {
+        self.tool == Tool::Pen
+    }
+
     /// The tool draws something with a stroke: all of them do.
     fn strokes(&self) -> bool {
-        self.tool.figure().is_some()
+        self.tool.figure().is_some() || self.pen()
     }
 
     fn fills(&self) -> bool {
-        self.tool.figure().is_some_and(|f| f != Figure::Line)
+        self.tool.figure().is_some_and(|f| f != Figure::Line) || self.pen()
     }
 
-    fn enabled(&self, action: PointsAction) -> bool {
+    /// The current tool has the button.
+    fn has(&self, action: Action) -> bool {
+        match action {
+            Action::Points(_) => self.points(),
+            Action::Pen(_) => self.pen(),
+        }
+    }
+
+    fn enabled(&self, action: Action) -> bool {
         let p = &self.points;
+        let action = match action {
+            Action::Points(action) => action,
+            Action::Pen(PenAction::RemoveLast) => return self.pen.points > 0,
+            Action::Pen(PenAction::Finish | PenAction::Close) => return self.pen.drawable,
+        };
         match action {
             PointsAction::Add => p.add,
             PointsAction::Delete => p.delete,
@@ -162,9 +206,13 @@ impl ToolOptionsModel {
         }
     }
 
-    /// What the bar says: how many points are selected, or how to get some.
+    /// What the bar says: how many points are selected (or drawn), or how
+    /// to get some.
     fn label(&self) -> String {
-        match (self.points.shape, self.points.selected) {
+        let (shape, points) =
+            if self.pen() { (true, self.pen.points) } else { (self.points.shape, self.points.selected) };
+        match (shape, points) {
+            (true, 0) if self.pen() => "Click to start".into(),
             (false, _) => "Click a shape".into(),
             (true, 0) => "Click a point".into(),
             (true, 1) => "1 point".into(),
@@ -175,7 +223,7 @@ impl ToolOptionsModel {
 
 pub struct ToolOptions {
     shown: ToolOptionsModel,
-    buttons: Vec<(PointsAction, gtk::Button)>,
+    buttons: Vec<(Action, gtk::Button)>,
     fill: PaintControls,
     stroke: PaintControls,
     width: gtk::SpinButton,
@@ -250,7 +298,7 @@ impl SimpleComponent for ToolOptions {
             gtk::Label {
                 set_width_chars: 13,
                 #[watch]
-                set_visible: model.shown.points(),
+                set_visible: model.shown.points() || model.shown.pen(),
                 #[watch]
                 set_label: &model.shown.label(),
             },
@@ -261,12 +309,13 @@ impl SimpleComponent for ToolOptions {
         let buttons = BUTTONS.map(|info| {
             let button = gtk::Button::new();
             match info.action {
-                PointsAction::Add => button.set_icon_name("list-add-symbolic"),
-                PointsAction::Corner => button.set_child(Some(&point_icon(false))),
-                PointsAction::Smooth => button.set_child(Some(&point_icon(true))),
-                PointsAction::Delete | PointsAction::Nudge(..) => {
-                    button.set_icon_name("list-remove-symbolic")
-                }
+                Action::Points(PointsAction::Add) => button.set_icon_name("list-add-symbolic"),
+                Action::Points(PointsAction::Corner) => button.set_child(Some(&point_icon(false))),
+                Action::Points(PointsAction::Smooth) => button.set_child(Some(&point_icon(true))),
+                Action::Points(PointsAction::Delete | PointsAction::Nudge(..))
+                | Action::Pen(PenAction::RemoveLast) => button.set_icon_name("list-remove-symbolic"),
+                Action::Pen(PenAction::Finish) => button.set_child(Some(&path_icon(false))),
+                Action::Pen(PenAction::Close) => button.set_child(Some(&path_icon(true))),
             }
             button.add_css_class("flat");
             // Keys belong to the stage's shortcuts, not the buttons.
@@ -276,7 +325,10 @@ impl SimpleComponent for ToolOptions {
             button.set_sensitive(false);
             let s = sender.clone();
             button.connect_clicked(move |_| {
-                let _ = s.output(ToolOptionsOutput::Points(info.action));
+                let _ = s.output(match info.action {
+                    Action::Points(action) => ToolOptionsOutput::Points(action),
+                    Action::Pen(action) => ToolOptionsOutput::Pen(action),
+                });
             });
             (info.action, button)
         });
@@ -319,7 +371,7 @@ impl ToolOptions {
         let ToolOptionsModel { paint, .. } = self.shown;
         self.showing.set(true);
         for (action, button) in &self.buttons {
-            button.set_visible(self.shown.points());
+            button.set_visible(self.shown.has(*action));
             button.set_sensitive(self.shown.enabled(*action));
         }
         self.fill.show(self.shown.fills(), paint.fills, paint.fill);
@@ -328,6 +380,9 @@ impl ToolOptions {
         let strokes = paint.strokes || line;
         self.stroke.show(self.shown.strokes(), strokes, paint.stroke);
         self.stroke.on.set_sensitive(!line);
+        // The pen's open paths have it even when it's off.
+        let strokes = strokes || self.shown.pen();
+        self.stroke.color.set_sensitive(strokes);
         self.width.set_visible(self.shown.strokes());
         self.width.set_sensitive(strokes);
         show_number(&self.width, paint.width as f64);
@@ -363,6 +418,34 @@ fn point_icon(smooth: bool) -> gtk::DrawingArea {
     area
 }
 
+/// A 16 px path through square points in the theme's foreground colour:
+/// open, or back to where it started.
+fn path_icon(closed: bool) -> gtk::DrawingArea {
+    let area = gtk::DrawingArea::new();
+    area.set_content_width(16);
+    area.set_content_height(16);
+    // The bar is taller with the paint in it.
+    area.set_valign(gtk::Align::Center);
+    area.set_draw_func(move |area, cr, _, _| {
+        let c = area.color();
+        cr.set_source_rgba(c.red() as f64, c.green() as f64, c.blue() as f64, c.alpha() as f64);
+        cr.set_line_width(1.5);
+        let points = [(3.0, 13.0), (8.0, 3.0), (13.0, 13.0)];
+        for (x, y) in points {
+            cr.line_to(x, y);
+        }
+        if closed {
+            cr.close_path();
+        }
+        let _ = cr.stroke();
+        for (x, y) in points {
+            cr.rectangle(x - 2.0, y - 2.0, 4.0, 4.0);
+        }
+        let _ = cr.fill();
+    });
+    area
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -381,7 +464,25 @@ mod tests {
         assert!(!BUTTONS.iter().any(|b| m.enabled(b.action)));
         m.points = PointsState { selected: 2, add: true, smooth: true, ..m.points };
         assert_eq!(m.label(), "2 points");
-        assert_eq!(BUTTONS.map(|b| m.enabled(b.action)), [true, false, false, true]);
+        let its = |m: &ToolOptionsModel| -> Vec<(&str, bool)> {
+            let has = BUTTONS.iter().filter(|b| m.has(b.action));
+            has.map(|b| (b.name, m.enabled(b.action))).collect()
+        };
+        let points = [("Add point", true), ("Delete points", false), ("Corner", false), ("Smooth", true)];
+        assert_eq!(its(&m), points);
+        m.tool = Tool::Pen;
+        assert_eq!(m.label(), "Click to start");
+        for (points, drawable, label) in
+            [(0, false, "Click to start"), (1, false, "1 point"), (2, true, "2 points")]
+        {
+            m.pen = PenState { points, drawable };
+            assert_eq!(m.label(), label);
+            let expected =
+                [("Finish path", drawable), ("Close path", drawable), ("Remove last point", points > 0)];
+            assert_eq!(its(&m), expected);
+        }
+        m.tool = Tool::Rectangle;
+        assert_eq!(its(&m), []);
     }
 
     #[test]
@@ -396,6 +497,7 @@ mod tests {
         assert_eq!(shown(Tool::Rectangle), (true, false, true, true));
         assert_eq!(shown(Tool::Ellipse), (true, false, true, true));
         assert_eq!(shown(Tool::Line), (true, false, false, true), "a line has no fill");
+        assert_eq!(shown(Tool::Pen), (true, false, true, true));
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! The drawing tools' press-and-drag (DE-2): what it draws, shown on a copy
-//! of the document until the release commits it (ADR 0006).
+//! of the document until the release commits it (ADR 0006). The pen, which
+//! draws over many presses, is `pen.rs`; both show a [`Sketch`].
 
 use crate::snap_spacing;
 use backstage_core::edit::{self, DrawPaint, Figure};
@@ -7,30 +8,20 @@ use backstage_core::{Command, CompId, EditorPrefs, NodeId, NodeKind, Project, Sh
 use backstage_protocol::Modifiers;
 use glam::Affine2;
 
-/// A press with a drawing tool, and the drag since.
-pub struct Drawing {
+/// A shape being drawn, not committed yet.
+pub struct Sketch {
     pub comp: CompId,
     /// The new node's ID, picked here (commands never pick IDs).
     pub id: NodeId,
-    figure: Figure,
-    /// Where the press was, in stage coordinates.
-    pub from: Vec2,
-    /// Where the composition's origin is drawn: the grid goes through it.
-    origin: Vec2,
-    /// Stage coordinates to the root's own, where the shape goes.
-    into_root: Affine2,
-    /// The pointer has moved far enough to be drawing.
-    pub live: bool,
-    /// What releasing commits, if the drag has drawn anything.
+    /// What committing it does, if anything is drawn.
     pub command: Option<Command>,
     /// The document with the shape in, from the first time there is one.
     preview: Option<Project>,
 }
 
-impl Drawing {
-    pub fn new(comp: CompId, figure: Figure, from: Vec2, origin: Vec2, into_root: Affine2) -> Self {
-        let id = NodeId::new();
-        Self { comp, id, figure, from, origin, into_root, live: false, command: None, preview: None }
+impl Sketch {
+    pub fn new(comp: CompId) -> Self {
+        Self { comp, id: NodeId::new(), command: None, preview: None }
     }
 
     pub fn preview(&self) -> Option<&Project> {
@@ -45,22 +36,10 @@ impl Drawing {
         }
     }
 
-    /// The pointer is at stage point `to`: draws from the press to there,
-    /// both on the grid if it's on. Shift makes it even, and Alt draws from
-    /// the middle. Whether this started the preview.
-    pub fn update(
-        &mut self,
-        document: &Project,
-        paint: &DrawPaint,
-        prefs: &EditorPrefs,
-        to: Vec2,
-        modifiers: Modifiers,
-    ) -> bool {
-        // All in stage space, where the grid is even and a square is square.
-        let place = |p: Vec2| edit::snap(p - self.origin, snap_spacing(prefs)) + self.origin;
-        let ends = self.figure.stretch(place(self.from), place(to), modifiers.shift, modifiers.alt);
-        self.command =
-            edit::draw_shape(document, self.comp, self.id, self.figure, ends, self.into_root, paint);
+    /// Shows what `command` adds to `document`, or nothing. Whether this
+    /// started the preview.
+    pub fn show(&mut self, document: &Project, command: Option<Command>) -> bool {
+        self.command = command;
         let started = self.preview.is_none();
         match (&self.command, &mut self.preview) {
             (Some(command), None) => {
@@ -82,5 +61,49 @@ impl Drawing {
             (None, None) => {}
         }
         started && self.preview.is_some()
+    }
+
+    /// Forgets the preview: the document it was made from has changed.
+    pub fn stale(&mut self) {
+        self.preview = None;
+    }
+}
+
+/// A press with a drawing tool, and the drag since.
+pub struct Drawing {
+    pub sketch: Sketch,
+    figure: Figure,
+    /// Where the press was, in stage coordinates.
+    pub from: Vec2,
+    /// Where the composition's origin is drawn: the grid goes through it.
+    origin: Vec2,
+    /// Stage coordinates to the root's own, where the shape goes.
+    into_root: Affine2,
+    /// The pointer has moved far enough to be drawing.
+    pub live: bool,
+}
+
+impl Drawing {
+    pub fn new(comp: CompId, figure: Figure, from: Vec2, origin: Vec2, into_root: Affine2) -> Self {
+        Self { sketch: Sketch::new(comp), figure, from, origin, into_root, live: false }
+    }
+
+    /// The pointer is at stage point `to`: draws from the press to there,
+    /// both on the grid if it's on. Shift makes it even, and Alt draws from
+    /// the middle. Whether this started the preview.
+    pub fn update(
+        &mut self,
+        document: &Project,
+        paint: &DrawPaint,
+        prefs: &EditorPrefs,
+        to: Vec2,
+        modifiers: Modifiers,
+    ) -> bool {
+        // All in stage space, where the grid is even and a square is square.
+        let place = |p: Vec2| edit::snap(p - self.origin, snap_spacing(prefs)) + self.origin;
+        let ends = self.figure.stretch(place(self.from), place(to), modifiers.shift, modifiers.alt);
+        let Sketch { comp, id, .. } = self.sketch;
+        let command = edit::draw_shape(document, comp, id, self.figure, ends, self.into_root, paint);
+        self.sketch.show(document, command)
     }
 }
