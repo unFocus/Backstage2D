@@ -2755,6 +2755,7 @@ fn tool_status(tool: Tool) -> &'static str {
         Tool::Ellipse => "Ellipse: drag (Shift circle, Alt centre)",
         Tool::Line => "Line: drag (Shift 45° steps, Alt centre)",
         Tool::Pen => "Pen: click or drag, Enter to finish",
+        Tool::Bucket => "Bucket: click a path to fill it",
         Tool::Light => "Light: click to place a light, or drag to set its radius",
     }
 }

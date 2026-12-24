@@ -13,8 +13,8 @@
 //!   first, a marquee takes it when its centre is inside, and its marker
 //!   is its box.
 
-use backstage_core::{Composition, DrawItem, LightItem, NodeFlags, NodeId, Scene, Vec2};
-use backstage_render::pick::{Rect, hit_item, item_bounds, item_bounds_in};
+use backstage_core::{Composition, DrawItem, LightItem, NodeFlags, NodeId, NodeKind, Scene, Vec2};
+use backstage_render::pick::{Rect, fillable_path, hit_item, item_bounds, item_bounds_in};
 use backstage_render::text::Typesetter;
 use std::collections::BTreeMap;
 
@@ -95,6 +95,27 @@ impl<'c> Picker<'c> {
                     .map(Self::owner)
             })
             .map(|owner| self.target(owner, deep))
+    }
+
+    /// The shape and which of its paths the Bucket paints at stage point `at`
+    /// (DE-6): the topmost unlocked one there, inside groups too. Anything
+    /// else drawn there (text, an instance, a flipbook) is in the way.
+    /// Lights' markers aren't art, so they never are.
+    pub fn fillable(&self, scene: &Scene, at: Vec2, slop: f32) -> Option<(NodeId, usize)> {
+        for item in scene.items.iter().rev() {
+            let owner = Self::owner(item);
+            if self.is_locked(owner) {
+                continue;
+            }
+            if matches!(self.comp.nodes.get(&owner)?.kind, NodeKind::Shape(_)) {
+                if let Some(path) = fillable_path(item, at, slop) {
+                    return Some((owner, path));
+                }
+            } else if hit_item(item, at, slop, self.typesetter) {
+                return None;
+            }
+        }
+        None
     }
 
     /// What a marquee over stage rect `rect` selects: every unlocked node
@@ -230,6 +251,35 @@ mod tests {
         assert_eq!(pick(&project, centre(&project, GROUND), false), Some(GROUND));
         assert_eq!(pick(&project, centre(&project, FREE_BALL), false), Some(FREE_BALL), "an instance");
         assert_eq!(pick(&project, Vec2::new(5.0, 5.0), false), None, "empty stage");
+    }
+
+    #[test]
+    fn a_bucket_reaches_into_groups_and_stops_at_instances() {
+        let mut project = grouped();
+        let fillable = |project: &Project, at| {
+            Picker::new(&project.compositions[&STAGE], &Typesetter::new(), 0.0).fillable(
+                &scene(project),
+                at,
+                0.0,
+            )
+        };
+        let (ground, ball) = (centre(&project, GROUND), centre(&project, FREE_BALL));
+        assert_eq!(fillable(&project, ground), Some((GROUND, 0)), "inside a group");
+        assert_eq!(fillable(&project, Vec2::new(5.0, 5.0)), None, "empty stage");
+        // The ground, stretched under the ball.
+        let mut rest = project.compositions[&STAGE].nodes[&GROUND].rest;
+        rest.transform.position.y -= ground.y - ball.y;
+        Command::SetRest { comp: STAGE, node: GROUND, rest }.apply(&mut project).unwrap();
+        Command::MoveNode { comp: STAGE, node: GROUP, parent: STAGE_ROOT, index: 0 }
+            .apply(&mut project)
+            .unwrap();
+        assert_eq!(pick(&project, ball, false), Some(FREE_BALL));
+        assert_eq!(fillable(&project, ball), None, "an instance is in the way");
+        let lock = NodeFlags { locked: true, ..Default::default() };
+        Command::SetNodeFlags { comp: STAGE, node: FREE_BALL, flags: lock }.apply(&mut project).unwrap();
+        assert_eq!(fillable(&project, ball), Some((GROUND, 0)), "locked: through it");
+        Command::SetNodeFlags { comp: STAGE, node: GROUP, flags: lock }.apply(&mut project).unwrap();
+        assert_eq!(fillable(&project, ball), None, "locked through its group");
     }
 
     #[test]

@@ -11,6 +11,8 @@
 //!   the path being drawn (`ToTools::Pen`). An open path is a line; a closed
 //!   one can go without the stroke.
 //!
+//! - Bucket (DE-6): the fill it paints, which is always on.
+//!
 //! Tools without options show no bar.
 
 use crate::properties::{escape_leaves_fields, from_rgba, moved, show_color, show_number, spin};
@@ -36,8 +38,8 @@ pub struct CurrentPaint {
 
 impl Default for CurrentPaint {
     fn default() -> Self {
-        let DrawPaint { fill, stroke, outlined, width } = DrawPaint::default();
-        Self { fill: fill.unwrap_or(Color::WHITE), fills: fill.is_some(), stroke, strokes: outlined, width }
+        let DrawPaint { fill, filled, stroke, outlined, width } = DrawPaint::default();
+        Self { fill, fills: filled, stroke, strokes: outlined, width }
     }
 }
 
@@ -76,7 +78,8 @@ impl CurrentPaint {
     /// The paint, for a stage that just connected.
     pub fn message(&self) -> ToStage {
         ToStage::Paint(DrawPaint {
-            fill: self.fills.then_some(self.fill),
+            fill: self.fill,
+            filled: self.fills,
             stroke: self.stroke,
             outlined: self.strokes,
             width: self.width,
@@ -162,7 +165,7 @@ const BUTTONS: [Button; 7] = [
 
 impl ToolOptionsModel {
     fn shows(&self) -> bool {
-        self.open && (self.points() || self.strokes())
+        self.open && (self.points() || self.fills() || self.strokes())
     }
 
     fn points(&self) -> bool {
@@ -173,13 +176,17 @@ impl ToolOptionsModel {
         self.tool == Tool::Pen
     }
 
-    /// The tool draws something with a stroke: all of them do.
+    fn bucket(&self) -> bool {
+        self.tool == Tool::Bucket
+    }
+
+    /// The tool draws something with a stroke: all that draw do.
     fn strokes(&self) -> bool {
         self.tool.figure().is_some() || self.pen()
     }
 
     fn fills(&self) -> bool {
-        self.tool.figure().is_some_and(|f| f != Figure::Line) || self.pen()
+        self.tool.figure().is_some_and(|f| f != Figure::Line) || self.pen() || self.bucket()
     }
 
     /// The current tool has the button.
@@ -348,6 +355,7 @@ impl SimpleComponent for ToolOptions {
             width,
             showing,
         };
+        model.fill.color.set_tooltip_text(Some("The fill new shapes get, and the Bucket paints"));
         let widgets = view_output!();
         model.buttons.iter().for_each(|(_, b)| root.append(b));
         for paint in [&model.fill, &model.stroke] {
@@ -374,7 +382,10 @@ impl ToolOptions {
             button.set_visible(self.shown.has(*action));
             button.set_sensitive(self.shown.enabled(*action));
         }
-        self.fill.show(self.shown.fills(), paint.fills, paint.fill);
+        // The bucket paints nothing else, so there it can't be turned off.
+        let bucket = self.shown.bucket();
+        self.fill.show(self.shown.fills(), paint.fills || bucket, paint.fill);
+        self.fill.on.set_sensitive(!bucket);
         // A line is all stroke, so there it can't be turned off.
         let line = self.shown.tool == Tool::Line;
         let strokes = paint.strokes || line;
@@ -498,6 +509,7 @@ mod tests {
         assert_eq!(shown(Tool::Ellipse), (true, false, true, true));
         assert_eq!(shown(Tool::Line), (true, false, false, true), "a line has no fill");
         assert_eq!(shown(Tool::Pen), (true, false, true, true));
+        assert_eq!(shown(Tool::Bucket), (true, false, true, false), "only a fill");
     }
 
     #[test]
@@ -507,10 +519,12 @@ mod tests {
         assert_eq!(paint.set(PaintChange::Fills(true)), None, "already filling");
         assert_eq!(paint.set(PaintChange::Width(1.001)), None, "shows as the same number");
         let red = Color::rgb8(0xff, 0, 0);
-        let sent = |fill, width| Some(ToStage::Paint(DrawPaint { fill, width, ..DrawPaint::default() }));
-        assert_eq!(paint.set(PaintChange::Fill(red)), sent(Some(red), 1.0));
-        assert_eq!(paint.set(PaintChange::Fills(false)), sent(None, 1.0));
-        assert_eq!(paint.set(PaintChange::Width(4.5)), sent(None, 4.5));
-        assert_eq!(paint.set(PaintChange::Fills(true)), sent(Some(red), 4.5), "the colour was kept");
+        let sent = |filled, width| {
+            Some(ToStage::Paint(DrawPaint { fill: red, filled, width, ..DrawPaint::default() }))
+        };
+        assert_eq!(paint.set(PaintChange::Fill(red)), sent(true, 1.0));
+        assert_eq!(paint.set(PaintChange::Fills(false)), sent(false, 1.0));
+        assert_eq!(paint.set(PaintChange::Width(4.5)), sent(false, 4.5));
+        assert_eq!(paint.set(PaintChange::Fills(true)), sent(true, 4.5), "the colour was kept");
     }
 }

@@ -418,6 +418,9 @@ impl Stage {
                     self.press_pen(&hit, at.modifiers);
                     return Ok(());
                 }
+                if self.tool == Tool::Bucket {
+                    return self.pour(at);
+                }
                 if let Some(figure) = self.tool.figure() {
                     self.gesture = self.stage_to_root(hit.comp, hit.origin).map(|into_root| {
                         let drawing = Drawing::new(hit.comp, figure, hit.point, hit.origin, into_root);
@@ -861,6 +864,30 @@ impl Stage {
         Ok(())
     }
 
+    /// The composition, shape, and path the Bucket would paint at `at`.
+    fn fillable_at(&self, at: PointerAt) -> Option<(CompId, NodeId, usize)> {
+        let hit = self.hit(at)?;
+        let project = self.host.project()?;
+        let shown = Shown::now(project, &self.transport);
+        let comp = &project.compositions[&hit.comp];
+        // Markers aren't art, so their reach doesn't matter.
+        let picker = pick::Picker::new(comp, self.renderer.typesetter(), 0.0);
+        let (node, path) = picker.fillable(&shown.scene, hit.point, PICK_SLOP * hit.per_pixel)?;
+        Some((hit.comp, node, path))
+    }
+
+    /// A press with the Bucket (DE-6): gives the path there the current
+    /// fill, as one entry. The selection stays.
+    fn pour(&mut self, at: PointerAt) -> Result<()> {
+        let command = self.fillable_at(at).and_then(|(comp, node, path)| {
+            edit::fill_path(self.host.project()?, comp, node, path, self.paint.fill)
+        });
+        if let Some(command) = command {
+            self.commit_shape(command, "the path couldn't be filled")?;
+        }
+        Ok(())
+    }
+
     /// Picks as the select tool does, and starts nothing.
     fn pick_shape(&mut self, hit: &Hit, shift: bool) -> Result<()> {
         match self.pick_on_press(hit, shift) {
@@ -903,14 +930,19 @@ impl Stage {
         Ok(())
     }
 
-    /// Commits an edit of a shape's points (the stage is the document's
-    /// only writer, ADR 0004): whether it was made.
+    /// Commits an edit of a shape's points: whether it was made.
     fn commit_points(&mut self, command: Command) -> Result<bool> {
+        self.commit_shape(command, "the points couldn't be edited")
+    }
+
+    /// Commits an edit of a shape's drawing (the stage is the document's
+    /// only writer, ADR 0004): whether it was made. `failed` is logged if not.
+    fn commit_shape(&mut self, command: Command, failed: &str) -> Result<bool> {
         self.dirty = true;
         let result = self.host.commit(&Entry::Do(command));
         self.renderer.clear_cache();
         let made = result.is_ok();
-        self.send(&result.unwrap_or_else(|e| ToTools::Log(format!("the points couldn't be edited: {e}"))))?;
+        self.send(&result.unwrap_or_else(|e| ToTools::Log(format!("{failed}: {e}"))))?;
         Ok(made)
     }
 
@@ -933,6 +965,7 @@ impl Stage {
     fn hover_at(&self, at: PointerAt) -> Option<NodeId> {
         match self.tool {
             Tool::Points if self.grab_at(at).is_some() => None,
+            Tool::Bucket => self.fillable_at(at).map(|(_, node, _)| node),
             tool if tool.makes() => None,
             _ => self.hit(at).and_then(|hit| hit.node),
         }
@@ -976,6 +1009,10 @@ impl Stage {
                 None if self.hover.is_some() => CursorKind::Pointer,
                 None => CursorKind::Default,
             });
+        }
+        if self.tool == Tool::Bucket {
+            let paints = self.fillable_at(at).is_some();
+            return self.set_cursor(if paints { CursorKind::Crosshair } else { CursorKind::Default });
         }
         let Some(hit) = self.hit(at) else { return Ok(()) };
         let grip = self.selection_handles().and_then(|(handles, _)| {

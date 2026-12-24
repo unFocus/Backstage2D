@@ -218,7 +218,7 @@ What the runtime does is in the specs: [game runtime](docs/specs/game-runtime.md
   folder), after the payload in movies, in `ToStage::Load`, in the
   renderer's `Frame.assets`, and in the editor's `WorkingCopy`.
 - Protocol changes show up in the insta wire snapshot. Bump
-  `PROTOCOL_VERSION` (now 20) with them.
+  `PROTOCOL_VERSION` (now 21) with them.
 - Core types never go through postcard directly: they skip default fields,
   which postcard can't read back. In protocol messages, document data uses
   `#[serde(with = "ron_text")]` or a `Snapshot` (the project's files).

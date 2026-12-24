@@ -174,6 +174,11 @@ belong to the path while there is one (Enter, Escape, Backspace, undo, and
 redo). The editor turns those, and the options bar's buttons, into
 `ToStage::Pen`.
 
+Since 2026-12-24 the Bucket (DE-6) paints with the same current fill.
+`ToStage::Paint` therefore carries the fill's colour and, apart from it,
+whether new shapes get one (protocol v21): the Bucket has a colour also when
+they don't.
+
 ## Addendum (2026-12-19): the zoom is edit state, and the stage fits it
 What of the stage the section shows (EP-18) is session state like the tool:
 the editor owns it and the stage mirrors it with `ToStage::Zoom` (protocol

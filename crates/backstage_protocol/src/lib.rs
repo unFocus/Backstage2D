@@ -28,7 +28,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
 /// Bumped on any incompatible change to the messages below.
-pub const PROTOCOL_VERSION: u32 = 20;
+pub const PROTOCOL_VERSION: u32 = 21;
 
 /// Upper bound on a single control message, to reject garbage early. Big
 /// enough for a project snapshot.
@@ -205,12 +205,22 @@ pub enum Tool {
     Line,
     /// Draw a path point by point (DE-2).
     Pen,
+    /// Give the path clicked the current fill (DE-6).
+    Bucket,
 }
 
 impl Tool {
     /// In the strip's order.
-    pub const ALL: [Tool; 7] =
-        [Tool::Select, Tool::Points, Tool::Rectangle, Tool::Ellipse, Tool::Line, Tool::Pen, Tool::Light];
+    pub const ALL: [Tool; 8] = [
+        Tool::Select,
+        Tool::Points,
+        Tool::Rectangle,
+        Tool::Ellipse,
+        Tool::Line,
+        Tool::Pen,
+        Tool::Bucket,
+        Tool::Light,
+    ];
 
     /// What it draws, if it draws across a drag.
     pub fn figure(self) -> Option<Figure> {
@@ -218,7 +228,7 @@ impl Tool {
             Tool::Rectangle => Some(Figure::Rectangle),
             Tool::Ellipse => Some(Figure::Ellipse),
             Tool::Line => Some(Figure::Line),
-            Tool::Select | Tool::Points | Tool::Pen | Tool::Light => None,
+            Tool::Select | Tool::Points | Tool::Pen | Tool::Bucket | Tool::Light => None,
         }
     }
 
@@ -589,11 +599,12 @@ mod tests {
                 ),
             proptest::sample::select(Tool::ALL.to_vec()).prop_map(ToStage::Tool),
             // Colours travel as files keep them: 8 bits a channel.
-            (any::<Option<[u8; 4]>>(), any::<[u8; 4]>(), any::<bool>(), 0.0f32..1e3).prop_map(
-                |(fill, stroke, outlined, width)| {
+            (any::<([u8; 4], bool)>(), any::<[u8; 4]>(), any::<bool>(), 0.0f32..1e3).prop_map(
+                |((fill, filled), stroke, outlined, width)| {
                     let color = |[r, g, b, a]: [u8; 4]| backstage_core::Color::rgba8(r, g, b, a);
                     ToStage::Paint(DrawPaint {
-                        fill: fill.map(color),
+                        fill: color(fill),
+                        filled,
                         stroke: color(stroke),
                         outlined,
                         width,
@@ -868,11 +879,12 @@ mod tests {
             ToStage::Tool(Tool::Ellipse),
             ToStage::Tool(Tool::Line),
             ToStage::Tool(Tool::Pen),
+            ToStage::Tool(Tool::Bucket),
             ToStage::Pen(PenAction::Finish),
             ToStage::Pen(PenAction::Close),
             ToStage::Pen(PenAction::RemoveLast),
             ToStage::Paint(DrawPaint::default()),
-            ToStage::Paint(DrawPaint { fill: None, outlined: false, width: 2.5, ..Default::default() }),
+            ToStage::Paint(DrawPaint { filled: false, outlined: false, width: 2.5, ..Default::default() }),
             ToStage::Zoom { id: 300, zoom: Zoom::At { center: (275.0, 200.5), scale: 8.0 } },
         ] {
             out += &format!("{msg:?} => {}\n", hex(&msg));

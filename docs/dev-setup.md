@@ -226,8 +226,8 @@ starts, the files of any owner whose lock is free (a process that died).
   The numeric keypad's +, -, 0, and 1 work too.
   The view bar at the stage's bottom right has these too, and the preview
   light.
-- **V / A / R / O / N / P / L:** the tool strip at the stage's left edge:
-  Select, Points, Rectangle, Ellipse, Line, Pen, or Light.
+- **V / A / R / O / N / P / K / L:** the tool strip at the stage's left edge:
+  Select, Points, Rectangle, Ellipse, Line, Pen, Bucket, or Light.
 - **Delete** (or Backspace), with the Points tool and the stage focused:
   deletes the selected points.
 - **While a path is being drawn** with the Pen tool, **Enter** or **Escape**

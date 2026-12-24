@@ -409,11 +409,14 @@ impl Figure {
     }
 }
 
-/// What new shapes are painted with: the editor's current fill and stroke.
+/// The editor's current fill and stroke: what new shapes are painted with, and
+/// the Bucket's fill.
 /// Every field is always written, so it can travel in postcard.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct DrawPaint {
-    pub fill: Option<Color>,
+    pub fill: Color,
+    /// New shapes get the fill. The Bucket always paints it.
+    pub filled: bool,
     pub stroke: Color,
     /// Rectangles and ellipses get the stroke. A line always does.
     pub outlined: bool,
@@ -423,8 +426,8 @@ pub struct DrawPaint {
 
 impl Default for DrawPaint {
     fn default() -> Self {
-        let fill = Some(Color::rgb8(0xcc, 0xcc, 0xcc));
-        Self { fill, stroke: Color::BLACK, outlined: true, width: 1.0 }
+        let fill = Color::rgb8(0xcc, 0xcc, 0xcc);
+        Self { fill, filled: true, stroke: Color::BLACK, outlined: true, width: 1.0 }
     }
 }
 
@@ -434,7 +437,7 @@ impl DrawPaint {
     fn on(&self, line: bool) -> (Option<Paint>, Option<Stroke>) {
         let width = if self.width.is_finite() && self.width > 0.0 { self.width } else { 1.0 };
         let current = Some(Stroke::solid(self.stroke, width));
-        match self.fill.map(Paint::Solid) {
+        match self.filled.then_some(Paint::Solid(self.fill)) {
             _ if line => (None, current),
             fill if self.outlined => (fill, current),
             None => (None, Some(Stroke::solid(Color::BLACK, 1.0))),
@@ -611,6 +614,29 @@ pub fn edit_points(project: &Project, comp: CompId, node: NodeId, edit: &PointEd
     Some(Command::SetNodeKind { comp, node, kind })
 }
 
+/// Gives path `path` of shape `node` the solid fill `color` (DE-6), keeping
+/// its stroke, material, and the shape's relief: a `SetNodeKind`, or `None`
+/// if it has that fill already, or there's no such path.
+pub fn fill_path(
+    project: &Project,
+    comp: CompId,
+    node: NodeId,
+    path: usize,
+    color: Color,
+) -> Option<Command> {
+    let NodeKind::Shape(shape) = &project.compositions.get(&comp)?.nodes.get(&node)?.kind else {
+        return None;
+    };
+    // As files keep it: 8 bits a channel.
+    let has = |c: &Color| c.to_rgba8() == color.to_rgba8();
+    if matches!(&shape.paths.get(path)?.fill, Some(Paint::Solid(c)) if has(c)) {
+        return None;
+    }
+    let mut shape = shape.clone();
+    shape.paths[path].fill = Some(Paint::Solid(color));
+    Some(Command::SetNodeKind { comp, node, kind: Box::new(NodeKind::Shape(shape)) })
+}
+
 /// One command for several: `None` for none, the command itself for one.
 fn batch(mut commands: Vec<Command>) -> Option<Command> {
     match commands.len() {
@@ -678,6 +704,31 @@ mod tests {
     }
 
     #[test]
+    fn a_bucket_fills_one_path_and_undoes_exactly() {
+        let mut project = sample::bounce();
+        let ground = project.compositions.get_mut(&STAGE).unwrap().nodes.get_mut(&GROUND).unwrap();
+        let NodeKind::Shape(shape) = &mut ground.kind else { panic!() };
+        // A second path: an outline with no fill.
+        let outline = rect_path(Vec2::ZERO, Vec2::splat(10.0));
+        let stroke = Some(Stroke::solid(Color::BLACK, 2.0));
+        shape.paths.push(backstage_core::StyledPath::new(outline, None, stroke));
+        let before = shape.clone();
+        let red = Color::rgb8(0xff, 0, 0);
+        let command = fill_path(&project, STAGE, GROUND, 1, red).unwrap();
+        let mut after = project.clone();
+        let inverse = command.apply(&mut after).unwrap();
+        let mut expected = before;
+        expected.paths[1].fill = Some(Paint::Solid(red));
+        assert_eq!(after.compositions[&STAGE].nodes[&GROUND].kind, NodeKind::Shape(expected));
+        assert_eq!(fill_path(&after, STAGE, GROUND, 1, red), None, "it has it already");
+        inverse.apply(&mut after).unwrap();
+        assert_eq!(after, project);
+
+        assert_eq!(fill_path(&project, STAGE, GROUND, 2, red), None, "no such path");
+        assert_eq!(fill_path(&project, STAGE, FREE_BALL, 0, red), None, "not a shape");
+    }
+
+    #[test]
     fn new_lights_get_names_no_node_has() {
         let mut project = sample::bounce();
         let light = new_light(Vec2::splat(100.0));
@@ -718,7 +769,7 @@ mod tests {
         let project = sample::bounce();
         let id = NodeId::from_raw(0x11647);
         let (red, blue) = (Color::rgb8(0xff, 0, 0), Color::rgb8(0, 0, 0xff));
-        let paint = DrawPaint { fill: Some(red), stroke: blue, outlined: true, width: 3.0 };
+        let paint = DrawPaint { fill: red, filled: true, stroke: blue, outlined: true, width: 3.0 };
         let draw = |project: &Project, figure, ends| {
             draw_shape(project, STAGE, id, figure, ends, Affine2::IDENTITY, &paint)
         };
@@ -760,9 +811,9 @@ mod tests {
         };
         let red = Color::rgb8(0xff, 0, 0);
         let filled = DrawPaint { stroke: red, outlined: false, width: 9.0, ..DrawPaint::default() };
-        let bare = DrawPaint { fill: None, ..filled };
+        let bare = DrawPaint { filled: false, ..filled };
         let to = Vec2::new(10.0, 10.0);
-        assert_eq!(draw(Figure::Rectangle, to, &filled), Some((filled.fill.map(Paint::Solid), None)));
+        assert_eq!(draw(Figure::Rectangle, to, &filled), Some((Some(Paint::Solid(filled.fill)), None)));
         assert_eq!(draw(Figure::Rectangle, to, &bare), Some((None, Some(Stroke::solid(Color::BLACK, 1.0)))));
         // A line is all stroke, so it always has the current one.
         assert_eq!(draw(Figure::Line, to, &filled), Some((None, Some(Stroke::solid(red, 9.0)))));
@@ -789,7 +840,7 @@ mod tests {
         let id = NodeId::from_raw(0x11647);
         let world = Affine2::from_scale_angle_translation(Vec2::new(1.3, 0.5), 0.4, Vec2::new(20.0, -7.0));
         let red = Color::rgb8(0xff, 0, 0);
-        let paint = DrawPaint { fill: Some(red), width: 3.0, ..DrawPaint::default() };
+        let paint = DrawPaint { fill: red, width: 3.0, ..DrawPaint::default() };
         let stroke = Some(Stroke::solid(paint.stroke, 3.0));
         // Up to a rounded top and down again: the curve rises 30 of its
         // handles' 40.
@@ -863,7 +914,7 @@ mod tests {
         assert_eq!(draw(&bend, true, &filled), Some((true, None)));
         assert_eq!(draw(&bend, false, &filled), Some((false, stroke())), "open: a line");
         assert_eq!(draw(&flat, true, &filled), Some((false, stroke())), "encloses nothing");
-        let bare = DrawPaint { fill: None, ..filled };
+        let bare = DrawPaint { filled: false, ..filled };
         assert_eq!(draw(&bend, true, &bare), Some((false, Some(Stroke::solid(Color::BLACK, 1.0)))));
         assert_eq!(draw(&[], false, &filled), None);
         assert_eq!(draw(&bend[..1], false, &filled), None, "a lone point");
