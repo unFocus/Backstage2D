@@ -266,7 +266,10 @@ itself commits one `SetNodeKind`.
   node, so the stage looks for the path hit, not only the node.
 - **What it can paint differs from what a click picks.** A closed path counts
   without a fill, or an outline could never be filled. An open one without a
-  fill doesn't: it's a line, and a fill would cover its curves.
+  fill doesn't: it's a line, and a fill would cover its curves. Contours are
+  judged one by one, and a closed one that encloses nothing is a line too.
+- **A path with no paint lets the click through,** as it does for Select:
+  filling something unseen would cover what was clicked.
 - **Art of another composition is in the way,** rather than let through:
   painting something hidden under what was clicked would surprise. Entering
   the instance paints its art.

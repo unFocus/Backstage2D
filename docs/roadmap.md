@@ -505,6 +505,12 @@ its milestone or "Later".
   gradient, chosen in the options bar, and the Bucket fits it to the path
   clicked as Properties does (`set_kind` in `backstage_tools/src/paint.rs`),
   with a stage protocol test.
+- **The Bucket fills a path's open contours along with its closed ones**
+  (`fill_path` in `backstage_edit/src/edit.rs`, DE-6): a fill belongs to the
+  whole path, so filling a closed outline also covers an open curve stored in
+  the same path (imported art can have these). Done: only the closed contours
+  are filled, the open ones moving to a path of their own with the same
+  stroke and with relief kept, in one undoable entry, with tests.
 - **Flipbook drawings' paints can't be edited** (`PaintSlot::build` in
   `backstage_tools/src/paint.rs`): Properties shows a shape's fills and
   strokes only. Done: it edits the drawing shown at the playhead, with tests.

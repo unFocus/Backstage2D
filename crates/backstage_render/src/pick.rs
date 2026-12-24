@@ -96,9 +96,11 @@ fn strokes(styled: &StyledPath, p: Vec2, slop: f32) -> bool {
 }
 
 /// The path of a shape that a fill bucket at stage point `p` paints (DE-6):
-/// the topmost one that covers `p`, filled or not, by its fill rule, or whose
-/// stroke is within `slop` stage units. An open path without a fill is a
-/// line, and lets the click through. `None` for anything but a shape.
+/// the topmost one that covers `p`, by its fill rule, or whose stroke is
+/// within `slop` stage units. A path with only a stroke counts where its
+/// closed contours do: the open ones, and those enclosing nothing, are lines,
+/// and let the click through, as a path with no paint does. `None` for
+/// anything but a shape.
 pub fn fillable_path(item: &DrawItem, p: Vec2, slop: f32) -> Option<usize> {
     let &DrawContent::Shape(shape) = &item.content else { return None };
     let det = item.transform.matrix2.determinant();
@@ -108,9 +110,44 @@ pub fn fillable_path(item: &DrawItem, p: Vec2, slop: f32) -> Option<usize> {
     let local = item.transform.inverse().transform_point2(p);
     let slop = slop / det.abs().sqrt();
     shape.paths.iter().rposition(|styled| {
-        let fillable = styled.fill.is_some() || styled.path.contains(&PathCmd::Close);
-        fillable && (covers(styled, local) || strokes(styled, local, slop))
+        let hit = |styled: &StyledPath| covers(styled, local) || strokes(styled, local, slop);
+        match (&styled.fill, &styled.stroke) {
+            (Some(_), _) => hit(styled),
+            (None, Some(_)) => hit(&StyledPath { path: enclosing(&styled.path), ..styled.clone() }),
+            (None, None) => false,
+        }
     })
+}
+
+/// The contours of `path` that are closed and enclose something.
+fn enclosing(path: &[PathCmd]) -> Vec<PathCmd> {
+    path.chunk_by(|_, next| !matches!(next, PathCmd::MoveTo(_)))
+        .filter(|contour| contour.contains(&PathCmd::Close) && !flat(contour))
+        .flatten()
+        .copied()
+        .collect()
+}
+
+/// Whether a contour's points and handles all lie on one line (to within a
+/// ten-thousandth of its length), so it encloses nothing.
+fn flat(contour: &[PathCmd]) -> bool {
+    let points: Vec<Vec2> = contour
+        .iter()
+        .flat_map(|cmd| match *cmd {
+            PathCmd::MoveTo(p) | PathCmd::LineTo(p) => vec![p],
+            PathCmd::QuadTo(a, p) => vec![a, p],
+            PathCmd::CubicTo(a, b, p) => vec![a, b, p],
+            PathCmd::Close => vec![],
+        })
+        .collect();
+    let Some(&first) = points.first() else { return true };
+    let far = points
+        .iter()
+        .map(|p| *p - first)
+        .max_by(|a, b| a.length_squared().total_cmp(&b.length_squared()))
+        .unwrap_or_default();
+    let along = far.normalize_or_zero();
+    points.iter().all(|p| along.perp_dot(*p - first).abs() <= far.length() * 1e-4)
 }
 
 /// Distance from `p` to the nearest point on `path`'s outline.
@@ -268,6 +305,49 @@ mod tests {
         let holed = item(&holed, Affine2::IDENTITY);
         assert_eq!(fillable_path(&holed, Vec2::splat(5.0), 0.0), None, "a hole isn't the path's");
         assert_eq!(fillable_path(&holed, Vec2::new(1.0, 5.0), 0.0), Some(0));
+    }
+
+    /// What a bucket finds at (`x`, `y`) with `path` over a red box.
+    fn bucket_over_a_box(path: Vec<PathCmd>, stroke: Option<Stroke>, x: f32, y: f32) -> Option<usize> {
+        use backstage_core::shape::rect_path;
+        let shape = Shape {
+            paths: vec![
+                StyledPath::new(rect_path(Vec2::ZERO, Vec2::splat(50.0)), red(), None),
+                StyledPath::new(path, None, stroke),
+            ],
+            relief: Vec::new(),
+        };
+        fillable_path(&item(&shape, Affine2::IDENTITY), Vec2::new(x, y), 1.0)
+    }
+
+    #[test]
+    fn a_bucket_ignores_paths_with_no_paint() {
+        let path = backstage_core::shape::rect_path(Vec2::ZERO, Vec2::splat(20.0));
+        assert_eq!(bucket_over_a_box(path.clone(), None, 10.0, 10.0), Some(0));
+        let stroke = Some(Stroke::solid(Color::BLACK, 2.0));
+        assert_eq!(bucket_over_a_box(path, stroke, 10.0, 10.0), Some(1));
+    }
+
+    #[test]
+    fn a_bucket_lets_open_contours_beside_closed_ones_through() {
+        let mut path = backstage_core::shape::rect_path(Vec2::ZERO, Vec2::splat(10.0));
+        path.push(PathCmd::MoveTo(Vec2::new(20.0, 0.0)));
+        path.push(PathCmd::CubicTo(Vec2::new(20.0, 20.0), Vec2::new(40.0, 20.0), Vec2::new(40.0, 0.0)));
+        let at = |x, y| bucket_over_a_box(path.clone(), Some(Stroke::solid(Color::BLACK, 2.0)), x, y);
+        assert_eq!(at(5.0, 5.0), Some(1), "in the closed one");
+        assert_eq!(at(30.0, 5.0), Some(0), "in the open one's mouth");
+        assert_eq!(at(30.0, 15.0), Some(0), "on the open one's stroke");
+    }
+
+    #[test]
+    fn a_bucket_lets_closed_paths_that_enclose_nothing_through() {
+        let v = Vec2::new;
+        let line = vec![PathCmd::MoveTo(v(5.0, 5.0)), PathCmd::LineTo(v(35.0, 15.0)), PathCmd::Close];
+        let at = |path| bucket_over_a_box(path, Some(Stroke::solid(Color::BLACK, 2.0)), 20.0, 10.0);
+        assert_eq!(at(line.clone()), Some(0));
+        let mut bent = line;
+        bent.insert(2, PathCmd::LineTo(v(20.0, 30.0)));
+        assert_eq!(at(bent), Some(1), "a triangle does enclose something");
     }
 
     #[test]
