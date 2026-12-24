@@ -1491,6 +1491,7 @@ fn the_bucket_fills_the_path_clicked() {
     let after = edits(&mut stage);
     assert_eq!(after.len(), 1, "nothing is picked: {after:?}");
     assert_eq!(filled(drag_commit(&after)), (ids::STAGE, ids::GROUND, Some(Paint::Solid(fill))));
+    stage.send(&ToStage::Pointer(PointerEvent::Leave)); // `edits` may have had the last frame.
     assert!(frames_show(&mut stage, ground, red));
     click(&mut stage, ground, Modifiers::default());
     assert_eq!(edits(&mut stage), [], "it has that fill already");
