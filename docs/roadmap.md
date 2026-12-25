@@ -490,6 +490,11 @@ its milestone or "Later".
   (with frame rendering kept for lavapipe and local Metal), and Windows and
   macOS CI run them.
 
+- **A line of many contours carves into as many relief layers**
+  (`grooves` in `backstage_edit/src/outline.rs`, DE-21): an inscription
+  drawn as one path gets a layer a stroke, and Properties edits their widths
+  and amounts one at a time. Done: the layers along one path can be edited
+  together, each change one entry, with tests.
 - **Flipbook drawings' points can't be edited** (`Target::of` in
   `backstage_stage/src/points.rs`): the Points tool takes shape nodes only.
   Done: it edits the drawing shown at the playhead, with a stage protocol
@@ -543,7 +548,7 @@ so artists work in the editor rather than in code. The direction is
 [ADR 0011](adr/0011-art-with-relief.md)'s editing decisions and
 [ADR 0013](adr/0013-authoring-and-runtime-graphs.md). In order, each planned
 on its own:
-- [ ] **SVG import and the look editor.** Imported paths land in groups
+- [x] **SVG import and the look editor.** Imported paths land in groups
   (DE-1); Properties edits a path's relief layers and material; a palette
   panel (DE-30); a preview light that follows the pointer, and the height,
   normals, and materials views (DE-50, DE-51); scene lighting in Properties
@@ -597,16 +602,12 @@ on its own:
     protocol v16). A click places a light, a drag sets its radius; lights
     show as suns with their radius and height as rings, pick over the art,
     and are edited in Properties.
-  - [ ] **The check:** remake a brick and the paddle in the editor (the
-    drawing spec's acceptance table). Tried 2026-12-18 with the paddle and
-    the stone brick: two SVGs, then everything else through the editor's
-    own panels and tools, saved as `samples/remade.bs2d` (a golden image
-    guards it). Beside the game's own under the same lighting, **the paddle
-    matches**; **the brick matches but for its scroll**, which shades only
-    its own pixels where the game's groove dents the stone around it. What
-    stood in the way is in the steps below: zoom, fills and strokes, and
-    grooves from lines. Done when the scroll is
-    carved as the game's is, and the sample is updated.
+  - [x] **The check:** remake a brick and the paddle in the editor (the
+    drawing spec's acceptance table): `samples/remade.bs2d`, guarded by a
+    golden image. Beside the game's own under the same lighting, both match
+    (the paddle since 2026-12-18; the brick since its scroll could be carved,
+    2026-12-25). What stood in the way became the steps below: zoom, fills
+    and strokes, and grooves from lines.
 - [x] **Stage zoom and pan** (EP-18): zoom at the pointer, pan, fit, and
   100%; entering a composition frames its art; handles and hit areas stay
   the same size on screen. The zoom is edit state the stage mirrors
@@ -641,15 +642,13 @@ on its own:
   - [x] **The fill bucket** (K, DE-6): a click gives the path there the
     current fill, a solid colour, as one entry. Protocol v21; decisions in
     the addenda of ADRs 0005 and 0006. Gradients are a loose end.
-- [ ] **Grooves and ridges from lines** (DE-21's second half): a relief
-  Line can't be made in the editor at all, and since an import makes each
-  path its own node, a body's relief can only start from its own outline.
-  Done: a line, drawn or imported, becomes a Line layer on the art beneath
-  it, also when the two are different nodes (by combining them into one
-  drawing, or by naming the other node: decided then), starting at its
-  stroke's width. The fields take hundredths (the scroll's 0.55 became 0.6).
-  Then the scroll, the ogham, the triskele, and the glass's reeds can all be
-  carved, and the check above is finished.
+- [x] **Grooves and ridges from lines** (DE-21, in part): Edit → Carve Lines
+  into Shape moves the selected lines, drawn or imported, into the filled
+  shape selected with them and carves each there, as one entry; Properties'
+  "Groove from path N" does it for a line already in the shape. A groove
+  starts at its stroke's width, follows its path's points, and is a ridge
+  with a positive amount. Relief fields take hundredths. Decisions in
+  [ADR 0006's addendum](adr/0006-on-stage-editing.md#addendum-2026-12-25-carving-lines).
 - [ ] **Combine shapes** (DE-3): union, subtract, and intersect, then a
   shape builder (DE-5): drag across regions to join or remove them. Results
   are saved as ordinary paths; subtraction that stays live (DE-11) waits,

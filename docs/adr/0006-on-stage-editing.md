@@ -275,3 +275,23 @@ itself commits one `SetNodeKind`.
   the instance paints its art.
 - **The selection stays,** so painting several paths in a row doesn't disturb
   what's being worked on.
+
+## Addendum (2026-12-25): carving lines
+Relief belongs to one shape, but a line drawn or imported is a node of its
+own. Edit → Carve Lines into Shape (DE-21) combines them: `carve_lines` in
+`backstage_edit` gives the body the lines' paths and grooves, and removes
+their nodes.
+
+- **Combined, rather than one node naming another.** A shape's relief stays
+  its own data, so the file format, the bake, and its cache don't change, and
+  the brick breaker's own bricks are built this way. The cost: a carved line
+  is no longer a node to move, only points to edit.
+- **The body is selected, not guessed.** What lies under a line can be several
+  shapes, and carving the wrong one would be easy to miss.
+- **What a path can't hold is refused** (keys, opacity, a colour transform, a
+  blend mode, children), rather than dropped.
+- **Relief lines follow by matching too.** A line whose points are its path's
+  contour, flattened (`outline::lines`), is flattened again after an edit, and
+  goes when the contour does. That flattening is part of what files mean by
+  "the same line": changing `LINE_TOLERANCE` would leave the grooves saved
+  before it where they are when their paths are edited.

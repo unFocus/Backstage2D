@@ -8,7 +8,8 @@
 //! - **Corner or smooth is worked out, not stored:** a point is smooth when
 //!   both its handles are there and lie on one line through it.
 //! - **Relief follows:** a relief layer whose outline is the path's gets
-//!   the same edit; one that already differs is left alone.
+//!   the same edit, and so does a line along one of its contours
+//!   ([`lines`]); one that already differs is left alone.
 //! - Edits that move points keep the structure (how many contours and
 //!   points there are), and those that add or remove them don't move the
 //!   rest, so an edit can be repeated on other versions of a drawing.
@@ -29,6 +30,11 @@ const ROUNDING: f32 = 0.015;
 /// Bending holds an edge no nearer its ends than this: closer, the handles
 /// would fly off to keep up.
 const BEND_REACH: f32 = 0.15;
+
+/// How far a relief line may stray from its curve, in local units.
+const LINE_TOLERANCE: f32 = 0.05;
+/// How deep a new groove is, for how wide it is.
+const GROOVE_DEPTH: f32 = 1.5;
 
 /// The edge from one point to the next.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -358,6 +364,25 @@ impl Contour {
             || (self.closed && self.points.len() == 2 && self.edges.iter().all(|e| *e == Edge::Line))
     }
 
+    /// The points of a relief line along the contour: its own, and enough
+    /// between them to follow its curves. A closed one comes back to its
+    /// start. `None` with no edges, as there's no line.
+    fn line(&self) -> Option<Vec<Vec2>> {
+        let mut points = vec![*self.points.first()?];
+        for i in 0..self.edges.len() {
+            let p = self.curve(i);
+            if !self.is_line(i) {
+                // The most a cubic strays from `steps` even chords is
+                // 3/4 of this turn over `steps` squared.
+                let turn = (p[0] - 2.0 * p[1] + p[2]).length().max((p[1] - 2.0 * p[2] + p[3]).length());
+                let steps = (0.75 * turn / LINE_TOLERANCE).sqrt().ceil().clamp(1.0, 256.0) as usize;
+                points.extend((1..steps).map(|s| along(p, s as f32 / steps as f32)));
+            }
+            points.push(p[3]);
+        }
+        (points.len() > 1).then_some(points)
+    }
+
     fn write(&self, out: &mut Vec<PathCmd>) {
         let Some(&start) = self.points.first() else { return };
         out.push(PathCmd::MoveTo(start));
@@ -461,6 +486,26 @@ impl Outline {
     }
 }
 
+/// The points of a relief line along each of `path`'s contours that has an
+/// edge.
+pub fn lines(path: &[PathCmd]) -> Vec<Vec<Vec2>> {
+    Outline::of(path).contours.iter().filter_map(Contour::line).collect()
+}
+
+/// Whether relief line `points` runs along `line`, one of [`lines`]'.
+pub fn same_line(points: &[Vec2], line: &[Vec2]) -> bool {
+    points.len() == line.len() && points.iter().zip(line).all(|(a, b)| a.distance(*b) <= SAME)
+}
+
+/// Relief that carves `path`'s stroke, `width` wide, as a groove (DE-21):
+/// one line for each contour, to the hundredth Properties shows.
+pub fn grooves(path: &[PathCmd], width: f32) -> Vec<ReliefLayer> {
+    let hundredths = |v: f32| (v * 100.0).round() / 100.0;
+    let width = hundredths(width).max(0.01);
+    let amount = -hundredths(width * GROOVE_DEPTH);
+    lines(path).into_iter().map(|points| ReliefLayer::Line { points, width, amount }).collect()
+}
+
 /// How many points each contour of each path has: equal for two shapes
 /// when a [`PointId`] of one names the same point of the other.
 pub fn structure(shape: &Shape) -> Vec<Vec<usize>> {
@@ -541,20 +586,38 @@ pub fn edited(shape: &Shape, edit: &PointEdit) -> Option<Shape> {
     let mut out = shape.clone();
     let mut gone = Vec::new();
     for (path, mut outline) in outlines {
-        if matches!(edit, PointEdit::Delete { .. }) {
+        let deletes = matches!(edit, PointEdit::Delete { .. });
+        let before = &shape.paths[path].path;
+        // Each contour's line, and what becomes of it.
+        let lines: Vec<_> = Outline::of(before)
+            .contours
+            .iter()
+            .zip(&outline.contours)
+            .filter_map(|(old, new)| {
+                Some((old.line()?, if deletes && new.is_spent() { None } else { new.line() }))
+            })
+            .collect();
+        if deletes {
             outline.contours.retain(|c| !c.is_spent());
         }
-        let (before, after) = (&shape.paths[path].path, outline.path());
+        let after = outline.path();
         if after.is_empty() {
             gone.push(path);
         }
-        for layer in &mut out.relief {
-            if let Some(outline) = outline_mut(layer)
+        out.relief.retain_mut(|layer| {
+            if let ReliefLayer::Line { points, .. } = layer {
+                match lines.iter().find(|(old, _)| same_line(points, old)) {
+                    Some((_, Some(new))) => points.clone_from(new),
+                    Some((_, None)) => return false,
+                    None => {}
+                }
+            } else if let Some(outline) = outline_mut(layer)
                 && outline == before
             {
                 outline.clone_from(&after);
             }
-        }
+            true
+        });
         out.paths[path].path = after;
     }
     if !gone.is_empty() {
@@ -658,6 +721,54 @@ mod tests {
         let ReliefLayer::Soft { path, .. } = &after.relief[0] else { panic!() };
         assert_eq!(*path, after.paths[0].path);
         assert_eq!(after.relief[1], circle().relief[1], "a layer of its own outline stays");
+    }
+
+    #[test]
+    fn a_line_follows_its_contours_curves() {
+        let path = circle().paths[0].path.clone();
+        let line = &lines(&path)[0];
+        assert!(line.first().unwrap().distance(*line.last().unwrap()) < 1e-3, "back to its start");
+        // Neither the points nor the chords between them stray.
+        for pair in line.windows(2) {
+            for p in [pair[0], pair[0].midpoint(pair[1])] {
+                assert!((p.length() - 10.0).abs() < 2.0 * LINE_TOLERANCE, "{p}");
+            }
+        }
+        let square = lines(&square().paths[0].path);
+        assert_eq!(square, [[v(0.0, 0.0), v(10.0, 0.0), v(10.0, 10.0), v(0.0, 10.0), v(0.0, 0.0)]]);
+        let dot = [PathCmd::MoveTo(v(1.0, 1.0))];
+        assert!(lines(&dot).is_empty(), "no edge, no line");
+        let open = [PathCmd::MoveTo(v(0.0, 0.0)), PathCmd::LineTo(v(4.0, 0.0))];
+        let groove = ReliefLayer::Line { points: vec![v(0.0, 0.0), v(4.0, 0.0)], width: 0.55, amount: -0.83 };
+        assert_eq!(grooves(&[&dot[..], &open].concat(), 0.55), [groove]);
+    }
+
+    #[test]
+    fn grooves_follow_their_contours() {
+        // Two contours, carved, and a line of its own.
+        let mut path = ellipse_path(Vec2::ZERO, v(10.0, 10.0));
+        path.extend([PathCmd::MoveTo(v(30.0, 0.0)), PathCmd::LineTo(v(40.0, 0.0))]);
+        let mut shape = Shape::single(path.clone(), None, None);
+        shape.relief = grooves(&path, 1.0);
+        let own = ReliefLayer::Line { points: vec![v(1.0, 1.0), v(2.0, 2.0)], width: 1.0, amount: 1.0 };
+        shape.relief.push(own.clone());
+        let on = |contour, point| PointId { path: 0, contour, point };
+        let points = |layer: &ReliefLayer| match layer {
+            ReliefLayer::Line { points, .. } => points.clone(),
+            other => panic!("{other:?}"),
+        };
+
+        let bend = PointEdit::Bend { edge: on(0, 1), t: 0.5, delta: v(-3.0, 2.0) };
+        let after = edited(&shape, &bend).unwrap();
+        assert_eq!(points(&after.relief[0]), lines(&after.paths[0].path)[0]);
+        assert_ne!(after.relief[0], shape.relief[0]);
+        assert_eq!(after.relief[1..], shape.relief[1..], "the other contour's, and its own");
+
+        let moved = edited(&shape, &PointEdit::Move { points: vec![on(1, 1)], delta: v(0.0, 5.0) }).unwrap();
+        assert_eq!(points(&moved.relief[1]), [v(30.0, 0.0), v(40.0, 5.0)]);
+
+        let gone = edited(&shape, &PointEdit::Delete { points: vec![on(1, 0)] }).unwrap();
+        assert_eq!(gone.relief, [shape.relief[0].clone(), own], "a contour takes its groove with it");
     }
 
     #[test]

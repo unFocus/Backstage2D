@@ -731,7 +731,7 @@ pub enum PaintAsk {
 /// What a relief widget asks of the chosen layer.
 #[derive(Debug, Clone, Copy)]
 pub enum ReliefAsk {
-    Add(usize),
+    Add(usize, ReliefKind),
     Set(Measure, f64),
     Kind(u32),
     Move { earlier: bool },
@@ -1308,8 +1308,8 @@ struct ReliefWidgets {
     remove: gtk::Button,
     add: gtk::MenuButton,
     add_list: gtk::Box,
-    /// How many paths `add_list` offers.
-    add_paths: Cell<usize>,
+    /// The layers `add_list` offers: from which path, and of what kind.
+    adds: RefCell<Vec<(usize, ReliefKind)>>,
     kind_row: KeyRow,
     kind: gtk::DropDown,
     line: gtk::Label,
@@ -1319,7 +1319,7 @@ struct ReliefWidgets {
 }
 
 /// Decimals the relief fields show.
-const RELIEF_DIGITS: u32 = 1;
+const RELIEF_DIGITS: u32 = 2;
 
 /// Builds the relief section into `grid` from `row` on.
 fn relief_section(
@@ -1454,7 +1454,7 @@ fn relief_section(
         remove,
         add,
         add_list,
-        add_paths: Cell::new(0),
+        adds: RefCell::default(),
         kind_row,
         kind,
         line,
@@ -1498,13 +1498,16 @@ impl ReliefWidgets {
         self.later.set_sensitive(editable && chosen + 1 < slot.layers.len());
         self.remove.set_sensitive(editable && any);
         self.add.set_sensitive(editable);
-        if self.add_paths.get() != slot.paths {
-            self.add_paths.set(slot.paths);
+        let swells = (0..slot.paths).map(|path| (path, ReliefKind::Soft));
+        let grooves = slot.stroked.iter().map(|&path| (path, ReliefKind::Line));
+        let adds: Vec<_> = swells.chain(grooves).collect();
+        if *self.adds.borrow() != adds {
             while let Some(child) = self.add_list.first_child() {
                 self.add_list.remove(&child);
             }
-            for path in 0..slot.paths {
-                let item = gtk::Button::with_label(&format!("Soft swell from path {}", path + 1));
+            for &(path, kind) in &adds {
+                let what = if kind == ReliefKind::Line { "Groove" } else { "Soft swell" };
+                let item = gtk::Button::with_label(&format!("{what} from path {}", path + 1));
                 item.add_css_class("flat");
                 if let Some(label) = item.child() {
                     label.set_halign(gtk::Align::Start);
@@ -1512,10 +1515,11 @@ impl ReliefWidgets {
                 let (s, add) = (self.sender.clone(), self.add.clone());
                 item.connect_clicked(move |_| {
                     add.popdown();
-                    s.input(PropertiesMsg::Relief(ReliefAsk::Add(path)));
+                    s.input(PropertiesMsg::Relief(ReliefAsk::Add(path, kind)));
                 });
                 self.add_list.append(&item);
             }
+            *self.adds.borrow_mut() = adds;
         }
 
         if let Some(layer) = layer {
@@ -2313,9 +2317,7 @@ impl SimpleComponent for Properties {
                 let index = self.chosen_layer(view.id, slot);
                 let layer = slot.layers.get(index);
                 let (edit, then) = match ask {
-                    ReliefAsk::Add(path) => {
-                        (ReliefEdit::Add { path, kind: ReliefKind::Soft }, slot.layers.len())
-                    }
+                    ReliefAsk::Add(path, kind) => (ReliefEdit::Add { path, kind }, slot.layers.len()),
                     ReliefAsk::Set(measure, value) => {
                         let Some(&(_, old)) =
                             layer.and_then(|l| l.measures.iter().find(|(m, _)| *m == measure))

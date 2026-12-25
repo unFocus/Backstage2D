@@ -5,8 +5,8 @@
 //! the whole shape, which undoes exactly. The model and the edits are plain
 //! data, tested without GTK; [`crate::properties`] shows them.
 
-use backstage_core::{CompId, NodeId, NodeKind, PathCmd, Project, ReliefLayer, Shape, Vec2};
-use backstage_edit::{Command, Entry};
+use backstage_core::{CompId, NodeId, NodeKind, PathCmd, Project, ReliefLayer, Shape, StyledPath, Vec2};
+use backstage_edit::{Command, Entry, outline};
 
 /// A relief layer's kind, in the order the kind dropdown lists them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -151,8 +151,10 @@ pub struct LayerView {
 pub struct ReliefSlot {
     /// In the order they apply: each over the ones before it.
     pub layers: Vec<LayerView>,
-    /// How many paths the shape has, for "From path N" in the Add menu.
+    /// How many paths the shape has, for "Soft swell from path N" in the Add menu.
     pub paths: usize,
+    /// The paths with a stroke, for "Groove from path N".
+    pub stroked: Vec<usize>,
     /// Whether the edited composition is drawn lit; unlit, relief doesn't show.
     pub lit: bool,
 }
@@ -167,7 +169,9 @@ impl ReliefSlot {
         }
         let layers =
             shape.relief.iter().enumerate().map(|(i, layer)| LayerView::build(shape, i, layer)).collect();
-        Some(ReliefSlot { layers, paths: shape.paths.len(), lit: project.lighting_for(None, comp).is_some() })
+        let stroked = (0..shape.paths.len()).filter(|&i| shape.paths[i].stroke.is_some()).collect();
+        let lit = project.lighting_for(None, comp).is_some();
+        Some(ReliefSlot { layers, paths: shape.paths.len(), stroked, lit })
     }
 }
 
@@ -181,8 +185,15 @@ impl LayerView {
                 Some(i) => format!("path {}", i + 1),
                 None => "own outline".to_owned(),
             },
-            ReliefLayer::Line { points, .. } if points.len() == 1 => "1 point".to_owned(),
-            ReliefLayer::Line { points, .. } => format!("{} points", points.len()),
+            ReliefLayer::Line { points, .. } => {
+                let along =
+                    |p: &StyledPath| outline::lines(&p.path).iter().any(|l| outline::same_line(points, l));
+                match (shape.paths.iter().position(along), points.len()) {
+                    (Some(i), _) => format!("path {}", i + 1),
+                    (None, 1) => "1 point".to_owned(),
+                    (None, n) => format!("{n} points"),
+                }
+            }
         };
         LayerView {
             kind,
@@ -195,7 +206,8 @@ impl LayerView {
 /// A change to a shape's relief, as Properties asks for it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ReliefEdit {
-    /// A new layer on top, from path `path`'s outline.
+    /// A new layer on top, from path `path`'s outline; or for a line, one
+    /// along each of its contours, carving its stroke as a groove.
     Add {
         path: usize,
         kind: ReliefKind,
@@ -235,8 +247,12 @@ fn apply(shape: &mut Shape, edit: ReliefEdit) -> Option<()> {
     let layers = &mut shape.relief;
     match edit {
         ReliefEdit::Add { path, kind } => {
-            let outline = shape.paths.get(path)?.path.clone();
-            layers.push(new_layer(outline, kind)?);
+            let path = shape.paths.get(path)?;
+            if kind == ReliefKind::Line {
+                layers.extend(outline::grooves(&path.path, path.stroke.as_ref()?.width));
+            } else {
+                layers.push(new_layer(path.path.clone(), kind)?);
+            }
         }
         ReliefEdit::Set { index, measure, value } => {
             if !value.is_finite() {
@@ -270,7 +286,7 @@ fn apply(shape: &mut Shape, edit: ReliefEdit) -> Option<()> {
 fn new_layer(outline: Vec<PathCmd>, kind: ReliefKind) -> Option<ReliefLayer> {
     let (lo, hi) = control_box(&outline);
     let size = hi - lo;
-    // To the tenth Properties shows, so the field shows it exactly.
+    // A tenth is plenty for a default.
     let reach = ((size.x.min(size.y) / 4.0 * 10.0).round() / 10.0).max(1.0);
     Some(match kind {
         ReliefKind::Solid => ReliefLayer::Solid { path: outline, level: 0.0, lift: 4.0, dome: reach },
@@ -393,14 +409,31 @@ mod tests {
             None
         );
         let line = ReliefEdit::Add { path: 0, kind: ReliefKind::Line };
-        assert_eq!(relief_edit(&project, STAGE, GROUND, line), None, "a line needs points");
+        assert_eq!(relief_edit(&project, STAGE, GROUND, line), None, "a groove needs a stroke");
+    }
+
+    #[test]
+    fn a_stroked_path_is_carved_as_a_groove() {
+        let mut project = sample::lit();
+        let ground = project.compositions.get_mut(&STAGE).unwrap().nodes.get_mut(&GROUND).unwrap();
+        let NodeKind::Shape(shape) = &mut ground.kind else { panic!() };
+        let path = vec![PathCmd::MoveTo(Vec2::ZERO), PathCmd::LineTo(Vec2::new(9.0, 0.0))];
+        let stroke = backstage_core::Stroke::solid(backstage_core::Color::BLACK, 0.55);
+        shape.paths.push(StyledPath::new(path, None, Some(stroke)));
+        let slot =
+            |p: &Project| ReliefSlot::build(p, STAGE, &p.compositions[&STAGE].nodes[&GROUND].kind).unwrap();
+        assert_eq!(slot(&project).stroked, [1], "not the ground itself, which has only a fill");
+        let after = edited(&project, GROUND, ReliefEdit::Add { path: 1, kind: ReliefKind::Line });
+        let layer = &slot(&after).layers[15];
+        assert_eq!(layer.label, "16 · Line · path 2");
+        assert_eq!(layer.measures, [(Measure::Width, 0.55), (Measure::Amount, -0.83)]);
     }
 
     #[test]
     fn a_new_layers_reach_is_what_its_field_shows() {
         let outline = backstage_core::shape::rect_path(Vec2::new(0.0, 0.0), Vec2::new(45.0, 80.0));
         let Some(ReliefLayer::Soft { width, .. }) = new_layer(outline, ReliefKind::Soft) else { panic!() };
-        assert_eq!(width, 11.3, "45 / 4 is 11.25, which a one-decimal field can't show");
+        assert_eq!(width, 11.3, "45 / 4, to a tenth");
         let dot = vec![PathCmd::MoveTo(Vec2::new(3.0, 3.0))];
         let Some(ReliefLayer::Over { dome, .. }) = new_layer(dot, ReliefKind::Over) else { panic!() };
         assert_eq!(dome, 1.0, "at least 1");

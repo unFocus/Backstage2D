@@ -483,7 +483,7 @@ pub fn draw_shape(
 }
 
 /// `path` with each of its points and control points through `to`.
-fn mapped(path: Vec<PathCmd>, to: impl Fn(Vec2) -> Vec2) -> Vec<PathCmd> {
+pub(crate) fn mapped(path: Vec<PathCmd>, to: impl Fn(Vec2) -> Vec2) -> Vec<PathCmd> {
     path.into_iter()
         .map(|cmd| match cmd {
             PathCmd::MoveTo(p) => PathCmd::MoveTo(to(p)),

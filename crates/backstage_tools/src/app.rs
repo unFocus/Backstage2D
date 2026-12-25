@@ -156,6 +156,7 @@ relm4::new_stateless_action!(ZoomActualAction, WinActions, "zoom-actual");
 relm4::new_stateless_action!(ZoomFitAction, WinActions, "zoom-fit");
 relm4::new_stateless_action!(UndoAction, WinActions, "undo");
 relm4::new_stateless_action!(RedoAction, WinActions, "redo");
+relm4::new_stateless_action!(CarveAction, WinActions, "carve");
 relm4::new_stateless_action!(FullscreenAction, WinActions, "fullscreen");
 
 /// The action that gives the stage the focus. In no menu: a panel's fields
@@ -320,6 +321,8 @@ pub enum AppMsg {
     Points(PointsAction),
     /// A button of the Pen tool.
     Pen(PenAction),
+    /// Carve the selected lines into the filled shape selected with them.
+    Carve,
     /// Delete or Backspace on the stage; `repeat` if it's held down.
     Delete {
         repeat: bool,
@@ -885,6 +888,7 @@ impl SimpleComponent for App {
                     None => {}
                 }
             }
+            AppMsg::Carve => self.carve_selection(),
             AppMsg::Paint(change) => {
                 if let Some(msg) = self.paint.set(change) {
                     self.supervisor.send(&msg);
@@ -1447,6 +1451,25 @@ impl App {
                 self.stage_view.grab_focus();
             }
             None => self.status = "Locked: unlock it in the timeline to delete it".into(),
+        }
+    }
+
+    /// Carves the selected lines into the filled shape selected with them,
+    /// as one entry, or says why it can't.
+    fn carve_selection(&mut self) {
+        if !self.stage_ready {
+            return;
+        }
+        let (Some(copy), Some(comp)) = (&self.copy, self.edited()) else { return };
+        let at = At { anim: self.playhead.animation, clock: self.playhead.clock(Instant::now()) };
+        match edit::carve_lines(copy.document().project(), comp, &at, &self.selection) {
+            Ok(carved) => {
+                self.submit(Entry::Do(carved.command));
+                self.status = "Carved: its depth is in Properties → Relief".into();
+                // The lines' nodes go; what they're in now stays selected.
+                self.select(Some(carved.body));
+            }
+            Err(why) => self.status = why.to_string(),
         }
     }
 
@@ -2778,7 +2801,8 @@ fn file_menu_sections(macos: bool) -> Vec<Vec<(&'static str, &'static str)>> {
 /// focused text field, which a popover menu can't reach, so the hamburger
 /// leaves them out.
 fn edit_menu_sections(macos: bool) -> Vec<Vec<(&'static str, &'static str)>> {
-    let mut sections = vec![vec![("Undo", "win.undo"), ("Redo", "win.redo")]];
+    let mut sections =
+        vec![vec![("Undo", "win.undo"), ("Redo", "win.redo")], vec![("Carve Lines into Shape", "win.carve")]];
     if macos {
         sections.push(vec![
             ("Cut", "clipboard.cut"),
@@ -2933,6 +2957,7 @@ fn register_file_actions(window: &gtk::ApplicationWindow, sender: &ComponentSend
     add_stateless::<ZoomOutAction>(window, sender, || AppMsg::Zoom(ZoomBy::Step(false)));
     add_stateless::<ZoomActualAction>(window, sender, || AppMsg::Zoom(ZoomBy::Actual));
     add_stateless::<ZoomFitAction>(window, sender, || AppMsg::ZoomFit);
+    add_stateless::<CarveAction>(window, sender, || AppMsg::Carve);
     window.add_action(&undo_action(window, sender, false));
     window.add_action(&undo_action(window, sender, true));
     // Undo and Redo follow the focus into and out of text fields.
@@ -3184,6 +3209,7 @@ mod tests {
             collect_sections(&edit),
             vec![
                 vec![("Undo".into(), "win.undo".into()), ("Redo".into(), "win.redo".into())],
+                vec![("Carve Lines into Shape".into(), "win.carve".into())],
                 vec![
                     ("Cut".into(), "clipboard.cut".into()),
                     ("Copy".into(), "clipboard.copy".into()),
@@ -3243,7 +3269,13 @@ mod tests {
         let file = bar.item_link(0, "submenu").expect("File submenu");
         assert_eq!(collect_sections(&file), strings(&file_menu_sections(false)));
         let edit = bar.item_link(1, "submenu").expect("Edit submenu");
-        assert_eq!(collect_sections(&edit), strings(&[vec![("Undo", "win.undo"), ("Redo", "win.redo")]]));
+        assert_eq!(
+            collect_sections(&edit),
+            strings(&[
+                vec![("Undo", "win.undo"), ("Redo", "win.redo")],
+                vec![("Carve Lines into Shape", "win.carve")]
+            ])
+        );
         let undo_accel = edit
             .item_link(0, "section")
             .and_then(|s| s.item_attribute_value(0, "accel", None))

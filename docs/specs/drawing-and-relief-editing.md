@@ -4,7 +4,7 @@
 Built so far: SVG import (DE-1), the material palette (DE-30), scene
 lighting in Properties (DE-42), relief layers edited in Properties
 (DE-23, as numbers), the light tool (DE-40), and the preview light and views (DE-50, DE-51). The editor can import, select, move, scale, and
-rotate art, draw rectangles, ellipses, lines, and paths (DE-2), fill paths with a colour (DE-6), give whole nodes a
+rotate art, draw rectangles, ellipses, lines, and paths (DE-2), carve lines into a shape as grooves (DE-21), fill paths with a colour (DE-6), give whole nodes a
 material, and add and tune a shape's relief
 layers from its paths, but can't draw freehand, sculpt relief on the stage,
 or paint materials onto regions. This is the core of the idea, and the
@@ -103,15 +103,11 @@ has, written in Rust today (`games/brick_breaker/src/project.rs` and its
 | Colours chosen per part | Fills and strokes in Properties | EP-19 |
 | Clips (breaks, the ball's squash), scenes and transitions, actions, clocks, synths and songs, text | Keys on the timeline, and an editor for each kind of data (the roadmap's steps) | — |
 
-**Checked 2026-12-18** (the table's first two rows): the paddle and the
-stone brick were remade from SVGs in the editor alone
-(`samples/remade.bs2d`, the `remade_sample` golden). The paddle matches the
-game's. The brick's body, bevel, and material do too, but its scroll isn't
-carved into the body: the editor can't make a Line layer, and relief starts
-only from a node's own paths. The sample's scroll is a filled shape with a
-sunken swell of its own, which shades the groove but not the stone around
-it. The roadmap's "The brick breaker, made in the editor" lists what
-follows, in order.
+**Checked 2026-12-25** (the table's first row, and the third's scroll): the
+paddle and the stone brick are remade from SVGs with the editor's tools
+(`samples/remade.bs2d`, the `remade_sample` golden), and match the game's
+under the same lighting. The brick's scroll is a stroked line carved into the
+body (DE-21).
 
 ## Requirements
 **Proposed** until reviewed, except where the status says otherwise.
@@ -136,7 +132,7 @@ follows, in order.
 | ID | Requirement | Status | Verified by |
 |---|---|---|---|
 | DE-20 | Pick a region and pull it up or push it down. The drag (or pressure) sets the height, and a **profile** sets its shape: dome, soft swell, bevel. | Proposed | Core tests; golden |
-| DE-21 | Draw a line as a **fold** or a **crease** (raised or grooved), and turn an existing edge into one. | Proposed | Core tests; golden |
+| DE-21 | Draw a line as a **fold** or a **crease** (raised or grooved), and turn an existing edge into one. Edit → **Carve Lines into Shape** takes the selected lines (shapes with strokes and no fills) and the one filled shape selected with them: the lines' paths go on top of the body's, where they were on the stage, their nodes go, and each contour becomes a relief line, in one undoable entry. Properties' "Groove from path N" (EP-15) does the same for a stroked path already in the shape. A groove starts as wide as its stroke and 1.5 times as deep; a positive amount makes a ridge. It follows its path's points (DE-4). Lines that are locked, hidden, or animated, have nodes inside, or have an opacity, colour, or blend of their own are refused, and the status line says why. | Partial: lines become grooves and ridges. No tool draws one directly, and a filled shape's edge can't become a crease by itself | `a_line_is_carved_where_it_was_through_its_groups`, `what_carving_would_lose_is_refused` (`carve.rs`), `grooves_follow_their_contours` (`outline.rs`); golden `remade_sample`; headless session |
 | DE-22 | Brushes that raise, lower, smooth, and pinch, for detail the profiles can't give. On vector art they stay vector (DE-22a); on bitmap art they paint the raster (DE-80). | Proposed | Golden |
 | DE-23 | Relief layers stack: a strap over a torso keeps the torso's form under it. | Partial: layers stack in the renderer (`ReliefLayer::Over`) and are edited numerically in Properties (EP-15); no sculpting yet | Core tests |
 | DE-24 | A region with no authored relief is flat; a **derived base** (from distance to the edge) can be turned on per drawing, and authored relief overrides it without being lost when the art changes. | Proposed | Core tests |

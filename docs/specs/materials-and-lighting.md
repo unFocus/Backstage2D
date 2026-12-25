@@ -124,7 +124,7 @@ drawing comes later.
 | Lights | The Light tool places them; Properties edits colour, intensity, radius, and height (DE-40) | Shapes that filter or shape a light (DE-41) |
 | Materials palette | The Library's Materials section and Properties (DE-30): add, edit, remove unused | — |
 | Which material art uses | Properties, per shape (all its paths) or text; Rust and RON per path | A material brush over regions (DE-31) |
-| Relief | Properties edits a shape's layers, adding them from its paths (EP-15); Rust, RON | Sculpting (DE-20 to DE-27) |
+| Relief | Properties edits a shape's layers, adding them from its paths (EP-15); lines carve into a shape (DE-21); Rust, RON | Sculpting (DE-20 to DE-27) |
 | Animated glow | Keys on the colour transform, in Rust or RON (the timeline shows keys but doesn't edit them yet) | Key editing (deferred from M3) |
 
 ## Review
