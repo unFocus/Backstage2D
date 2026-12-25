@@ -426,6 +426,12 @@ its milestone or "Later".
   `flock` outliving its `drop`), but nothing in the protocol crate's test
   binary starts a process, so the cause isn't known. Done: the cause found
   and fixed, or no recurrence for a few weeks of runs.
+- **Flaky `the_grid_shows_while_snapping_is_on`**
+  (`backstage_stage/tests/stage_protocol.rs`; failed once in
+  `scripts/check.sh` on 2026-12-25, then passed twelve reruns): it turns
+  snapping on and looks at the very next frame, which can be one drawn
+  before the stage heard. Done: it waits, with a limit, for a frame that
+  shows the grid, as `interior_shows` does.
 - **Windows dark mode is read once, through `reg.exe`**
   (`appearance::follow_system`, the `cfg(windows)` one): it runs `reg query`
   and parses its text at startup, while Linux follows the portal's changes
