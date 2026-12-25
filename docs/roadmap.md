@@ -508,6 +508,11 @@ its milestone or "Later".
 - **A shape cut in two stays one node** (`combine_shapes` in
   `backstage_edit/src/combine.rs`, DE-3). Done: an Edit command makes each
   separate piece, holes kept, its own node, as one entry, with tests.
+- **A merge can leave a ring of the cut shape's stroke** (`merge` in
+  `backstage_edit/src/draw_into.rs`, DE-7): the stroke runs round the new
+  hole too, and shows beside a new shape whose own is narrower. Done: in a
+  merge, a cut shape is stroked only along its old edges, with tests and a
+  golden.
 - **Flipbook drawings' points can't be edited** (`Target::of` in
   `backstage_stage/src/points.rs`): the Points tool takes shape nodes only.
   Done: it edits the drawing shown at the playhead, with a stage protocol

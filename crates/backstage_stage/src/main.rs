@@ -821,7 +821,10 @@ impl Stage {
         let Some(document) = self.host.project() else { return Ok(()) };
         let selected = self.selection.shown(document, comp);
         let at = self.transport.at(Instant::now());
-        let drawn = edit::draw_into(document, comp, &at, command, self.mode, &selected);
+        let mode = self.mode;
+        let drawn = busy(&mut self.socket, HEARTBEAT_INTERVAL, || {
+            edit::draw_into(document, comp, &at, command, mode, &selected)
+        })?;
         self.dirty = true;
         match (drawn.command, drawn.select) {
             (Some(command), made) => {
@@ -1360,6 +1363,31 @@ impl Stage {
     }
 }
 
+/// Does `work`, which can take seconds, with a heartbeat every `interval`
+/// meanwhile: the editor kills a stage it doesn't hear from.
+fn busy<T: Send>(
+    socket: &mut impl std::io::Write,
+    interval: Duration,
+    work: impl FnOnce() -> T + Send,
+) -> Result<T> {
+    std::thread::scope(|scope| {
+        let (done, wait) = mpsc::channel();
+        let worker = scope.spawn(move || {
+            let _ = done.send(work());
+        });
+        loop {
+            match wait.recv_timeout(interval) {
+                Ok(result) => return Ok(result),
+                Err(mpsc::RecvTimeoutError::Timeout) => write_message(socket, &ToTools::Heartbeat)?,
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    let Err(panic) = worker.join() else { bail!("the work ended without a result") };
+                    std::panic::resume_unwind(panic)
+                }
+            }
+        }
+    })
+}
+
 /// What a shape being drawn is shown with: one that cuts, unless it's a
 /// `line`, only leaves a hole, so it has no paint, and its edge is marked.
 fn preview_paint(mode: DrawMode, paint: &DrawPaint, line: bool) -> DrawPaint {
@@ -1793,12 +1821,25 @@ fn ring_path(generation: u64) -> Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Args, is_disconnect, parse_args};
+    use super::{Args, ToTools, busy, is_disconnect, parse_args, read_message};
     use anyhow::Context;
     use std::io;
+    use std::time::Duration;
 
     fn args(list: &[&str]) -> impl Iterator<Item = String> {
         list.iter().map(|s| s.to_string()).collect::<Vec<_>>().into_iter()
+    }
+
+    #[test]
+    fn long_work_keeps_the_heart_beating() {
+        let mut sent = Vec::new();
+        let work = || {
+            std::thread::sleep(Duration::from_millis(200));
+            7
+        };
+        assert_eq!(busy(&mut sent, Duration::from_millis(20), work).unwrap(), 7);
+        let first: ToTools = read_message(&mut sent.as_slice()).unwrap();
+        assert_eq!(first, ToTools::Heartbeat);
     }
 
     #[test]

@@ -5,14 +5,15 @@
 use crate::carve::drawn_order;
 use crate::combine::{Picked, cut_from, flat, reshaped, unfilled};
 use crate::command::Command;
-use crate::edit::At;
+use crate::edit::{At, Figure, PATH_NAME};
 use crate::region::{Failed, Op, Region};
 use backstage_core::editor;
-use backstage_core::eval::{evaluate_from, local_matrix};
+use backstage_core::eval::{DrawContent, evaluate_from, local_matrix};
+use backstage_core::geom::Vec2;
 use backstage_core::id::{CompId, MaterialId, NodeId};
 use backstage_core::node::{NodeKind, Props};
 use backstage_core::project::{Composition, Project};
-use backstage_core::shape::{Paint, Shape};
+use backstage_core::shape::{LineCap, LineJoin, Paint, PathCmd, Shape, StyledPath};
 use glam::Affine2;
 use serde::{Deserialize, Serialize};
 
@@ -47,7 +48,7 @@ pub struct Drawn {
 
 /// What `add` (an `AddNode` of a shape to the root, as `draw_shape` and
 /// `draw_path` make) comes to in `mode`, with everything where it is at
-/// playhead `at`.
+/// playhead `at`. Curve work on detailed art can take seconds.
 ///
 /// It touches the unlocked shapes with a fill that are the root's own
 /// children, or with one shape in a group `selected`, only that. A line
@@ -90,13 +91,63 @@ struct Drawing<'p> {
     fill: Option<Paint>,
     drawn: Shape,
     world: Affine2,
+    /// The box around it, on the stage.
+    bounds: Bounds,
     /// The lowest first.
     targets: Vec<Target<'p>>,
+    /// Everything drawn, the lowest first: the node it's under, and the box
+    /// around it with its strokes, or `None` if that can't be told here.
+    painted: Vec<(NodeId, Option<Bounds>)>,
 }
 
 struct Target<'p> {
     picked: Picked<'p>,
-    props: Props,
+    /// It and all it's in are shown as they are: no opacity, tint, or blend.
+    as_is: bool,
+    /// The box around its fills, on the stage.
+    bounds: Bounds,
+}
+
+/// An upright box: its two corners. With nothing in it, it meets no other.
+#[derive(Debug, Clone, Copy)]
+struct Bounds(Vec2, Vec2);
+
+impl Bounds {
+    /// Around the points and handles of `paths` through `to`, and their
+    /// strokes if `strokes`: never too small.
+    fn of<'a>(paths: impl Iterator<Item = &'a StyledPath>, to: Affine2, strokes: bool) -> Self {
+        let mut all = Self(Vec2::INFINITY, Vec2::NEG_INFINITY);
+        for path in paths {
+            let reach = path.stroke.as_ref().filter(|_| strokes).map_or(0.0, |s| {
+                let join = if s.join == LineJoin::Miter { s.miter_limit.max(1.0) } else { 1.0 };
+                let cap = if s.cap == LineCap::Square { std::f32::consts::SQRT_2 } else { 1.0 };
+                s.width / 2.0 * join.max(cap)
+            });
+            // How far a circle that wide reaches each way.
+            let (x, y) = (to.matrix2.x_axis, to.matrix2.y_axis);
+            let reach = reach * Vec2::new(x.x.hypot(y.x), x.y.hypot(y.y));
+            let mut add = |p: Vec2| {
+                let p = to.transform_point2(p);
+                // One that isn't would undo the rest.
+                if p.is_finite() {
+                    all = Self(all.0.min(p - reach), all.1.max(p + reach));
+                }
+            };
+            for cmd in &path.path {
+                match *cmd {
+                    PathCmd::MoveTo(p) | PathCmd::LineTo(p) => add(p),
+                    PathCmd::QuadTo(a, p) => [a, p].into_iter().for_each(&mut add),
+                    PathCmd::CubicTo(a, b, p) => [a, b, p].into_iter().for_each(&mut add),
+                    PathCmd::Close => {}
+                }
+            }
+        }
+        all
+    }
+
+    fn meets(&self, other: &Self) -> bool {
+        self.0.cmplt(other.1).all() && other.0.cmplt(self.1).all()
+    }
 }
 
 impl<'p> Drawing<'p> {
@@ -125,14 +176,30 @@ impl<'p> Drawing<'p> {
             let flags = flags.get(&id).copied().unwrap_or_default();
             let mine = inside.map_or(path.len() == 2, |inside| inside == id);
             let open = state.props.visible && !flags.locked && !flags.hidden && !flat(state.world);
-            (mine && open && !unfilled(theirs)).then_some(Target {
+            if !mine || !open || unfilled(theirs) {
+                return None;
+            }
+            // What the root does, it does to a new shape too.
+            let mut shown = path[1..].iter().filter_map(|id| scene.nodes.get(id));
+            Some(Target {
+                as_is: shown.all(|s| as_is(&s.props)),
+                bounds: Bounds::of(theirs.paths.iter().filter(|p| p.fill.is_some()), state.world, false),
                 picked: Picked { id, path, shape: theirs, world: state.world },
-                props: state.props,
             })
         });
         let targets = targets.collect();
+        let painted = scene.items.iter().map(|item| {
+            let bounds = match &item.content {
+                DrawContent::Shape(shape) => Some(Bounds::of(shape.paths.iter(), item.transform, true)),
+                // Their size needs the assets.
+                DrawContent::Bitmap(_) | DrawContent::Text { .. } => None,
+            };
+            (item.top, bounds)
+        });
+        let painted = painted.collect();
+        let bounds = Bounds::of(shape.paths.iter(), world, false);
         let fill = shape.paths.iter().find_map(|p| p.fill.clone());
-        Some(Self { comp, composition, fill, drawn: shape.clone(), world, targets })
+        Some(Self { comp, composition, fill, drawn: shape.clone(), world, bounds, targets, painted })
     }
 
     fn drawn(&self) -> Picked<'_> {
@@ -141,8 +208,11 @@ impl<'p> Drawing<'p> {
 
     /// Whether it's over some of what `target` fills.
     fn over(&self, target: &Target) -> Result<bool, Failed> {
-        let region = self.drawn().region(target.picked.world)?;
         // The cheap test first: most shapes are nowhere near.
+        if !self.bounds.meets(&target.bounds) {
+            return Ok(false);
+        }
+        let region = self.drawn().region(target.picked.world)?;
         for path in target.picked.shape.paths.iter().filter(|p| p.fill.is_some()) {
             if Region::of(&path.path, Default::default())?.near(&region)
                 && Region::of(&path.path, path.fill_rule)?.overlaps(&region)?
@@ -164,7 +234,7 @@ impl<'p> Drawing<'p> {
     fn cut(&self) -> Drawn {
         let refused = |notice: String| Drawn { command: None, select: None, notice };
         let mut commands = Vec::new();
-        for target in &self.targets {
+        for target in self.targets.iter().filter(|t| self.bounds.meets(&t.bounds)) {
             let Picked { id, shape, .. } = target.picked;
             let mut left = shape.clone();
             let cut =
@@ -187,6 +257,9 @@ impl<'p> Drawing<'p> {
     fn join_topmost(&self) -> Result<Option<Drawn>, Failed> {
         for target in self.targets.iter().rev() {
             if self.over(target)? {
+                if self.hidden_in(target, &[]) {
+                    return Ok(None);
+                }
                 let region = self.drawn().region(target.picked.world)?;
                 let commands = self.grown(target, &region)?.into_iter().collect();
                 return Ok(Some(self.joined(target, commands, 0)));
@@ -222,19 +295,26 @@ impl<'p> Drawing<'p> {
                 if target.looks(&look) { same.push(i) } else { others.push(i) }
             }
         }
+        // A see-through shape hides nothing, so it cuts nothing.
+        let covers = matches!(&self.fill, Some(Paint::Solid(color)) if color.a >= 1.0);
         // What it hides whole stays: nothing shows that it's there, and
         // moving the new shape off gives it back.
-        let mut commands = Vec::new();
-        for &i in &others {
+        let (mut commands, mut cleared) = (Vec::new(), Vec::new());
+        for &i in others.iter().filter(|_| covers) {
             let Picked { id, shape, world, .. } = self.targets[i].picked;
             let mut left = shape.clone();
             cut_from(&mut left, shape, &self.drawn().region(world)?)?;
             if !unfilled(&left) && left != *shape {
                 commands.push(self.set(id, left));
+                // Lines aren't cut, so they'd still show over it.
+                if shape.paths.iter().all(|p| p.fill.is_some()) {
+                    cleared.push(id);
+                }
             }
         }
         let cut = commands.len();
-        let Some(top) = same.pop() else {
+        let top = same.pop().filter(|&top| !self.hidden_in(&self.targets[top], &cleared));
+        let Some(top) = top else {
             if cut == 0 {
                 return Ok(None);
             }
@@ -254,7 +334,7 @@ impl<'p> Drawing<'p> {
         // the grower.
         for &i in same.iter().rev() {
             let target = &self.targets[i];
-            if self.plain(target, grower) && !self.anything_between(target, grower, &taken)? {
+            if self.plain(target, grower) && !self.anything_between(target, grower, &taken) {
                 region = region.combined(&target.picked.region(world)?, Op::Union)?;
                 taken.push(target.picked.id);
             }
@@ -267,9 +347,11 @@ impl<'p> Drawing<'p> {
     /// Whether nothing is lost if `target` becomes part of `grower`, which
     /// has its fill.
     fn plain(&self, target: &Target, grower: &Target) -> bool {
-        let id = target.picked.id;
-        let animated = self.composition.animations.values().any(|a| a.tracks.iter().any(|t| t.node == id));
-        let ([path], [theirs, ..]) = (&target.picked.shape.paths[..], &grower.picked.shape.paths[..]) else {
+        let (id, into) = (target.picked.id, grower.picked.id);
+        let mut tracks = self.composition.animations.values().flat_map(|a| &a.tracks);
+        let (shape, onto) = (target.picked.shape, grower.picked.shape);
+        // The path that grows is the lowest with a fill.
+        let ([path], Some(theirs)) = (&shape.paths[..], onto.paths.iter().find(|p| p.fill.is_some())) else {
             return false;
         };
         let stroke = match &path.stroke {
@@ -283,38 +365,56 @@ impl<'p> Drawing<'p> {
             }
         };
         stroke
-            && !animated
-            && target.picked.shape.relief.is_empty()
+            // It would move with the other, or be embossed as it is.
+            && !tracks.any(|t| t.node == id || t.node == into)
+            && shape.relief.is_empty()
+            && onto.relief.is_empty()
             && self.composition.nodes[&id].children.is_empty()
+            && unnamed(self.name(id))
+    }
+
+    /// Whether something drawn over `target` would hide some of the new
+    /// shape if it became part of it. `cleared` have made way.
+    fn hidden_in(&self, target: &Target, cleared: &[NodeId]) -> bool {
+        let last = self.painted.iter().rposition(|(id, _)| *id == target.picked.id);
+        let over = &self.painted[last.map_or(0, |i| i + 1)..];
+        over.iter()
+            .filter(|(id, _)| !cleared.contains(id))
+            .any(|(_, b)| b.is_none_or(|b| b.meets(&self.bounds)))
     }
 
     /// Whether raising `low` to `high`'s place could cover something drawn
-    /// between them. Only shapes can be measured here, so any other node
-    /// counts. `taken` are going too.
-    fn anything_between(&self, low: &Target, high: &Target, taken: &[NodeId]) -> Result<bool, Failed> {
-        let order = drawn_order(self.composition);
-        let place = |t: &Target| order.iter().position(|(id, _)| *id == t.picked.id).unwrap_or_default();
-        for (id, _) in &order[place(low) + 1..place(high)] {
-            if taken.contains(id) {
-                continue;
-            }
-            let Some(target) = self.targets.iter().find(|t| t.picked.id == *id) else { return Ok(true) };
-            let world = target.picked.world;
-            if target.picked.region(world)?.near(&low.picked.region(world)?) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+    /// between them. `taken` are going too.
+    fn anything_between(&self, low: &Target, high: &Target, taken: &[NodeId]) -> bool {
+        let place = |t: &Target| self.painted.iter().position(|(id, _)| *id == t.picked.id);
+        let (Some(from), Some(to)) = (place(low), place(high)) else { return true };
+        let reach = Bounds::of(low.picked.shape.paths.iter(), low.picked.world, true);
+        let between =
+            self.painted[from..to].iter().filter(|(id, _)| *id != low.picked.id && !taken.contains(id));
+        between.into_iter().any(|(_, b)| b.is_none_or(|b| b.meets(&reach)))
     }
+}
+
+/// Whether a drawing tool gave the node its name ("Path", "Path 2"): one
+/// someone chose may be what game code finds it by.
+fn unnamed(name: &str) -> bool {
+    let kinds = [Figure::Rectangle.name(), Figure::Ellipse.name(), PATH_NAME];
+    kinds
+        .iter()
+        .filter_map(|kind| name.strip_prefix(kind))
+        .any(|rest| rest.is_empty() || rest.strip_prefix(' ').is_some_and(|n| n.parse::<u32>().is_ok()))
+}
+
+/// Whether `props` change nothing about how a node's art looks.
+fn as_is(props: &Props) -> bool {
+    *props == Props { transform: props.transform, drawing: props.drawing, ..Props::default() }
 }
 
 impl Target<'_> {
     /// Whether all its fills are `look`, shown as they are.
     fn looks(&self, look: &(Option<Paint>, Option<MaterialId>)) -> bool {
-        let shown =
-            Props { transform: self.props.transform, drawing: self.props.drawing, ..Props::default() };
         let mut fills = self.picked.shape.paths.iter().filter(|p| p.fill.is_some());
-        self.props == shown && fills.all(|p| (&p.fill, &p.material) == (&look.0, &look.1))
+        self.as_is && fills.all(|p| (&p.fill, &p.material) == (&look.0, &look.1))
     }
 }
 
@@ -335,13 +435,13 @@ fn cut_from_text(shapes: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::edit::{DrawPaint, Figure, draw_shape};
+    use crate::edit::{DrawPaint, draw_shape};
     use backstage_core::animation::{Animation, Ease, Key, LoopMode, Property, Track, Value};
-    use backstage_core::geom::{Color, Vec2};
+    use backstage_core::geom::Color;
     use backstage_core::id::AnimId;
     use backstage_core::node::Node;
     use backstage_core::sample::{self, ids::*};
-    use backstage_core::shape::{ReliefLayer, StyledPath, rect_path};
+    use backstage_core::shape::{ReliefLayer, Stroke, rect_path};
     use backstage_core::time::Time;
 
     const NEW: NodeId = NodeId::from_raw(0xd0a0);
@@ -372,8 +472,27 @@ mod tests {
 
     fn add(project: &mut Project, parent: NodeId, id: NodeId, kind: NodeKind, at: Vec2) {
         let index = project.compositions[&STAGE].nodes[&parent].children.len();
-        let node = Box::new(Node::new(format!("{id}"), kind).with_rest(Props::at(at.x, at.y)));
+        let node = Box::new(Node::new(name(id), kind).with_rest(Props::at(at.x, at.y)));
         Command::AddNode { comp: STAGE, parent, index, id, node }.apply(project).unwrap();
+    }
+
+    /// As the drawing tools would have named it.
+    fn name(id: NodeId) -> String {
+        let ids = [LOW, MID, TOP, GROUP, INNER];
+        format!("Path {}", ids.iter().position(|i| *i == id).unwrap() + 1)
+    }
+
+    fn animate(project: &mut Project, node: NodeId) {
+        let mut spin = Animation::new("spin", Time::from_secs(1), LoopMode::Loop);
+        let keys = vec![Key::new(Time::ZERO, Value::Number(0.0), Ease::Linear)];
+        spin.tracks.push(Track { node, property: Property::Rotation, keys });
+        let stage = project.compositions.get_mut(&STAGE).unwrap();
+        stage.animations.insert(AnimId::from_raw(0xd0591), spin);
+    }
+
+    fn drawing(project: &mut Project, id: NodeId) -> &mut Shape {
+        let NodeKind::Shape(shape) = &mut node(project, id).kind else { panic!() };
+        shape
     }
 
     fn node(project: &mut Project, id: NodeId) -> &mut Node {
@@ -434,7 +553,7 @@ mod tests {
         // 50 into the red one, 20 of gap, and 30 into the blue one.
         let (after, drawn) = draw(&project, 1050.0, 100.0, DrawMode::Merge, &[]);
         assert_eq!(drawn.select, Some(LOW));
-        assert_eq!(drawn.notice, format!("Joined to {LOW}, cut from 1 shape"));
+        assert_eq!(drawn.notice, "Joined to Path 1, cut from 1 shape");
         assert!(!there(&after, NEW), "part of the red one");
         assert!(near(area(&after, LOW), 12500.0) && near(area(&after, TOP), 8500.0));
     }
@@ -471,6 +590,14 @@ mod tests {
         let mut project = plain;
         node(&mut project, LOW).rest.opacity = 0.5;
         assert_eq!(draw(&project, 1050.0, 100.0, DrawMode::Merge, &[]).1.select, Some(NEW));
+        // And what it's in.
+        let mut project = self::project(&[]);
+        add(&mut project, STAGE_ROOT, GROUP, NodeKind::Group, v(1000.0, 1000.0));
+        let square = Shape::rect(Vec2::ZERO, v(100.0, 100.0), Some(Paint::Solid(RED)), None);
+        add(&mut project, GROUP, INNER, NodeKind::Shape(square), Vec2::ZERO);
+        assert_eq!(draw(&project, 1050.0, 100.0, DrawMode::Merge, &[INNER]).1.select, Some(INNER));
+        node(&mut project, GROUP).rest.opacity = 0.5;
+        assert_eq!(draw(&project, 1050.0, 100.0, DrawMode::Merge, &[INNER]).1.select, Some(NEW));
     }
 
     #[test]
@@ -490,13 +617,25 @@ mod tests {
         let outline = rect_path(Vec2::ZERO, v(100.0, 100.0));
         shape.relief.push(ReliefLayer::Soft { path: outline, lift: 4.0, width: 3.0 });
         kept(&relief, "relief");
-        let mut moving = two.clone();
-        let mut spin = Animation::new("spin", Time::from_secs(1), LoopMode::Loop);
-        let keys = vec![Key::new(Time::ZERO, Value::Number(0.0), Ease::Linear)];
-        spin.tracks.push(Track { node: LOW, property: Property::Rotation, keys });
-        let stage = moving.compositions.get_mut(&STAGE).unwrap();
-        stage.animations.insert(AnimId::from_raw(0xd0591), spin);
-        kept(&moving, "animation");
+        let mut embossing = two.clone();
+        let outline = rect_path(Vec2::ZERO, v(100.0, 100.0));
+        drawing(&mut embossing, TOP).relief.push(ReliefLayer::Soft { path: outline, lift: 4.0, width: 3.0 });
+        kept(&embossing, "it would be embossed");
+        for id in [LOW, TOP] {
+            let mut moving = two.clone();
+            animate(&mut moving, id);
+            kept(&moving, "animation");
+        }
+        let mut named = two.clone();
+        node(&mut named, LOW).name = "crack 1".into();
+        kept(&named, "a name someone gave it");
+        let mut outlined = two.clone();
+        let stroke = Some(Stroke::solid(Color::BLACK, 4.0));
+        path(&mut outlined, LOW).stroke = stroke.clone();
+        let line =
+            StyledPath::new(vec![PathCmd::MoveTo(v(0.0, 0.0)), PathCmd::LineTo(v(9.0, 0.0))], None, stroke);
+        drawing(&mut outlined, TOP).paths.insert(0, line);
+        kept(&outlined, "the path that grows has no stroke");
         let mut parent = two.clone();
         add(&mut parent, LOW, INNER, NodeKind::Group, Vec2::ZERO);
         kept(&parent, "children");
@@ -507,6 +646,72 @@ mod tests {
             (STAGE_ROOT, TOP, 1120.0, RED),
         ]);
         kept(&between, "something over it");
+        // Only its stroke reaches over the low one.
+        let mut between = project(&[
+            (STAGE_ROOT, LOW, 1000.0, RED),
+            (STAGE_ROOT, MID, 890.0, BLUE),
+            (STAGE_ROOT, TOP, 1120.0, RED),
+        ]);
+        assert_eq!(draw(&between, 1050.0, 100.0, DrawMode::Merge, &[]).1.select, Some(TOP));
+        assert!(!there(&draw(&between, 1050.0, 100.0, DrawMode::Merge, &[]).0, LOW));
+        path(&mut between, MID).stroke = Some(Stroke::solid(Color::BLACK, 40.0));
+        kept(&between, "a stroke over it");
+    }
+
+    /// Joined, it would go under what's over the shape it joins.
+    #[test]
+    fn a_shape_isnt_joined_where_it_would_be_hidden() {
+        let apart = |project: &Project, modes: &[DrawMode], why: &str| {
+            for &mode in modes {
+                let (after, drawn) = draw(project, 1020.0, 100.0, mode, &[]);
+                assert_eq!(drawn.select, Some(NEW), "{why}");
+                assert_eq!(area(&after, LOW), area(project, LOW), "{why}");
+            }
+        };
+        let both = [DrawMode::Merge, DrawMode::Add];
+        let low = project(&[(STAGE_ROOT, LOW, 1000.0, RED)]);
+        assert_eq!(draw(&low, 1020.0, 100.0, DrawMode::Merge, &[]).1.select, Some(LOW));
+        let small = |x: f32| {
+            let shape = Shape::rect(v(x, 40.0), v(10.0, 10.0), Some(Paint::Solid(BLUE)), None);
+            NodeKind::Shape(shape)
+        };
+        let mut hiding = low.clone();
+        add(&mut hiding, STAGE_ROOT, TOP, small(50.0), v(1000.0, 1000.0));
+        apart(&hiding, &both[..1], "it hides the small one whole");
+        let mut group = low.clone();
+        add(&mut group, STAGE_ROOT, GROUP, NodeKind::Group, v(1000.0, 1000.0));
+        add(&mut group, GROUP, INNER, small(50.0), Vec2::ZERO);
+        apart(&group, &both, "a group");
+        node(&mut group, GROUP).rest.transform.position.x = 940.0;
+        assert_eq!(draw(&group, 1020.0, 100.0, DrawMode::Merge, &[]).1.select, Some(LOW), "beside it");
+        let mut locked = low.clone();
+        add(&mut locked, STAGE_ROOT, TOP, small(50.0), v(1000.0, 1000.0));
+        node(&mut locked, TOP).editor.locked = true;
+        apart(&locked, &both, "a locked shape");
+        let mut child = low.clone();
+        add(&mut child, LOW, INNER, small(50.0), Vec2::ZERO);
+        apart(&child, &both, "a shape inside it");
+    }
+
+    #[test]
+    fn a_see_through_shape_cuts_nothing_in_a_merge() {
+        let project = project(&[(STAGE_ROOT, LOW, 1000.0, BLUE)]);
+        let paint = DrawPaint { fill: Color::rgba8(0xff, 0, 0, 0x40), outlined: false, ..Default::default() };
+        let ends = (v(1050.0, 1020.0), v(1150.0, 1070.0));
+        let (after, drawn) = draw_with(&project, Figure::Rectangle, ends, &paint, DrawMode::Merge, &[]);
+        assert_eq!((drawn.select, area(&after, LOW)), (Some(NEW), area(&project, LOW)));
+        let (after, _) = draw_with(&project, Figure::Rectangle, ends, &paint, DrawMode::Cut, &[]);
+        assert!(near(area(&after, LOW), 7500.0), "cutting is what a cut is for");
+    }
+
+    /// A shape nowhere near isn't solved, so one that can't be is no trouble.
+    #[test]
+    fn only_shapes_near_it_are_worked_out() {
+        let mut project = project(&[(STAGE_ROOT, LOW, 1000.0, BLUE), (STAGE_ROOT, TOP, 1300.0, BLUE)]);
+        path(&mut project, TOP).path.insert(2, PathCmd::LineTo(v(f32::INFINITY, 0.0)));
+        let (_, drawn) = draw(&project, 1050.0, 20.0, DrawMode::Cut, &[]);
+        assert_eq!(drawn.notice, "Cut from 1 shape");
+        assert_eq!(draw(&project, 1050.0, 20.0, DrawMode::Merge, &[]).1.notice, "Cut from 1 shape");
     }
 
     #[test]
@@ -539,7 +744,7 @@ mod tests {
         assert_eq!((drawn.command, drawn.notice.as_str()), (None, "No unlocked shape there to cut"));
         let ends = (v(990.0, 990.0), v(1110.0, 1110.0));
         let (_, drawn) = draw_with(&project, Figure::Rectangle, ends, &bare, DrawMode::Cut, &[]);
-        assert_eq!((drawn.command, drawn.notice), (None, format!("Nothing would be left of {LOW}")));
+        assert_eq!((drawn.command, drawn.notice), (None, "Nothing would be left of Path 1".to_owned()));
     }
 
     #[test]
@@ -588,7 +793,7 @@ mod tests {
     #[test]
     fn curves_that_dont_work_out_are_drawn_separately() {
         let mut project = project(&[(STAGE_ROOT, LOW, 1000.0, BLUE)]);
-        path(&mut project, LOW).path[1] = backstage_core::shape::PathCmd::LineTo(v(f32::NAN, 0.0));
+        path(&mut project, LOW).path.insert(2, PathCmd::LineTo(v(f32::INFINITY, 0.0)));
         let ends = (v(1050.0, 1020.0), v(1070.0, 1070.0));
         let paint = DrawPaint { fill: RED, ..Default::default() };
         for mode in [DrawMode::Merge, DrawMode::Add, DrawMode::Cut] {
@@ -597,7 +802,7 @@ mod tests {
             let drawn = draw_into(&project, STAGE, &NOW, add.clone(), mode, &[]);
             if mode == DrawMode::Cut {
                 assert_eq!(drawn.command, None);
-                assert_eq!(drawn.notice, format!("Couldn't work out the curves of {LOW}"));
+                assert_eq!(drawn.notice, "Couldn't work out the curves of Path 1");
             } else {
                 assert_eq!(drawn.command, Some(add));
                 assert!(drawn.notice.ends_with("drawn separately"), "{}", drawn.notice);

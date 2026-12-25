@@ -495,6 +495,9 @@ pub(crate) fn mapped(path: Vec<PathCmd>, to: impl Fn(Vec2) -> Vec2) -> Vec<PathC
         .collect()
 }
 
+/// What the pen's paths are named.
+pub(crate) const PATH_NAME: &str = "Path";
+
 /// A point the pen placed (DE-2), and its handles, each as far as it
 /// reaches from the point: zero for none.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -601,7 +604,7 @@ pub fn draw_path(
     }
     let (fill, stroke) = paint.on(!closed || pen_flat(points));
     let path = mapped(pen_path(points, closed), |p| into_root.matrix2 * (p - middle));
-    add_on_top(project, comp, id, "Path", at, NodeKind::Shape(Shape::single(path, fill, stroke)))
+    add_on_top(project, comp, id, PATH_NAME, at, NodeKind::Shape(Shape::single(path, fill, stroke)))
 }
 
 /// Edits the points of shape `node` (DE-4), and the relief made from them:

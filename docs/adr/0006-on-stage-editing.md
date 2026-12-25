@@ -303,13 +303,22 @@ one entry of commands that exist already, so it undoes exactly.
 
 - **Decided at the release, not on each move.** Curve work on detailed art
   takes too long to repeat with every move. Until then the shape shows on
-  top, which looks the same or nearly so once merged; one that cuts shows
-  only its edge, since its paint is never used.
+  top, which looks nearly the same once merged (a cut shape's stroke runs
+  round its new hole, and shows if it's wider than the new shape's); one that
+  cuts shows only its edge, since its paint is never used. The stage keeps
+  sending heartbeats while it works, or the editor would take it for hung.
 - **A failure falls back to what was drawn.** In Merge and Add, curves that
   can't be worked out leave the shape by itself rather than lose it. A cut
   has nothing to fall back to, so it changes nothing.
 - **Merge never deletes what it can't give back.** A shape it hides whole
-  stays, and one it would bridge stays if it has relief, animation, or
-  children, or if something drawn between the two could end up covered.
+  stays. One it would bridge stays if either has relief or animation, if it
+  has children or a name someone gave it (game code finds nodes by name), or
+  if something drawn between the two could end up covered.
+- **A shape is never joined where it would be hidden.** The new shape was
+  drawn on top, but joining puts it at the other's depth. If anything still
+  drawn over that one could cover it, it stays a shape of its own. That's
+  judged by boxes, strokes included; text and bitmaps have no size here, so
+  they always count.
+- **A see-through fill cuts nothing in Merge,** since it hides nothing.
 - **It grows the topmost match,** where Union grows the lowest: the new shape
   was drawn on top, so its place should change as little as possible.
