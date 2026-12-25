@@ -227,7 +227,9 @@ and without cutting by accident.
   place too, where Flash cut whatever a shape was dropped on.
 - **Merging comes back as drawing modes** (DE-7), Merge by default, changing
   "overlapping never changes either one" above for a shape as it's drawn.
-  Moving a shape still never changes another.
+  Moving a shape still never changes another. Material is part of the look
+  (new shapes have none), so Merge cuts a stone brick of the same colour, and
+  Add grows it.
 - **Groups do what Flash's layers did:** shapes in different groups never
   touch each other, so art is kept apart by grouping it.
 - **Whose look survives** is settled the same way everywhere: the shape

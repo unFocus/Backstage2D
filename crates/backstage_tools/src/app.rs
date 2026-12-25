@@ -28,7 +28,7 @@ use backstage_core::{
     Animation, AssetFiles, AssetId, CompId, EditorPrefs, MaterialId, NodeId, NodeKind, Project, Time,
     TimeGrid, Vec2, ViewMode,
 };
-use backstage_edit::{self as edit, At, Combine, Entry};
+use backstage_edit::{self as edit, At, Combine, DrawMode, Entry};
 use backstage_protocol::{
     CursorKind, Modifiers, PenAction, PenState, PointerAt, PointerEvent, PointsAction, PointsState, ToStage,
     Tool,
@@ -239,6 +239,8 @@ pub struct App {
     tools: ToolState,
     /// What the drawing tools paint new shapes with.
     paint: CurrentPaint,
+    /// What a drawn shape does to those it's over (DE-7).
+    draw_mode: DrawMode,
     /// The selected nodes of the edited composition, in order, the last
     /// one primary. The editor owns it; the stage mirrors it (ADR 0005).
     selection: Vec<NodeId>,
@@ -337,6 +339,7 @@ pub enum AppMsg {
     },
     /// The fill or stroke new shapes get, from the tool's bar.
     Paint(PaintChange),
+    DrawMode(DrawMode),
     /// The primary button was clicked twice on the stage.
     DoubleClick(PointerAt),
     /// Arrow keys: move the selection by this many stage pixels.
@@ -695,6 +698,7 @@ impl SimpleComponent for App {
                 ToolOptionsOutput::Points(action) => AppMsg::Points(action),
                 ToolOptionsOutput::Pen(action) => AppMsg::Pen(action),
                 ToolOptionsOutput::Paint(change) => AppMsg::Paint(change),
+                ToolOptionsOutput::Mode(mode) => AppMsg::DrawMode(mode),
             }),
             points: PointsState::default(),
             pen: PenState::default(),
@@ -704,6 +708,7 @@ impl SimpleComponent for App {
             }),
             tools: ToolState::default(),
             paint: CurrentPaint::default(),
+            draw_mode: DrawMode::default(),
             selection: Vec::new(),
             selection_sync: SelectionSync::default(),
             pending_select: None,
@@ -909,6 +914,13 @@ impl SimpleComponent for App {
             AppMsg::Paint(change) => {
                 if let Some(msg) = self.paint.set(change) {
                     self.supervisor.send(&msg);
+                    self.show_tool_options();
+                }
+            }
+            AppMsg::DrawMode(mode) => {
+                if self.draw_mode != mode {
+                    self.draw_mode = mode;
+                    self.supervisor.send(&ToStage::DrawMode(mode));
                     self.show_tool_options();
                 }
             }
@@ -1622,6 +1634,7 @@ impl App {
             points: self.points,
             pen: self.pen,
             paint: self.paint,
+            mode: self.draw_mode,
         });
     }
 
@@ -1715,6 +1728,7 @@ impl App {
             }
             self.supervisor.send(&self.tools.message());
             self.supervisor.send(&self.paint.message());
+            self.supervisor.send(&ToStage::DrawMode(self.draw_mode));
             let zoom = self.zoom.message();
             self.supervisor.send(&zoom);
             self.send_transport();
@@ -2450,6 +2464,7 @@ impl App {
                 }
                 self.supervisor.send(&self.tools.message());
                 self.supervisor.send(&self.paint.message());
+                self.supervisor.send(&ToStage::DrawMode(self.draw_mode));
                 let zoom = self.zoom.message();
                 self.supervisor.send(&zoom);
                 self.send_transport();
@@ -2479,6 +2494,7 @@ impl App {
                 }
             }
             StageEvent::Alive => {}
+            StageEvent::Notice(text) => self.status = text,
             StageEvent::Log(line) => eprintln!("stage: {line}"),
             StageEvent::Loaded { seq, hash } => {
                 let Some(copy) = self.copy.as_mut() else { return };

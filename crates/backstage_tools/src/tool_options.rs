@@ -11,13 +11,15 @@
 //!   the path being drawn (`ToTools::Pen`). An open path is a line; a closed
 //!   one can go without the stroke.
 //!
+//! - Rectangle, Ellipse, and Pen also have the drawing mode (DE-7): what
+//!   the shape does to those it's drawn over.
 //! - Bucket (DE-6): the fill it paints, which is always on.
 //!
 //! Tools without options show no bar.
 
 use crate::properties::{escape_leaves_fields, from_rgba, moved, show_color, show_number, spin};
 use backstage_core::Color;
-use backstage_edit::{DrawPaint, Figure};
+use backstage_edit::{DrawMode, DrawPaint, Figure};
 use backstage_protocol::{PenAction, PenState, PointsAction, PointsState, ToStage, Tool};
 use gtk::prelude::*;
 use relm4::prelude::*;
@@ -101,6 +103,7 @@ pub struct ToolOptionsModel {
     pub points: PointsState,
     pub pen: PenState,
     pub paint: CurrentPaint,
+    pub mode: DrawMode,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -108,6 +111,7 @@ pub enum ToolOptionsOutput {
     Points(PointsAction),
     Pen(PenAction),
     Paint(PaintChange),
+    Mode(DrawMode),
 }
 
 /// What a button does, with the tool it belongs to.
@@ -163,6 +167,16 @@ const BUTTONS: [Button; 7] = [
     },
 ];
 
+/// A drawing mode's name, and what its button says it does.
+fn mode_text(mode: DrawMode) -> (&'static str, &'static str) {
+    match mode {
+        DrawMode::Merge => ("Merge", "Join shapes that look the same, and cut into the others"),
+        DrawMode::Add => ("Add", "Join the topmost shape under the new one, and take its look"),
+        DrawMode::Cut => ("Cut", "Cut a hole in the shapes there, and draw nothing"),
+        DrawMode::Separate => ("Separate", "Leave other shapes as they are"),
+    }
+}
+
 impl ToolOptionsModel {
     fn shows(&self) -> bool {
         self.open && (self.points() || self.fills() || self.strokes())
@@ -187,6 +201,11 @@ impl ToolOptionsModel {
 
     fn fills(&self) -> bool {
         self.tool.figure().is_some_and(|f| f != Figure::Line) || self.pen() || self.bucket()
+    }
+
+    /// The tool can draw something that joins or cuts: a line can't.
+    fn modes(&self) -> bool {
+        self.fills() && !self.bucket()
     }
 
     /// The current tool has the button.
@@ -234,6 +253,8 @@ pub struct ToolOptions {
     fill: PaintControls,
     stroke: PaintControls,
     width: gtk::SpinButton,
+    modes: gtk::Box,
+    mode_buttons: Vec<(DrawMode, gtk::ToggleButton)>,
     /// Set while the bar shows values it was told, so its widgets' signals
     /// don't report them back.
     showing: Rc<Cell<bool>>,
@@ -273,7 +294,7 @@ impl PaintControls {
     }
 }
 
-/// Reports what the paint controls are set to, unless the bar set them.
+/// Reports what the paint controls and mode are set to, unless the bar set them.
 #[derive(Clone)]
 struct Report {
     sender: ComponentSender<ToolOptions>,
@@ -282,8 +303,12 @@ struct Report {
 
 impl Report {
     fn ask(&self, change: PaintChange) {
+        self.output(ToolOptionsOutput::Paint(change));
+    }
+
+    fn output(&self, output: ToolOptionsOutput) {
         if !self.showing.get() {
-            let _ = self.sender.output(ToolOptionsOutput::Paint(change));
+            let _ = self.sender.output(output);
         }
     }
 }
@@ -300,14 +325,25 @@ impl SimpleComponent for ToolOptions {
             set_spacing: 2,
             #[watch]
             set_visible: model.shown.shows(),
+            // The pen's own buttons leave no room beside them for the modes.
+            #[watch]
+            set_orientation: if model.shown.pen() {
+                gtk::Orientation::Vertical
+            } else {
+                gtk::Orientation::Horizontal
+            },
 
-            #[name = "label"]
-            gtk::Label {
-                set_width_chars: 13,
-                #[watch]
-                set_visible: model.shown.points() || model.shown.pen(),
-                #[watch]
-                set_label: &model.shown.label(),
+            #[name = "row"]
+            gtk::Box {
+                set_spacing: 2,
+
+                gtk::Label {
+                    set_width_chars: 13,
+                    #[watch]
+                    set_visible: model.shown.points() || model.shown.pen(),
+                    #[watch]
+                    set_label: &model.shown.label(),
+                },
             },
         }
     }
@@ -347,7 +383,30 @@ impl SimpleComponent for ToolOptions {
         width.update_property(&[gtk::accessible::Property::Label("Stroke width")]);
         let r = report.clone();
         width.connect_value_changed(move |w| r.ask(PaintChange::Width(w.value())));
+        let modes = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        modes.add_css_class("linked");
+        modes.set_margin_start(4);
+        modes.set_halign(gtk::Align::Start);
+        let mode_buttons = DrawMode::ALL.map(|mode| {
+            let (name, tooltip) = mode_text(mode);
+            let button = gtk::ToggleButton::with_label(name);
+            button.set_focus_on_click(false);
+            button.set_tooltip_text(Some(tooltip));
+            let r = report.clone();
+            button.connect_toggled(move |b| {
+                if b.is_active() {
+                    r.output(ToolOptionsOutput::Mode(mode));
+                }
+            });
+            modes.append(&button);
+            (mode, button)
+        });
+        for (_, button) in &mode_buttons[1..] {
+            button.set_group(Some(&mode_buttons[0].1));
+        }
         let model = ToolOptions {
+            modes,
+            mode_buttons: mode_buttons.to_vec(),
             shown: ToolOptionsModel::default(),
             buttons: buttons.to_vec(),
             fill: PaintControls::new("Fill", &report, PaintChange::Fills, PaintChange::Fill),
@@ -357,12 +416,13 @@ impl SimpleComponent for ToolOptions {
         };
         model.fill.color.set_tooltip_text(Some("The fill new shapes get, and the Bucket paints"));
         let widgets = view_output!();
-        model.buttons.iter().for_each(|(_, b)| root.append(b));
+        model.buttons.iter().for_each(|(_, b)| widgets.row.append(b));
         for paint in [&model.fill, &model.stroke] {
-            root.append(&paint.on);
-            root.append(&paint.color);
+            widgets.row.append(&paint.on);
+            widgets.row.append(&paint.color);
         }
-        root.append(&model.width);
+        widgets.row.append(&model.width);
+        root.append(&model.modes);
         root.add_controller(escape_leaves_fields());
         model.show();
         ComponentParts { model, widgets }
@@ -397,6 +457,12 @@ impl ToolOptions {
         self.width.set_visible(self.shown.strokes());
         self.width.set_sensitive(strokes);
         show_number(&self.width, paint.width as f64);
+        self.modes.set_visible(self.shown.modes());
+        for (mode, button) in &self.mode_buttons {
+            if *mode == self.shown.mode {
+                button.set_active(true);
+            }
+        }
         self.showing.set(false);
     }
 }
@@ -510,6 +576,15 @@ mod tests {
         assert_eq!(shown(Tool::Line), (true, false, false, true), "a line has no fill");
         assert_eq!(shown(Tool::Pen), (true, false, true, true));
         assert_eq!(shown(Tool::Bucket), (true, false, true, false), "only a fill");
+    }
+
+    #[test]
+    fn tools_that_draw_areas_have_the_modes() {
+        let with = |tool| ToolOptionsModel { open: true, tool, ..Default::default() };
+        let have: Vec<Tool> = Tool::ALL.into_iter().filter(|t| with(*t).modes()).collect();
+        assert_eq!(have, [Tool::Rectangle, Tool::Ellipse, Tool::Pen]);
+        assert_eq!(with(Tool::Pen).mode, DrawMode::Merge, "what a session starts with");
+        assert_eq!(DrawMode::ALL.map(|m| mode_text(m).0), ["Merge", "Add", "Cut", "Separate"]);
     }
 
     #[test]

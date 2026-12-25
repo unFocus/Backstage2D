@@ -112,6 +112,11 @@ impl Region {
         Ok(!self.combined(other, Op::Intersect)?.is_empty())
     }
 
+    #[cfg(test)]
+    pub fn area(&self) -> f32 {
+        kurbo::Shape::area(&self.path).abs() as f32
+    }
+
     pub fn path(&self) -> Vec<PathCmd> {
         let to = |p: Point| Vec2::new(p.x as f32, p.y as f32);
         let cmd = |e: &PathEl| match *e {

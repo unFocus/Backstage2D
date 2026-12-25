@@ -1448,13 +1448,14 @@ fn reach(path: &[backstage_core::PathCmd]) -> backstage_core::Vec2 {
 
 /// The drawing tools (DE-2): a drag over whatever is there draws one shape
 /// with the current paint, as one entry, and selects it; a click draws
-/// nothing.
+/// nothing. They're drawn over one another, each to be itself.
 #[test]
 fn each_drawing_tool_draws_one_shape_and_selects_it() {
     use backstage_core::{Paint, Stroke, Vec2};
     use backstage_edit::DrawPaint;
     use backstage_protocol::{CursorKind, Modifiers, Tool};
     let mut stage = ready_to_click();
+    stage.send(&ToStage::DrawMode(backstage_edit::DrawMode::Separate));
     let (red, blue) = (Color::rgb8(0xff, 0, 0), Color::rgb8(0, 0, 0xff));
     stage.send(&ToStage::Paint(DrawPaint {
         fill: red,
@@ -1503,6 +1504,83 @@ fn each_drawing_tool_draws_one_shape_and_selects_it() {
     assert!(matches!(stage.submit(9, Entry::Undo), ToTools::Rejected { .. }), "and no more");
 }
 
+/// The drawing modes (DE-7), on the ground: a shape drawn over it cuts it,
+/// joins it, only leaves a hole, or leaves it alone, each in one entry.
+#[test]
+fn a_drawing_mode_says_what_a_shape_does_to_those_its_over() {
+    use backstage_core::Vec2;
+    use backstage_edit::{DrawMode, DrawPaint};
+    use backstage_protocol::{Modifiers, PickMode, Tool};
+    let mut stage = ready_to_click();
+    let fill = Color::rgb8(0xff, 0, 0);
+    let red = |p| color_close(p, [1.0, 0.0, 0.0, 1.0]);
+    stage.send(&ToStage::Paint(DrawPaint { fill, outlined: false, ..Default::default() }));
+    stage.send(&ToStage::Tool(Tool::Rectangle));
+    let middle = centre_of(ids::GROUND);
+    let half = Vec2::new(20.0, 10.0);
+    // Below the ground, and into it.
+    let edge = Vec2::new(middle.x, bounds_of(ids::GROUND).min.y);
+    let just = |node| ToTools::Picked { comp: ids::STAGE, nodes: vec![node], mode: PickMode::Replace };
+    let batch = |edits: &[ToTools]| {
+        let Command::Batch(commands) = drag_commit(edits) else { panic!("{edits:?}") };
+        commands
+    };
+
+    drag(&mut stage, middle - half, middle + half, Modifiers::default());
+    let after = edits(&mut stage);
+    let [Command::SetNodeKind { node: ids::GROUND, .. }, Command::AddNode { id, .. }] = batch(&after)[..]
+    else {
+        panic!("a merge cuts what looks different: {after:?}")
+    };
+    assert_eq!(after.last(), Some(&just(id)));
+    assert!(matches!(stage.submit(1, Entry::Undo), ToTools::Committed { .. }), "one entry");
+
+    stage.send(&ToStage::DrawMode(DrawMode::Add));
+    drag(&mut stage, edge - half, edge + half, Modifiers::default());
+    let after = edits(&mut stage);
+    assert!(matches!(batch(&after)[..], [Command::SetNodeKind { node: ids::GROUND, .. }]), "{after:?}");
+    assert_eq!(after.last(), Some(&just(ids::GROUND)), "what it joined");
+    stage.send(&ToStage::Pointer(PointerEvent::Leave)); // `edits` may have had the last frame.
+    assert!(frames_show(&mut stage, edge - Vec2::new(0.0, 5.0), green), "in its colour");
+    assert!(matches!(stage.submit(2, Entry::Undo), ToTools::Committed { .. }), "one entry");
+
+    stage.send(&ToStage::DrawMode(DrawMode::Cut));
+    press_and_move(&mut stage, middle - half, middle + half);
+    assert!(frames_show(&mut stage, middle, green), "no paint while it's drawn");
+    release(&mut stage, middle + half);
+    let after = edits(&mut stage);
+    assert!(matches!(batch(&after)[..], [Command::SetNodeKind { node: ids::GROUND, .. }]), "{after:?}");
+    assert_eq!(after.len(), 1, "the selection stays: {after:?}");
+    stage.send(&ToStage::Pointer(PointerEvent::Leave));
+    assert!(frames_show(&mut stage, middle, |p| !green(p)), "a hole");
+    drag(&mut stage, Vec2::new(20.0, 20.0), Vec2::new(40.0, 40.0), Modifiers::default());
+    let notice = stage.recv_until(|m| match m {
+        ToTools::Notice(text) if text.starts_with("No") => Some(text.clone()),
+        _ => None,
+    });
+    assert_eq!(notice, "No unlocked shape there to cut");
+    assert!(matches!(stage.submit(3, Entry::Undo), ToTools::Committed { .. }), "one entry");
+
+    // The pen's closed path does as a rectangle does.
+    stage.send(&ToStage::Tool(Tool::Pen));
+    let corners = [Vec2::new(-20.0, -10.0), Vec2::new(20.0, -10.0), Vec2::new(0.0, 10.0)];
+    for by in corners.iter().chain(&corners[..1]) {
+        click(&mut stage, middle + *by, Modifiers::default());
+    }
+    let after = edits(&mut stage);
+    assert!(matches!(batch(&after)[..], [Command::SetNodeKind { node: ids::GROUND, .. }]), "{after:?}");
+    assert!(matches!(stage.submit(4, Entry::Undo), ToTools::Committed { .. }), "one entry");
+
+    stage.send(&ToStage::DrawMode(DrawMode::Separate));
+    stage.send(&ToStage::Tool(Tool::Rectangle));
+    drag(&mut stage, middle - half, middle + half, Modifiers::default());
+    drawn(&edits(&mut stage), ids::STAGE);
+    stage.send(&ToStage::Pointer(PointerEvent::Leave));
+    assert!(frames_show(&mut stage, middle, red));
+    assert!(matches!(stage.submit(5, Entry::Undo), ToTools::Committed { .. }));
+    assert!(matches!(stage.submit(6, Entry::Undo), ToTools::Rejected { .. }), "and no more");
+}
+
 /// A shape being drawn shows as it grows, and Escape takes it away. The
 /// press here is on a corner of the selected ball, which would scale it with
 /// the select tool.
@@ -1537,6 +1615,8 @@ fn a_drawing_ends_as_the_release_has_it() {
     use backstage_core::Vec2;
     use backstage_protocol::{Modifiers, Tool};
     let mut stage = ready_to_click();
+    // They're drawn over other art.
+    stage.send(&ToStage::DrawMode(backstage_edit::DrawMode::Separate));
     stage.send(&ToStage::Tool(Tool::Rectangle));
     let from = Vec2::new(40.0, 40.0);
     for (shift, to, half) in [
@@ -1572,6 +1652,8 @@ fn drawing_snaps_and_works_zoomed_in_inside_a_composition() {
     use backstage_core::Vec2;
     use backstage_protocol::{Modifiers, Tool};
     let mut stage = ready_to_click();
+    // They're drawn over other art.
+    stage.send(&ToStage::DrawMode(backstage_edit::DrawMode::Separate));
     stage.send(&ToStage::Tool(Tool::Rectangle));
     snapping(&mut stage, true);
     drag(&mut stage, Vec2::new(42.0, 38.0), Vec2::new(97.0, 71.0), Modifiers::default());
@@ -1692,6 +1774,8 @@ fn the_pen_draws_one_path_closed_or_open() {
     use backstage_core::{Paint, PathCmd, Stroke, Vec2};
     use backstage_protocol::{Modifiers, PenAction, PenState};
     let mut stage = ready_to_draw_paths();
+    // They're drawn over other art.
+    stage.send(&ToStage::DrawMode(backstage_edit::DrawMode::Separate));
     let red = Some(Paint::Solid(Color::rgb8(0xff, 0, 0)));
     let stroke = Some(Stroke::solid(Color::BLACK, 12.0));
 

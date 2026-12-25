@@ -106,7 +106,7 @@ pub fn combine_shapes(
         if flat(world) {
             return Err(E::Flat(name(id)));
         }
-        picked.push(Picked { id, path, shape, world });
+        picked.push(Picked { id, path: path.clone(), shape, world });
     }
     let cutters = match how {
         Combine::CutOut if picked.is_empty() => return Err(E::Nothing),
@@ -215,11 +215,11 @@ pub fn combine_shapes(
 
 /// A selected shape: the nodes from the root down to it, and where it is on
 /// the stage.
-struct Picked<'p> {
-    id: NodeId,
-    path: &'p [NodeId],
-    shape: &'p Shape,
-    world: Affine2,
+pub(crate) struct Picked<'p> {
+    pub id: NodeId,
+    pub path: Vec<NodeId>,
+    pub shape: &'p Shape,
+    pub world: Affine2,
 }
 
 impl Picked<'_> {
@@ -236,12 +236,12 @@ impl Picked<'_> {
         })
     }
 
-    fn encloses(&self) -> bool {
+    pub fn encloses(&self) -> bool {
         self.covering().any(|(path, _)| !path.is_empty())
     }
 
     /// What it covers, in the space of a shape at `world`.
-    fn region(&self, world: Affine2) -> Result<Region, Failed> {
+    pub fn region(&self, world: Affine2) -> Result<Region, Failed> {
         let into = world.inverse() * self.world;
         let mut region = Region::default();
         for (path, rule) in self.covering() {
@@ -253,18 +253,18 @@ impl Picked<'_> {
 }
 
 /// Too flat to have an inside.
-fn flat(world: Affine2) -> bool {
+pub(crate) fn flat(world: Affine2) -> bool {
     !world.is_finite() || world.matrix2.determinant().abs() < 1e-12
 }
 
 /// With nothing left of it but lines, if that.
-fn unfilled(shape: &Shape) -> bool {
+pub(crate) fn unfilled(shape: &Shape) -> bool {
     shape.paths.iter().all(|p| p.fill.is_none())
 }
 
 /// Cuts `hole` from `shape`, and says whether it was over any of it `before`
 /// other holes were cut: one inside another still counts.
-fn cut_from(shape: &mut Shape, before: &Shape, hole: &Region) -> Result<bool, Failed> {
+pub(crate) fn cut_from(shape: &mut Shape, before: &Shape, hole: &Region) -> Result<bool, Failed> {
     if let Some(cut) = reshaped(shape, hole, Op::Subtract)? {
         *shape = cut;
         return Ok(true);
@@ -292,7 +292,7 @@ fn loose_lines(path: &[PathCmd]) -> (Vec<PathCmd>, bool) {
 /// `shape` with its fills' outlines after `op` with `region`, or `None` if
 /// none changes. Joining changes only the lowest fill, and the paths over it
 /// stay over it. A path with nothing left goes, with the relief made from it.
-fn reshaped(shape: &Shape, region: &Region, op: Op) -> Result<Option<Shape>, Failed> {
+pub(crate) fn reshaped(shape: &Shape, region: &Region, op: Op) -> Result<Option<Shape>, Failed> {
     let mut out = shape.clone();
     let mut any = false;
     let mut lines = Vec::new();

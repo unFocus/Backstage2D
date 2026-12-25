@@ -2,10 +2,13 @@
 //! of the document until the release commits it (ADR 0006). The pen, which
 //! draws over many presses, is `pen.rs`; both show a [`Sketch`].
 
+use crate::points::edge_marks;
 use crate::snap_spacing;
-use backstage_core::{CompId, EditorPrefs, NodeId, NodeKind, Project, Shape, Vec2};
+use backstage_core::{CompId, EditorPrefs, NodeId, NodeKind, Project, Scene, Shape, Vec2};
+use backstage_edit::outline::Outline;
 use backstage_edit::{self as edit, Command, DrawPaint, Figure};
 use backstage_protocol::Modifiers;
+use backstage_render::Overlay;
 use glam::Affine2;
 
 /// A shape being drawn, not committed yet.
@@ -105,5 +108,26 @@ impl Drawing {
         let Sketch { comp, id, .. } = self.sketch;
         let command = edit::draw_shape(document, comp, id, self.figure, ends, self.into_root, paint);
         self.sketch.show(document, command)
+    }
+
+    /// The edge of a shape that only cuts (DE-7), which draws nothing
+    /// itself. A line has its stroke, and no marks.
+    pub fn cut_marks(&self, scene: &Scene, view: Affine2, px: f32) -> Vec<Overlay> {
+        let state = scene.nodes.get(&self.sketch.id);
+        let (Some(shape), Some(state)) = (self.sketch.shape(), state) else { return Vec::new() };
+        if self.figure == Figure::Line {
+            return Vec::new();
+        }
+        let outlines = shape.paths.iter().map(|p| Outline::of(&p.path));
+        let mut marks = Vec::new();
+        for outline in outlines {
+            for c in &outline.contours {
+                marks.extend((0..c.edge_count()).flat_map(|i| {
+                    let curve = c.curve(i).map(|p| state.world.transform_point2(p));
+                    edge_marks(curve, c.is_line(i), view, px)
+                }));
+            }
+        }
+        marks
     }
 }

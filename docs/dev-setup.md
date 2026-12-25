@@ -270,6 +270,9 @@ On the stage:
   during a press to take it back. Press the first point to close the path, or
   click the last to drop its next handle. The bar has finish, close, and take
   back a point.
+- The bar's **Merge, Add, Cut, and Separate** say what a rectangle, ellipse,
+  or closed path does to the shapes it's drawn over (DE-7). A shape inside a
+  group is only touched while it's the one selected.
 - With the **Points tool** (A), click a shape (inside a group too), then drag
   its points, its edges (which bend), or a selected point's handles.
   Shift+click selects several points; a click on an edge selects its ends.

@@ -668,8 +668,9 @@ on its own:
   Subtraction that stays live (DE-11) waits, since it changes the file format.
   - [x] **Cut Out and Combine** (DE-3): Cut Out (Shift+Delete), Union,
     Subtract, and Intersect in the Edit menu.
-  - [ ] **Drawing modes** (DE-7): Merge, Add, Cut, and Separate in the
+  - [x] **Drawing modes** (DE-7): Merge, Add, Cut, and Separate in the
     options bar. A merge that fails draws the shape as Separate and says so.
+    Protocol v23; decisions in the addenda of ADRs 0005 and 0006.
   - [ ] **What art costs to draw:** a stage view that colours overdraw, and
     counts (draw calls, triangles, points, relief size) for the selection
     and the scene. Measure first which of them cost time.

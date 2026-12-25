@@ -20,7 +20,7 @@ mod view;
 use anyhow::{Context, Result, bail};
 use backstage_core::{AssetFiles, Color, CompId, EditorPrefs, NodeId, Project, Scene, Vec2, evaluate_from};
 use backstage_edit::outline::PointEdit;
-use backstage_edit::{self as edit, At, Command, DrawPaint, Entry};
+use backstage_edit::{self as edit, At, Command, DrawMode, DrawPaint, Entry, Figure};
 use backstage_protocol::{
     CursorKind, FRAME_SLOTS, FrameRing, Modifiers, PROTOCOL_VERSION, PenAction, PenState, PickMode,
     PointerAt, PointerEvent, PointsState, TOKEN_ENV, ToStage, ToTools, Token, Tool, Zoom, read_message,
@@ -197,6 +197,8 @@ struct Stage {
     tool: Tool,
     /// What the drawing tools paint with (ADR 0005).
     paint: DrawPaint,
+    /// What a drawn shape does to those it's over (ADR 0005).
+    mode: DrawMode,
     /// The Points tool's selected points (stage state).
     points: Selected,
     /// The last `ToTools::Points` sent.
@@ -241,6 +243,7 @@ impl Stage {
             prefs: EditorPrefs::default(),
             tool: Tool::default(),
             paint: DrawPaint::default(),
+            mode: DrawMode::default(),
             points: Selected::default(),
             points_sent: PointsState::default(),
             zoom: Zoom::default(),
@@ -375,6 +378,10 @@ impl Stage {
             ToStage::Paint(paint) => {
                 // Another drawing tool's shape shows it at the next move.
                 self.paint = paint;
+                self.show_pen();
+            }
+            ToStage::DrawMode(mode) => {
+                self.mode = mode;
                 self.show_pen();
             }
             ToStage::Pen(action) => self.pen_action(action)?,
@@ -599,7 +606,7 @@ impl Stage {
                         // A click, or a drag with no size, draws nothing.
                         let Sketch { comp, id, command, .. } = drawing.sketch;
                         if let Some(command) = command {
-                            self.commit_new(command, comp, id, true)?;
+                            self.commit_drawn(command, comp, id, true)?;
                         }
                     }
                     Some(Gesture::Points(drag)) => self.release_points(*drag)?,
@@ -653,7 +660,8 @@ impl Stage {
         let Some(Gesture::Draw(drawing)) = &mut self.gesture else { return };
         drawing.live |= drawing.from.distance(hit.point) >= DRAG_THRESHOLD * hit.per_pixel;
         let Some(document) = self.host.project().filter(|_| drawing.live) else { return };
-        if drawing.update(document, &self.paint, &self.prefs, hit.point, modifiers) {
+        let paint = preview_paint(self.mode, &self.paint, self.tool.figure() == Some(Figure::Line));
+        if drawing.update(document, &paint, &self.prefs, hit.point, modifiers) {
             // Meshes go by address, which an earlier preview's may have been.
             self.renderer.clear_cache();
         }
@@ -721,7 +729,8 @@ impl Stage {
         self.place_pen();
         let (Some(pen), Some(document)) = (&mut self.pen, self.host.project()) else { return };
         self.dirty = true;
-        if pen.show(document, &self.paint, false) {
+        let paint = preview_paint(self.mode, &self.paint, !pen.closing());
+        if pen.show(document, &paint, false) {
             // Meshes go by address, which an earlier preview's may have been.
             self.renderer.clear_cache();
         }
@@ -772,7 +781,7 @@ impl Stage {
         }
         let Sketch { comp, id, command, .. } = pen.sketch;
         match command {
-            Some(command) => self.commit_new(command, comp, id, select),
+            Some(command) => self.commit_drawn(command, comp, id, select),
             None => Ok(()),
         }
     }
@@ -805,6 +814,32 @@ impl Stage {
         Some(world.unwrap_or(glam::Affine2::from_translation(origin)).inverse())
     }
 
+    /// Commits the shape `command` adds, as the drawing mode has it (DE-7):
+    /// joined to others, cut from them, or by itself. With `select`,
+    /// selects what it became.
+    fn commit_drawn(&mut self, command: Command, comp: CompId, id: NodeId, select: bool) -> Result<()> {
+        let Some(document) = self.host.project() else { return Ok(()) };
+        let selected = self.selection.shown(document, comp);
+        let at = self.transport.at(Instant::now());
+        let drawn = edit::draw_into(document, comp, &at, command, self.mode, &selected);
+        self.dirty = true;
+        match (drawn.command, drawn.select) {
+            (Some(command), made) => {
+                self.commit_new(command, comp, made.unwrap_or(id), select && made.is_some())?
+            }
+            (None, Some(node)) if select => self.pick_only(comp, node)?,
+            (None, _) => {}
+        }
+        self.send(&ToTools::Notice(drawn.notice))
+    }
+
+    /// Selects `node`, and nothing else.
+    fn pick_only(&mut self, comp: CompId, node: NodeId) -> Result<()> {
+        let nodes = vec![node];
+        self.selection = selection::Selection::set(comp, nodes.clone());
+        self.send(&ToTools::Picked { comp, nodes, mode: PickMode::Replace })
+    }
+
     /// Commits `command`, which makes node `id` of `comp` (the stage is the
     /// document's only writer, ADR 0004), and with `select` selects it.
     fn commit_new(&mut self, command: Command, comp: CompId, id: NodeId, select: bool) -> Result<()> {
@@ -819,9 +854,7 @@ impl Stage {
         if !select {
             return Ok(());
         }
-        let nodes = vec![id];
-        self.selection = selection::Selection::set(comp, nodes.clone());
-        self.send(&ToTools::Picked { comp, nodes, mode: PickMode::Replace })
+        self.pick_only(comp, id)
     }
 
     /// The shape whose points the Points tool shows (the only node
@@ -1280,6 +1313,11 @@ impl Stage {
         if let Some(pen) = &self.pen {
             overlay.extend(pen.marks(aim.as_ref(), view, self.scale as f32));
         }
+        if let Some(Gesture::Draw(drawing)) = &self.gesture
+            && self.mode == DrawMode::Cut
+        {
+            overlay.extend(drawing.cut_marks(&shown.scene, view, self.scale as f32));
+        }
         if let Some((rect, _)) = marquee {
             overlay.push(Overlay::Fill { rect, color: MARQUEE });
             overlay.push(Overlay::Box { rect, color: SELECTION, outset: 0.0 });
@@ -1320,6 +1358,15 @@ impl Stage {
         self.dirty = false;
         self.send(&ready)
     }
+}
+
+/// What a shape being drawn is shown with: one that cuts, unless it's a
+/// `line`, only leaves a hole, so it has no paint, and its edge is marked.
+fn preview_paint(mode: DrawMode, paint: &DrawPaint, line: bool) -> DrawPaint {
+    if mode != DrawMode::Cut || line {
+        return *paint;
+    }
+    DrawPaint { fill: Color::rgba8(0, 0, 0, 0), filled: true, outlined: false, ..*paint }
 }
 
 /// What's under the pointer.

@@ -22,13 +22,13 @@ pub use link::{TOKEN_ENV, Token};
 use backstage_core::{
     AnimId, AssetFiles, AssetId, CompId, EditorPrefs, LoadError, NodeId, Project, SaveError, Time,
 };
-use backstage_edit::{DrawPaint, Entry, Figure};
+use backstage_edit::{DrawMode, DrawPaint, Entry, Figure};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
 /// Bumped on any incompatible change to the messages below.
-pub const PROTOCOL_VERSION: u32 = 22;
+pub const PROTOCOL_VERSION: u32 = 23;
 
 /// Upper bound on a single control message, to reject garbage early. Big
 /// enough for a project snapshot.
@@ -172,6 +172,10 @@ pub enum ToStage {
     /// Follows the second click's `Pointer` events. With the Select tool,
     /// answered with `Enter` if there's an instance there.
     DoubleClick(PointerAt),
+    /// What a drawn shape does to those it's over (DE-7), which the stage
+    /// mirrors (ADR 0005). Session state, never saved. Sent on every change
+    /// and after every `Load`.
+    DrawMode(DrawMode),
 }
 
 /// What of the stage the stage section shows.
@@ -415,6 +419,9 @@ pub enum ToTools {
         comp: CompId,
         node: NodeId,
     },
+    /// Something for the status line: what drawing a shape came to (DE-7).
+    /// Follows the `Committed` and `Picked` it's about, if any.
+    Notice(String),
 }
 
 /// Pointer cursors the stage asks for.
@@ -902,6 +909,8 @@ mod tests {
             ToStage::Paint(DrawPaint { filled: false, outlined: false, width: 2.5, ..Default::default() }),
             ToStage::Zoom { id: 300, zoom: Zoom::At { center: (275.0, 200.5), scale: 8.0 } },
             ToStage::DoubleClick(PointerAt::new(12.0, 34.5)),
+            ToStage::DrawMode(DrawMode::Merge),
+            ToStage::DrawMode(DrawMode::Separate),
         ] {
             out += &format!("{msg:?} => {}\n", hex(&msg));
         }
@@ -933,6 +942,7 @@ mod tests {
             }),
             ToTools::Pen(PenState { points: 3, drawable: true }),
             ToTools::Enter { comp: ids::STAGE, node: ids::FREE_BALL },
+            ToTools::Notice("hi".into()),
         ] {
             out += &format!("{msg:?} => {}\n", hex(&msg));
         }

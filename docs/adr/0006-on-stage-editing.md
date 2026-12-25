@@ -295,3 +295,21 @@ their nodes.
   goes when the contour does. That flattening is part of what files mean by
   "the same line": changing `LINE_TOLERANCE` would leave the grooves saved
   before it where they are when their paths are edited.
+
+## Addendum (2026-12-25): drawing modes
+In a drawing mode (DE-7) a shape drawn joins or cuts those it's over.
+`draw_into` in `backstage_edit` turns the `AddNode` a drawing ends with into
+one entry of commands that exist already, so it undoes exactly.
+
+- **Decided at the release, not on each move.** Curve work on detailed art
+  takes too long to repeat with every move. Until then the shape shows on
+  top, which looks the same or nearly so once merged; one that cuts shows
+  only its edge, since its paint is never used.
+- **A failure falls back to what was drawn.** In Merge and Add, curves that
+  can't be worked out leave the shape by itself rather than lose it. A cut
+  has nothing to fall back to, so it changes nothing.
+- **Merge never deletes what it can't give back.** A shape it hides whole
+  stays, and one it would bridge stays if it has relief, animation, or
+  children, or if something drawn between the two could end up covered.
+- **It grows the topmost match,** where Union grows the lowest: the new shape
+  was drawn on top, so its place should change as little as possible.

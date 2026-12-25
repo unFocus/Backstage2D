@@ -179,6 +179,11 @@ Since 2026-12-24 the Bucket (DE-6) paints with the same current fill.
 whether new shapes get one (protocol v21): the Bucket has a colour also when
 they don't.
 
+Since 2026-12-25 the drawing mode (DE-7) is edit state in the same way,
+mirrored with `ToStage::DrawMode` (protocol v23), and starts as Merge. The
+stage works out what a drawn shape joins or cuts, so it says what came of it
+with `ToTools::Notice`, which the editor shows on the status line.
+
 ## Addendum (2026-12-19): the zoom is edit state, and the stage fits it
 What of the stage the section shows (EP-18) is session state like the tool:
 the editor owns it and the stage mirrors it with `ToStage::Zoom` (protocol

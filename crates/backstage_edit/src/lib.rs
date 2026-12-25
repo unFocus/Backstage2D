@@ -9,6 +9,7 @@ mod carve;
 mod combine;
 mod command;
 mod document;
+mod draw_into;
 mod edit;
 pub mod outline;
 mod region;
@@ -17,6 +18,7 @@ pub use carve::{CarveError, Carved, carve_lines};
 pub use combine::{Combine, CombineError, Combined, combine_shapes};
 pub use command::{Command, CommandError};
 pub use document::{Document, Entry, EntryError, ReplayError};
+pub use draw_into::{DrawMode, Drawn, draw_into};
 pub use edit::{
     At, DrawPaint, Figure, PenPoint, draw_path, draw_shape, edit_points, fill_path, move_nodes, new_light,
     new_name, pen_path, place_light, remove_nodes, rotate_node, scale_node, set_values, snap, snapped_move,

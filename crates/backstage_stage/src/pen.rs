@@ -79,6 +79,11 @@ impl Pen {
         PenState { points: self.points.len() as u32, drawable: self.points.len() > 1 }
     }
 
+    /// Whether a press held is closing the path.
+    pub fn closing(&self) -> bool {
+        self.press.as_ref().is_some_and(|p| p.on == On::First)
+    }
+
     pub fn is_empty(&self) -> bool {
         self.points.is_empty()
     }
@@ -175,7 +180,7 @@ impl Pen {
     /// Shows the path so far in `document`: closed, once `closed` or while
     /// a press closes it. Whether this started the preview.
     pub fn show(&mut self, document: &Project, paint: &DrawPaint, closed: bool) -> bool {
-        let closed = closed || self.press.as_ref().is_some_and(|p| p.on == On::First);
+        let closed = closed || self.closing();
         let Sketch { comp, id, .. } = self.sketch;
         let command = edit::draw_path(document, comp, id, &self.points, closed, self.into_root, paint);
         self.sketch.show(document, command)
