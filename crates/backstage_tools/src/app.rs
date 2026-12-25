@@ -28,7 +28,7 @@ use backstage_core::{
     Animation, AssetFiles, AssetId, CompId, EditorPrefs, MaterialId, NodeId, NodeKind, Project, Time,
     TimeGrid, Vec2, ViewMode,
 };
-use backstage_edit::{self as edit, At, Entry};
+use backstage_edit::{self as edit, At, Combine, Entry};
 use backstage_protocol::{
     CursorKind, Modifiers, PenAction, PenState, PointerAt, PointerEvent, PointsAction, PointsState, ToStage,
     Tool,
@@ -157,6 +157,10 @@ relm4::new_stateless_action!(ZoomFitAction, WinActions, "zoom-fit");
 relm4::new_stateless_action!(UndoAction, WinActions, "undo");
 relm4::new_stateless_action!(RedoAction, WinActions, "redo");
 relm4::new_stateless_action!(CarveAction, WinActions, "carve");
+relm4::new_stateless_action!(CutOutAction, WinActions, "cut-out");
+relm4::new_stateless_action!(UnionAction, WinActions, "union");
+relm4::new_stateless_action!(SubtractAction, WinActions, "subtract");
+relm4::new_stateless_action!(IntersectAction, WinActions, "intersect");
 relm4::new_stateless_action!(FullscreenAction, WinActions, "fullscreen");
 
 /// The action that gives the stage the focus. In no menu: a panel's fields
@@ -323,9 +327,13 @@ pub enum AppMsg {
     Pen(PenAction),
     /// Carve the selected lines into the filled shape selected with them.
     Carve,
-    /// Delete or Backspace on the stage; `repeat` if it's held down.
+    /// Cut the selected shapes out of what's under them, or combine them.
+    Combine(Combine),
+    /// Delete or Backspace on the stage; `repeat` if it's held down, `cut`
+    /// with Shift.
     Delete {
         repeat: bool,
+        cut: bool,
     },
     /// The fill or stroke new shapes get, from the tool's bar.
     Paint(PaintChange),
@@ -755,7 +763,11 @@ impl SimpleComponent for App {
         // point of the path being drawn. Only while the stage has the focus:
         // the outliner and the Library have their own.
         let s = sender.clone();
-        delete_key.connect(&model.stage_view, || true, move |repeat| s.input(AppMsg::Delete { repeat }));
+        delete_key.connect(
+            &model.stage_view,
+            || true,
+            move |repeat, cut| s.input(AppMsg::Delete { repeat, cut }),
+        );
         delete_key.watch(&root);
         let hamburger = menubar(false);
         let widgets = view_output!();
@@ -879,16 +891,18 @@ impl SimpleComponent for App {
             }
             AppMsg::Pen(action) => self.supervisor.send(&ToStage::Pen(action)),
             AppMsg::Delete { .. } if self.pen_key(pen::Key::Delete) => {}
-            AppMsg::Delete { repeat } => {
+            AppMsg::Delete { repeat, cut } => {
                 match selection::deletes(self.tools.tool(), self.points.selected, repeat, self.stage_held) {
                     Some(Deletes::Points) => {
                         self.points_action(PointsAction::Delete);
                     }
+                    Some(Deletes::Nodes) if cut => self.combine_selection(Combine::CutOut),
                     Some(Deletes::Nodes) => self.delete_selection(),
                     None => {}
                 }
             }
             AppMsg::Carve => self.carve_selection(),
+            AppMsg::Combine(how) => self.combine_selection(how),
             AppMsg::Paint(change) => {
                 if let Some(msg) = self.paint.set(change) {
                     self.supervisor.send(&msg);
@@ -1368,11 +1382,9 @@ impl App {
             LayersOutput::ToggleExpand(node) => self.toggle_expand(node),
             // The path being drawn comes first here too, as it does for undo.
             LayersOutput::Delete { .. } if self.pen_key(pen::Key::Delete) => {}
-            LayersOutput::Delete { repeat } => {
-                if !repeat {
-                    self.delete_selection();
-                }
-            }
+            LayersOutput::Delete { repeat: true, .. } => {}
+            LayersOutput::Delete { cut: true, .. } => self.combine_selection(Combine::CutOut),
+            LayersOutput::Delete { .. } => self.delete_selection(),
             LayersOutput::Enter(comp) => {
                 let path = path::enter(&self.path, comp);
                 self.edit_path(path);
@@ -1468,6 +1480,32 @@ impl App {
                 self.status = "Carved: its depth is in Properties → Relief".into();
                 // The lines' nodes go; what they're in now stays selected.
                 self.select(Some(carved.body));
+            }
+            Err(why) => self.status = why.to_string(),
+        }
+    }
+
+    /// Cuts the selected shapes out of what's under them, or combines them,
+    /// as one entry, or says why it can't.
+    fn combine_selection(&mut self, how: Combine) {
+        if !self.stage_ready {
+            return;
+        }
+        let (Some(copy), Some(comp)) = (&self.copy, self.edited()) else { return };
+        let at = At { anim: self.playhead.animation, clock: self.playhead.clock(Instant::now()) };
+        match edit::combine_shapes(copy.document().project(), comp, &at, &self.selection, how) {
+            Ok(combined) => {
+                self.submit(Entry::Do(combined.command));
+                self.status = match (how, combined.changed.len()) {
+                    (Combine::CutOut, 1) => "Cut out of the shape under it".into(),
+                    (Combine::CutOut, n) => format!("Cut out of the {n} shapes under it"),
+                    _ => "Combined into the lowest shape".into(),
+                };
+                // What was cut out is gone, as after Delete. Otherwise the
+                // shape that stayed is selected.
+                self.select(if how == Combine::CutOut { None } else { combined.changed.first().copied() });
+                // As after Delete: the outliner's row goes too.
+                self.stage_view.grab_focus();
             }
             Err(why) => self.status = why.to_string(),
         }
@@ -2793,6 +2831,15 @@ fn file_menu_sections(macos: bool) -> Vec<Vec<(&'static str, &'static str)>> {
     sections
 }
 
+/// The Edit menu's items that make one shape of several.
+const COMBINE_ITEMS: [(&str, &str); 5] = [
+    ("Cut Out", "win.cut-out"),
+    ("Union", "win.union"),
+    ("Subtract", "win.subtract"),
+    ("Intersect", "win.intersect"),
+    ("Carve Lines into Shape", "win.carve"),
+];
+
 /// The Edit menu's sections. Undo and Redo are `win.undo` and `win.redo`
 /// everywhere: they act on a focused text field, else on the document
 /// (`undo_action`). On macOS the rest of GTK's default Edit menu
@@ -2801,8 +2848,7 @@ fn file_menu_sections(macos: bool) -> Vec<Vec<(&'static str, &'static str)>> {
 /// focused text field, which a popover menu can't reach, so the hamburger
 /// leaves them out.
 fn edit_menu_sections(macos: bool) -> Vec<Vec<(&'static str, &'static str)>> {
-    let mut sections =
-        vec![vec![("Undo", "win.undo"), ("Redo", "win.redo")], vec![("Carve Lines into Shape", "win.carve")]];
+    let mut sections = vec![vec![("Undo", "win.undo"), ("Redo", "win.redo")], COMBINE_ITEMS.to_vec()];
     if macos {
         sections.push(vec![
             ("Cut", "clipboard.cut"),
@@ -2867,8 +2913,8 @@ fn help_menu_sections() -> Vec<Vec<(&'static str, &'static str)>> {
     vec![vec![("Backstage2D Help", "app.help")]]
 }
 
-/// Builds a `gio::Menu` from `(label, action)` sections. Undo, Redo, and the
-/// zooms show their shortcuts, which the window's key handler owns (so text fields
+/// Builds a `gio::Menu` from `(label, action)` sections. Undo, Redo, Cut Out,
+/// and the zooms show their shortcuts, which key handlers own (so text fields
 /// keep theirs), rather than registering them as accelerators.
 fn menu_from_sections(sections: Vec<Vec<(&'static str, &'static str)>>) -> gio::Menu {
     let menu = gio::Menu::new();
@@ -2879,6 +2925,7 @@ fn menu_from_sections(sections: Vec<Vec<(&'static str, &'static str)>>) -> gio::
             let shown = match action {
                 "win.undo" => Some(primary_accel(false, "z")),
                 "win.redo" => Some(primary_accel(true, "z")),
+                "win.cut-out" => Some("<Shift>Delete".into()),
                 "win.zoom-in" => Some(primary_accel(false, "equal")),
                 "win.zoom-out" => Some(primary_accel(false, "minus")),
                 "win.zoom-actual" => Some(primary_accel(false, "1")),
@@ -2958,6 +3005,10 @@ fn register_file_actions(window: &gtk::ApplicationWindow, sender: &ComponentSend
     add_stateless::<ZoomActualAction>(window, sender, || AppMsg::Zoom(ZoomBy::Actual));
     add_stateless::<ZoomFitAction>(window, sender, || AppMsg::ZoomFit);
     add_stateless::<CarveAction>(window, sender, || AppMsg::Carve);
+    add_stateless::<CutOutAction>(window, sender, || AppMsg::Combine(Combine::CutOut));
+    add_stateless::<UnionAction>(window, sender, || AppMsg::Combine(Combine::Union));
+    add_stateless::<SubtractAction>(window, sender, || AppMsg::Combine(Combine::Subtract));
+    add_stateless::<IntersectAction>(window, sender, || AppMsg::Combine(Combine::Intersect));
     window.add_action(&undo_action(window, sender, false));
     window.add_action(&undo_action(window, sender, true));
     // Undo and Redo follow the focus into and out of text fields.
@@ -3079,8 +3130,8 @@ const CSS: &str = "
 #[cfg(test)]
 mod tests {
     use super::{
-        cursor_name, file_menu, file_menu_sections, frame_rate, menubar, primary_accel, primary_accel_for,
-        primary_shortcut_for, uses_native_menubar, view_status,
+        COMBINE_ITEMS, cursor_name, file_menu, file_menu_sections, frame_rate, menubar, primary_accel,
+        primary_accel_for, primary_shortcut_for, uses_native_menubar, view_status,
     };
     use backstage_core::{EditorPrefs, ViewMode};
     use backstage_protocol::CursorKind;
@@ -3209,7 +3260,7 @@ mod tests {
             collect_sections(&edit),
             vec![
                 vec![("Undo".into(), "win.undo".into()), ("Redo".into(), "win.redo".into())],
-                vec![("Carve Lines into Shape".into(), "win.carve".into())],
+                COMBINE_ITEMS.map(|(l, a)| (l.into(), a.into())).to_vec(),
                 vec![
                     ("Cut".into(), "clipboard.cut".into()),
                     ("Copy".into(), "clipboard.copy".into()),
@@ -3271,16 +3322,18 @@ mod tests {
         let edit = bar.item_link(1, "submenu").expect("Edit submenu");
         assert_eq!(
             collect_sections(&edit),
-            strings(&[
-                vec![("Undo", "win.undo"), ("Redo", "win.redo")],
-                vec![("Carve Lines into Shape", "win.carve")]
-            ])
+            strings(&[vec![("Undo", "win.undo"), ("Redo", "win.redo")], COMBINE_ITEMS.to_vec()])
         );
         let undo_accel = edit
             .item_link(0, "section")
             .and_then(|s| s.item_attribute_value(0, "accel", None))
             .and_then(|v| v.get::<String>());
         assert_eq!(undo_accel, Some(primary_accel(false, "z")));
+        let cut_accel = edit
+            .item_link(1, "section")
+            .and_then(|s| s.item_attribute_value(0, "accel", None))
+            .and_then(|v| v.get::<String>());
+        assert_eq!(cut_accel.as_deref(), Some("<Shift>Delete"));
         let view = bar.item_link(2, "submenu").expect("View submenu");
         assert_eq!(
             collect_sections(&view),

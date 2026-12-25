@@ -219,6 +219,37 @@ of edges) share edges without merging, but need a new storage format, and
 make relief and SVG import harder. Toon Boom's centre lines with fills suit
 character line art more than solid, lit objects.
 
+### Cutting out, and drawing modes (2026-12-25)
+What was most useful in Flash's merging was cutting: put a shape on another,
+delete it, and its hole is left. This brings that back without the planar map
+and without cutting by accident.
+- **Cut Out is a command** (DE-3), so it works on shapes that were moved into
+  place too, where Flash cut whatever a shape was dropped on.
+- **Merging comes back as drawing modes** (DE-7), Merge by default, changing
+  "overlapping never changes either one" above for a shape as it's drawn.
+  Moving a shape still never changes another.
+- **Groups do what Flash's layers did:** shapes in different groups never
+  touch each other, so art is kept apart by grouping it.
+- **Whose look survives** is settled the same way everywhere: the shape
+  underneath keeps its paint, material, relief, and animation, and only its
+  outline changes.
+- **A hole is another contour** of the same path. The solver writes it so
+  that either fill rule leaves it empty: no compound paths to make, and no
+  directions to mind.
+- **`linesweeper` does the curve work** (MIT/Apache, on `kurbo`), compared
+  with `flo_curves` and `i_overlay` over about 10,000 joins and cuts of random
+  shapes, each made on the last one's result. `flo_curves` got 226 wrong, mostly outlines
+  that cross themselves. `i_overlay` got none wrong but flattens curves into
+  hundreds of points. `linesweeper` keeps curves, and now and then puts a
+  crossing in the wrong place, so `region.rs` checks every result against
+  what went in and solves a wrong one again with the art turned. In 9,000
+  random cases 13 needed that, once each. One that never comes out right is
+  refused.
+
+**What it costs an artist:** covered art still draws, and more shapes mean
+more draw calls. Flattening on request and a view of what art costs to draw
+are planned (the roadmap), with measuring first.
+
 ### Layers: content, target, and blend (2026-12-10)
 A refinement of ADR 0010's channel layers, from the same planning.
 - **A layer is three things:** its **content** (vector paths, a
@@ -332,8 +363,8 @@ material is refused while any art paints with it.
   stencil pass, or the coverage the channel buffers already hold; measure
   when it's built.
 - ~~Planar map, or paths with boolean operations?~~ Settled 2026-12-18:
-  separate paths, combined on request, with paths in groups as storage
-  (above).
+  separate paths, combined on request (and as they're drawn, by mode, since
+  2026-12-25), with paths in groups as storage (above).
 - ~~Relief storage?~~ Settled 2026-12-10 for the direction: vector layers and
   brush stacks for vector art, rasters for bitmap art. The bake resolution
   relative to the art is still open.

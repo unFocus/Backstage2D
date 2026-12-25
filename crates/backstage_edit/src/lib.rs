@@ -6,12 +6,15 @@
 //! What a project *is* lives in `backstage_core`; this crate only changes one.
 
 mod carve;
+mod combine;
 mod command;
 mod document;
 mod edit;
 pub mod outline;
+mod region;
 
 pub use carve::{CarveError, Carved, carve_lines};
+pub use combine::{Combine, CombineError, Combined, combine_shapes};
 pub use command::{Command, CommandError};
 pub use document::{Document, Entry, EntryError, ReplayError};
 pub use edit::{

@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 
 /// Ends closer than this, in local units, are one point: SVG arcs come back
 /// to their start with a little rounding.
-const SAME: f32 = 1e-3;
+pub(crate) const SAME: f32 = 1e-3;
 /// How far from one line a smooth point's handles may turn: a little
 /// always, and more when the handles are so short that an SVG's rounding to
 /// two decimals could have done it (this far sideways, in local units).
@@ -440,6 +440,17 @@ impl Outline {
         Self { contours }
     }
 
+    #[cfg(test)]
+    pub(crate) fn contours(&self) -> &[Contour] {
+        &self.contours
+    }
+
+    /// Without the contours that are open.
+    pub(crate) fn closed_only(mut self) -> Self {
+        self.contours.retain(|c| c.closed);
+        self
+    }
+
     pub fn path(&self) -> Vec<PathCmd> {
         let mut out = Vec::new();
         self.contours.iter().for_each(|c| c.write(&mut out));
@@ -633,7 +644,7 @@ pub fn edited(shape: &Shape, edit: &PointEdit) -> Option<Shape> {
 }
 
 /// A relief layer's outline, for the kinds that have one.
-fn outline_mut(layer: &mut ReliefLayer) -> Option<&mut Vec<PathCmd>> {
+pub(crate) fn outline_mut(layer: &mut ReliefLayer) -> Option<&mut Vec<PathCmd>> {
     match layer {
         ReliefLayer::Solid { path, .. } | ReliefLayer::Over { path, .. } | ReliefLayer::Soft { path, .. } => {
             Some(path)

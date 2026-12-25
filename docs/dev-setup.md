@@ -231,6 +231,9 @@ starts, the files of any owner whose lock is free (a process that died).
 - **Delete** (or Backspace), with the stage or the timeline's outliner
   focused: deletes the selection, except locked nodes. On the stage with the
   Points tool, it deletes the selected points instead, and never the shape.
+- **Shift+Delete** (Edit → Cut Out): deletes the selected shapes and leaves
+  a hole in the shapes under them, in the same group. Union, Subtract, and
+  Intersect are in the Edit menu too.
 - **While a path is being drawn** with the Pen tool, **Enter** or **Escape**
   finishes it, **Backspace**, Delete, or undo takes back its last point, and
   redo does nothing. New, Open, Close, and Quit finish it before asking about

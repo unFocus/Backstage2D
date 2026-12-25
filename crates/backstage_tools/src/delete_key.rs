@@ -47,21 +47,22 @@ impl DeleteKey {
         window.connect_is_active_notify(move |_| key.release());
     }
 
-    /// Calls `pressed` with whether it's a repeat, for each press while
-    /// `widget` or something in it has the focus and `wanted` says so.
+    /// Calls `pressed` with whether it's a repeat, and whether Shift is down,
+    /// for each press while `widget` or something in it has the focus and
+    /// `wanted` says so.
     pub fn connect(
         &self,
         widget: &impl IsA<gtk::Widget>,
         wanted: impl Fn() -> bool + 'static,
-        pressed: impl Fn(bool) + 'static,
+        pressed: impl Fn(bool, bool) + 'static,
     ) {
         let controller = gtk::EventControllerKey::new();
         let repeat = self.repeat.clone();
-        controller.connect_key_pressed(move |_, key, _, _| {
+        controller.connect_key_pressed(move |_, key, _, state| {
             if !deletes(key) || !wanted() {
                 return glib::Propagation::Proceed;
             }
-            pressed(repeat.get());
+            pressed(repeat.get(), state.contains(gdk::ModifierType::SHIFT_MASK));
             glib::Propagation::Stop
         });
         widget.add_controller(controller);

@@ -69,9 +69,11 @@ pub enum LayersMsg {
     StartRename(Option<usize>),
     CommitRename(String),
     CancelRename,
-    /// Delete or Backspace on a row; `repeat` if it's held down.
+    /// Delete or Backspace on a row; `repeat` if it's held down, `cut` with
+    /// Shift.
     Delete {
         repeat: bool,
+        cut: bool,
     },
 }
 
@@ -86,9 +88,11 @@ pub enum LayersOutput {
     },
     /// Edit this composition (an instance row was double-clicked).
     Enter(CompId),
-    /// Delete what's selected; `repeat` if the key is held down.
+    /// Delete what's selected, or cut it out of what's under it; `repeat` if
+    /// the key is held down.
     Delete {
         repeat: bool,
+        cut: bool,
     },
 }
 
@@ -144,7 +148,11 @@ impl SimpleComponent for Layers {
         // While renaming, Delete and Backspace edit the name.
         let (s, l) = (sender.clone(), list.clone());
         let typing = move || l.root().and_then(|r| r.focus()).is_some_and(|f| f.is::<gtk::Text>());
-        delete_key.connect(&list, move || !typing(), move |repeat| s.input(LayersMsg::Delete { repeat }));
+        delete_key.connect(
+            &list,
+            move || !typing(),
+            move |repeat, cut| s.input(LayersMsg::Delete { repeat, cut }),
+        );
         // A press below the last row clears the selection.
         let below = gtk::GestureClick::new();
         let (s, l) = (sender.clone(), list.clone());
@@ -195,8 +203,8 @@ impl SimpleComponent for Layers {
                 }
             }
             LayersMsg::CancelRename => self.renaming = None,
-            LayersMsg::Delete { repeat } => {
-                let _ = sender.output(LayersOutput::Delete { repeat });
+            LayersMsg::Delete { repeat, cut } => {
+                let _ = sender.output(LayersOutput::Delete { repeat, cut });
             }
         }
     }

@@ -495,6 +495,13 @@ its milestone or "Later".
   drawn as one path gets a layer a stroke, and Properties edits their widths
   and amounts one at a time. Done: the layers along one path can be edited
   together, each change one entry, with tests.
+- **Lines in a shape aren't cut with it** (`reshaped` in
+  `backstage_edit/src/combine.rs`, DE-3): a carved scroll's stroke still
+  crosses a hole cut through its body. Done: open contours are cut where they
+  cross the hole, their grooves with them, with tests.
+- **A shape cut in two stays one node** (`combine_shapes` in
+  `backstage_edit/src/combine.rs`, DE-3). Done: an Edit command makes each
+  separate piece, holes kept, its own node, as one entry, with tests.
 - **Flipbook drawings' points can't be edited** (`Target::of` in
   `backstage_stage/src/points.rs`): the Points tool takes shape nodes only.
   Done: it edits the drawing shown at the playhead, with a stage protocol
@@ -649,15 +656,24 @@ on its own:
   starts at its stroke's width, follows its path's points, and is a ridge
   with a positive amount. Relief fields take hundredths. Decisions in
   [ADR 0006's addendum](adr/0006-on-stage-editing.md#addendum-2026-12-25-carving-lines).
-- [ ] **Combine shapes** (DE-3): union, subtract, and intersect, then a
-  shape builder (DE-5): drag across regions to join or remove them. Results
-  are saved as ordinary paths; subtraction that stays live (DE-11) waits,
-  since it changes the file format. Its plan decides whose fill, stroke,
-  material, and relief the result keeps, and what happens to shapes in
-  different nodes, with their own transforms or animation. It also picks the
-  library for the curve work: a permissive licence, and true curves
-  preferred over flattened ones. Candidates: `flo_curves` (Bézier paths,
-  from the FlowBetween animation tool) and `i_overlay` (polygon booleans).
+- [ ] **Cut and combine shapes:** Flash's cutting, without the accidents.
+  Decisions in
+  [ADR 0011](adr/0011-art-with-relief.md#cutting-out-and-drawing-modes-2026-12-25).
+  Subtraction that stays live (DE-11) waits, since it changes the file format.
+  - [x] **Cut Out and Combine** (DE-3): Cut Out (Shift+Delete), Union,
+    Subtract, and Intersect in the Edit menu.
+  - [ ] **Drawing modes** (DE-7): Merge, Add, Cut, and Separate in the
+    options bar. A merge that fails draws the shape as Separate and says so.
+  - [ ] **What art costs to draw:** a stage view that colours overdraw, and
+    counts (draw calls, triangles, points, relief size) for the selection
+    and the scene. Measure first which of them cost time.
+  - [ ] **Flatten for drawing,** on request: join shapes that look the same
+    and trim art hidden under opaque shapes, showing the cost before and
+    after and saying what's given up (separate parts, their animation, seams
+    where trimmed edges meet). Publishing can later do the safe part by
+    itself (ADR 0013).
+  - [ ] **Holes and the shape builder** (DE-5): click a hole to select,
+    move, or delete it whole; drag across regions to join or remove them.
 - [ ] **The pressure brush** (DE-10): pen pressure in the protocol, tried on
   a pen laptop. Two-finger pan and zoom on a touchscreen came with EP-18;
   rotating the canvas and pen-button modifiers (the rest of DE-9) go here.
@@ -699,6 +715,12 @@ editor ships as downloads built on tags (planned 2026-12-17; revised
 taken so far are in it.
 - [x] **Licensing lands first** (PR #32, ADR 0014): downloads need a
   license, and the About dialog below declares it.
+- [ ] **A design round,** before the first alpha goes up (or right after):
+  the whole editor looked at as one design. Open questions include whether
+  tool options that change with the tool (EP-22) are the right model, and
+  how commands are found: every one has a visible place, a button or a menu
+  item that shows its key, and never only a key. Done: the decisions are in
+  the editor-panels spec, with what they change listed here.
 - [ ] **App identity:** the app ID `org.backstage2d.Backstage2D` (we own
   `backstage2d.org`, which Flathub verification needs). The icon comes from
   the site (`Backstage2D-site/public/favicon.svg`, the top-left logo; the

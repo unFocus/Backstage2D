@@ -418,6 +418,32 @@ fn lit_relief_gloss_and_glow() {
     check("lit_400x300_1x", image);
 }
 
+/// Shapes cut out of the plate and the disc (DE-3): the plate behind shows
+/// through, and relief made from an outline rises from the hole's edge too.
+#[test]
+fn lit_holes() {
+    use backstage_core::{Color, Node, NodeId, NodeKind, Paint, Props, Shape, Vec2};
+    use backstage_edit::{At, Combine, combine_shapes};
+    let mut project = lit_project();
+    let comp = project.home();
+    let paint = || Some(Paint::Solid(Color::WHITE));
+    let ids = [NodeId::from_raw(3000), NodeId::from_raw(3001)];
+    let round = Shape::ellipse(Vec2::ZERO, Vec2::splat(14.0), paint(), None);
+    let bar = Shape::rect(Vec2::new(-8.0, -20.0), Vec2::new(16.0, 60.0), paint(), None);
+    let composition = project.compositions.get_mut(&comp).unwrap();
+    for (id, shape, at) in [(ids[0], round, Props::at(290.0, 120.0)), (ids[1], bar, Props::at(125.0, 110.0))]
+    {
+        composition.nodes.insert(id, Node::new("cutter", NodeKind::Shape(shape)).with_rest(at));
+        composition.nodes.get_mut(&composition.root).unwrap().children.push(id);
+    }
+    let now = At { anim: None, clock: Time::ZERO };
+    let cut = combine_shapes(&project, comp, &now, &ids, Combine::CutOut).unwrap();
+    cut.command.apply(&mut project).unwrap();
+    let image =
+        render_project(&project, Presentation::Player, (400, 300), Time::ZERO, 1.0, |_| None, |_| Vec::new());
+    check("lit_holes_400x300_1x", image);
+}
+
 /// Per-scene lighting (ADR 0010): the renderer lights by the evaluated
 /// scene's lighting, so lighting on the scene draws exactly as the same
 /// lighting on the project, and a scene's lighting beats the project's.

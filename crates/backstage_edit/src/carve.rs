@@ -133,7 +133,7 @@ pub fn carve_lines(project: &Project, comp: CompId, at: &At, nodes: &[NodeId]) -
 
 /// Every node in the order it's drawn, each with the nodes from the root
 /// down to it, itself included.
-fn drawn_order(composition: &Composition) -> Vec<(NodeId, Vec<NodeId>)> {
+pub(crate) fn drawn_order(composition: &Composition) -> Vec<(NodeId, Vec<NodeId>)> {
     let mut order = Vec::new();
     let mut stack = vec![(composition.root, Vec::new())];
     while let Some((id, mut path)) = stack.pop() {

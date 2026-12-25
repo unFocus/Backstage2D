@@ -35,6 +35,10 @@ getrandom = "0.4.3"
 flate2 = { version = "1.1.10", default-features = false, features = ["rust_backend"] }
 glam = { version = "0.33.11", features = ["serde"] }
 lyon = "1.0.19"
+# Combining shapes (backstage_edit, DE-3): joining and cutting curves, and the
+# curve types it takes. Both pure Rust, MIT/Apache.
+kurbo = "0.13.2"
+linesweeper = "0.5.0"
 # Text (ADR 0010): font parsing and glyph outlines (Google's fontations), and
 # shaping (HarfBuzz's Rust port). Both pure Rust, MIT/Apache.
 skrifa = "0.50.0"
