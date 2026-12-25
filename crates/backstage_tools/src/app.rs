@@ -902,6 +902,9 @@ impl SimpleComponent for App {
                 }
             }
             AppMsg::Carve => self.carve_selection(),
+            // As with Delete, whose key this shares: the path being drawn
+            // comes first.
+            AppMsg::Combine(Combine::CutOut) if self.pen_key(pen::Key::Delete) => {}
             AppMsg::Combine(how) => self.combine_selection(how),
             AppMsg::Paint(change) => {
                 if let Some(msg) = self.paint.set(change) {
@@ -2781,6 +2784,18 @@ fn undo_action(
     }
 }
 
+/// The Edit menu's Cut Out. On macOS the native menu bar may take the
+/// shortcut it shows whatever has the focus, so in a text field this does
+/// what Shift+Delete does there.
+fn cut_out_action(window: &gtk::ApplicationWindow, sender: &ComponentSender<App>) -> gio::SimpleAction {
+    let (win, s) = (window.clone(), sender.clone());
+    RelmAction::<CutOutAction>::new_stateless(move |_| match focused_text(&win) {
+        Some(text) => text.emit_delete_from_cursor(gtk::DeleteType::Chars, 1),
+        None => s.input(AppMsg::Combine(Combine::CutOut)),
+    })
+    .into()
+}
+
 /// The first `T` shown under `widget`, for the smoke test to aim at.
 fn shown_inside<T: IsA<gtk::Widget>>(widget: &gtk::Widget) -> Option<T> {
     let mut child = widget.first_child();
@@ -3005,7 +3020,7 @@ fn register_file_actions(window: &gtk::ApplicationWindow, sender: &ComponentSend
     add_stateless::<ZoomActualAction>(window, sender, || AppMsg::Zoom(ZoomBy::Actual));
     add_stateless::<ZoomFitAction>(window, sender, || AppMsg::ZoomFit);
     add_stateless::<CarveAction>(window, sender, || AppMsg::Carve);
-    add_stateless::<CutOutAction>(window, sender, || AppMsg::Combine(Combine::CutOut));
+    window.add_action(&cut_out_action(window, sender));
     add_stateless::<UnionAction>(window, sender, || AppMsg::Combine(Combine::Union));
     add_stateless::<SubtractAction>(window, sender, || AppMsg::Combine(Combine::Subtract));
     add_stateless::<IntersectAction>(window, sender, || AppMsg::Combine(Combine::Intersect));

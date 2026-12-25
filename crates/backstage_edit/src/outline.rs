@@ -508,6 +508,57 @@ pub fn same_line(points: &[Vec2], line: &[Vec2]) -> bool {
     points.len() == line.len() && points.iter().zip(line).all(|(a, b)| a.distance(*b) <= SAME)
 }
 
+/// Makes the lines in `relief` that ran along the contours of `before` run
+/// along those of `after`, which has other contours: what's left of the one
+/// each was on. A contour that was on none of them (a hole just cut) gets a
+/// line only if every contour had one.
+pub(crate) fn follow_lines(relief: &mut Vec<ReliefLayer>, before: &[PathCmd], after: &[PathCmd]) {
+    let old = Outline::of(before);
+    let old_lines: Vec<_> = old.contours.iter().map(Contour::line).collect();
+    let on = |layer: &ReliefLayer| match layer {
+        ReliefLayer::Line { points, .. } => {
+            old_lines.iter().position(|l| l.as_ref().is_some_and(|l| same_line(points, l)))
+        }
+        _ => None,
+    };
+    let mut had: Vec<usize> = relief.iter().filter_map(on).collect();
+    if had.is_empty() {
+        return;
+    }
+    had.sort_unstable();
+    had.dedup();
+    let all = had.len() == old_lines.iter().flatten().count();
+    // Each new line, with the old contour most of its edges are part of.
+    let new: Vec<(Option<usize>, Vec<Vec2>)> = Outline::of(after)
+        .contours
+        .iter()
+        .filter_map(|c| Some((c, c.line()?)))
+        .map(|(c, line)| {
+            let mut shared = vec![0; old.contours.len()];
+            for middle in (0..c.edge_count()).map(|e| along(c.curve(e), 0.5)) {
+                if let Some((from, _, _, far)) = old.nearest(Affine2::IDENTITY, middle)
+                    && far <= LINE_TOLERANCE
+                {
+                    shared[from] += 1;
+                }
+            }
+            let most = (0..shared.len()).max_by_key(|&i| shared[i]).filter(|&i| shared[i] > 0);
+            (most, line)
+        })
+        .collect();
+    let layers = std::mem::take(relief);
+    for layer in layers {
+        let (Some(from), ReliefLayer::Line { width, amount, .. }) = (on(&layer), &layer) else {
+            relief.push(layer);
+            continue;
+        };
+        let (width, amount) = (*width, *amount);
+        let mine = |of: Option<usize>| of.map_or(all && from == had[0], |of| of == from);
+        let lines = new.iter().filter(|(of, _)| mine(*of));
+        relief.extend(lines.map(|(_, points)| ReliefLayer::Line { points: points.clone(), width, amount }));
+    }
+}
+
 /// Relief that carves `path`'s stroke, `width` wide, as a groove (DE-21):
 /// one line for each contour, to the hundredth Properties shows.
 pub fn grooves(path: &[PathCmd], width: f32) -> Vec<ReliefLayer> {

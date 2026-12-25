@@ -6,9 +6,12 @@
 use crate::outline::{Outline, SAME};
 use backstage_core::geom::Vec2;
 use backstage_core::shape::{FillRule, PathCmd};
-use kurbo::{Affine, BezPath, ParamCurve, ParamCurveNearest, PathEl, PathSeg, Point, Shape as _};
+use kurbo::{Affine, BezPath, ParamCurve, ParamCurveNearest, PathEl, PathSeg, Point, Rect, Shape as _};
 use linesweeper::BinaryOp;
 
+/// Art smaller than this across is enlarged to it before the solver has it.
+/// The limits below are for art at least this size.
+const NORMAL: f64 = 100.0;
 /// A contour thinner than about twice this is nothing: what's left between
 /// two edges that are nearly the same.
 const SLIVER: f64 = 5e-3;
@@ -33,8 +36,9 @@ pub enum Op {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Failed;
 
-/// An area with holes: closed contours that don't cross, filled where the
-/// winding isn't zero (even-odd fills the same).
+/// An area with holes: closed contours, filled where the winding isn't zero.
+/// One that was combined has contours that don't cross, and even-odd fills it
+/// the same.
 #[derive(Debug, Clone, Default)]
 pub struct Region {
     path: BezPath,
@@ -66,11 +70,12 @@ impl Region {
         if open {
             out.close_path();
         }
-        let rule = match rule {
-            FillRule::NonZero => linesweeper::FillRule::NonZero,
-            FillRule::EvenOdd => linesweeper::FillRule::EvenOdd,
-        };
-        solve(&out, &BezPath::new(), rule, Op::Union)
+        match rule {
+            // As the solver takes it.
+            FillRule::NonZero if out.elements().iter().all(PathEl::is_finite) => Ok(Self { path: out }),
+            FillRule::NonZero => Err(Failed),
+            FillRule::EvenOdd => solve(&out, &BezPath::new(), linesweeper::FillRule::EvenOdd, Op::Union),
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -81,13 +86,24 @@ impl Region {
         solve(&self.path, &other.path, linesweeper::FillRule::NonZero, op)
     }
 
+    /// Whether the boxes around the two share some area: if not, neither do
+    /// they, and there are no curves to work out.
+    pub fn near(&self, other: &Self) -> bool {
+        if self.is_empty() || other.is_empty() {
+            return false;
+        }
+        let (a, b) = (self.path.bounding_box(), other.path.bounding_box());
+        let size = a.width().max(a.height()).min(b.width().max(b.height()));
+        let shared = a.intersect(b);
+        shared.width().min(shared.height()) > 1e-5 * size
+    }
+
     /// Whether the two share some area. Sharing an edge isn't enough.
     pub fn overlaps(&self, other: &Self) -> Result<bool, Failed> {
         if self.is_empty() || other.is_empty() {
             return Ok(false);
         }
-        let shared = self.path.bounding_box().intersect(other.path.bounding_box());
-        if shared.width() <= f64::from(SAME) || shared.height() <= f64::from(SAME) {
+        if !self.near(other) {
             return Ok(false);
         }
         Ok(!self.combined(other, Op::Intersect)?.is_empty())
@@ -122,6 +138,16 @@ fn solve(a: &BezPath, b: &BezPath, rule: linesweeper::FillRule, op: Op) -> Resul
         Op::Subtract => BinaryOp::Difference,
         Op::Intersect => BinaryOp::Intersection,
     };
+    let mut bounds = a.bounding_box();
+    if !b.elements().is_empty() {
+        bounds = bounds.union(b.bounding_box());
+    }
+    // Small art is worked out enlarged, so the limits here mean the same for
+    // it. By a power of two, which changes no digits.
+    let size = bounds.width().max(bounds.height());
+    let enlarge = if size > 0.0 { (NORMAL / size).log2().ceil().clamp(0.0, 64.0).exp2() } else { 1.0 };
+    let (a, b) = (&turned(a, Affine::scale(enlarge)), &turned(b, Affine::scale(enlarge)));
+    let checked = Checked::new(a, b, rule);
     let corners: Vec<Point> = a.segments().chain(b.segments()).map(|s| s.start()).collect();
     let attempt = |&degrees: &f64| {
         let turn = Affine::rotate(degrees.to_radians());
@@ -135,7 +161,7 @@ fn solve(a: &BezPath, b: &BezPath, rule: linesweeper::FillRule, op: Op) -> Resul
                 write(tidy(segs, &corners), &mut path);
             }
         }
-        matches(a, b, rule, op, &path).then_some(Region { path })
+        checked.allows(op, &path).then(|| Region { path: turned(&path, Affine::scale(1.0 / enlarge)) })
     };
     TURNS.iter().find_map(attempt).ok_or(Failed)
 }
@@ -220,90 +246,161 @@ fn straightened(seg: PathSeg) -> PathSeg {
     if on(c.p1) && on(c.p2) { line.into() } else { seg }
 }
 
+/// Things sorted by how far down the page they are, so finding those at one
+/// height doesn't mean going through all of them.
+struct Bands<T> {
+    top: f64,
+    height: f64,
+    bands: Vec<Vec<T>>,
+}
+
+impl<T: Copy> Bands<T> {
+    /// Each of `items` with its top and bottom.
+    fn new(items: Vec<(f64, f64, T)>) -> Self {
+        let top = items.iter().map(|i| i.0).fold(f64::INFINITY, f64::min);
+        let bottom = items.iter().map(|i| i.1).fold(f64::NEG_INFINITY, f64::max);
+        let count = items.len().clamp(1, 4096);
+        let height = ((bottom - top) / count as f64).max(1e-9);
+        let mut bands = Self { top, height, bands: vec![Vec::new(); count] };
+        for (from, to, item) in items {
+            for band in bands.index(from)..=bands.index(to) {
+                bands.bands[band].push(item);
+            }
+        }
+        bands
+    }
+
+    fn index(&self, y: f64) -> usize {
+        // Above the first is 0: a float too small for an integer is its least.
+        (((y - self.top) / self.height) as usize).min(self.bands.len() - 1)
+    }
+
+    /// Everything that reaches `y`, and maybe some that doesn't.
+    fn at(&self, y: f64) -> &[T] {
+        &self.bands[self.index(y)]
+    }
+}
+
 /// Contours as short straight steps, for telling inside from outside.
-struct Steps(Vec<Vec<Point>>);
+struct Steps(Bands<(Point, Point)>);
 
 impl Steps {
     fn of(path: &BezPath, tolerance: f64) -> Self {
-        let mut contours: Vec<Vec<Point>> = Vec::new();
+        let mut steps = Vec::new();
+        let (mut start, mut last) = (Point::ZERO, Point::ZERO);
+        let mut step = |a: Point, b: Point| steps.push((a.y.min(b.y), a.y.max(b.y), (a, b)));
+        // Every contour here ends with a `Close`.
         kurbo::flatten(path.iter(), tolerance, |e| match e {
-            PathEl::MoveTo(p) => contours.push(vec![p]),
-            PathEl::LineTo(p) => contours.last_mut().expect("starts with a move").push(p),
-            _ => {}
+            PathEl::MoveTo(p) => (start, last) = (p, p),
+            PathEl::LineTo(p) => {
+                step(last, p);
+                last = p;
+            }
+            _ => {
+                step(last, start);
+                last = start;
+            }
         });
-        Self(contours)
+        Self(Bands::new(steps))
     }
 
     fn winding(&self, p: Point) -> i32 {
         let mut winding = 0;
-        for contour in &self.0 {
-            for (i, a) in contour.iter().enumerate() {
-                let b = contour[(i + 1) % contour.len()];
-                if (a.y <= p.y) != (b.y <= p.y) && a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x) > p.x {
-                    winding += if b.y > a.y { 1 } else { -1 };
-                }
+        for (a, b) in self.0.at(p.y) {
+            if (a.y <= p.y) != (b.y <= p.y) && a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x) > p.x {
+                winding += if b.y > a.y { 1 } else { -1 };
             }
         }
         winding
     }
 }
 
-/// Whether `out` is `op` of `a` and `b`, at places either side of every
-/// edge and spread over the whole. Places too near an edge that went in to
-/// tell are left out.
-fn matches(a: &BezPath, b: &BezPath, rule: linesweeper::FillRule, op: Op, out: &BezPath) -> bool {
-    const SPREAD: u32 = 256;
-    let mut bounds = a.bounding_box();
-    if !b.elements().is_empty() {
-        bounds = bounds.union(b.bounding_box());
-    }
-    let near = 5e-4 * bounds.width().max(bounds.height()).max(f64::from(SAME));
-    let [sa, sb, so] = [a, b, out].map(|p| Steps::of(p, near / 5.0));
-    let right = |p: Point| {
-        let (a_has, b_has) = (rule.is_inside(sa.winding(p)), rule.is_inside(sb.winding(p)));
-        let wanted = match op {
-            Op::Union => a_has || b_has,
-            Op::Subtract => a_has && !b_has,
-            Op::Intersect => a_has && b_has,
-        };
-        (so.winding(p) != 0) == wanted
-            || a.segments().chain(b.segments()).any(|s| s.nearest(p, NEAREST).distance_sq <= near * near)
-    };
-    // Every edge that comes out is part of one that went in: a crossing in
-    // the wrong place pulls its edges off.
-    let on = (1e-5 * bounds.width().max(bounds.height())).max(ON_EDGE);
-    let from_edges = out.segments().all(|s| {
-        [0.0, 0.25, 0.5, 0.75].iter().all(|&t| {
-            let p = s.eval(t);
-            a.segments().chain(b.segments()).any(|i| i.nearest(p, NEAREST).distance_sq <= on * on)
-        })
-    });
-    let edges = a.segments().chain(b.segments()).chain(out.segments()).all(|s| {
-        [0.25, 0.5, 0.75].iter().all(|&t| {
-            let along = s.eval(t + 0.01) - s.eval(t - 0.01);
-            let length = along.hypot();
-            let side = if length > 0.0 { along.turn_90() * (2.0 * near / length) } else { return true };
-            right(s.eval(t) + side) && right(s.eval(t) - side)
-        })
-    });
-    // Halton's sequence: spread evenly, and the same every time.
-    let halton = |mut i: u32, base: u32| {
-        let (mut f, mut r) = (1.0, 0.0);
-        while i > 0 {
-            f /= f64::from(base);
-            r += f * f64::from(i % base);
-            i /= base;
+/// What went into the solver, for checking what comes out.
+struct Checked {
+    rule: linesweeper::FillRule,
+    bounds: Rect,
+    /// Places nearer an edge than this are too near it to tell which side
+    /// they're on.
+    near: f64,
+    a: Steps,
+    b: Steps,
+    segs: Vec<PathSeg>,
+    /// The edges that went in with the boxes around them, `near` wider.
+    edges: Bands<(Rect, PathSeg)>,
+}
+
+impl Checked {
+    fn new(a: &BezPath, b: &BezPath, rule: linesweeper::FillRule) -> Self {
+        let mut bounds = a.bounding_box();
+        if !b.elements().is_empty() {
+            bounds = bounds.union(b.bounding_box());
         }
-        r
-    };
-    from_edges
-        && edges
-        && (1..=SPREAD).all(|i| {
-            right(Point::new(
-                bounds.x0 + bounds.width() * halton(i, 2),
-                bounds.y0 + bounds.height() * halton(i, 3),
-            ))
-        })
+        let near = 5e-4 * bounds.width().max(bounds.height()).max(f64::from(SAME));
+        let segs: Vec<PathSeg> = a.segments().chain(b.segments()).collect();
+        let reach = near.max(ON_EDGE);
+        let boxed = |s: &PathSeg| {
+            let around = s.bounding_box().inflate(reach, reach);
+            (around.y0, around.y1, (around, *s))
+        };
+        let edges = Bands::new(segs.iter().map(boxed).collect());
+        let [a, b] = [a, b].map(|p| Steps::of(p, near / 5.0));
+        Self { rule, bounds, near, a, b, segs, edges }
+    }
+
+    /// Whether an edge that went in passes within `far` of `p`.
+    fn by_an_edge(&self, p: Point, far: f64) -> bool {
+        let edges = self.edges.at(p.y).iter().filter(|(around, _)| around.contains(p));
+        edges.into_iter().any(|(_, s)| s.nearest(p, NEAREST).distance_sq <= far * far)
+    }
+
+    /// Whether `out` is `op` of what went in: every edge of it part of one
+    /// that went in, and the right places inside, either side of every edge
+    /// and spread over the whole.
+    fn allows(&self, op: Op, out: &BezPath) -> bool {
+        const SPREAD: u32 = 256;
+        let (near, bounds) = (self.near, self.bounds);
+        let steps = Steps::of(out, near / 5.0);
+        let right = |p: Point| {
+            let has = |s: &Steps| self.rule.is_inside(s.winding(p));
+            let wanted = match op {
+                Op::Union => has(&self.a) || has(&self.b),
+                Op::Subtract => has(&self.a) && !has(&self.b),
+                Op::Intersect => has(&self.a) && has(&self.b),
+            };
+            (steps.winding(p) != 0) == wanted || self.by_an_edge(p, near)
+        };
+        // A crossing in the wrong place pulls its edges off the ones they
+        // were part of.
+        let on = (1e-5 * bounds.width().max(bounds.height())).max(ON_EDGE);
+        let from_edges =
+            out.segments().all(|s| [0.0, 0.25, 0.5, 0.75].iter().all(|&t| self.by_an_edge(s.eval(t), on)));
+        let sides = |s: PathSeg| {
+            [0.25, 0.5, 0.75].iter().all(|&t| {
+                let along = s.eval(t + 0.01) - s.eval(t - 0.01);
+                let length = along.hypot();
+                let side = if length > 0.0 { along.turn_90() * (2.0 * near / length) } else { return true };
+                right(s.eval(t) + side) && right(s.eval(t) - side)
+            })
+        };
+        // Halton's sequence: spread evenly, and the same every time.
+        let halton = |mut i: u32, base: u32| {
+            let (mut f, mut r) = (1.0, 0.0);
+            while i > 0 {
+                f /= f64::from(base);
+                r += f * f64::from(i % base);
+                i /= base;
+            }
+            r
+        };
+        from_edges
+            && self.segs.iter().copied().chain(out.segments()).all(sides)
+            && (1..=SPREAD).all(|i| {
+                right(Point::new(
+                    bounds.x0 + bounds.width() * halton(i, 2),
+                    bounds.y0 + bounds.height() * halton(i, 3),
+                ))
+            })
+    }
 }
 
 #[cfg(test)]
@@ -317,7 +414,12 @@ mod tests {
     }
 
     fn region(path: &[PathCmd]) -> Region {
-        Region::of(path, FillRule::NonZero).unwrap()
+        solved(path, FillRule::NonZero)
+    }
+
+    /// Without contours that cross, so its area can be measured.
+    fn solved(path: &[PathCmd], rule: FillRule) -> Region {
+        Region::of(path, rule).unwrap().combined(&Region::default(), Op::Union).unwrap()
     }
 
     fn rect(x: f32, y: f32, w: f32, h: f32) -> Region {
@@ -377,8 +479,8 @@ mod tests {
         // Both the same way round: a hole only by even-odd.
         let mut path = rect_path(Vec2::ZERO, v(10.0, 10.0));
         path.extend(rect_path(v(2.0, 2.0), v(5.0, 5.0)));
-        assert!((area(&Region::of(&path, FillRule::NonZero).unwrap()) - 100.0).abs() < 1e-3);
-        assert!((area(&Region::of(&path, FillRule::EvenOdd).unwrap()) - 75.0).abs() < 1e-3);
+        assert!((area(&solved(&path, FillRule::NonZero)) - 100.0).abs() < 1e-3);
+        assert!((area(&solved(&path, FillRule::EvenOdd)) - 75.0).abs() < 1e-3);
     }
 
     /// The solver puts a crossing of these a quarter of a unit away.
@@ -407,16 +509,15 @@ mod tests {
         let mut wrong = BezPath::new();
         straight.unwrap().contours().for_each(|c| wrong.extend(c.path.elements().iter().copied()));
         // If this fails, the solver was fixed: `TURNS` may be able to go.
-        assert!(!matches(&a.path, &b.path, linesweeper::FillRule::NonZero, Op::Union, &wrong));
+        assert!(!Checked::new(&a.path, &b.path, linesweeper::FillRule::NonZero).allows(Op::Union, &wrong));
         a.combined(&b, Op::Union).unwrap();
     }
 
     #[test]
     fn a_wrong_result_is_caught() {
         let (a, b) = (rect(0.0, 0.0, 100.0, 100.0), rect(20.0, 20.0, 3.0, 3.0));
-        let wrong = |out: &Region| {
-            !matches(&a.path, &b.path, linesweeper::FillRule::NonZero, Op::Subtract, &out.path)
-        };
+        let checked = Checked::new(&a.path, &b.path, linesweeper::FillRule::NonZero);
+        let wrong = |out: &Region| !checked.allows(Op::Subtract, &out.path);
         assert!(wrong(&a), "the small hole is missing");
         assert!(wrong(&Region::default()));
         assert!(!wrong(&a.combined(&b, Op::Subtract).unwrap()));
@@ -462,5 +563,27 @@ mod tests {
                 now = region(&if area(&less) > area(&shared) { less } else { union }.path());
             }
         }
+    }
+
+    /// The same art drawn small and scaled up combines as well.
+    #[test]
+    fn size_doesnt_matter() {
+        for size in [1000.0, 1.0, 0.1, 0.01f32] {
+            let mut failed = 0;
+            for i in 0..200 {
+                let r = |k: i32| ((i * 37 + k * 101) % 97) as f32 / 97.0;
+                let blob = |k: i32| {
+                    let path = ellipse_path(
+                        v(r(k), r(k + 1)) * size,
+                        v(0.1 + r(k + 2), 0.1 + r(k + 3)) * 0.5 * size,
+                    );
+                    Region::of(&path, FillRule::NonZero)
+                };
+                let both = blob(1).and_then(|a| a.combined(&blob(5)?, Op::Union));
+                failed += usize::from(both.is_err());
+            }
+            assert_eq!(failed, 0, "at {size}");
+        }
+        assert!(!region(&rect_path(Vec2::ZERO, v(1.0, 0.009))).is_empty());
     }
 }

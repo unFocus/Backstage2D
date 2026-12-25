@@ -6,7 +6,7 @@
 use crate::carve::drawn_order;
 use crate::command::Command;
 use crate::edit::{At, mapped};
-use crate::outline::{Outline, outline_mut};
+use crate::outline::{self, Outline, outline_mut};
 use crate::region::{Failed, Op, Region};
 use backstage_core::editor;
 use backstage_core::eval::evaluate_from;
@@ -48,6 +48,9 @@ pub enum CombineError {
     NothingUnder,
     #[error("The shapes don't overlap")]
     Apart,
+    /// One of several, which would be thrown away for nothing.
+    #[error("{0} isn't over anything it can cut")]
+    CutsNothing(String),
     #[error("Nothing would be left of {0}")]
     Gone(String),
     #[error("{0} isn't a shape")]
@@ -128,6 +131,8 @@ pub fn combine_shapes(
         }
     }
 
+    // The cutters that cut something.
+    let mut used = vec![false; cutters.len()];
     let mut commands = Vec::new();
     let mut changed = Vec::new();
     let mut change = |id: NodeId, shape: Shape| {
@@ -144,17 +149,17 @@ pub fn combine_shapes(
             if nodes.contains(&id) || flags.locked || flags.hidden || flat(state.world) {
                 continue;
             }
-            let mut hole = Region::default();
-            for cutter in cutters {
+            let mut cut = shape.clone();
+            for (cutter, used) in cutters.iter().zip(&mut used) {
                 // Beside this one, and drawn after it.
                 let beside = cutter.path[..cutter.path.len() - 1] == path[..path.len() - 1];
                 if beside && order[place + 1..].iter().any(|(above, _)| *above == cutter.id) {
-                    let more = cutter.region(state.world).map_err(failed(cutter.id))?;
-                    hole = hole.combined(&more, Op::Union).map_err(failed(cutter.id))?;
+                    let hole = cutter.region(state.world).map_err(failed(cutter.id))?;
+                    *used |= cut_from(&mut cut, shape, &hole).map_err(failed(id))?;
                 }
             }
-            if let Some(cut) = reshaped(shape, &hole, Op::Subtract).map_err(failed(id))? {
-                if cut.paths.is_empty() {
+            if cut != *shape {
+                if unfilled(&cut) {
                     return Err(E::Gone(name(id)));
                 }
                 change(id, cut);
@@ -165,31 +170,40 @@ pub fn combine_shapes(
         }
     } else {
         let body = &picked[0];
-        if body.shape.paths.iter().all(|p| p.fill.is_none()) {
+        if unfilled(body.shape) {
             return Err(E::NoFill(name(body.id)));
         }
         let mut shape = body.shape.clone();
-        let mut any = false;
-        for cutter in cutters {
+        for (cutter, used) in cutters.iter().zip(&mut used) {
             let region = cutter.region(body.world).map_err(failed(cutter.id))?;
             let op = match how {
                 Combine::Union => Op::Union,
                 Combine::Intersect => Op::Intersect,
-                Combine::Subtract | Combine::CutOut => Op::Subtract,
+                Combine::Subtract | Combine::CutOut => {
+                    *used = cut_from(&mut shape, body.shape, &region).map_err(failed(body.id))?;
+                    continue;
+                }
             };
             if let Some(next) = reshaped(&shape, &region, op).map_err(failed(body.id))? {
                 shape = next;
-                any = true;
             }
-            if shape.paths.iter().all(|p| p.fill.is_none()) {
-                return Err(if how == Combine::Intersect { E::Apart } else { E::Gone(name(body.id)) });
+            if unfilled(&shape) {
+                return Err(E::Apart);
             }
         }
-        if any {
+        if unfilled(&shape) {
+            return Err(E::Gone(name(body.id)));
+        }
+        if shape != *body.shape {
             change(body.id, shape);
         } else if how == Combine::Subtract {
             return Err(E::Apart);
         }
+    }
+    if matches!(how, Combine::CutOut | Combine::Subtract)
+        && let Some(i) = used.iter().position(|used| !used)
+    {
+        return Err(E::CutsNothing(name(cutters[i].id)));
     }
     commands.extend(cutters.iter().map(|c| Command::RemoveNode { comp, node: c.id }));
     if changed.is_empty() {
@@ -241,6 +255,27 @@ fn flat(world: Affine2) -> bool {
     !world.is_finite() || world.matrix2.determinant().abs() < 1e-12
 }
 
+/// With nothing left of it but lines, if that.
+fn unfilled(shape: &Shape) -> bool {
+    shape.paths.iter().all(|p| p.fill.is_none())
+}
+
+/// Cuts `hole` from `shape`, and says whether it was over any of it `before`
+/// other holes were cut: one inside another still counts.
+fn cut_from(shape: &mut Shape, before: &Shape, hole: &Region) -> Result<bool, Failed> {
+    if let Some(cut) = reshaped(shape, hole, Op::Subtract)? {
+        *shape = cut;
+        return Ok(true);
+    }
+    for path in before.paths.iter().filter(|p| p.fill.is_some()) {
+        let near = Region::of(&path.path, FillRule::NonZero)?.near(hole);
+        if near && Region::of(&path.path, path.fill_rule)?.overlaps(hole)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// `shape` with its fills' outlines after `op` with `region`, or `None` if
 /// none changes. Joining changes only the lowest fill, and the paths over it
 /// stay over it. A path with nothing left goes, with the relief made from it.
@@ -248,6 +283,9 @@ fn reshaped(shape: &Shape, region: &Region, op: Op) -> Result<Option<Shape>, Fai
     let mut out = shape.clone();
     let mut any = false;
     for path in out.paths.iter_mut().filter(|p| p.fill.is_some()) {
+        if op == Op::Subtract && !Region::of(&path.path, FillRule::NonZero)?.near(region) {
+            continue;
+        }
         let was = Region::of(&path.path, path.fill_rule)?;
         let same = match op {
             Op::Subtract => !was.overlaps(region)?,
@@ -260,6 +298,7 @@ fn reshaped(shape: &Shape, region: &Region, op: Op) -> Result<Option<Shape>, Fai
             for outline in out.relief.iter_mut().filter_map(outline_mut).filter(|o| **o == before) {
                 outline.clone_from(&path.path);
             }
+            outline::follow_lines(&mut out.relief, &before, &path.path);
             any = true;
         }
         if op == Op::Union {
@@ -488,5 +527,95 @@ mod tests {
         animate(&mut project, BODY);
         let (after, _) = done(&project, &[TOP, BODY], Combine::Union);
         assert_eq!(after.compositions[&STAGE].animations, project.compositions[&STAGE].animations);
+    }
+
+    /// A shape the hole can't touch isn't worked out, let alone refused.
+    #[test]
+    fn a_shape_elsewhere_doesnt_get_in_the_way() {
+        let mut project = project();
+        let speck = Shape::single(rect_path(v(4000.0, 0.0), v(1.0, 0.009)), white(), None);
+        node(&mut project, INNER).kind = NodeKind::Shape(speck.clone());
+        assert_eq!(done(&project, &[TOP], Combine::CutOut).1, [UNDER, BODY]);
+        // Beside it in the same group, too.
+        node(&mut project, GROUND).kind = NodeKind::Shape(speck);
+        assert_eq!(done(&project, &[TOP], Combine::CutOut).1, [UNDER, BODY]);
+    }
+
+    #[test]
+    fn a_groove_along_the_outline_follows_it() {
+        let mut project = project();
+        let NodeKind::Shape(body) = &mut node(&mut project, BODY).kind else { panic!() };
+        let groove = crate::outline::grooves(&body.paths[0].path, 1.0);
+        body.relief.extend(groove);
+        // A bite out of the right edge.
+        node(&mut project, TOP).rest.transform.position = v(1090.0, 1040.0);
+        let (after, _) = done(&project, &[TOP], Combine::CutOut);
+        let body = shape(&after, BODY);
+        let lines = crate::outline::lines(&body.paths[0].path);
+        let grooves: Vec<_> = body
+            .relief
+            .iter()
+            .filter_map(|l| match l {
+                ReliefLayer::Line { points, width, amount } => Some((points, *width, *amount)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(grooves.len(), 1);
+        assert!(crate::outline::same_line(grooves[0].0, &lines[0]));
+        assert_eq!((grooves[0].1, grooves[0].2), (1.0, -1.5));
+    }
+
+    #[test]
+    fn a_hole_is_grooved_only_when_every_contour_was() {
+        let grooved =
+            |shape: &Shape| shape.relief.iter().filter(|l| matches!(l, ReliefLayer::Line { .. })).count();
+        let mut project = project();
+        let mut path = rect_path(Vec2::ZERO, v(50.0, 50.0));
+        let far = rect_path(v(60.0, 0.0), v(10.0, 10.0));
+        let NodeKind::Shape(body) = &mut node(&mut project, BODY).kind else { panic!() };
+        body.relief = crate::outline::grooves(&path, 1.0);
+        path.extend(far);
+        body.paths[0].path = path.clone();
+        let one = shape(&done(&project, &[TOP], Combine::CutOut).0, BODY);
+        assert_eq!(grooved(&one), 1, "the far square and the hole have none");
+        let NodeKind::Shape(body) = &mut node(&mut project, BODY).kind else { panic!() };
+        body.relief = crate::outline::grooves(&path, 1.0);
+        let all = shape(&done(&project, &[TOP], Combine::CutOut).0, BODY);
+        assert_eq!(grooved(&all), 3);
+    }
+
+    #[test]
+    fn a_shape_that_cuts_nothing_isnt_thrown_away() {
+        let mut project = project();
+        node(&mut project, GROUND).rest.transform.position = v(5000.0, 0.0);
+        let far = Box::new(
+            Node::new(
+                "far",
+                NodeKind::Shape(Shape::single(rect_path(Vec2::ZERO, v(9.0, 9.0)), white(), None)),
+            )
+            .with_rest(placed(v(3000.0, 0.0), 1.0)),
+        );
+        let id = NodeId::from_raw(0xc0a6);
+        let index = project.compositions[&STAGE].nodes[&STAGE_ROOT].children.len();
+        Command::AddNode { comp: STAGE, parent: STAGE_ROOT, index, id, node: far }
+            .apply(&mut project)
+            .unwrap();
+        for (nodes, how) in [(vec![TOP, id], Combine::CutOut), (vec![BODY, TOP, id], Combine::Subtract)] {
+            assert_eq!(refused(&project, &nodes, how), CombineError::CutsNothing("far".into()));
+        }
+        // One hole inside another isn't for nothing.
+        node(&mut project, id).rest.transform.position = v(1045.0, 1045.0);
+        done(&project, &[TOP, id], Combine::CutOut);
+        done(&project, &[BODY, TOP, id], Combine::Subtract);
+    }
+
+    #[test]
+    fn a_cut_that_leaves_only_lines_is_refused() {
+        let mut project = project();
+        let NodeKind::Shape(under) = &mut node(&mut project, UNDER).kind else { panic!() };
+        *under = Shape::single(rect_path(v(45.0, 45.0), v(5.0, 5.0)), white(), None);
+        let line = vec![PathCmd::MoveTo(Vec2::ZERO), PathCmd::LineTo(v(90.0, 0.0))];
+        under.paths.push(StyledPath::new(line, None, Some(Stroke::solid(Color::BLACK, 1.0))));
+        assert_eq!(refused(&project, &[TOP], Combine::CutOut), CombineError::Gone(UNDER.to_string()));
     }
 }
