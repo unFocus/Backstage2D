@@ -8,6 +8,7 @@
 //! GTK. The [`Timeline`] component draws them with cairo and reports
 //! scrubbing to the app; the outliner's own outputs pass through.
 
+use crate::delete_key::DeleteKey;
 use crate::layers::{Layers, LayersModel, LayersMsg, LayersOutput};
 use crate::tree::{subtree, visible_rows};
 use backstage_core::eval::clock::local_time;
@@ -399,7 +400,7 @@ fn theme_palette(widget: &impl IsA<gtk::Widget>) -> &'static Palette {
 }
 
 impl SimpleComponent for Timeline {
-    type Init = ();
+    type Init = DeleteKey;
     type Input = TimelineMsg;
     type Output = TimelineOutput;
     type Root = gtk::Box;
@@ -411,14 +412,14 @@ impl SimpleComponent for Timeline {
         root
     }
 
-    fn init(_: (), root: Self::Root, sender: ComponentSender<Self>) -> ComponentParts<Self> {
+    fn init(delete_key: DeleteKey, root: Self::Root, sender: ComponentSender<Self>) -> ComponentParts<Self> {
         // The key area follows the outliner's row positions, so the
         // outliner redraws it whenever it rebuilds its rows (a rename's
         // entry, say, can shift the rows below without resizing anything).
         let area = gtk::DrawingArea::new();
         let a = area.clone();
         let layers = Layers::builder()
-            .launch(Box::new(move || a.queue_draw()))
+            .launch((Box::new(move || a.queue_draw()), delete_key))
             .forward(sender.input_sender(), TimelineMsg::Layers);
         let model = Timeline {
             drawn: Rc::default(),

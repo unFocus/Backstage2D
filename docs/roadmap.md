@@ -674,6 +674,10 @@ on its own:
   and the editor can only key a transform by dragging on the stage. Done:
   animations added, named, and timed; keys of any property (colour and
   opacity included) added, moved, eased, and removed.
+- [ ] **A right-click menu** on the stage, the outliner, and the Library
+  (EP-25), with the commands it needs that don't exist yet: cut, copy,
+  paste, duplicate, group, select all, and changing the stacking order. Done: what
+  EP-25 lists, each undoable and also reachable without the menu.
 - [ ] **Level layouts:** a grid painter that places instances, brought
   forward from M9's tile painter for the brick breaker's levels.
 - [ ] **The rest of the game's data:** what `project.rs` sets that no panel

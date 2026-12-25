@@ -4,6 +4,7 @@
 //! editor-only hide/lock/outline toggles. Rows are
 //! [`crate::tree::visible_rows`], the same ones the timeline's keys follow.
 
+use crate::delete_key::DeleteKey;
 use crate::tree::TreeRow;
 use backstage_core::{CompId, NodeId, Project, editor};
 use backstage_edit::{Command, Entry};
@@ -57,7 +58,8 @@ pub struct Layers {
 #[derive(Debug)]
 pub enum LayersMsg {
     SetModel(LayersModel),
-    /// The list's selected row changed (by a click or the keyboard).
+    /// A row was clicked, or the list's selected row changed (by the
+    /// keyboard, say).
     RowSelected(Option<usize>),
     ToggleExpand(usize),
     ToggleFlag(usize, Flag),
@@ -67,6 +69,10 @@ pub enum LayersMsg {
     StartRename(Option<usize>),
     CommitRename(String),
     CancelRename,
+    /// Delete or Backspace on a row; `repeat` if it's held down.
+    Delete {
+        repeat: bool,
+    },
 }
 
 #[derive(Debug)]
@@ -80,6 +86,10 @@ pub enum LayersOutput {
     },
     /// Edit this composition (an instance row was double-clicked).
     Enter(CompId),
+    /// Delete what's selected; `repeat` if the key is held down.
+    Delete {
+        repeat: bool,
+    },
 }
 
 pub struct LayersWidgets {
@@ -89,8 +99,8 @@ pub struct LayersWidgets {
 }
 
 impl SimpleComponent for Layers {
-    /// What to call after the rows are rebuilt.
-    type Init = Box<dyn Fn()>;
+    /// What to call after the rows are rebuilt, and the window's Delete key.
+    type Init = (Box<dyn Fn()>, DeleteKey);
     type Input = LayersMsg;
     type Output = LayersOutput;
     /// The bare list: the timeline puts it in its scroller, beside the keys.
@@ -105,7 +115,11 @@ impl SimpleComponent for Layers {
         list
     }
 
-    fn init(rebuilt: Box<dyn Fn()>, list: Self::Root, sender: ComponentSender<Self>) -> ComponentParts<Self> {
+    fn init(
+        (rebuilt, delete_key): Self::Init,
+        list: Self::Root,
+        sender: ComponentSender<Self>,
+    ) -> ComponentParts<Self> {
         let model = Layers { model: LayersModel::default(), rebuilt, renaming: None, quiet: Rc::default() };
 
         let (s, quiet) = (sender.clone(), model.quiet.clone());
@@ -114,6 +128,9 @@ impl SimpleComponent for Layers {
                 s.input(LayersMsg::RowSelected(row.map(|r| r.index() as usize)));
             }
         });
+        // A click on the row already selected: only this says so.
+        let s = sender.clone();
+        list.connect_row_activated(move |_, row| s.input(LayersMsg::RowSelected(Some(row.index() as usize))));
         let keys = gtk::EventControllerKey::new();
         let (s, l) = (sender.clone(), list.clone());
         keys.connect_key_pressed(move |_, key, _, _| {
@@ -124,6 +141,10 @@ impl SimpleComponent for Layers {
             glib::Propagation::Proceed
         });
         list.add_controller(keys);
+        // While renaming, Delete and Backspace edit the name.
+        let (s, l) = (sender.clone(), list.clone());
+        let typing = move || l.root().and_then(|r| r.focus()).is_some_and(|f| f.is::<gtk::Text>());
+        delete_key.connect(&list, move || !typing(), move |repeat| s.input(LayersMsg::Delete { repeat }));
         // A press below the last row clears the selection.
         let below = gtk::GestureClick::new();
         let (s, l) = (sender.clone(), list.clone());
@@ -147,7 +168,7 @@ impl SimpleComponent for Layers {
             }
             LayersMsg::RowSelected(i) => {
                 let node = i.and_then(|i| self.model.rows.get(i)).map(|r| r.node);
-                if node != self.model.selected.last().copied() {
+                if picks(&self.model.selected, node) {
                     let _ = sender.output(LayersOutput::Select(node));
                 }
             }
@@ -174,6 +195,9 @@ impl SimpleComponent for Layers {
                 }
             }
             LayersMsg::CancelRename => self.renaming = None,
+            LayersMsg::Delete { repeat } => {
+                let _ = sender.output(LayersOutput::Delete { repeat });
+            }
         }
     }
 
@@ -198,6 +222,13 @@ impl SimpleComponent for Layers {
         }
         self.quiet.set(false);
     }
+}
+
+/// Whether picking `node`'s row (`None`: no row) changes the selection. The
+/// list shows only the primary, but picking that row still drops the others:
+/// what's picked here is what Delete deletes.
+fn picks(selected: &[NodeId], node: Option<NodeId>) -> bool {
+    selected != node.as_slice()
 }
 
 /// One row: indentation, an expander (if it has children), and the name,
@@ -345,6 +376,15 @@ fn flag_toggle(i: usize, row: &TreeRow, flag: Flag, sender: &ComponentSender<Lay
 mod tests {
     use super::*;
     use backstage_core::sample::{self, ids::*};
+
+    #[test]
+    fn picking_the_primary_row_drops_the_rest_of_the_selection() {
+        assert!(picks(&[GROUND, FREE_BALL], Some(FREE_BALL)), "the row already shown selected");
+        assert!(picks(&[GROUND], Some(FREE_BALL)));
+        assert!(picks(&[GROUND], None));
+        assert!(!picks(&[FREE_BALL], Some(FREE_BALL)));
+        assert!(!picks(&[], None));
+    }
 
     #[test]
     fn flag_edits_toggle_one_flag_and_undo_exactly() {

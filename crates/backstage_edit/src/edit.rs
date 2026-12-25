@@ -9,6 +9,7 @@
 use crate::command::Command;
 use crate::outline::{self, PointEdit};
 use backstage_core::animation::{Animation, Key, Property, Value};
+use backstage_core::editor;
 use backstage_core::eval::clock::local_time;
 use backstage_core::eval::evaluate_from;
 use backstage_core::geom::{Color, Vec2};
@@ -637,6 +638,28 @@ pub fn fill_path(
     Some(Command::SetNodeKind { comp, node, kind: Box::new(NodeKind::Shape(shape)) })
 }
 
+/// Removes `nodes` of composition `comp`, each with its subtree and its
+/// tracks. The root stays, and so do locked nodes (by their own lock or an
+/// ancestor's). A lock inside a group doesn't keep the group. `None` if
+/// there's nothing to remove.
+pub fn remove_nodes(project: &Project, comp: CompId, nodes: &[NodeId]) -> Option<Command> {
+    let composition = project.compositions.get(&comp)?;
+    let flags = editor::effective(composition);
+    let mut commands = Vec::new();
+    // Down from the root, so a node goes with its topmost removed ancestor
+    // and never again by itself.
+    let mut stack = vec![composition.root];
+    while let Some(id) = stack.pop() {
+        let removable = id != composition.root && flags.get(&id).is_some_and(|f| !f.locked);
+        if removable && nodes.contains(&id) {
+            commands.push(Command::RemoveNode { comp, node: id });
+        } else if let Some(node) = composition.nodes.get(&id) {
+            stack.extend(&node.children);
+        }
+    }
+    batch(commands)
+}
+
 /// One command for several: `None` for none, the command itself for one.
 fn batch(mut commands: Vec<Command>) -> Option<Command> {
     match commands.len() {
@@ -687,6 +710,38 @@ mod tests {
         assert_eq!(rest(&edited, id), Vec2::new(30.0, 40.0));
         assert_eq!(place_light(&edited, STAGE, id, Vec2::ZERO, light), None, "the id is taken");
         assert_eq!(place_light(&edited, CompId::from_raw(1), NodeId::from_raw(2), Vec2::ZERO, light), None);
+    }
+
+    #[test]
+    fn removing_nodes_takes_their_subtrees_once_and_undoes_exactly() {
+        let mut project = sample::bounce();
+        let (group, lamp) = (NodeId::from_raw(0x6709), NodeId::from_raw(0x1a39));
+        let light = NodeKind::Light(new_light(Vec2::splat(100.0)));
+        for (parent, id, kind) in [(STAGE_ROOT, group, NodeKind::Group), (group, lamp, light)] {
+            let node = Box::new(Node::new("New", kind));
+            Command::AddNode { comp: STAGE, parent, index: 0, id, node }.apply(&mut project).unwrap();
+        }
+        let left = |project: &Project, nodes: &[NodeId]| {
+            let edited = applied(project, &remove_nodes(project, STAGE, nodes).unwrap());
+            edited.compositions[&STAGE].nodes.keys().copied().collect::<Vec<_>>()
+        };
+        // The synced ball is animated: its tracks go and come back with it.
+        let after = left(&project, &[lamp, SYNCED_BALL, group]);
+        assert!([lamp, SYNCED_BALL, group].iter().all(|n| !after.contains(n)), "{after:?}");
+        assert!([STAGE_ROOT, GROUND, FREE_BALL, EYES].iter().all(|n| after.contains(n)), "{after:?}");
+
+        let nodes = &mut project.compositions.get_mut(&STAGE).unwrap().nodes;
+        nodes.get_mut(&lamp).unwrap().editor.locked = true;
+        assert_eq!(remove_nodes(&project, STAGE, &[lamp]), None, "locked");
+        assert!(!left(&project, &[group]).contains(&lamp), "goes with its group");
+        let nodes = &mut project.compositions.get_mut(&STAGE).unwrap().nodes;
+        nodes.get_mut(&lamp).unwrap().editor.locked = false;
+        nodes.get_mut(&group).unwrap().editor.locked = true;
+        assert_eq!(remove_nodes(&project, STAGE, &[lamp, group]), None, "locked with its group");
+        assert!(left(&project, &[group, GROUND]).contains(&group), "the rest still go");
+
+        assert_eq!(remove_nodes(&project, STAGE, &[STAGE_ROOT, NodeId::from_raw(1)]), None);
+        assert_eq!(remove_nodes(&project, STAGE, &[]), None);
     }
 
     #[test]

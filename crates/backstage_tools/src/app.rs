@@ -1,5 +1,6 @@
 //! The editor window: panels around a live stage section.
 
+use crate::delete_key::DeleteKey;
 use crate::health::{AfterExit, StageHealth};
 use crate::import;
 use crate::imports::{Imports, ImportsModel, ImportsMsg};
@@ -10,7 +11,7 @@ use crate::pen;
 use crate::play::{Player, PlayerEvent};
 use crate::properties::{self, Properties, PropertiesModel, PropertiesMsg, PropertiesOutput};
 use crate::recovery::{self, Candidate, Recovery};
-use crate::selection::{self, SelectionSync};
+use crate::selection::{self, Deletes, SelectionSync};
 use crate::smoke::{self, FieldInput, SmokeStep, SmokeTest};
 use crate::stage_view::StageView;
 use crate::supervisor::{StageEvent, Supervisor};
@@ -319,8 +320,10 @@ pub enum AppMsg {
     Points(PointsAction),
     /// A button of the Pen tool.
     Pen(PenAction),
-    /// Delete or Backspace on the stage.
-    DeletePoints,
+    /// Delete or Backspace on the stage; `repeat` if it's held down.
+    Delete {
+        repeat: bool,
+    },
     /// The fill or stroke new shapes get, from the tool's bar.
     Paint(PaintChange),
     /// Arrow keys: move the selection by this many stage pixels.
@@ -650,6 +653,7 @@ impl SimpleComponent for App {
             }
             None => None,
         };
+        let delete_key = DeleteKey::default();
         let mut model = App {
             window: root.clone(),
             may_close: may_close.clone(),
@@ -658,7 +662,9 @@ impl SimpleComponent for App {
             copy,
             stage_ready: false,
             stage_view: StageView::default(),
-            timeline: Timeline::builder().launch(()).forward(sender.input_sender(), AppMsg::Timeline),
+            timeline: Timeline::builder()
+                .launch(delete_key.clone())
+                .forward(sender.input_sender(), AppMsg::Timeline),
             playhead: Playhead::new(None),
             properties: Properties::builder().launch(()).forward(sender.input_sender(), AppMsg::Properties),
             tool_options: ToolOptions::builder().launch(()).forward(sender.input_sender(), |out| match out {
@@ -729,7 +735,12 @@ impl SimpleComponent for App {
         crumbs_widget.set_halign(gtk::Align::Start);
         top_left.append(crumbs_widget);
         top_left.append(options);
-        model.stage_view.add_controller(delete_points(&sender));
+        // Delete or Backspace on the stage: `selection::deletes`, or the last
+        // point of the path being drawn. Only while the stage has the focus:
+        // the outliner and the Library have their own.
+        let s = sender.clone();
+        delete_key.connect(&model.stage_view, || true, move |repeat| s.input(AppMsg::Delete { repeat }));
+        delete_key.watch(&root);
         let hamburger = menubar(false);
         let widgets = view_output!();
         // The timeline (with its outliner) starts TIMELINE_H tall, whatever
@@ -851,9 +862,15 @@ impl SimpleComponent for App {
                 self.points_action(action);
             }
             AppMsg::Pen(action) => self.supervisor.send(&ToStage::Pen(action)),
-            AppMsg::DeletePoints if self.pen_key(pen::Key::Delete) => {}
-            AppMsg::DeletePoints => {
-                self.points_action(PointsAction::Delete);
+            AppMsg::Delete { .. } if self.pen_key(pen::Key::Delete) => {}
+            AppMsg::Delete { repeat } => {
+                match selection::deletes(self.tools.tool(), self.points.selected, repeat, self.stage_held) {
+                    Some(Deletes::Points) => {
+                        self.points_action(PointsAction::Delete);
+                    }
+                    Some(Deletes::Nodes) => self.delete_selection(),
+                    None => {}
+                }
             }
             AppMsg::Paint(change) => {
                 if let Some(msg) = self.paint.set(change) {
@@ -1329,6 +1346,13 @@ impl App {
         match out {
             LayersOutput::Select(node) => self.select(node),
             LayersOutput::ToggleExpand(node) => self.toggle_expand(node),
+            // The path being drawn comes first here too, as it does for undo.
+            LayersOutput::Delete { .. } if self.pen_key(pen::Key::Delete) => {}
+            LayersOutput::Delete { repeat } => {
+                if !repeat {
+                    self.delete_selection();
+                }
+            }
             LayersOutput::Enter(comp) => {
                 let path = path::enter(&self.path, comp);
                 self.edit_path(path);
@@ -1389,6 +1413,25 @@ impl App {
         self.selection = node.into_iter().collect();
         self.inspected = None;
         self.refresh_panels();
+    }
+
+    /// Deletes the selected nodes, except locked ones, as one entry.
+    fn delete_selection(&mut self) {
+        if !self.stage_ready || self.selection.is_empty() {
+            return;
+        }
+        let (Some(copy), Some(comp)) = (&self.copy, self.edited()) else { return };
+        match edit::remove_nodes(copy.document().project(), comp, &self.selection) {
+            Some(command) => {
+                self.submit(Entry::Do(command));
+                // At once: another Delete before the commit has nothing to do.
+                self.select(None);
+                // In the outliner, GTK would focus and select another row
+                // once this one goes, and the next Delete would take that.
+                self.stage_view.grab_focus();
+            }
+            None => self.status = "Locked: unlock it in the timeline to delete it".into(),
+        }
     }
 
     /// Turns a properties change into an entry for the stage (or, for the
@@ -2561,22 +2604,6 @@ fn shortcuts(sender: &ComponentSender<App>) -> gtk::ShortcutController {
         controller
             .add_shortcut(gtk::Shortcut::new(gtk::ShortcutTrigger::parse_string(&trigger), Some(callback)));
     }
-    controller
-}
-
-/// Delete or Backspace on the stage deletes the selected points, or takes
-/// back the last one of the path being drawn. Only while
-/// the stage has the focus: in the Library, Delete removes a row.
-fn delete_points(sender: &ComponentSender<App>) -> gtk::EventControllerKey {
-    let controller = gtk::EventControllerKey::new();
-    let s = sender.clone();
-    controller.connect_key_pressed(move |_, key, _, _| {
-        if !matches!(key, gdk::Key::Delete | gdk::Key::KP_Delete | gdk::Key::BackSpace) {
-            return glib::Propagation::Proceed;
-        }
-        s.input(AppMsg::DeletePoints);
-        glib::Propagation::Stop
-    });
     controller
 }
 

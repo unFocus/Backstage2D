@@ -228,8 +228,9 @@ starts, the files of any owner whose lock is free (a process that died).
   light.
 - **V / A / R / O / N / P / K / L:** the tool strip at the stage's left edge:
   Select, Points, Rectangle, Ellipse, Line, Pen, Bucket, or Light.
-- **Delete** (or Backspace), with the Points tool and the stage focused:
-  deletes the selected points.
+- **Delete** (or Backspace), with the stage or the timeline's outliner
+  focused: deletes the selection, except locked nodes. On the stage with the
+  Points tool, it deletes the selected points instead, and never the shape.
 - **While a path is being drawn** with the Pen tool, **Enter** or **Escape**
   finishes it, **Backspace**, Delete, or undo takes back its last point, and
   redo does nothing. New, Open, Close, and Quit finish it before asking about

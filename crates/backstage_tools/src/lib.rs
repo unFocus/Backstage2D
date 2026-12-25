@@ -7,6 +7,7 @@
 pub mod app;
 pub mod appearance;
 pub mod cli;
+pub mod delete_key;
 pub mod health;
 pub mod import;
 pub mod imports;
