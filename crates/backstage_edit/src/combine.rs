@@ -6,14 +6,14 @@
 use crate::carve::drawn_order;
 use crate::command::Command;
 use crate::edit::{At, mapped};
-use crate::outline::{self, Outline, outline_mut};
+use crate::outline::{self, Contour, Outline, outline_mut};
 use crate::region::{Failed, Op, Region};
 use backstage_core::editor;
 use backstage_core::eval::evaluate_from;
 use backstage_core::id::{CompId, NodeId};
 use backstage_core::node::NodeKind;
 use backstage_core::project::Project;
-use backstage_core::shape::{FillRule, PathCmd, Shape};
+use backstage_core::shape::{FillRule, PathCmd, Shape, StyledPath};
 use glam::Affine2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -230,7 +230,9 @@ impl Picked<'_> {
         self.shape.paths.iter().filter_map(move |p| match (filled, &p.fill) {
             (true, Some(_)) => Some((p.path.clone(), p.fill_rule)),
             (true, None) => None,
-            (false, _) => Some((Outline::of(&p.path).closed_only().path(), p.fill_rule)),
+            (false, _) => {
+                Some((Outline::of(&p.path).only(|c| c.closed() && !c.is_straight()).path(), p.fill_rule))
+            }
         })
     }
 
@@ -276,13 +278,25 @@ fn cut_from(shape: &mut Shape, before: &Shape, hole: &Region) -> Result<bool, Fa
     Ok(false)
 }
 
+/// What `path`'s stroke draws that isn't the edge of its fill: the contours
+/// that enclose nothing. Or if one that's open encloses something, all of
+/// it, and `true`: the fill's edge there has no stroke.
+fn loose_lines(path: &[PathCmd]) -> (Vec<PathCmd>, bool) {
+    let outline = Outline::of(path);
+    if outline.contours().iter().any(|c| !c.closed() && !c.is_straight()) {
+        return (path.to_vec(), true);
+    }
+    (outline.only(Contour::is_straight).path(), false)
+}
+
 /// `shape` with its fills' outlines after `op` with `region`, or `None` if
 /// none changes. Joining changes only the lowest fill, and the paths over it
 /// stay over it. A path with nothing left goes, with the relief made from it.
 fn reshaped(shape: &Shape, region: &Region, op: Op) -> Result<Option<Shape>, Failed> {
     let mut out = shape.clone();
     let mut any = false;
-    for path in out.paths.iter_mut().filter(|p| p.fill.is_some()) {
+    let mut lines = Vec::new();
+    for (i, path) in out.paths.iter_mut().enumerate().filter(|(_, p)| p.fill.is_some()) {
         if op == Op::Subtract && !Region::of(&path.path, FillRule::NonZero)?.near(region) {
             continue;
         }
@@ -295,15 +309,32 @@ fn reshaped(shape: &Shape, region: &Region, op: Op) -> Result<Option<Shape>, Fai
         if !same {
             let now = was.combined(region, op)?.path();
             let before = std::mem::replace(&mut path.path, now);
+            // The new outline is the fill's. A stroke that doesn't run round
+            // the fill can't follow it, so it stays, on a path of its own.
+            let (loose, open) = if path.stroke.is_some() { loose_lines(&before) } else { Default::default() };
+            let stroke = if open { path.stroke.take() } else { path.stroke.clone() };
+            let mut stroked = if open { Vec::new() } else { path.path.clone() };
+            stroked.extend(loose.iter().copied());
             for outline in out.relief.iter_mut().filter_map(outline_mut).filter(|o| **o == before) {
                 outline.clone_from(&path.path);
             }
-            outline::follow_lines(&mut out.relief, &before, &path.path);
+            outline::follow_lines(
+                &mut out.relief,
+                &before,
+                if stroke.is_some() { &stroked } else { &path.path },
+            );
+            if !loose.is_empty() {
+                lines.push((i, StyledPath { path: loose, fill: None, stroke, ..path.clone() }));
+            }
             any = true;
         }
         if op == Op::Union {
             break;
         }
+    }
+    // Right over the fill they were part of.
+    for (i, line) in lines.into_iter().rev() {
+        out.paths.insert(i + 1, line);
     }
     out.paths.retain(|p| !p.path.is_empty());
     out.relief.retain_mut(|layer| outline_mut(layer).is_none_or(|o| !o.is_empty()));
@@ -318,7 +349,7 @@ mod tests {
     use backstage_core::id::AnimId;
     use backstage_core::node::{Node, Props};
     use backstage_core::sample::{self, ids::*};
-    use backstage_core::shape::{Paint, ReliefLayer, Stroke, StyledPath, ellipse_path, rect_path};
+    use backstage_core::shape::{Paint, ReliefLayer, Stroke, ellipse_path, rect_path};
     use backstage_core::time::Time;
 
     const UNDER: NodeId = NodeId::from_raw(0xc0a1);
@@ -408,7 +439,7 @@ mod tests {
     /// Whether the path has `contour`'s points as one of its contours,
     /// wherever it starts and whichever way it goes.
     fn has(path: &[PathCmd], contour: &[Vec2]) -> bool {
-        Outline::of(path).closed_only().contours().iter().any(|c| {
+        Outline::of(path).only(Contour::closed).contours().iter().any(|c| {
             c.points().len() == contour.len()
                 && contour.iter().all(|p| c.points().iter().any(|q| p.distance(*q) < 1e-3))
         })
@@ -617,5 +648,50 @@ mod tests {
         let line = vec![PathCmd::MoveTo(Vec2::ZERO), PathCmd::LineTo(v(90.0, 0.0))];
         under.paths.push(StyledPath::new(line, None, Some(Stroke::solid(Color::BLACK, 1.0))));
         assert_eq!(refused(&project, &[TOP], Combine::CutOut), CombineError::Gone(UNDER.to_string()));
+    }
+
+    /// BODY as one path: `more` beside its square, all filled and stroked.
+    fn with(project: &mut Project, square: bool, more: Vec<PathCmd>) {
+        let NodeKind::Shape(body) = &mut node(project, BODY).kind else { panic!() };
+        let mut path = if square { rect_path(Vec2::ZERO, v(50.0, 50.0)) } else { Vec::new() };
+        path.extend(more);
+        body.relief = vec![ReliefLayer::Soft { path: path.clone(), lift: 1.0, width: 1.0 }];
+        body.relief.extend(crate::outline::grooves(&path, 1.0));
+        body.paths[0].path = path;
+    }
+
+    #[test]
+    fn an_open_outlines_stroke_isnt_closed_by_a_cut() {
+        let mut project = project();
+        let open = vec![
+            PathCmd::MoveTo(Vec2::ZERO),
+            PathCmd::LineTo(v(50.0, 0.0)),
+            PathCmd::LineTo(v(50.0, 50.0)),
+            PathCmd::LineTo(v(0.0, 50.0)),
+        ];
+        with(&mut project, false, open.clone());
+        let before = shape(&project, BODY);
+        let after = shape(&done(&project, &[TOP], Combine::CutOut).0, BODY);
+        assert_eq!(after.paths.len(), 2);
+        let (fill, line) = (&after.paths[0], &after.paths[1]);
+        assert!(has(&fill.path, &corners(20.0, 10.0)));
+        assert_eq!((&fill.fill, &fill.stroke), (&before.paths[0].fill, &None));
+        assert_eq!((&line.path, &line.fill, &line.stroke), (&open, &None, &before.paths[0].stroke));
+        assert_eq!(after.relief[0], ReliefLayer::Soft { path: fill.path.clone(), lift: 1.0, width: 1.0 });
+        assert_eq!(after.relief[1..], before.relief[1..], "the groove stays along its line");
+    }
+
+    #[test]
+    fn a_line_in_a_filled_path_outlives_a_cut() {
+        let mut project = project();
+        let line = vec![PathCmd::MoveTo(v(5.0, 5.0)), PathCmd::LineTo(v(45.0, 5.0))];
+        with(&mut project, true, line.clone());
+        let before = shape(&project, BODY);
+        let after = shape(&done(&project, &[TOP], Combine::CutOut).0, BODY);
+        assert_eq!(after.paths.len(), 2);
+        assert_eq!(after.paths[0].stroke, before.paths[0].stroke, "the outline keeps its own");
+        assert_eq!((&after.paths[1].path, &after.paths[1].fill), (&line, &None));
+        assert_eq!(after.paths[1].stroke, before.paths[0].stroke);
+        assert_eq!(after.relief.iter().filter(|l| **l == before.relief[2]).count(), 1);
     }
 }

@@ -134,6 +134,15 @@ impl Contour {
         &self.points
     }
 
+    /// Whether it all lies on one line, so it encloses nothing.
+    pub(crate) fn is_straight(&self) -> bool {
+        let from = self.points[0];
+        let all = || (0..self.edge_count()).flat_map(|e| self.curve(e));
+        let far = all().max_by(|a, b| a.distance(from).total_cmp(&b.distance(from))).unwrap_or(from);
+        let Some(way) = (far - from).try_normalize() else { return true };
+        all().all(|p| way.perp_dot(p - from).abs() <= SAME)
+    }
+
     pub fn closed(&self) -> bool {
         self.closed
     }
@@ -440,14 +449,13 @@ impl Outline {
         Self { contours }
     }
 
-    #[cfg(test)]
     pub(crate) fn contours(&self) -> &[Contour] {
         &self.contours
     }
 
-    /// Without the contours that are open.
-    pub(crate) fn closed_only(mut self) -> Self {
-        self.contours.retain(|c| c.closed);
+    /// With only the contours that `keep` says.
+    pub(crate) fn only(mut self, keep: impl Fn(&Contour) -> bool) -> Self {
+        self.contours.retain(keep);
         self
     }
 

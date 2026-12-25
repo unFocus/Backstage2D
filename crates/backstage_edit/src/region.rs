@@ -15,6 +15,9 @@ const NORMAL: f64 = 100.0;
 /// A contour thinner than about twice this is nothing: what's left between
 /// two edges that are nearly the same.
 const SLIVER: f64 = 5e-3;
+/// Edges closer than this are meant to touch: rounding puts them a little
+/// apart, which the solver would take for a gap.
+const TOUCHING: f64 = 2e-3;
 /// How far an edge that comes out may be from the one it's part of.
 const ON_EDGE: f64 = 5e-3;
 /// The accuracy to ask `kurbo` for the nearest place on a curve with: asked
@@ -148,15 +151,33 @@ fn solve(a: &BezPath, b: &BezPath, rule: linesweeper::FillRule, op: Op) -> Resul
     let enlarge = if size > 0.0 { (NORMAL / size).log2().ceil().clamp(0.0, 64.0).exp2() } else { 1.0 };
     let (a, b) = (&turned(a, Affine::scale(enlarge)), &turned(b, Affine::scale(enlarge)));
     let checked = Checked::new(a, b, rule);
+    let b = &snapped(b, a);
+    let a = &snapped(a, b);
     let corners: Vec<Point> = a.segments().chain(b.segments()).map(|s| s.start()).collect();
     let attempt = |&degrees: &f64| {
         let turn = Affine::rotate(degrees.to_radians());
         let (a_turned, b_turned) = (turned(a, turn), turned(b, turn));
         let contours = linesweeper::binary_op(&a_turned, &b_turned, rule, binary).ok()?;
         let mut path = BezPath::new();
-        for contour in contours.contours() {
-            let (area, around) = (contour.path.area().abs(), contour.path.perimeter(0.1));
-            if area > SLIVER * around {
+        let contours: Vec<_> = contours.contours().collect();
+        // Each with what's right inside it: a thin ring is two contours, and
+        // so is a thin gap around a piece.
+        let mut thin = vec![false; contours.len()];
+        for i in 0..contours.len() {
+            let inside = || (0..contours.len()).filter(|&c| contours[c].parent.is_some_and(|p| p.0 == i));
+            let size = |c: usize| (contours[c].path.area().abs(), contours[c].path.perimeter(0.1));
+            let (mut area, mut around) = size(i);
+            thin[i] |= area <= SLIVER * around;
+            for (hole, edge) in inside().map(size) {
+                (area, around) = (area - hole, around + edge);
+            }
+            if area <= SLIVER * around {
+                thin[i] = true;
+                inside().for_each(|c| thin[c] = true);
+            }
+        }
+        for (contour, thin) in contours.iter().zip(thin) {
+            if !thin {
                 let segs = contour.path.segments().map(|s| turn.inverse() * s).collect();
                 write(tidy(segs, &corners), &mut path);
             }
@@ -164,6 +185,59 @@ fn solve(a: &BezPath, b: &BezPath, rule: linesweeper::FillRule, op: Op) -> Resul
         checked.allows(op, &path).then(|| Region { path: turned(&path, Affine::scale(1.0 / enlarge)) })
     };
     TURNS.iter().find_map(attempt).ok_or(Failed)
+}
+
+/// `path` with its points put onto the edges of `to` that they touch, and
+/// points of its own where it touches one of `to`'s, so edges the two share
+/// are the same edge.
+fn snapped(path: &BezPath, to: &BezPath) -> BezPath {
+    let near = |a: Point, b: Point| a.distance_squared(b) <= TOUCHING * TOUCHING;
+    let ends: Vec<Point> = to.segments().map(|s| s.start()).collect();
+    let ends = Bands::new(ends.into_iter().map(|p| (p.y - TOUCHING, p.y + TOUCHING, p)).collect());
+    let boxed = |s: PathSeg| {
+        let around = s.bounding_box().inflate(TOUCHING, TOUCHING);
+        (around.y0, around.y1, (around, s))
+    };
+    let edges = Bands::new(to.segments().map(boxed).collect());
+    let onto = |p: Point| {
+        if let Some(&end) = ends.at(p.y).iter().find(|&&end| near(end, p)) {
+            return end;
+        }
+        let nearest = |s: &PathSeg| s.eval(s.nearest(p, NEAREST).t);
+        let around = edges.at(p.y).iter().filter(|(around, _)| around.contains(p));
+        around.map(|(_, s)| nearest(s)).find(|&on| near(on, p)).unwrap_or(p)
+    };
+    let mut out = BezPath::new();
+    let mut start = Point::ZERO;
+    for contour in path.elements().split_inclusive(|e| matches!(e, PathEl::ClosePath)) {
+        for seg in kurbo::segments(contour.iter().copied()) {
+            let seg = self::to(from(seg, onto(seg.start())), onto(seg.end()));
+            if !matches!(out.elements().last(), None | Some(PathEl::ClosePath)) {
+                debug_assert_eq!(start, seg.start());
+            } else {
+                out.move_to(seg.start());
+            }
+            start = seg.end();
+            // Where it passes by a point of `to`.
+            let around = seg.bounding_box().inflate(TOUCHING, TOUCHING);
+            let mut passed: Vec<(f64, Point)> = ends
+                .between(around.y0, around.y1)
+                .filter(|&p| around.contains(p) && !near(p, seg.start()) && !near(p, seg.end()))
+                .map(|p| (seg.nearest(p, NEAREST), p))
+                .filter(|(at, _)| at.distance_sq <= TOUCHING * TOUCHING)
+                .map(|(at, p)| (at.t, p))
+                .collect();
+            passed.sort_by(|a, b| a.0.total_cmp(&b.0));
+            passed.dedup_by(|a, b| a.0 == b.0);
+            let (mut t, mut last) = (0.0, seg.start());
+            for (next, p) in passed.into_iter().chain([(1.0, seg.end())]) {
+                out.push(self::to(from(seg.subsegment(t..next), last), p).as_path_el());
+                (t, last) = (next, p);
+            }
+        }
+        out.close_path();
+    }
+    out
 }
 
 fn turned(path: &BezPath, turn: Affine) -> BezPath {
@@ -273,6 +347,12 @@ impl<T: Copy> Bands<T> {
     fn index(&self, y: f64) -> usize {
         // Above the first is 0: a float too small for an integer is its least.
         (((y - self.top) / self.height) as usize).min(self.bands.len() - 1)
+    }
+
+    /// Everything that reaches somewhere from `y0` to `y1`, maybe more than
+    /// once, and maybe some that doesn't.
+    fn between(&self, y0: f64, y1: f64) -> impl Iterator<Item = T> {
+        self.bands[self.index(y0)..=self.index(y1)].iter().flatten().copied()
     }
 
     /// Everything that reaches `y`, and maybe some that doesn't.
@@ -585,5 +665,43 @@ mod tests {
             assert_eq!(failed, 0, "at {size}");
         }
         assert!(!region(&rect_path(Vec2::ZERO, v(1.0, 0.009))).is_empty());
+    }
+
+    /// Rounding puts edges that should be one a little apart.
+    #[test]
+    fn shapes_that_touch_join_at_any_angle() {
+        for i in 0..400 {
+            let r = |k: i32| ((i * 37 + k * 101) % 97) as f32 / 97.0;
+            let turn = glam::Affine2::from_scale_angle_translation(
+                Vec2::splat(0.3 + r(1) * 3.0),
+                r(2) * 6.0,
+                v(r(3), r(4)) * 500.0,
+            );
+            let (w, h, gap) = (10.0 + 60.0 * r(5), 10.0 + 60.0 * r(6), if i % 2 == 0 { 0.0 } else { 1e-5 });
+            let put = |path| region(&crate::edit::mapped(path, |p| turn.transform_point2(p)));
+            let a = put(rect_path(Vec2::ZERO, v(w, h)));
+            // As tall, taller, or shorter.
+            let (y, tall) = [(0.0, h), (-5.0, h + 10.0), (2.0, h - 5.0)][i as usize % 3];
+            let b = put(rect_path(v(w + gap, y), v(20.0, tall)));
+            let both = a.combined(&b, Op::Union).unwrap().path();
+            let contours = both.iter().filter(|c| matches!(c, PathCmd::Close)).count();
+            assert_eq!(contours, 1, "case {i}");
+        }
+    }
+
+    #[test]
+    fn a_ring_too_thin_to_see_is_nothing() {
+        for i in 0..400 {
+            let r = |k: i32| ((i * 37 + k * 101) % 97) as f32 / 97.0;
+            let turn = glam::Affine2::from_angle_translation(r(2) * 6.0, v(r(3), r(4)) * 500.0);
+            let put = |inset: f32| {
+                let size = v(10.0 + 60.0 * r(5), 10.0 + 60.0 * r(6)) - inset;
+                region(&crate::edit::mapped(ellipse_path(Vec2::ZERO, size), |p| turn.transform_point2(p)))
+            };
+            let (a, b) = (put(0.0), put([0.0, 1e-5, 1e-4, 1e-3][i as usize % 4]));
+            assert!(a.combined(&b, Op::Subtract).unwrap().is_empty(), "case {i}");
+        }
+        let ring = ellipse(0.0, 0.0, 50.0, 50.0).combined(&ellipse(0.0, 0.0, 49.9, 49.9), Op::Subtract);
+        assert!(!ring.unwrap().is_empty(), "thin, but there to see");
     }
 }

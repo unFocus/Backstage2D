@@ -244,7 +244,8 @@ and without cutting by accident.
   crossing in the wrong place, so `region.rs` checks every result against
   what went in and solves a wrong one again with the art turned. In 9,000
   random cases 13 needed that, once each. One that never comes out right is
-  refused.
+  refused. It takes edges a rounding error apart for a gap, so touching edges
+  are put together first.
 
 **What it costs an artist:** covered art still draws, and more shapes mean
 more draw calls. Flattening on request and a view of what art costs to draw
