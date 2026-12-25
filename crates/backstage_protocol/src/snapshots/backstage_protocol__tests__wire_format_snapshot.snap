@@ -2,8 +2,8 @@
 source: crates/backstage_protocol/src/lib.rs
 expression: out
 ---
-PROTOCOL_VERSION = 21
-Hello { version: 21 } => 0015
+PROTOCOL_VERSION = 22
+Hello { version: 22 } => 0016
 Resize { width: 1920, height: 1080, scale: 1.25 } => 01800fb808000000000000f43f
 Pointer(Move(PointerAt { x: 10.5, y: 20.0, modifiers: Modifiers { shift: false, ctrl: false, alt: false } })) => 0200000028410000a041000000
 Pointer(Down(PointerAt { x: 1.0, y: 2.0, modifiers: Modifiers { shift: true, ctrl: false, alt: true } })) => 02010000803f00000040010001
@@ -38,7 +38,8 @@ Pen(RemoveLast) => 0e02
 Paint(DrawPaint { fill: #cccccc, filled: true, stroke: #000000, outlined: true, width: 1.0 }) => 0d0723636363636363010723303030303030010000803f
 Paint(DrawPaint { fill: #cccccc, filled: false, stroke: #000000, outlined: false, width: 2.5 }) => 0d07236363636363630007233030303030300000002040
 Zoom { id: 300, zoom: At { center: (275.0, 200.5), scale: 8.0 } } => 0fac0201008089430080484300000041
-Hello { version: 21, pid: 4242, adapter: "gpu" } => 0015922103677075
+DoubleClick(PointerAt { x: 12.0, y: 34.5, modifiers: Modifiers { shift: false, ctrl: false, alt: false } }) => 100000404100000a42000000
+Hello { version: 22, pid: 4242, adapter: "gpu" } => 0016922103677075
 Surface { generation: 2, path: "/run/x", width: 640, height: 480, stride: 2560 } => 0102062f72756e2f788005e0038014
 FrameReady { generation: 2, slot: 1, seq: 300 } => 020201ac02
 Log("hi") => 03026869
@@ -57,3 +58,4 @@ Cursor(Rotate) => 0a07
 Cursor(Crosshair) => 0a08
 Points(PointsState { shape: true, selected: 2, add: true, delete: true, corner: false, smooth: true }) => 0b010201010001
 Pen(PenState { points: 3, drawable: true }) => 0c0301
+Enter { comp: comp_0000001bme001, node: node_0000001bme402 } => 0d12636f6d705f30303030303031626d65303031126e6f64655f30303030303031626d65343032

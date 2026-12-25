@@ -74,6 +74,11 @@ pub enum StageEvent {
         nodes: Vec<NodeId>,
         mode: PickMode,
     },
+    /// An instance was double-clicked on the stage: see `ToTools::Enter`.
+    Enter {
+        comp: CompId,
+        node: NodeId,
+    },
     Exited(String),
 }
 
@@ -289,6 +294,7 @@ fn run_session(
             ToTools::Cursor(cursor) => emit(StageEvent::Cursor(cursor)),
             ToTools::Points(points) => emit(StageEvent::Points(points)),
             ToTools::Pen(pen) => emit(StageEvent::Pen(pen)),
+            ToTools::Enter { comp, node } => emit(StageEvent::Enter { comp, node }),
         }
     }
 }

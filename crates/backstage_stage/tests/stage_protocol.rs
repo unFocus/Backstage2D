@@ -600,6 +600,137 @@ fn clicks_pick_toggle_and_clear_the_selection() {
     assert_eq!(picks(&mut stage), [], "already empty");
 }
 
+/// The `Enter` messages the stage sent before answering a barrier.
+fn enters(stage: &mut StageHarness) -> Vec<backstage_core::NodeId> {
+    stage.send(&ToStage::Submit { request: u64::MAX, entry: Entry::Redo });
+    let mut nodes = Vec::new();
+    stage.recv_until(|m| match m {
+        ToTools::Enter { comp: ids::STAGE, node } => {
+            nodes.push(*node);
+            None
+        }
+        ToTools::Rejected { request: u64::MAX, .. } => Some(()),
+        _ => None,
+    });
+    nodes
+}
+
+#[test]
+fn double_clicking_an_instance_asks_to_enter_it() {
+    use backstage_core::{Node, NodeId, NodeKind, Vec2};
+    use backstage_protocol::{Modifiers, Tool};
+    let double = |stage: &mut StageHarness, p: Vec2, modifiers| {
+        click(stage, p, modifiers);
+        click(stage, p, modifiers);
+        let (x, y) = stage_to_view(VIEW, p);
+        stage.send(&ToStage::DoubleClick(PointerAt { x, y, modifiers }));
+        enters(stage)
+    };
+    let plain = Modifiers::default();
+    let mut stage = ready_to_click();
+    let ball = centre_of(ids::FREE_BALL);
+
+    assert_eq!(double(&mut stage, ball, plain), [ids::FREE_BALL]);
+    assert_eq!(double(&mut stage, centre_of(ids::GROUND), plain), [], "a shape");
+    assert_eq!(double(&mut stage, Vec2::splat(10.0), plain), [], "nothing there");
+    assert_eq!(double(&mut stage, ball, Modifiers { shift: true, ..plain }), [], "Shift toggles");
+
+    // The second click was a short drag.
+    click(&mut stage, ball, plain);
+    let (x, y) = stage_to_view(VIEW, ball);
+    stage.send(&ToStage::DoubleClick(PointerAt::new(x + 5.0, y)));
+    assert_eq!(enters(&mut stage), []);
+
+    stage.send(&ToStage::Tool(Tool::Points));
+    assert_eq!(double(&mut stage, ball, plain), [], "another tool");
+    stage.send(&ToStage::Tool(Tool::Select));
+
+    // Inside a group, where a click selects the group.
+    let group = NodeId::from_raw(0x6709);
+    let node = Box::new(Node::new("Group", NodeKind::Group));
+    let into = Entry::Do(Command::Batch(vec![
+        Command::AddNode { comp: ids::STAGE, parent: ids::STAGE_ROOT, index: 0, id: group, node },
+        Command::MoveNode { comp: ids::STAGE, node: ids::FREE_BALL, parent: group, index: 0 },
+    ]));
+    assert!(matches!(stage.submit(1, into), ToTools::Committed { .. }));
+    assert_eq!(double(&mut stage, ball, plain), [ids::FREE_BALL]);
+}
+
+#[test]
+fn a_double_click_enters_what_the_second_press_was_on() {
+    use backstage_core::Vec2;
+    use backstage_protocol::Modifiers;
+    let plain = Modifiers::default();
+    let at = |p| {
+        let (x, y) = stage_to_view(VIEW, p);
+        PointerAt::new(x, y)
+    };
+    let mut stage = ready_to_click();
+
+    // Playback moves the ball on before the double-click is reported.
+    let ball = centre_of(ids::SYNCED_BALL);
+    click(&mut stage, ball, plain);
+    assert!(centre_at(ids::SYNCED_BALL, 0.25).distance(ball) > 60.0, "elsewhere by then");
+    click(&mut stage, ball, plain);
+    transport(&mut stage, None, 0.25, false);
+    stage.send(&ToStage::DoubleClick(at(ball)));
+    assert_eq!(enters(&mut stage), [ids::SYNCED_BALL], "where it was pressed");
+    transport(&mut stage, None, 0.0, false);
+
+    // A drag that comes back to where it started is still a drag.
+    let ball = centre_of(ids::FREE_BALL);
+    click(&mut stage, ball, plain);
+    press_and_move(&mut stage, ball, ball + Vec2::new(20.0, 0.0));
+    stage.send(&ToStage::Pointer(PointerEvent::Move(at(ball))));
+    release(&mut stage, ball);
+    stage.send(&ToStage::DoubleClick(at(ball)));
+    assert_eq!(enters(&mut stage), [], "dragged there and back");
+
+    // Escape during the second press.
+    click(&mut stage, ball, plain);
+    stage.send(&ToStage::Pointer(PointerEvent::Down(at(ball))));
+    stage.send(&ToStage::CancelGesture);
+    release(&mut stage, ball);
+    stage.send(&ToStage::DoubleClick(at(ball)));
+    assert_eq!(enters(&mut stage), [], "cancelled");
+}
+
+#[test]
+fn double_clicking_a_handle_enters_only_what_is_selected() {
+    use backstage_core::Vec2;
+    use backstage_protocol::Modifiers;
+    let plain = Modifiers::default();
+    let double = |stage: &mut StageHarness, p: Vec2| {
+        click(stage, p, plain);
+        click(stage, p, plain);
+        let (x, y) = stage_to_view(VIEW, p);
+        stage.send(&ToStage::DoubleClick(PointerAt::new(x, y)));
+        enters(stage)
+    };
+    let mut stage = ready_to_click();
+
+    // The free ball, moved onto the handle in the middle of the ground's top.
+    let b = handle_box(ids::GROUND);
+    let handle = Vec2::new((b.min.x + b.max.x) / 2.0, b.min.y);
+    let mut rest = sample::bounce().compositions[&ids::STAGE].nodes[&ids::FREE_BALL].rest;
+    rest.transform.position += handle - centre_of(ids::FREE_BALL);
+    let onto = Entry::Do(Command::SetRest { comp: ids::STAGE, node: ids::FREE_BALL, rest });
+    assert!(matches!(stage.submit(1, onto), ToTools::Committed { .. }));
+
+    click(&mut stage, Vec2::new(b.min.x + 20.0, (b.min.y + b.max.y) / 2.0), plain);
+    assert_eq!(picks(&mut stage), picked(vec![ids::GROUND], backstage_protocol::PickMode::Replace));
+    assert_eq!(double(&mut stage, handle), [], "the ground's handle");
+    assert_eq!(picks(&mut stage), [], "which picked nothing");
+
+    // With the ground not selected, the ball is what's there; then its own
+    // handle, over it, still enters it.
+    click(&mut stage, Vec2::new(10.0, 10.0), plain);
+    assert_eq!(double(&mut stage, handle), [ids::FREE_BALL]);
+    let ball = bounds_of(ids::FREE_BALL);
+    let edge = handle + Vec2::new((ball.max.x - ball.min.x) / 2.0 - 1.0, 0.0);
+    assert_eq!(double(&mut stage, edge), [ids::FREE_BALL], "its own handle");
+}
+
 #[test]
 fn locked_nodes_let_clicks_through() {
     use backstage_protocol::{Modifiers, PickMode};

@@ -171,6 +171,9 @@ struct Stage {
     scale: f64,
     /// The primary button is down (between `Down` and `Up`).
     held: bool,
+    /// Where it last went down, and the instance a double-click ending with
+    /// that press enters. `None` once the press is a drag or is cancelled.
+    entering: Option<(PointerAt, CompId, NodeId)>,
     /// The node a click would pick right now (stage state, ADR 0005).
     hover: Option<NodeId>,
     /// Where the pointer is over the view; `None` once it leaves. The
@@ -226,6 +229,7 @@ impl Stage {
             seq: 0,
             scale: 1.0,
             held: false,
+            entering: None,
             hover: None,
             pointer: None,
             gesture: None,
@@ -282,6 +286,7 @@ impl Stage {
             ToStage::Pointer(event) => self.on_pointer(event)?,
             ToStage::CancelGesture => {
                 self.gesture = None;
+                self.entering = None;
                 self.cancel_pen_press();
                 self.dirty = true;
             }
@@ -394,6 +399,13 @@ impl Stage {
                     self.on_pointer(PointerEvent::Move(at))?;
                 }
             }
+            ToStage::DoubleClick(at) => {
+                if let Some((pressed, comp, node)) = self.entering.take()
+                    && !dragged(pressed, at)
+                {
+                    self.send(&ToTools::Enter { comp, node })?;
+                }
+            }
             ToStage::Shutdown => return Ok(Flow::Exit),
         }
         Ok(Flow::Continue)
@@ -405,6 +417,9 @@ impl Stage {
         match event {
             PointerEvent::Down(at) => {
                 self.held = true;
+                // Found now, not when the double-click is reported: by then,
+                // playback may have moved something else here.
+                self.entering = self.instance_at(at).map(|(comp, node)| (at, comp, node));
                 self.hover = None;
                 let Some(hit) = self.hit(at) else { return Ok(()) };
                 if self.tool == Tool::Points {
@@ -432,6 +447,12 @@ impl Stage {
                 if let Some((handles, nodes)) = self.selection_handles()
                     && let Some(grip) = handles.grip_at(self.screen(at), hit.view, self.scale as f32)
                 {
+                    // The press is the handle's, not what's under it, unless
+                    // that's selected: its own handles can cover it.
+                    let composition = self.host.project().and_then(|p| p.compositions.get(&hit.comp));
+                    self.entering = self
+                        .entering
+                        .filter(|(_, _, node)| composition.is_some_and(|c| is_within(c, *node, &nodes)));
                     let centre = handles.pivot;
                     // How far the press is from the handle's true point (the
                     // box is drawn padded): the handle keeps that offset.
@@ -500,6 +521,7 @@ impl Stage {
                 self.update_cursor(at)?;
             }
             PointerEvent::Move(at) => {
+                self.entering = self.entering.filter(|(pressed, ..)| !dragged(*pressed, at));
                 let Some(hit) = self.hit(at) else { return Ok(()) };
                 self.drag_pen(&hit, at.modifiers);
                 match &mut self.gesture {
@@ -1056,6 +1078,22 @@ impl Stage {
         Some(Hit { comp: shown.comp, node, point, per_pixel, view: framing.view, origin })
     }
 
+    /// The instance under a press at `at` that a double-click enters, inside
+    /// groups too. None with another tool, or with Shift (which toggles the
+    /// selection).
+    fn instance_at(&self, at: PointerAt) -> Option<(CompId, NodeId)> {
+        if self.tool != Tool::Select || at.modifiers.shift {
+            return None;
+        }
+        // Ctrl picks the deepest node; an instance's own content isn't
+        // the edited composition's, so that's never deeper than it.
+        let deep = PointerAt { modifiers: Modifiers { ctrl: true, ..at.modifiers }, ..at };
+        let hit = self.hit(deep)?;
+        let node = hit.node?;
+        let kind = &self.host.project()?.compositions.get(&hit.comp)?.nodes.get(&node)?.kind;
+        matches!(kind, backstage_core::NodeKind::Instance(_)).then_some((hit.comp, node))
+    }
+
     /// A press picks (ADR 0005): the stage changes its mirror at once and
     /// returns the `Picked` to report, or `None` if the selection stays.
     /// - On a node: it becomes the selection, unless already selected (so
@@ -1299,6 +1337,17 @@ struct Hit {
     /// Where the shown composition's origin is drawn (not at the top-left
     /// corner when the editor entered a composition).
     origin: Vec2,
+}
+
+/// Whether a press at `from` is a drag once the pointer is at `to`.
+fn dragged(from: PointerAt, to: PointerAt) -> bool {
+    Vec2::new(to.x - from.x, to.y - from.y).length() >= DRAG_THRESHOLD
+}
+
+/// Whether `node` is one of `tops` or below one.
+fn is_within(comp: &backstage_core::Composition, node: NodeId, tops: &[NodeId]) -> bool {
+    tops.contains(&node)
+        || tops.iter().filter_map(|top| comp.nodes.get(top)).any(|top| is_within(comp, node, &top.children))
 }
 
 /// A press-drag-release in progress on the stage. Stage state (ADR 0005):

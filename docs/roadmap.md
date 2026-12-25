@@ -905,8 +905,8 @@ To decide in the ADR:
 - [ ] **State machines** (inputs, states, transitions, blend spaces,
   listeners), with a graph panel and a simulate preview.
 - [ ] **Editor facets:** the panel under the stage follows what you
-  entered; entering by double-clicking on the stage. Includes the director
-  graph panel (scenes are authored in files until then).
+  entered. Includes the director graph panel (scenes are authored in files
+  until then). (Entering by double-clicking on the stage: done 2026-12-24.)
 - [ ] The template.
 
 ### M9: worlds → the top-down adventure template

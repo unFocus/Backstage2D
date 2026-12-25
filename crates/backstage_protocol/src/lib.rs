@@ -28,7 +28,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
 /// Bumped on any incompatible change to the messages below.
-pub const PROTOCOL_VERSION: u32 = 21;
+pub const PROTOCOL_VERSION: u32 = 22;
 
 /// Upper bound on a single control message, to reject garbage early. Big
 /// enough for a project snapshot.
@@ -168,6 +168,10 @@ pub enum ToStage {
         id: u64,
         zoom: Zoom,
     },
+    /// The primary button was clicked twice here, by the desktop's timing.
+    /// Follows the second click's `Pointer` events. With the Select tool,
+    /// answered with `Enter` if there's an instance there.
+    DoubleClick(PointerAt),
 }
 
 /// What of the stage the stage section shows.
@@ -405,6 +409,12 @@ pub enum ToTools {
     /// The path being drawn with the Pen tool, for its buttons and keys.
     /// Sent when it changes (there's none until then).
     Pen(PenState),
+    /// Instance `node` of `comp` was double-clicked: the editor enters the
+    /// composition it shows, if it still edits `comp`.
+    Enter {
+        comp: CompId,
+        node: NodeId,
+    },
 }
 
 /// Pointer cursors the stage asks for.
@@ -598,6 +608,7 @@ mod tests {
                     }
                 ),
             proptest::sample::select(Tool::ALL.to_vec()).prop_map(ToStage::Tool),
+            (-1e6f32..1e6, -1e6f32..1e6).prop_map(|(x, y)| ToStage::DoubleClick(PointerAt::new(x, y))),
             // Colours travel as files keep them: 8 bits a channel.
             (any::<([u8; 4], bool)>(), any::<[u8; 4]>(), any::<bool>(), 0.0f32..1e3).prop_map(
                 |((fill, filled), stroke, outlined, width)| {
@@ -682,6 +693,10 @@ mod tests {
                     nodes: nodes.into_iter().map(NodeId::from_raw).collect(),
                     mode,
                 }),
+            any::<(u64, u64)>().prop_map(|(comp, node)| ToTools::Enter {
+                comp: backstage_core::CompId::from_raw(comp),
+                node: NodeId::from_raw(node),
+            }),
             (-1e6f32..1e6, -1e6f32..1e6, 0.0f32..100.0, any::<u64>())
                 .prop_map(|(x, y, scale, zoom)| ToTools::Framing { origin: (x, y), scale, zoom }),
             prop_oneof![
@@ -886,6 +901,7 @@ mod tests {
             ToStage::Paint(DrawPaint::default()),
             ToStage::Paint(DrawPaint { filled: false, outlined: false, width: 2.5, ..Default::default() }),
             ToStage::Zoom { id: 300, zoom: Zoom::At { center: (275.0, 200.5), scale: 8.0 } },
+            ToStage::DoubleClick(PointerAt::new(12.0, 34.5)),
         ] {
             out += &format!("{msg:?} => {}\n", hex(&msg));
         }
@@ -916,6 +932,7 @@ mod tests {
                 smooth: true,
             }),
             ToTools::Pen(PenState { points: 3, drawable: true }),
+            ToTools::Enter { comp: ids::STAGE, node: ids::FREE_BALL },
         ] {
             out += &format!("{msg:?} => {}\n", hex(&msg));
         }

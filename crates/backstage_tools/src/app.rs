@@ -326,6 +326,8 @@ pub enum AppMsg {
     },
     /// The fill or stroke new shapes get, from the tool's bar.
     Paint(PaintChange),
+    /// The primary button was clicked twice on the stage.
+    DoubleClick(PointerAt),
     /// Arrow keys: move the selection by this many stage pixels.
     Nudge(f32, f32),
     Timeline(TimelineOutput),
@@ -515,6 +517,17 @@ impl SimpleComponent for App {
                                             // press grabs the pointer); it hasn't really left.
                                             if !c.current_event_state().intersects(HELD) {
                                                 sender.input(AppMsg::Pointer(PointerEvent::Leave));
+                                            }
+                                        },
+                                    },
+                                    // On the second release, so a click then a drag is still
+                                    // a drag. Added before the drag gesture, GTK runs it after:
+                                    // the stage has the click by then.
+                                    add_controller = gtk::GestureClick {
+                                        connect_released[sender] => move |g, clicks, x, y| {
+                                            if clicks == 2 {
+                                                let at = pointer_at(g.current_event_state(), x, y);
+                                                sender.input(AppMsg::DoubleClick(at));
                                             }
                                         },
                                     },
@@ -878,6 +891,9 @@ impl SimpleComponent for App {
                     self.show_tool_options();
                 }
             }
+            // Space+click pans: the stage never saw these.
+            AppMsg::DoubleClick(_) if self.space => {}
+            AppMsg::DoubleClick(at) => self.supervisor.send(&ToStage::DoubleClick(at)),
             AppMsg::Nudge(dx, dy) => self.update_nudge(dx, dy),
             AppMsg::Timeline(out) => self.on_timeline(out),
             AppMsg::TogglePlay if self.pen_key(pen::Key::Enter) => {}
@@ -2458,6 +2474,20 @@ impl App {
                 }
                 eprintln!("stage rejected request {request}: {reason}");
                 self.status = format!("Edit rejected: {reason}");
+            }
+            StageEvent::Enter { comp, node } => {
+                if self.edited() != Some(comp) {
+                    return;
+                }
+                let shown = self.copy.as_ref().and_then(|c| {
+                    match c.document().project().compositions.get(&comp)?.nodes.get(&node)?.kind {
+                        NodeKind::Instance(ref i) => Some(i.comp),
+                        _ => None,
+                    }
+                });
+                if let Some(shown) = shown {
+                    self.on_layers(LayersOutput::Enter(shown));
+                }
             }
             StageEvent::Picked { comp, nodes, mode } => {
                 let Some(edited) = self.edited() else { return };

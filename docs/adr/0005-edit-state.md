@@ -204,3 +204,16 @@ resize keeps the middle in the middle.
   would move the view under a drag, or while the art plays. The home
   composition fits the stage itself, which doesn't move, so it follows
   resizes.
+
+## Addendum (2026-12-24): the stage asks to enter, the editor enters
+Double-clicking an instance on the stage enters its composition, as in the
+outliner (EP-9). The editor owns which composition is edited, and only the
+stage knows what's under the pointer, so it takes a round trip (protocol
+v22): the editor sends `ToStage::DoubleClick`, since GTK knows the desktop's
+double-click time and distance; the stage answers `ToTools::Enter` with the
+instance there, if any; and the editor enters it, sending `Transport` as
+ever. What's entered is the instance the second press was on, noted then:
+playback may have moved it by the release. A press that took a handle, became
+a drag, or was cancelled enters nothing, except that a selected instance's
+own handles, which can cover it, still enter it. An `Enter` for a composition it has since left is ignored, as a
+`Picked` is.
