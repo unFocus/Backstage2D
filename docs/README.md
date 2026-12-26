@@ -8,6 +8,7 @@
 - [dev-setup.md](dev-setup.md): building on the dev host (GTK via Homebrew)
 - [testing.md](testing.md): automated tests: tiers, goldens, snapshots, `scripts/check.sh`
 - [roadmap.md](roadmap.md): milestones
+- [verification.md](verification.md): the plan for hardening what's built, beside the roadmap
 - [specs/](specs/): what each capability should do, and its status (living documents)
   - [Materials and lighting](specs/materials-and-lighting.md) (proposed)
   - [Drawing and relief editing](specs/drawing-and-relief-editing.md) (proposed)

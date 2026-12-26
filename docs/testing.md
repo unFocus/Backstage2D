@@ -55,6 +55,9 @@ checks.
 | Experiment | `crates/backstage_render/examples/lit_vectors/` (`test = true` in its `[[example]]`) | The lit vectors experiment (ADR 0010's findings), run by `cargo test --workspace`, comparing pixels on lavapipe without goldens. Deleted with the example |
 | Probe | `latency_probe` in `stage_protocol.rs` (ignored) | Pointer → published frame latency on a paused stage (prints numbers, asserts nothing) |
 
+What to add next, and which formal methods we passed over and why, is in the
+[verification plan](verification.md).
+
 ## Updating reference data
 - **Golden images:** when a rendering change is intended, look at the
   failure output in `target/golden-failures/` (`*.actual.png`,

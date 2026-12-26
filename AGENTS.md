@@ -283,6 +283,7 @@ What the runtime does is in the specs: [game runtime](docs/specs/game-runtime.md
   in `docs/roadmap.md` in the same commit, saying where it is and what
   done looks like. Delete the entry in the commit that fixes it. Mention
   it to the user too, but the roadmap is the record.
+  Steps of the verification plan stay in `docs/verification.md`.
 - **Every change reaches `main` through a pull request**, small fixes and
   docs included. Branch from an up-to-date `main`, and keep each PR to one
   change. Say in the PR what changed and how it was checked. The user
