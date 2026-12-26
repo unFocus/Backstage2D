@@ -19,7 +19,7 @@
 //! - `rightclick X Y [shift] [ctrl] [alt]`: the same with the secondary button.
 //! - `key NAME down|up`: shift, ctrl, alt, escape, enter, delete, up, down,
 //!   left, right, tab, backspace, space, apostrophe, equal, minus,
-//!   bracketleft, bracketright, f12, a letter, or a digit.
+//!   bracketleft, bracketright, f10, f12, a letter, or a digit.
 //! - `type TEXT`: type the rest of the line (printable ASCII, US layout).
 //! - `shot PATH`: capture the output as a PNG.
 //! - `wait MS`: pause (scripts).

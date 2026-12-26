@@ -15,6 +15,7 @@ backstage_svg.workspace = true
 gtk.workspace = true
 getrandom.workspace = true
 relm4.workspace = true
+ron.workspace = true
 serde.workspace = true
 # Reading cargo's build messages when `cargo run` starts the editor (cli.rs).
 serde_json.workspace = true

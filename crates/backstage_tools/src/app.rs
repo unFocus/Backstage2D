@@ -14,10 +14,11 @@ use crate::open_document::{Handover, OpenDocument};
 use crate::path;
 use crate::pen;
 use crate::play::{Player, PlayerEvent};
+use crate::preferences::{DesktopEnv, Preferences, PreferencesDialog, ResolvedMenuPrefs};
 use crate::properties::{self, Properties, PropertiesModel, PropertiesMsg, PropertiesOutput};
 use crate::recovery::{self, Candidate, Recovery};
 use crate::selection::{self, Deletes, SelectionSync};
-use crate::smoke::{self, FieldInput, SmokeStep, SmokeTest};
+use crate::smoke::{self, FieldInput, MenuBarStep, SmokeStep, SmokeTest};
 use crate::stage_view::StageView;
 use crate::supervisor::{StageEvent, Supervisor};
 use crate::timeline::{Playhead, Timeline, TimelineModel, TimelineMsg, TimelineOutput, pick_animation};
@@ -140,6 +141,7 @@ pub struct Startup {
 }
 
 relm4::new_action_group!(AppActions, "app");
+relm4::new_stateless_action!(PreferencesAction, AppActions, "preferences");
 relm4::new_stateless_action!(QuitAction, AppActions, "quit");
 
 relm4::new_action_group!(WinActions, "win");
@@ -183,8 +185,27 @@ pub enum Then {
     Quit,
 }
 
+/// Controls inside the window's CSD `HeaderBar`, when one is attached.
+struct HeaderControls {
+    bar: gtk::HeaderBar,
+    hamburger: gtk::MenuButton,
+    undo: gtk::Button,
+    redo: gtk::Button,
+    restart: gtk::Button,
+    kill: gtk::Button,
+}
+
 pub struct App {
     window: gtk::ApplicationWindow,
+    /// Editor-wide user preferences (`preferences.ron`).
+    prefs: Preferences,
+    desktop: DesktopEnv,
+    /// Whether the window started without a custom CSD `HeaderBar` (so
+    /// Windows/macOS draw a native OS title bar).
+    started_native_titlebar: bool,
+    header_controls: Option<HeaderControls>,
+    popover_menubar: gtk::PopoverMenuBar,
+    prefs_dialog: Option<PreferencesDialog>,
     /// Set once the window may really close; its close request asks first.
     may_close: Rc<Cell<bool>>,
     supervisor: Supervisor,
@@ -394,6 +415,8 @@ pub enum AppMsg {
     SmokeReopen,
     /// Fields smoke test: check what the last input to Properties did.
     SmokeCheckField(FieldInput),
+    /// Menu bar smoke test: check what the last F10/menu input did.
+    SmokeCheckMenuBar(MenuBarStep),
     /// Edit this composition, entered from the current one.
     Enter(CompId),
     /// Go back to this depth of the breadcrumb (0 is the root).
@@ -453,6 +476,10 @@ pub enum AppMsg {
     RestoreAnswer(Candidate, RestoreChoice),
     /// Delete a recovery directory: the user confirmed Discard.
     DeleteRecovery(PathBuf),
+    /// Edit → Preferences… (Ctrl+, / ⌘,).
+    OpenPreferences,
+    /// A setting changed in the Preferences dialog.
+    PreferencesChanged(Preferences),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -482,42 +509,106 @@ impl SimpleComponent for App {
                 }
             },
 
-            #[wrap(Some)]
-            set_titlebar = &gtk::HeaderBar {
-                pack_start = &gtk::MenuButton {
-                    set_icon_name: "open-menu-symbolic",
-                    set_tooltip_text: Some("Menu"),
-                    set_menu_model: Some(&hamburger),
-                    set_visible: !uses_native_menubar(cfg!(target_os = "macos")),
-                },
-                pack_start = &gtk::Button {
-                    set_icon_name: "edit-undo-symbolic",
-                    set_tooltip_text: Some(&format!("Undo ({})", primary_shortcut(false, "Z"))),
-                    #[watch]
-                    set_sensitive: model.can_step(false),
-                    connect_clicked => AppMsg::Undo,
-                },
-                pack_start = &gtk::Button {
-                    set_icon_name: "edit-redo-symbolic",
-                    set_tooltip_text: Some(&format!("Redo ({})", primary_shortcut(true, "Z"))),
-                    #[watch]
-                    set_sensitive: model.can_step(true),
-                    connect_clicked => AppMsg::Redo,
-                },
-                pack_end = &gtk::Button {
-                    set_label: "Kill Stage",
-                    set_tooltip_text: Some("SIGKILL the stage process to test crash recovery"),
-                    connect_clicked => AppMsg::KillStage,
-                },
-                pack_end = &gtk::Button {
-                    set_label: "Restart Stage",
-                    connect_clicked => AppMsg::RestartStage,
-                },
-            },
-
-            #[name = "main_paned"]
-            gtk::Paned {
+            gtk::Box {
                 set_orientation: gtk::Orientation::Vertical,
+
+                // Windows/KDE-style top menu bar (and right-aligned quick controls).
+                gtk::Box {
+                    add_css_class: "backstage-menubar",
+                    set_orientation: gtk::Orientation::Horizontal,
+                    set_spacing: 6,
+                    #[watch]
+                    set_visible: model.resolved_menu().show_menu_bar,
+
+                    #[local_ref]
+                    popover_menubar -> gtk::PopoverMenuBar {
+                        set_valign: gtk::Align::Center,
+                    },
+                    gtk::Box {
+                        set_hexpand: true,
+                    },
+                    gtk::Button {
+                        set_icon_name: "edit-undo-symbolic",
+                        set_tooltip_text: Some(&format!("Undo ({})", primary_shortcut(false, "Z"))),
+                        add_css_class: "flat",
+                        #[watch]
+                        set_sensitive: model.can_step(false),
+                        connect_clicked => AppMsg::Undo,
+                    },
+                    gtk::Button {
+                        set_icon_name: "edit-redo-symbolic",
+                        set_tooltip_text: Some(&format!("Redo ({})", primary_shortcut(true, "Z"))),
+                        add_css_class: "flat",
+                        #[watch]
+                        set_sensitive: model.can_step(true),
+                        connect_clicked => AppMsg::Redo,
+                    },
+                    gtk::Button {
+                        set_label: "Restart Stage",
+                        add_css_class: "flat",
+                        connect_clicked => AppMsg::RestartStage,
+                    },
+                    gtk::Button {
+                        set_label: "Kill Stage",
+                        set_tooltip_text: Some("SIGKILL the stage process to test crash recovery"),
+                        add_css_class: "flat",
+                        connect_clicked => AppMsg::KillStage,
+                    },
+                },
+
+                // Fallback top controls when started with a native OS title bar
+                // (Windows/macOS) and switched to header-bar mode before restart.
+                gtk::Box {
+                    add_css_class: "backstage-menubar",
+                    set_orientation: gtk::Orientation::Horizontal,
+                    set_spacing: 6,
+                    #[watch]
+                    set_visible: model.started_native_titlebar && !model.resolved_menu().show_menu_bar,
+
+                    gtk::MenuButton {
+                        set_icon_name: "open-menu-symbolic",
+                        set_tooltip_text: Some("Menu"),
+                        set_menu_model: Some(&hamburger),
+                        add_css_class: "flat",
+                        #[watch]
+                        set_visible: model.resolved_menu().hamburger_visible(),
+                    },
+                    gtk::Button {
+                        set_icon_name: "edit-undo-symbolic",
+                        set_tooltip_text: Some(&format!("Undo ({})", primary_shortcut(false, "Z"))),
+                        add_css_class: "flat",
+                        #[watch]
+                        set_sensitive: model.can_step(false),
+                        connect_clicked => AppMsg::Undo,
+                    },
+                    gtk::Button {
+                        set_icon_name: "edit-redo-symbolic",
+                        set_tooltip_text: Some(&format!("Redo ({})", primary_shortcut(true, "Z"))),
+                        add_css_class: "flat",
+                        #[watch]
+                        set_sensitive: model.can_step(true),
+                        connect_clicked => AppMsg::Redo,
+                    },
+                    gtk::Box {
+                        set_hexpand: true,
+                    },
+                    gtk::Button {
+                        set_label: "Restart Stage",
+                        add_css_class: "flat",
+                        connect_clicked => AppMsg::RestartStage,
+                    },
+                    gtk::Button {
+                        set_label: "Kill Stage",
+                        set_tooltip_text: Some("SIGKILL the stage process to test crash recovery"),
+                        add_css_class: "flat",
+                        connect_clicked => AppMsg::KillStage,
+                    },
+                },
+
+                #[name = "main_paned"]
+                gtk::Paned {
+                    set_vexpand: true,
+                    set_orientation: gtk::Orientation::Vertical,
                 set_shrink_end_child: false,
                 // The timeline keeps its height; the stage takes the rest.
                 set_resize_end_child: false,
@@ -697,6 +788,7 @@ impl SimpleComponent for App {
                     },
                 },
                 set_end_child: Some(&timeline_widget),
+                },
             },
         }
     }
@@ -704,6 +796,13 @@ impl SimpleComponent for App {
     fn init(startup: Startup, root: Self::Root, sender: ComponentSender<Self>) -> ComponentParts<Self> {
         relm4::set_global_css(CSS);
         crate::appearance::follow_system();
+        let prefs = Preferences::load();
+        let desktop = DesktopEnv::current();
+        let started_native_titlebar = prefs.resolved(desktop).uses_native_titlebar(desktop.platform);
+        let hamburger = menubar(false);
+        let top_bar_model = top_menubar();
+        let popover_menubar = gtk::PopoverMenuBar::from_model(Some(&top_bar_model));
+        let header_controls = (!started_native_titlebar).then(|| build_header_controls(&hamburger, &sender));
         let Startup { stage_binary, player_binary, project } = startup;
         let opened = match &project {
             Some(dir) => open_copy(dir),
@@ -725,6 +824,12 @@ impl SimpleComponent for App {
         let delete_key = DeleteKey::default();
         let mut model = App {
             window: root.clone(),
+            prefs,
+            desktop,
+            started_native_titlebar,
+            header_controls,
+            popover_menubar: popover_menubar.clone(),
+            prefs_dialog: None,
             may_close: may_close.clone(),
             supervisor: Supervisor::new(stage_binary),
             player: Player::new(player_binary),
@@ -826,8 +931,13 @@ impl SimpleComponent for App {
             move |repeat, cut| s.input(AppMsg::Delete { repeat, cut }),
         );
         delete_key.watch(&root);
-        let hamburger = menubar(false);
+        let popover_menubar = &model.popover_menubar;
+        wire_menubar_focus(popover_menubar, &root, &model.stage_view);
         let widgets = view_output!();
+        if let Some(controls) = &model.header_controls {
+            root.set_titlebar(Some(&controls.bar));
+        }
+        model.sync_header_controls();
         // The timeline (with its outliner) starts TIMELINE_H tall, whatever
         // height the window opens at. Not from `max_position`: that already
         // leaves the timeline its minimum height.
@@ -1037,6 +1147,12 @@ impl SimpleComponent for App {
                     });
                 }
             }
+            AppMsg::SmokeCheckMenuBar(step) => {
+                let result = self.smoke_check_menubar(step);
+                self.smoke_shot("menubar");
+                let next = self.smoke.as_mut().and_then(|s| s.menubar_checked(result));
+                self.run_smoke_step(next, &sender);
+            }
             AppMsg::Enter(comp) => {
                 let path = path::enter(&self.path, comp);
                 self.edit_path(path);
@@ -1094,6 +1210,8 @@ impl SimpleComponent for App {
                     self.alert("Could not discard the unsaved changes", &format!("{}: {e}", dir.display()));
                 }
             }
+            AppMsg::OpenPreferences => self.open_preferences(&sender),
+            AppMsg::PreferencesChanged(next) => self.apply_preferences(next),
             AppMsg::FocusMoved => {}
             AppMsg::Tick => {
                 self.fps = std::mem::take(&mut self.frames_this_second);
@@ -1105,11 +1223,64 @@ impl SimpleComponent for App {
             }
         }
         self.sync_edit_actions();
+        self.sync_header_controls();
         self.show_view_bar();
     }
 }
 
 impl App {
+    fn resolved_menu(&self) -> ResolvedMenuPrefs {
+        self.prefs.resolved(self.desktop)
+    }
+
+    fn sync_header_controls(&self) {
+        let Some(controls) = &self.header_controls else { return };
+        let resolved = self.resolved_menu();
+        let header_mode = !resolved.show_menu_bar;
+        controls.hamburger.set_visible(resolved.hamburger_visible());
+        controls.undo.set_visible(header_mode);
+        controls.redo.set_visible(header_mode);
+        controls.restart.set_visible(header_mode);
+        controls.kill.set_visible(header_mode);
+        controls.undo.set_sensitive(self.can_step(false));
+        controls.redo.set_sensitive(self.can_step(true));
+        if resolved.show_menu_bar {
+            controls.bar.add_css_class("backstage-plain-titlebar");
+        } else {
+            controls.bar.remove_css_class("backstage-plain-titlebar");
+        }
+    }
+
+    fn open_preferences(&mut self, sender: &ComponentSender<Self>) {
+        if let Some(dialog) = &self.prefs_dialog {
+            dialog.sync(&self.prefs);
+            dialog.present();
+            return;
+        }
+        let s = sender.clone();
+        let shortcut = primary_shortcut(false, ",");
+        let dialog = PreferencesDialog::new(
+            &self.window,
+            &self.prefs,
+            self.desktop,
+            self.started_native_titlebar,
+            &shortcut,
+            move |next| s.input(AppMsg::PreferencesChanged(next)),
+        );
+        dialog.present();
+        self.prefs_dialog = Some(dialog);
+    }
+
+    fn apply_preferences(&mut self, next: Preferences) {
+        self.prefs = next;
+        if let Err(e) = self.prefs.save() {
+            eprintln!("preferences: could not save: {e}");
+            self.status = format!("Could not save preferences: {e}");
+        }
+        if let Some(dialog) = &self.prefs_dialog {
+            dialog.sync(&self.prefs);
+        }
+    }
     /// Enables the Edit menu's Undo and Redo, and what's in `arrange` and
     /// `keys`: always
     /// for a focused text field, if they act on it, else when they'd do
@@ -2664,6 +2835,15 @@ impl App {
                     s.input(AppMsg::SmokeCheckField(input))
                 });
             }
+            Some(SmokeStep::MenuBar(step)) => {
+                if let Err(why) = self.smoke_menubar(step) {
+                    return self.run_smoke_step(Some(SmokeStep::Fail(why)), sender);
+                }
+                let s = sender.clone();
+                glib::timeout_add_local_once(Duration::from_millis(400), move || {
+                    s.input(AppMsg::SmokeCheckMenuBar(step))
+                });
+            }
             Some(SmokeStep::Kill) => self.supervisor.kill(),
             Some(SmokeStep::Pass) => {
                 self.player.stop();
@@ -2823,6 +3003,140 @@ impl App {
             return Err(format!("{input:?}: the tool is {key}, not {}", input.tool_key()));
         }
         Ok(())
+    }
+
+    /// Drives the top menu bar with F10, arrows, Enter, Escape, and mouse
+    /// clicks through the UI driver, with a node selected on the stage.
+    fn smoke_menubar(&mut self, step: MenuBarStep) -> Result<(), String> {
+        if step == MenuBarStep::Drive {
+            let first = self.document.copy().and_then(|c| {
+                let comp = c.document().project().home_composition()?;
+                comp.root_node()?.children.first().copied()
+            });
+            self.on_layers(LayersOutput::Select(first));
+            self.stage_view.grab_focus();
+        }
+        match step {
+            MenuBarStep::MouseOpenEdit => {
+                let edit = self
+                    .popover_menubar
+                    .first_child()
+                    .and_then(|file| file.next_sibling())
+                    .ok_or("menu bar has no Edit item")?;
+                let (x, y) = widget_screen_centre(&edit)?;
+                let driver = self.ui_driver.as_mut().ok_or("no UI driver")?;
+                return driver.send(&format!("click {x:.1} {y:.1}"));
+            }
+            MenuBarStep::MouseSelectAll => {
+                let edit = self
+                    .popover_menubar
+                    .first_child()
+                    .and_then(|file| file.next_sibling())
+                    .ok_or("menu bar has no Edit item")?;
+                let popover = open_popover_in(&self.popover_menubar).ok_or("Edit menu popover isn't open")?;
+                let item = find_label_widget(popover.upcast_ref(), "Select All")
+                    .ok_or("Select All not found in Edit popover")?;
+                let (x, y) = popover_child_screen_centre(&edit, &popover, &item)?;
+                let driver = self.ui_driver.as_mut().ok_or("no UI driver")?;
+                return driver.send(&format!("click {x:.1} {y:.1}"));
+            }
+            _ => {}
+        }
+        let driver = self.ui_driver.as_mut().ok_or("no UI driver")?;
+        let keys: &[&str] = match step {
+            MenuBarStep::Drive => &["f10", "right", "enter"],
+            MenuBarStep::Leave => &["escape"],
+            MenuBarStep::EscapeBar => &["f10", "right", "escape"],
+            MenuBarStep::KeysAfterMouse => &["r", "right"],
+            MenuBarStep::MouseOpenEdit | MenuBarStep::MouseSelectAll => unreachable!(),
+        };
+        for key in keys {
+            driver.send(&format!("key {key} down"))?;
+            driver.send(&format!("key {key} up"))?;
+        }
+        Ok(())
+    }
+
+    /// Checks each step of the `menubar` smoke test: F10 + arrows + Enter
+    /// opens a menu without editing or playing, Escape returns focus to the
+    /// stage without deselecting, choosing Edit → Select All with the mouse
+    /// returns focus to the stage, and tool + arrow shortcuts work afterwards.
+    fn smoke_check_menubar(&self, step: MenuBarStep) -> Result<(), String> {
+        let document = self.document.copy().ok_or("no project")?.document();
+        match step {
+            MenuBarStep::Drive => {
+                if !self.resolved_menu().show_menu_bar {
+                    return Err("top menu bar is not enabled".into());
+                }
+                if !any_popover_open(&self.popover_menubar) {
+                    return Err("Enter in the menu bar did not open a menu popover".into());
+                }
+                if document.seq() != 0 {
+                    return Err(format!("arrow after F10 edited the document (seq {})", document.seq()));
+                }
+                if self.playhead.is_playing() {
+                    return Err("Enter in the menu bar toggled playback".into());
+                }
+                if self.selection.is_empty() {
+                    return Err("selection was lost while navigating the menu bar".into());
+                }
+                if !keys_belong_to_focus(self.window.upcast_ref()) {
+                    return Err("focus did not stay in the menu bar / popover".into());
+                }
+                Ok(())
+            }
+            MenuBarStep::Leave | MenuBarStep::EscapeBar => {
+                if any_popover_open(&self.popover_menubar) {
+                    return Err(format!("{step:?}: Escape did not close the menu popover"));
+                }
+                if document.seq() != 0 {
+                    return Err(format!("{step:?}: unexpected edit (seq {})", document.seq()));
+                }
+                if self.selection.is_empty() {
+                    return Err(format!("{step:?}: Escape in the menu bar cleared the stage selection"));
+                }
+                if !self.stage_view.has_focus() {
+                    return Err(format!("{step:?}: Escape did not return focus to the stage"));
+                }
+                Ok(())
+            }
+            MenuBarStep::MouseOpenEdit => {
+                if !any_popover_open(&self.popover_menubar) {
+                    return Err("clicking Edit in the menu bar did not open its popover".into());
+                }
+                Ok(())
+            }
+            MenuBarStep::MouseSelectAll => {
+                if any_popover_open(&self.popover_menubar) {
+                    return Err("clicking Select All did not close the Edit popover".into());
+                }
+                if self.selection.len() <= 1 {
+                    return Err(format!(
+                        "Edit → Select All selected {} node(s), expected several",
+                        self.selection.len()
+                    ));
+                }
+                if !self.stage_view.has_focus() {
+                    return Err("clicking Edit → Select All left focus off the stage".into());
+                }
+                Ok(())
+            }
+            MenuBarStep::KeysAfterMouse => {
+                let tool_key = crate::tools::info(self.tools.tool()).key;
+                if !tool_key.eq_ignore_ascii_case("r") {
+                    return Err(format!(
+                        "pressing R after Edit → Select All left tool {tool_key}, expected R"
+                    ));
+                }
+                if document.seq() != 1 {
+                    return Err(format!(
+                        "pressing Right after Edit → Select All gave seq {}, expected 1",
+                        document.seq()
+                    ));
+                }
+                Ok(())
+            }
+        }
     }
 
     /// Clicks on the stage with real input, through the UI driver, or drags
@@ -3422,15 +3736,137 @@ fn shown_inside<T: IsA<gtk::Widget>>(widget: &gtk::Widget) -> Option<T> {
     None
 }
 
+/// Walks every `gtk::Popover` descendant under `root`.
+fn for_each_popover(root: &gtk::Widget, f: &mut impl FnMut(&gtk::Popover)) {
+    if let Some(popover) = root.downcast_ref::<gtk::Popover>() {
+        f(popover);
+        return;
+    }
+    let mut child = root.first_child();
+    while let Some(w) = child {
+        for_each_popover(&w, f);
+        child = w.next_sibling();
+    }
+}
+
+/// The currently visible popover inside `bar`, if any.
+fn open_popover_in(bar: &gtk::PopoverMenuBar) -> Option<gtk::Popover> {
+    let mut open = None;
+    for_each_popover(bar.upcast_ref(), &mut |popover| {
+        if open.is_none() && popover.is_visible() {
+            open = Some(popover.clone());
+        }
+    });
+    open
+}
+
+/// Whether any submenu popover of `bar` is currently open.
+fn any_popover_open(bar: &gtk::PopoverMenuBar) -> bool {
+    open_popover_in(bar).is_some()
+}
+
+/// Whether the window's focused widget is `gtk::PopoverMenuBar` or inside it.
+fn focus_is_in_menubar(window: &gtk::ApplicationWindow) -> bool {
+    gtk::prelude::GtkWindowExt::focus(window).is_some_and(|focus| {
+        focus.is::<gtk::PopoverMenuBar>() || focus.ancestor(gtk::PopoverMenuBar::static_type()).is_some()
+    })
+}
+
+/// Returns focus from `bar` to `stage` once a submenu popover closes without
+/// switching to another menu (e.g. after choosing a menu item or pressing
+/// Escape), and on Escape when a top-level item is focused with no popover open.
+fn wire_menubar_focus(bar: &gtk::PopoverMenuBar, window: &gtk::ApplicationWindow, stage: &StageView) {
+    for_each_popover(bar.upcast_ref(), &mut |popover| {
+        let (bar, win, stage) = (bar.clone(), window.clone(), stage.clone());
+        popover.connect_closed(move |_| {
+            let (bar, win, stage) = (bar.clone(), win.clone(), stage.clone());
+            // Idle so a Right/Left switch between menus opens its sibling
+            // popover first, and clicking an entry in Properties claims focus
+            // before we check whether focus was stranded on the menu bar.
+            glib::idle_add_local_once(move || {
+                if !any_popover_open(&bar)
+                    && (focus_is_in_menubar(&win) || gtk::prelude::GtkWindowExt::focus(&win).is_none())
+                {
+                    stage.grab_focus();
+                }
+            });
+        });
+    });
+
+    // Bubble phase: an open submenu popover handles Escape itself; once no
+    // popover is open, Escape leaves the menu bar back to the stage.
+    let menu_esc = gtk::EventControllerKey::new();
+    let stage = stage.clone();
+    menu_esc.connect_key_pressed(move |_, key, _, _| {
+        if key == gdk::Key::Escape {
+            stage.grab_focus();
+            glib::Propagation::Stop
+        } else {
+            glib::Propagation::Proceed
+        }
+    });
+    bar.add_controller(menu_esc);
+}
+
+/// Finds a mapped `gtk::Label` with text `wanted` under `root`, for smoke tests.
+fn find_label_widget(root: &gtk::Widget, wanted: &str) -> Option<gtk::Widget> {
+    if let Some(label) = root.downcast_ref::<gtk::Label>()
+        && label.is_mapped()
+        && label.text() == wanted
+    {
+        return Some(label.clone().upcast());
+    }
+    let mut child = root.first_child();
+    while let Some(w) = child {
+        if let Some(found) = find_label_widget(&w, wanted) {
+            return Some(found);
+        }
+        child = w.next_sibling();
+    }
+    None
+}
+
+/// The centre of `widget` in headless output coordinates, for `backstage_uidriver`.
+fn widget_screen_centre(widget: &gtk::Widget) -> Result<(f64, f64), String> {
+    let at = gtk::graphene::Point::new(widget.width() as f32 / 2.0, widget.height() as f32 / 2.0);
+    let native = widget.native().ok_or("widget isn't shown")?;
+    let at = widget.compute_point(&native, &at).ok_or("widget has no position")?;
+    let (sx, sy) = native.surface_transform();
+    Ok((sx + at.x() as f64, sy + at.y() as f64))
+}
+
+/// The centre of `item` inside a menu bar `popover` anchored under `anchor`,
+/// in headless output coordinates (`GtkPopover` is its own Wayland surface).
+fn popover_child_screen_centre(
+    anchor: &gtk::Widget,
+    popover: &gtk::Popover,
+    item: &gtk::Widget,
+) -> Result<(f64, f64), String> {
+    let win = anchor.native().ok_or("anchor isn't shown")?;
+    let origin = anchor
+        .compute_point(&win, &gtk::graphene::Point::new(0.0, anchor.height() as f32))
+        .ok_or("anchor has no position")?;
+    let (sx, sy) = win.surface_transform();
+    let local = item
+        .compute_point(
+            popover,
+            &gtk::graphene::Point::new(item.width() as f32 / 2.0, item.height() as f32 / 2.0),
+        )
+        .ok_or("popover item has no position")?;
+    Ok((sx + origin.x() as f64 + local.x() as f64, sy + origin.y() as f64 + local.y() as f64))
+}
+
 /// Whether the focused widget needs plain keys itself: something you type
-/// into, or anything in a popover.
+/// into, a popover, or the in-window menu bar.
 fn keys_belong_to_focus(window: &gtk::Widget) -> bool {
     let Some(focus) = window.downcast_ref::<gtk::Window>().and_then(gtk::prelude::GtkWindowExt::focus) else {
         return false;
     };
     focus.is::<gtk::Text>()
+        || focus.is::<gtk::PopoverMenuBar>()
         || focus.ancestor(gtk::SpinButton::static_type()).is_some()
         || focus.ancestor(gtk::Popover::static_type()).is_some()
+        || focus.ancestor(gtk::PopoverMenuBar::static_type()).is_some()
 }
 
 /// Whether the editor uses the OS menu bar instead of the header bar's
@@ -3446,6 +3882,7 @@ fn file_menu_sections(macos: bool) -> Vec<Vec<(&'static str, &'static str)>> {
         vec![("New", "win.new"), ("Open…", "win.open"), ("Import…", "win.import")],
         vec![("Save", "win.save"), ("Save As…", "win.save-as")],
         vec![("Play", "win.play"), ("Publish", "win.publish"), ("Publish for Web…", "win.publish-web")],
+        vec![("Preferences…", "app.preferences")],
     ];
     let mut closing = vec![("Close", "win.close")];
     if !macos {
@@ -3590,20 +4027,76 @@ fn file_menu(macos: bool) -> gio::Menu {
 /// native menu bar, following Apple's Human Interface Guidelines, beside
 /// GTK's built-in Application menu; calling `set_menubar` replaces GTK's
 /// `default-menu`, so Edit and Window (`window-submenu`) are included
-/// explicitly. Elsewhere it is the header bar's hamburger menu, with the
-/// same top-level menus less Window (a macOS convention).
-fn menubar(macos: bool) -> gio::Menu {
+/// explicitly. Elsewhere it is the header bar's hamburger menu (or the
+/// in-window top menu bar, with Alt mnemonics), with the same top-level
+/// menus less Window (a macOS convention).
+fn menubar_with_mnemonics(macos: bool, mnemonics: bool) -> gio::Menu {
+    let label = |plain: &'static str, mnemonic: &'static str| if mnemonics { mnemonic } else { plain };
     let bar = gio::Menu::new();
-    bar.append_submenu(Some("File"), &file_menu(macos));
-    bar.append_submenu(Some("Edit"), &menu_from_sections(edit_menu_sections(macos)));
-    bar.append_submenu(Some("View"), &menu_from_sections(view_menu_sections(macos)));
+    bar.append_submenu(Some(label("File", "_File")), &file_menu(macos));
+    bar.append_submenu(Some(label("Edit", "_Edit")), &menu_from_sections(edit_menu_sections(macos)));
+    bar.append_submenu(Some(label("View", "_View")), &menu_from_sections(view_menu_sections(macos)));
     if macos {
         let window_menu = gio::MenuItem::new_submenu(Some("Window"), &gio::Menu::new());
         window_menu.set_attribute_value("gtk-macos-special", Some(&"window-submenu".to_variant()));
         bar.append_item(&window_menu);
     }
-    bar.append_submenu(Some("Help"), &menu_from_sections(help_menu_sections()));
+    bar.append_submenu(Some(label("Help", "_Help")), &menu_from_sections(help_menu_sections()));
     bar
+}
+
+fn menubar(macos: bool) -> gio::Menu {
+    menubar_with_mnemonics(macos, false)
+}
+
+/// The Windows/KDE-style in-window top menu bar, with Alt mnemonics on the
+/// top-level submenus.
+fn top_menubar() -> gio::Menu {
+    menubar_with_mnemonics(false, true)
+}
+
+/// Builds the CSD `HeaderBar` and its buttons for header-bar mode (and for
+/// Linux Wayland's plain title bar when menu-bar mode hides the buttons).
+fn build_header_controls(hamburger_model: &gio::Menu, sender: &ComponentSender<App>) -> HeaderControls {
+    let bar = gtk::HeaderBar::new();
+
+    let hamburger = gtk::MenuButton::builder()
+        .icon_name("open-menu-symbolic")
+        .tooltip_text("Menu")
+        .menu_model(hamburger_model)
+        .build();
+    bar.pack_start(&hamburger);
+
+    let undo = gtk::Button::builder()
+        .icon_name("edit-undo-symbolic")
+        .tooltip_text(format!("Undo ({})", primary_shortcut(false, "Z")))
+        .build();
+    let s = sender.clone();
+    undo.connect_clicked(move |_| s.input(AppMsg::Undo));
+    bar.pack_start(&undo);
+
+    let redo = gtk::Button::builder()
+        .icon_name("edit-redo-symbolic")
+        .tooltip_text(format!("Redo ({})", primary_shortcut(true, "Z")))
+        .build();
+    let s = sender.clone();
+    redo.connect_clicked(move |_| s.input(AppMsg::Redo));
+    bar.pack_start(&redo);
+
+    let kill = gtk::Button::builder()
+        .label("Kill Stage")
+        .tooltip_text("SIGKILL the stage process to test crash recovery")
+        .build();
+    let s = sender.clone();
+    kill.connect_clicked(move |_| s.input(AppMsg::KillStage));
+    bar.pack_end(&kill);
+
+    let restart = gtk::Button::builder().label("Restart Stage").build();
+    let s = sender.clone();
+    restart.connect_clicked(move |_| s.input(AppMsg::RestartStage));
+    bar.pack_end(&restart);
+
+    HeaderControls { bar, hamburger, undo, redo, restart, kill }
 }
 
 /// Registers a stateless action directly on a `gio::ActionMap` (`Application`
@@ -3671,6 +4164,7 @@ fn register_file_actions(window: &gtk::ApplicationWindow, sender: &ComponentSend
     })
     .into();
     window.add_action(&fullscreen);
+    add_stateless::<PreferencesAction>(&app, sender, || AppMsg::OpenPreferences);
     add_stateless::<QuitAction>(&app, sender, || AppMsg::CloseRequested);
 
     let new_accel = primary_accel(false, "n");
@@ -3681,6 +4175,7 @@ fn register_file_actions(window: &gtk::ApplicationWindow, sender: &ComponentSend
     let play_return = primary_accel(false, "Return");
     let play_kp_enter = primary_accel(false, "KP_Enter");
     let close_accel = primary_accel(false, "w");
+    let prefs_accel = primary_accel(false, "comma");
     let quit_accel = primary_accel(false, "q");
     app.set_accelerators_for_action::<NewAction>(&[&new_accel]);
     app.set_accelerators_for_action::<OpenAction>(&[&open_accel]);
@@ -3690,6 +4185,7 @@ fn register_file_actions(window: &gtk::ApplicationWindow, sender: &ComponentSend
     app.set_accelerators_for_action::<PlayAction>(&[&play_return, &play_kp_enter]);
     app.set_accelerators_for_action::<PublishAction>(&["<Shift>F12"]);
     app.set_accelerators_for_action::<CloseAction>(&[&close_accel]);
+    app.set_accelerators_for_action::<PreferencesAction>(&[&prefs_accel]);
     app.set_accelerators_for_action::<QuitAction>(&[&quit_accel]);
     if !uses_native_menubar(cfg!(target_os = "macos")) {
         app.set_accelerators_for_action::<FullscreenAction>(&["F11"]);
@@ -3728,6 +4224,19 @@ fn new_copy(project: Project, assets: AssetFiles, dir: Option<&Path>) -> anyhow:
 const TIMELINE_H: i32 = 240;
 
 const CSS: &str = "
+.backstage-menubar {
+    padding: 2px 6px;
+    border-bottom: 1px solid alpha(currentColor, 0.14);
+}
+.backstage-menubar button {
+    min-height: 24px;
+    padding: 0 6px;
+}
+headerbar.backstage-plain-titlebar {
+    min-height: 34px;
+    padding-top: 2px;
+    padding-bottom: 2px;
+}
 .backstage-layers row {
     min-height: 0;
     padding: 0;
@@ -3793,7 +4302,8 @@ mod tests {
     use super::{
         AppMsg, Arrange, At, COMBINE_ITEMS, Do, LayersOutput, PointerAt, PointerEvent, PropertiesOutput,
         TimelineOutput, asks_for_menu, cursor_name, file_menu, file_menu_sections, frame_rate, menubar,
-        primary_accel, primary_accel_for, primary_shortcut_for, uses_native_menubar, view_status, waits,
+        primary_accel, primary_accel_for, primary_shortcut_for, top_menubar, uses_native_menubar,
+        view_status, waits,
     };
     use backstage_core::{EditorPrefs, ViewMode};
     use backstage_protocol::CursorKind;
@@ -3984,6 +4494,7 @@ mod tests {
                     ("Publish".into(), "win.publish".into()),
                     ("Publish for Web…".into(), "win.publish-web".into()),
                 ],
+                vec![("Preferences…".into(), "app.preferences".into())],
                 vec![("Close".into(), "win.close".into())],
             ]
         );
@@ -4063,8 +4574,11 @@ mod tests {
         assert_eq!(collect_sections(&file), strings(&file_menu_sections(false)));
         let edit = bar.item_link(1, "submenu").expect("Edit submenu");
         let mac_edit = mac.item_link(1, "submenu").expect("Edit submenu");
-        let mut expected = collect_sections(&mac_edit);
-        assert_eq!(expected.pop(), Some(vec![("Delete".into(), "selection.delete".into())]));
+        let mac_sections = collect_sections(&mac_edit);
+        let expected: Vec<_> = mac_sections
+            .into_iter()
+            .filter(|s| s != &[("Delete".into(), "selection.delete".into())])
+            .collect();
         assert_eq!(collect_sections(&edit), expected, "all but the text fields' Delete");
         let accel = |section: i32, item: i32| {
             edit.item_link(section, "section")
@@ -4097,5 +4611,18 @@ mod tests {
         );
         let help = bar.item_link(3, "submenu").expect("Help submenu");
         assert_eq!(collect_sections(&help), strings(&[vec![("Backstage2D Help", "app.help")]]));
+    }
+
+    #[test]
+    fn top_menubar_matches_the_hamburger_menus_with_mnemonics() {
+        let top: gtk::gio::MenuModel = top_menubar().into();
+        let hamburger: gtk::gio::MenuModel = menubar(false).into();
+        assert_eq!(titles(&top), ["_File", "_Edit", "_View", "_Help"]);
+        assert_eq!(top.n_items(), hamburger.n_items());
+        for i in 0..top.n_items() {
+            let a = top.item_link(i, "submenu").expect("top submenu");
+            let b = hamburger.item_link(i, "submenu").expect("hamburger submenu");
+            assert_eq!(collect_sections(&a), collect_sections(&b), "submenu {i}");
+        }
     }
 }

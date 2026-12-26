@@ -78,13 +78,20 @@ fn private_dir(state: &Path, name: &str) -> PathBuf {
 }
 
 /// Runs the editor under the UI driver in headless cage in smoke mode
-/// `mode`, and returns whether it passed and its stderr. Screenshots of the
-/// stage clicks go to `shots`.
-fn run_editor(mode: &str, state: &Path, project: &Path, shots: &Path) -> (bool, String) {
+/// `mode`, with extra environment variables `extra_env`, and returns whether
+/// it passed and its stderr. Screenshots of the stage clicks go to `shots`.
+fn run_editor_with_env(
+    mode: &str,
+    state: &Path,
+    project: &Path,
+    shots: &Path,
+    extra_env: &[(&str, &str)],
+) -> (bool, String) {
     let runtime_dir = RuntimeDir::new();
     let data_dir = private_dir(state, "data");
-    let output = Command::new("timeout")
-        .arg("-k5")
+    let config_dir = private_dir(state, "config");
+    let mut cmd = Command::new("timeout");
+    cmd.arg("-k5")
         .arg(Duration::from_secs(60).as_secs().to_string())
         .args(["cage", "--"])
         .arg(common::uidriver_binary())
@@ -102,6 +109,7 @@ fn run_editor(mode: &str, state: &Path, project: &Path, shots: &Path) -> (bool, 
         .env("GIO_USE_VFS", "local")
         .env("XDG_RUNTIME_DIR", &runtime_dir.0)
         .env("XDG_DATA_HOME", &data_dir)
+        .env("XDG_CONFIG_HOME", &config_dir)
         .env_remove("WAYLAND_DISPLAY")
         .env_remove("DISPLAY")
         .env("WLR_BACKENDS", "headless")
@@ -115,10 +123,16 @@ fn run_editor(mode: &str, state: &Path, project: &Path, shots: &Path) -> (bool, 
         .env(
             "BACKSTAGE_SMOKE_IMPORT",
             concat!(env!("CARGO_MANIFEST_DIR"), "/../backstage_svg/tests/fixtures/brick.svg"),
-        )
-        .output()
-        .expect("running cage");
+        );
+    for (k, v) in extra_env {
+        cmd.env(k, v);
+    }
+    let output = cmd.output().expect("running cage");
     (output.status.success(), String::from_utf8_lossy(&output.stderr).into_owned())
+}
+
+fn run_editor(mode: &str, state: &Path, project: &Path, shots: &Path) -> (bool, String) {
+    run_editor_with_env(mode, state, project, shots, &[])
 }
 
 #[test]
@@ -297,5 +311,34 @@ fn fields_leave_the_wheel_to_the_panel_and_give_the_keys_back() {
     assert!(passed, "fields smoke test failed:\n{log}");
     for step in ["Wheel", "FocusedWheel", "Enter", "Escape", "Title"] {
         assert!(log.contains(&format!("smoke: field input {step} did")), "no {step:?}:\n{log}");
+    }
+}
+
+/// With the top menu bar shown, F10 focuses the menu bar so arrows and Enter
+/// drive menus instead of editing or playing, Escape returns focus to the
+/// stage without deselecting, and arrow keys nudge again afterwards.
+#[test]
+#[ignore = "needs cage; run with --ignored"]
+fn menubar_f10_drives_menus_without_editing_the_stage() {
+    if Command::new("cage").arg("-v").output().is_err() {
+        eprintln!("skipping: cage is not installed");
+        return;
+    }
+    common::stage_binary();
+    let state = std::env::temp_dir().join(format!("backstage-ui-menubar-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&state);
+    let project_dir = state.join("menubar.bs2d");
+    backstage_core::save(&backstage_core::sample::bounce(), &project_dir).unwrap();
+    let shots = Path::new(env!("CARGO_TARGET_TMPDIR")).join("ui-menubar-shots");
+    let _ = std::fs::remove_dir_all(&shots);
+    std::fs::create_dir_all(&shots).unwrap();
+    eprintln!("screenshots: {}", shots.display());
+
+    let (passed, log) =
+        run_editor_with_env("menubar", &state, &project_dir, &shots, &[("XDG_CURRENT_DESKTOP", "KDE")]);
+    let _ = std::fs::remove_dir_all(&state);
+    assert!(passed, "menubar smoke test failed:\n{log}");
+    for step in ["Drive", "Leave", "EscapeBar", "MouseOpenEdit", "MouseSelectAll", "KeysAfterMouse"] {
+        assert!(log.contains(&format!("smoke: menubar step {step} did")), "no {step:?}:\n{log}");
     }
 }

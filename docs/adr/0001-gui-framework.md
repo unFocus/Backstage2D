@@ -159,6 +159,27 @@ GNOME) first, then macOS and Windows 11. The criteria are now:
   reaches the document, and it leaves out the focus-bound `clipboard.*`
   and `selection.*` items for the same reason. Its View adds **Full
   Screen** (`win.fullscreen`, F11), which macOS supplies itself.
+- **Optional top menu bar & editor Preferences (2026-12-26 addendum):** Added
+  editor-wide user preferences (`preferences.ron` under
+  `backstage_protocol::dirs::config_dir()`) and a Preferences dialog
+  (`File → Preferences…`, `app.preferences`, `Ctrl+,` / `⌘,`) with two
+  independent layout toggles:
+  1. **Show top menu bar** (default: on on Windows and KDE Plasma, detected
+     via `XDG_CURRENT_DESKTOP` / `DESKTOP_SESSION`; off on macOS and GNOME /
+     other Linux desktops). Uses a `gtk::PopoverMenuBar` (`_File`, `_Edit`,
+     `_View`, `_Help` with Alt mnemonics and `F10` focus) directly below a
+     plain title bar (omitting `set_titlebar` at startup on Windows/macOS so
+     the OS draws its native title bar, and emptying the CSD `HeaderBar` of
+     buttons on Linux Wayland so toggling is live). Using
+     `gtk::PopoverMenuBar` directly rather than `GtkApplication::set_menubar`
+     on non-macOS avoids GTK registering menu `"accel"` attributes as global
+     accelerators that would steal shortcuts from focused text fields, while
+     macOS keeps `GtkApplication::set_menubar` untouched.
+  2. **Show hamburger menu button** (applies when the top menu bar is off;
+     default: off on macOS since the OS menu bar already carries every menu,
+     and on elsewhere). Lets macOS users show the header bar's hamburger menu
+     alongside the native macOS menu bar, or lets header-bar users hide the
+     hamburger button completely.
 - **Windows 11 editor enabled (2026-12-12 addendum):** Built with MSVC against
   GTK 4.24 compiled from source via `gvsbuild` (`gtk4`, `librsvg`,
   `adwaita-icon-theme`, `pkgconf`), talking to `backstage_stage` over loopback

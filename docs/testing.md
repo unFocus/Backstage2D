@@ -148,7 +148,7 @@ env -u WAYLAND_DISPLAY WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO
 - **Commands:** `move X Y`, `down`, `up`, `scroll N` (wheel notches,
   positive down), `click X Y [shift] [ctrl] [alt]`, `rightclick` (the same, secondary button),
   `key NAME down|up` (shift, ctrl, alt, escape, enter, delete, the arrows,
-  tab, backspace, space, apostrophe, equal, minus, bracketleft, bracketright, f12, a letter, or a digit), `type TEXT` (the
+  tab, backspace, space, apostrophe, equal, minus, bracketleft, bracketright, f10, f12, a letter, or a digit), `type TEXT` (the
   rest of the line, into whatever has the focus), `shot PATH`, and
   `wait MS`.
 - **From the app:** without `--script`, the app gets a socket in
