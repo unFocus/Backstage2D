@@ -136,7 +136,8 @@ editor's `WorkingCopy`, `Load`, and the protocol are unchanged, and
   since the stage link is ordered, so a copy ignores commits between sending
   `Load` and checking the `Loaded` it answers. If the old copy's own `Load`
   is still unanswered, the next `Loaded` wouldn't be the new one's, so the
-  editor starts a fresh stage instead.
+  editor starts a fresh stage instead. A stage that hasn't connected yet is
+  sent nothing until it does, so it never has two `Load`s to answer.
 
 **Restoring after an editor crash** (`recovery.rs`):
 - **A live directory is locked.** The editor holds an exclusive lock on a
@@ -191,8 +192,11 @@ fsync, and every replay.
   since protocol v10) sends the whole store, so a restarted stage can
   replay a log that adds assets. Save writes only the assets the project
   declares.
-- **Restore** reads the base's assets from the project folder, as before,
-  and the added ones from the recovery directory.
+- **Restore** reads the added assets from the recovery directory, and the
+  base's from the project folder, as before. A save may leave one of the
+  base's out, in a new folder or with another asset at its path, so the save
+  first keeps its bytes in the recovery directory, which restore reads first
+  (added 2026-12-26).
 
 ### 7. Editing is its own crate (added 2026-12-24)
 Commands, the document and its undo history, and the pure functions behind
@@ -236,6 +240,9 @@ test can run both ends in memory (`docs/verification.md`, steps 2 and 3):
   whether an opened project can keep the running stage.
 - **`WorkingCopy`** (`backstage_tools`): the order of commits, the log, and
   recovery.
+
+`backstage_tools/tests/crash.rs` is that test: random edits, saves, and
+crashes over all three.
 
 ## Consequences
 - **Every future editing feature only produces entries:** timeline and

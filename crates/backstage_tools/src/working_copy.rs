@@ -103,21 +103,16 @@ impl WorkingCopy {
     /// Takes over an orphaned recovery directory (see
     /// [`recovery::scan`]): the document comes back with its undo history,
     /// its path, and its saved state, and new edits go on being appended
-    /// to the same directory. The asset files the base declares are read
-    /// again from the project's directory; any that can't be read are left
-    /// out (saving and publishing will then say which is missing). Those
-    /// that edits added come from the recovery directory.
+    /// to the same directory. Asset bytes kept in the recovery directory
+    /// come from there; the others the base declares are read again from the
+    /// project's directory, and any that can't be read are left out (saving
+    /// and publishing will then say which is missing).
     pub fn restore(dir: &Path) -> Result<Self, String> {
         let (recovery, recovered) = Recovery::resume(dir)?;
         let (doc, saved) = recovered.replay()?;
-        let mut assets = match &recovered.meta.source {
-            Some(source) => read_available_assets(&recovered.base, source),
-            None => AssetFiles::new(),
-        };
-        for (id, bytes) in recovery::read_assets(dir)?.iter() {
-            if !assets.contains(id) {
-                assets.insert(id, bytes);
-            }
+        let mut assets = recovery::read_assets(dir)?;
+        if let Some(source) = &recovered.meta.source {
+            read_other_assets(&recovered.base, source, &mut assets);
         }
         Ok(Self {
             base: Snapshot::of(&recovered.base).map_err(|e| e.to_string())?,
@@ -263,6 +258,7 @@ impl WorkingCopy {
     /// Saves the project and its asset files into `dir`, which becomes its
     /// path, and marks the recovery log as saved up to here.
     pub fn save_to(&mut self, dir: &Path) -> Result<(), SaveToError> {
+        let kept = self.keep_left_out_assets();
         // The asset files first: `project.ron`, written last, never names a
         // file that isn't there yet.
         backstage_core::save_asset_files(self.doc.project(), &self.assets, dir)?;
@@ -271,12 +267,29 @@ impl WorkingCopy {
         self.saved = self.doc.project().clone();
         let meta = RecoveryMeta { source: self.path.clone(), saved_seq: self.doc.seq() };
         if let Some(recovery) = &self.recovery
-            && let Err(e) = recovery.write_meta(&meta)
+            && let Err(e) = kept.and_then(|()| recovery.write_meta(&meta))
         {
             self.recovery = None;
             return Err(SaveToError::AutosaveFailed(e));
         }
         Ok(())
+    }
+
+    /// Keeps for recovery the bytes of the base's assets that a save now
+    /// wouldn't write where the base has them, since restoring reads them
+    /// from the saved project: it may be a new folder, or another asset may
+    /// have taken the path.
+    fn keep_left_out_assets(&self) -> io::Result<()> {
+        let Some(recovery) = &self.recovery else { return Ok(()) };
+        let base = self.base.project().map_err(io::Error::other)?;
+        let now = &self.doc.project().assets;
+        let left_out: AssetFiles = base
+            .assets
+            .iter()
+            .filter(|(id, asset)| now.get(id).is_none_or(|a| a.path != asset.path))
+            .filter_map(|(&id, _)| Some((id, self.assets.get(id)?.to_vec())))
+            .collect();
+        if left_out.is_empty() { Ok(()) } else { recovery.put_assets(&left_out) }
     }
 
     /// Clean exit. The recovery directory is removed unless it holds
@@ -296,11 +309,14 @@ impl WorkingCopy {
     }
 }
 
-/// The asset files of `project` that can still be read from `dir`, one by
-/// one, so one missing file doesn't lose the others.
-fn read_available_assets(project: &Project, dir: &Path) -> AssetFiles {
-    let mut files = AssetFiles::new();
+/// Adds the asset files of `project` that `files` doesn't have and can still
+/// be read from `dir`, one by one, so one missing file doesn't lose the
+/// others.
+fn read_other_assets(project: &Project, dir: &Path, files: &mut AssetFiles) {
     for (&id, asset) in &project.assets {
+        if files.contains(id) {
+            continue;
+        }
         let mut one = project.clone();
         one.assets.retain(|&other, _| other == id);
         match backstage_core::load_asset_files(&one, dir) {
@@ -308,7 +324,6 @@ fn read_available_assets(project: &Project, dir: &Path) -> AssetFiles {
             Err(e) => eprintln!("restoring {}: {e}", asset.name),
         }
     }
-    files
 }
 
 /// The editor prefs saved in the project at `path`, or the defaults if
@@ -715,6 +730,38 @@ mod tests {
         assert!(restored.is_dirty());
         restored.discard();
         fs::remove_dir_all(opened.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn restore_finds_an_opened_asset_that_a_save_left_out() {
+        for same_folder in [true, false] {
+            let (project, files, opened) = with_font();
+            let (&font, asset) = project.assets.iter().next().unwrap();
+            let rdir = tempdir();
+            let recovery = Recovery::create(rdir.clone(), &project, Some(&opened)).unwrap();
+            let mut copy =
+                WorkingCopy::new(project.clone(), files, Some(opened.clone()), Some(recovery)).unwrap();
+            // Another font takes its path, and that's saved.
+            let other = backstage_core::AssetId::from_raw(9);
+            let mut bytes = AssetFiles::new();
+            bytes.insert(other, &b"other outlines"[..]);
+            copy.put_assets(&bytes).unwrap();
+            copy.committed(1, &Entry::Do(Command::RemoveAsset(font))).unwrap();
+            let add = Command::AddAsset { id: other, asset: asset.clone() };
+            copy.committed(2, &Entry::Do(add)).unwrap();
+            let target = if same_folder { opened.clone() } else { opened.with_file_name("other.bs2d") };
+            copy.save_to(&target).unwrap();
+            copy.committed(3, &Entry::Undo).unwrap();
+            drop(copy);
+
+            // The crash, then undoing until the first font is back.
+            let mut restored = WorkingCopy::restore(&rdir).unwrap();
+            restored.committed(4, &Entry::Undo).unwrap();
+            assert_eq!(restored.document().project(), &project);
+            assert_eq!(restored.assets().get(font), Some(&b"outlines"[..]), "same folder: {same_folder}");
+            restored.discard();
+            fs::remove_dir_all(opened.parent().unwrap()).unwrap();
+        }
     }
 
     /// An entry declaring a font, and the font's bytes.

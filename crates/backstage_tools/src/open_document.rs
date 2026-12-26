@@ -14,8 +14,22 @@ use backstage_protocol::ToStage;
 pub enum Handover {
     /// Send this `Load` to the running stage.
     Send(ToStage),
+    /// Send nothing: the stage is starting, and is sent the document once
+    /// it connects.
+    WaitForStage,
     /// Start a fresh stage; it's sent the document once it connects.
     StartStage,
+}
+
+/// How far the current stage has come.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Stage {
+    /// None was started, or it exited or was stopped.
+    Gone,
+    /// Started; `Connected` hasn't been handled yet. Its link may be up
+    /// already, but it must be sent nothing it will be sent then.
+    Starting,
+    Connected,
 }
 
 pub struct OpenDocument {
@@ -25,6 +39,7 @@ pub struct OpenDocument {
     /// The current stage's session (`Supervisor::session`); 0, which is
     /// never one, before the first.
     session: u64,
+    stage: Stage,
     /// The current stage has replayed the log and matches the copy, so it
     /// can take edits.
     ready: bool,
@@ -32,7 +47,7 @@ pub struct OpenDocument {
 
 impl OpenDocument {
     pub fn new(copy: Option<WorkingCopy>) -> Self {
-        Self { copy, session: 0, ready: false }
+        Self { copy, session: 0, stage: Stage::Gone, ready: false }
     }
 
     pub fn copy(&self) -> Option<&WorkingCopy> {
@@ -52,6 +67,11 @@ impl OpenDocument {
         self.ready
     }
 
+    /// Whether no stage is running or starting, so one has to be started.
+    pub fn is_stage_gone(&self) -> bool {
+        self.stage == Stage::Gone
+    }
+
     /// Whether an event from the stage of `session` counts. One from a
     /// stage already replaced doesn't. With no project open none does:
     /// File → Close stopped the stage, but its last frames and its exit may
@@ -63,17 +83,20 @@ impl OpenDocument {
     /// A stage was started as `session`: only its events count from now on.
     pub fn started(&mut self, session: u64) {
         self.session = session;
+        self.stage = Stage::Starting;
         self.ready = false;
     }
 
-    /// The stage exited or is being replaced: no edits until the next one
-    /// has loaded the document.
+    /// The stage exited, failed to start, or is being replaced: no edits
+    /// until the next one has loaded the document.
     pub fn stage_gone(&mut self) {
+        self.stage = Stage::Gone;
         self.ready = false;
     }
 
     /// The stage connected, knowing nothing yet: the `Load` to send it.
     pub fn connected(&mut self) -> Option<ToStage> {
+        self.stage = Stage::Connected;
         self.copy.as_mut().map(WorkingCopy::load_message)
     }
 
@@ -103,21 +126,29 @@ impl OpenDocument {
     /// `discard` drops the old copy's unsaved edits.
     pub fn replace(&mut self, mut copy: WorkingCopy, discard: bool) -> Handover {
         self.ready = false;
-        // Commits for the old document may still arrive; the new copy
-        // ignores them from here until the stage reports this load.
-        let load = copy.load_message();
-        // With nothing open, no stage is running.
-        let Some(old) = self.copy.replace(copy) else { return Handover::StartStage };
-        // The next `Loaded` must answer this load. If the stage is still
-        // loading the old document, it wouldn't, so start a fresh one.
-        let unanswered = old.awaiting_load();
-        let_go(old, discard);
-        if unanswered { Handover::StartStage } else { Handover::Send(load) }
+        // The next `Loaded` must answer the new copy's load, so a stage only
+        // ever has one to answer. If it's still loading the old document,
+        // start a fresh one.
+        let handover = match self.stage {
+            Stage::Starting => Handover::WaitForStage,
+            Stage::Connected if !self.copy.as_ref().is_some_and(WorkingCopy::awaiting_load) => {
+                // Commits for the old document may still arrive; the new copy
+                // ignores them from here until the stage reports this load.
+                Handover::Send(copy.load_message())
+            }
+            Stage::Connected | Stage::Gone => Handover::StartStage,
+        };
+        if let Some(old) = self.copy.replace(copy) {
+            let_go(old, discard);
+        }
+        handover
     }
 
     /// Closes the document, if one is open: whether it was. `discard` drops
-    /// its unsaved edits; otherwise they stay in the recovery directory.
+    /// its unsaved edits; otherwise they stay in the recovery directory. The
+    /// caller stops the stage.
     pub fn close(&mut self, discard: bool) -> bool {
+        self.stage = Stage::Gone;
         self.ready = false;
         self.copy.take().map(|old| let_go(old, discard)).is_some()
     }
@@ -287,6 +318,31 @@ mod tests {
         assert!(!document.accepts(1), "the old document's `Loaded`");
         // Once answered, the stage can be kept again.
         assert!(matches!(document.replace(copy_of(sample::bounce()), true), Handover::Send(_)));
+    }
+
+    #[test]
+    fn a_stage_that_is_starting_is_sent_only_the_last_document_opened() {
+        let mut document = opened();
+        document.started(1);
+        // Its link may be up by now, so anything sent would arrive.
+        assert_eq!(document.replace(copy_of(other_project()), true), Handover::WaitForStage);
+        let mut host = DocumentHost::default();
+        let load = document.connected().unwrap();
+        let reply = answer(&mut host, &load).unwrap();
+        assert!(deliver(&mut document, reply));
+        assert_eq!(host.project(), Some(&other_project()));
+    }
+
+    #[test]
+    fn opening_after_the_stage_is_gone_starts_another() {
+        let mut document = opened();
+        start(&mut document, 1);
+        // It keeps crashing, so the editor stopped restarting it.
+        document.stage_gone();
+        assert!(document.is_stage_gone());
+        assert_eq!(document.replace(copy_of(other_project()), true), Handover::StartStage);
+        document.started(2);
+        assert!(!document.is_stage_gone(), "a late restart isn't needed");
     }
 
     #[test]

@@ -938,6 +938,8 @@ impl SimpleComponent for App {
             // restart scheduled by a crash just before Close).
             AppMsg::RestartStage | AppMsg::AutoRestartStage if !self.document.is_open() => {}
             AppMsg::RestartStage => self.start_stage(&sender, true),
+            // Unless something else, like File → Open, started one since.
+            AppMsg::AutoRestartStage if !self.document.is_stage_gone() => {}
             AppMsg::AutoRestartStage => self.start_stage(&sender, false),
             AppMsg::KillStage => self.supervisor.kill(),
             AppMsg::Undo if self.pen_key(pen::Key::Undo) => {}
@@ -2178,6 +2180,8 @@ impl App {
         self.refresh_panels();
         match handover {
             Handover::StartStage => self.start_stage(sender, true),
+            // `Connected` sends it everything.
+            Handover::WaitForStage => {}
             Handover::Send(load) => {
                 self.supervisor.send(&load);
                 if let Some(copy) = self.document.copy() {
@@ -2917,6 +2921,7 @@ impl App {
             self.supervisor.start(move |session, event| input.emit(AppMsg::Stage { session, event }));
         self.document.started(self.supervisor.session());
         if let Err(e) = result {
+            self.document.stage_gone();
             self.status = "Stage failed to start".into();
             self.banner = Some(format!("Could not start stage: {e}"));
         }

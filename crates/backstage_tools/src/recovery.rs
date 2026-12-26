@@ -8,8 +8,9 @@
 //! `base.bs2d/` (the project as opened), `log.ron` (one committed entry per
 //! line), `meta.ron` (where the project is saved, and how much of the log
 //! that covers), `lock` (held exclusively by the running editor), and
-//! `assets/` (the bytes of assets added by edits, one file per asset id,
-//! since entries never carry bytes). The OS drops the lock on `lock` when the
+//! `assets/` (the bytes of assets the project's folder may not have, one
+//! file per asset id: those added by edits, since entries never carry bytes,
+//! and those of the base that a save left out). The OS drops the lock on `lock` when the
 //! process dies, however it dies, so an unlocked directory is an orphan;
 //! keeping the lock off `log.ron` itself lets readers inspect `log.ron` on
 //! Windows, where file locks are mandatory. See
@@ -93,9 +94,9 @@ impl Recovery {
         let path = dir.join(LOG_FILE);
         let err = |e: io::Error| format!("{}: {e}", path.display());
         let mut log = OpenOptions::new().read(true).append(true).open(&path).map_err(err)?;
-        let mut text = String::new();
-        log.read_to_string(&mut text).map_err(err)?;
-        let complete = complete_lines(&text);
+        let mut bytes = Vec::new();
+        log.read_to_end(&mut bytes).map_err(err)?;
+        let complete = complete_lines(&bytes).map_err(err)?;
         truncate_log(&log, &path, complete.len() as u64).map_err(err)?;
         let recovered = parse(dir, complete)?;
         Ok((Self { dir: dir.to_owned(), log, lock }, recovered))
@@ -177,10 +178,12 @@ fn open_lock(dir: &Path) -> io::Result<File> {
     }
 }
 
-/// The text up to and including its last newline. Anything after it was
-/// cut off by a crash.
-fn complete_lines(text: &str) -> &str {
-    &text[..text.rfind('\n').map_or(0, |i| i + 1)]
+/// The log's text up to and including its last newline. Anything after it
+/// was cut off by a crash, perhaps inside a character, so only what's before
+/// has to be UTF-8.
+fn complete_lines(log: &[u8]) -> io::Result<&str> {
+    let end = log.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+    std::str::from_utf8(&log[..end]).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }
 
 /// A recovery directory read back.
@@ -210,8 +213,9 @@ impl Recovered {
 /// from before `meta.ron` existed reads as never saved.
 pub fn read_recovery(dir: &Path) -> Result<Recovered, String> {
     let path = dir.join(LOG_FILE);
-    let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    parse(dir, complete_lines(&text))
+    let err = |e: io::Error| format!("{}: {e}", path.display());
+    let log = fs::read(&path).map_err(err)?;
+    parse(dir, complete_lines(&log).map_err(err)?)
 }
 
 fn parse(dir: &Path, log_text: &str) -> Result<Recovered, String> {
@@ -423,6 +427,25 @@ mod tests {
         drop(resumed);
         assert_eq!(read_recovery(&dir).unwrap().log, [nudge(1.0), nudge(2.0)]);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_line_cut_inside_a_character_loses_only_that_line() {
+        let root = tempdir();
+        let dir = root.join("cut");
+        drop(write(dir.clone(), None, &[nudge(1.0)], 0));
+        let whole = fs::read(dir.join(LOG_FILE)).unwrap();
+        let name = "é".to_owned();
+        let line = Entry::Do(Command::RenameNode { comp: STAGE, node: GROUND, name }).to_line();
+        let inside = line.find('é').expect("logged as it is") + 1;
+        fs::write(dir.join(LOG_FILE), [&whole, &line.as_bytes()[..inside]].concat()).unwrap();
+
+        assert_eq!(scan(&root).len(), 1, "still offered");
+        let (resumed, recovered) = Recovery::resume(&dir).unwrap();
+        assert_eq!(recovered.log, [nudge(1.0)]);
+        drop(resumed);
+        assert_eq!(fs::read(dir.join(LOG_FILE)).unwrap(), whole);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
