@@ -231,6 +231,12 @@ starts, the files of any owner whose lock is free (a process that died).
 - **Delete** (or Backspace), with the stage or the timeline's outliner
   focused: deletes the selection, except locked nodes. On the stage with the
   Points tool, it deletes the selected points instead, and never the shape.
+- **Ctrl+X / Ctrl+C / Ctrl+V** (⌘ on macOS): cut, copy, and paste the
+  selection; pastes go above what's selected. **Ctrl+D** duplicates it, and
+  **Ctrl+A** selects everything visible and unlocked. In a text field, the
+  first three and Ctrl+A act on the text.
+- **Ctrl+] / Ctrl+[** (⌘ on macOS): bring the selection forward or send it
+  back one place; with **Shift**, all the way to the front or back.
 - **Shift+Delete** (Edit → Cut Out): deletes the selected shapes and leaves
   a hole in the shapes under them, in the same group. Union, Subtract, and
   Intersect are in the Edit menu too.

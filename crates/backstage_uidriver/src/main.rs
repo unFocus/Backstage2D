@@ -17,7 +17,8 @@
 //! - `click X Y [shift] [ctrl] [alt]`: move, press, and release, holding the
 //!   modifiers.
 //! - `key NAME down|up`: shift, ctrl, alt, escape, enter, delete, up, down,
-//!   left, right, tab, backspace, apostrophe, f12, a letter, or a digit.
+//!   left, right, tab, backspace, space, apostrophe, equal, minus,
+//!   bracketleft, bracketright, f12, a letter, or a digit.
 //! - `type TEXT`: type the rest of the line (printable ASCII, US layout).
 //! - `shot PATH`: capture the output as a PNG.
 //! - `wait MS`: pause (scripts).

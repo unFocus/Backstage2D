@@ -1,5 +1,6 @@
 //! The editor window: panels around a live stage section.
 
+use crate::arrange::{self, Arrange, Clipboard};
 use crate::delete_key::DeleteKey;
 use crate::health::{AfterExit, StageHealth};
 use crate::import;
@@ -37,7 +38,7 @@ use gtk::{gdk, gio, glib, prelude::*};
 use relm4::actions::{AccelsPlus, ActionName, RelmAction};
 use relm4::prelude::*;
 use std::cell::Cell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -245,9 +246,16 @@ pub struct App {
     /// one primary. The editor owns it; the stage mirrors it (ADR 0005).
     selection: Vec<NodeId>,
     selection_sync: SelectionSync,
-    /// An import's request, and the instance it places in a composition:
-    /// selected when the stage commits it.
-    pending_select: Option<(u64, CompId, NodeId)>,
+    /// A request that adds nodes to a composition (an import, a paste), and
+    /// those nodes: selected when the stage commits it.
+    pending_select: Option<(u64, CompId, Vec<NodeId>)>,
+    clipboard: Clipboard,
+    /// The last request sent, until the stage answers it.
+    in_flight: Option<u64>,
+    /// Edit menu commands pressed since then. They're worked out from the
+    /// document, so they wait for it: two quick presses of Duplicate make a
+    /// copy of the copy.
+    waiting: VecDeque<Arrange>,
     library: Controller<Library>,
     /// The material picked in the Library, shown in Properties until any
     /// pick (on the stage, in the outliner, Escape, or another Library
@@ -331,6 +339,8 @@ pub enum AppMsg {
     Carve,
     /// Cut the selected shapes out of what's under them, or combine them.
     Combine(Combine),
+    /// Cut, copy, paste, duplicate, select all, or restack.
+    Arrange(Arrange),
     /// Delete or Backspace on the stage; `repeat` if it's held down, `cut`
     /// with Shift.
     Delete {
@@ -712,6 +722,9 @@ impl SimpleComponent for App {
             selection: Vec::new(),
             selection_sync: SelectionSync::default(),
             pending_select: None,
+            clipboard: Clipboard::default(),
+            in_flight: None,
+            waiting: VecDeque::new(),
             library: Library::builder().launch(()).forward(sender.input_sender(), AppMsg::Library),
             inspected: None,
             imports: Imports::builder().launch(()).detach(),
@@ -911,6 +924,7 @@ impl SimpleComponent for App {
             // comes first.
             AppMsg::Combine(Combine::CutOut) if self.pen_key(pen::Key::Delete) => {}
             AppMsg::Combine(how) => self.combine_selection(how),
+            AppMsg::Arrange(what) => self.arrange(what),
             AppMsg::Paint(change) => {
                 if let Some(msg) = self.paint.set(change) {
                     self.supervisor.send(&msg);
@@ -1040,12 +1054,17 @@ impl SimpleComponent for App {
 }
 
 impl App {
-    /// Enables the menus' Undo and Redo: always for a focused text field
-    /// (they act on it), else as the header bar's buttons are.
+    /// Enables the Edit menu's Undo and Redo, and what's in `arrange`: always
+    /// for a focused text field, if they act on it, else when they'd do
+    /// something to the document.
     fn sync_edit_actions(&self) {
         let text = focused_text(&self.window).is_some();
-        for (name, enabled) in [("undo", text || self.can_step(false)), ("redo", text || self.can_step(true))]
-        {
+        let steps = [("undo", text || self.can_step(false)), ("redo", text || self.can_step(true))];
+        let arranges = arrange::items().map(|item| {
+            let name = item.action.trim_start_matches("win.");
+            (name, (text && item.in_text.is_some()) || self.can_arrange(item.what))
+        });
+        for (name, enabled) in steps.into_iter().chain(arranges) {
             if let Some(action) =
                 self.window.lookup_action(name).and_then(|a| a.downcast::<gio::SimpleAction>().ok())
             {
@@ -1263,6 +1282,7 @@ impl App {
         playhead.composition = (comp != project.home()).then_some(comp);
         self.playhead = playhead;
         self.path = path;
+        self.waiting.clear();
         self.selection.clear();
         self.inspected = None;
         self.expand_all();
@@ -1481,6 +1501,111 @@ impl App {
         }
     }
 
+    /// Whether the menu offers `what`.
+    fn can_arrange(&self, what: Arrange) -> bool {
+        let open = self.copy.is_some() && self.pen.points == 0;
+        open && match what {
+            Arrange::Copy => !self.selection.is_empty(),
+            Arrange::SelectAll => true,
+            Arrange::Paste => self.stage_ready && !self.clipboard.is_empty(),
+            Arrange::Cut | Arrange::Duplicate | Arrange::Restack(_) => {
+                self.stage_ready && !self.selection.is_empty()
+            }
+        }
+    }
+
+    /// Does an Edit menu command, as one entry at most, or says why it
+    /// can't. Nothing while a drag is held or a path is being drawn.
+    fn arrange(&mut self, what: Arrange) {
+        if self.stage_held || self.pen.points > 0 {
+            return;
+        }
+        if self.in_flight.is_some() {
+            self.waiting.push_back(what);
+            return;
+        }
+        let changes = !matches!(what, Arrange::Copy | Arrange::SelectAll);
+        let (Some(copy), Some(comp)) = (&self.copy, self.edited()) else { return };
+        if changes && !self.stage_ready {
+            return;
+        }
+        let project = copy.document().project();
+        let at = At { anim: self.playhead.animation, clock: self.playhead.clock(Instant::now()) };
+        let selection = &self.selection;
+        let done = match what {
+            Arrange::SelectAll => {
+                self.selection = edit::selectable_nodes(project, comp, &at);
+                self.inspected = None;
+                self.refresh_panels();
+                return;
+            }
+            Arrange::Copy => edit::copy_nodes(project, comp, &at, selection).map(|clip| {
+                self.status = arrange::said("Copied", clip.count());
+                self.clipboard.copied(clip);
+            }),
+            Arrange::Cut => edit::cut_nodes(project, comp, &at, selection).map(|(clip, command)| {
+                self.status = arrange::said("Cut", clip.count());
+                self.clipboard.cut(clip);
+                self.submit(Entry::Do(command));
+                self.select(None);
+                // As after Delete: the outliner's row goes too.
+                self.stage_view.grab_focus();
+            }),
+            Arrange::Paste => {
+                let Some((clip, offset)) = self.clipboard.next() else {
+                    self.status = "Nothing to paste".into();
+                    return;
+                };
+                let above = selection.last().copied();
+                edit::paste_nodes(project, comp, &at, clip, above, offset, &mut NodeId::new).map(|placed| {
+                    self.clipboard.pasted();
+                    self.submit_placed("Pasted", comp, placed);
+                })
+            }
+            Arrange::Duplicate => {
+                edit::duplicate_nodes(project, comp, &at, selection, arrange::STEP, &mut NodeId::new)
+                    .map(|placed| self.submit_placed("Duplicated", comp, placed))
+            }
+            Arrange::Restack(how) => edit::restack(project, comp, selection, how).map(|command| {
+                self.status = arrange::restacked(how).into();
+                self.submit(Entry::Do(command));
+            }),
+        };
+        if let Err(why) = done {
+            self.status = why.to_string();
+        }
+    }
+
+    /// Submits new nodes, to be selected once they're there.
+    fn submit_placed(&mut self, verb: &str, comp: CompId, placed: edit::Placed) {
+        self.status = arrange::said(verb, placed.nodes.len());
+        self.submit(Entry::Do(placed.command));
+        self.inspected = None;
+        self.pending_select = self.in_flight.map(|request| (request, comp, placed.nodes));
+    }
+
+    /// The stage answered `request`. Once it's the last one sent, the
+    /// commands that waited go on.
+    fn answered(&mut self, request: Option<u64>) {
+        if request.is_none() || request != self.in_flight {
+            return;
+        }
+        self.in_flight = None;
+        while self.in_flight.is_none()
+            && let Some(what) = self.waiting.pop_front()
+        {
+            self.arrange(what);
+        }
+    }
+
+    /// Requests sent so far won't be answered: the stage or the document
+    /// they were for is gone.
+    fn forget_requests(&mut self) {
+        self.in_flight = None;
+        self.waiting.clear();
+        self.pending_select = None;
+    }
+
     /// Carves the selected lines into the filled shape selected with them,
     /// as one entry, or says why it can't.
     fn carve_selection(&mut self) {
@@ -1694,6 +1819,8 @@ impl App {
     fn replace_copy(&mut self, mut copy: WorkingCopy, discard: bool, sender: &ComponentSender<Self>) {
         self.banner = None;
         self.stage_ready = false;
+        self.forget_requests();
+        self.clipboard.clear();
         self.zoom.clear();
         let load = copy.load_message();
         let project = copy.document().project();
@@ -1747,6 +1874,8 @@ impl App {
         // With no copy, its last events are ignored: its exit won't restart it.
         self.supervisor.stop();
         self.stage_ready = false;
+        self.forget_requests();
+        self.clipboard.clear();
         self.stage_held = false;
         self.points = PointsState::default();
         self.set_pen(PenState::default());
@@ -1912,7 +2041,8 @@ impl App {
         }
         let message = copy.submit(imported.entry);
         if let ToStage::Submit { request, .. } = &message {
-            self.pending_select = Some((*request, edited, imported.placed));
+            self.in_flight = Some(*request);
+            self.pending_select = Some((*request, edited, vec![imported.placed]));
         }
         self.supervisor.send(&message);
         eprintln!("importing {}", path.display());
@@ -2078,7 +2208,11 @@ impl App {
             return;
         }
         if let Some(copy) = self.copy.as_mut() {
-            self.supervisor.send(&copy.submit(entry));
+            let message = copy.submit(entry);
+            if let ToStage::Submit { request, .. } = &message {
+                self.in_flight = Some(*request);
+            }
+            self.supervisor.send(&message);
         }
     }
 
@@ -2303,6 +2437,15 @@ impl App {
             driver.send(command)?;
         }
         driver.send(&format!("type {}", input.text()))?;
+        if input == FieldInput::Title {
+            // The text's own select all, cut, and paste, not the stage's.
+            driver.send("key ctrl down")?;
+            for key in ["a", "x", "v"] {
+                driver.send(&format!("key {key} down"))?;
+                driver.send(&format!("key {key} up"))?;
+            }
+            driver.send("key ctrl up")?;
+        }
         let leave = if input == FieldInput::Escape { "escape" } else { "enter" };
         driver.send(&format!("key {leave} down"))?;
         driver.send(&format!("key {leave} up"))?;
@@ -2337,6 +2480,9 @@ impl App {
         };
         if shown != input.text() {
             return Err(format!("{input:?}: the project has {shown:?}, expected {:?}", input.text()));
+        }
+        if !self.selection.is_empty() {
+            return Err(format!("{input:?}: Select All in the field selected nodes"));
         }
         if input == FieldInput::FocusedWheel {
             return Ok(()); // The field keeps the focus.
@@ -2524,13 +2670,11 @@ impl App {
                 match copy.committed(seq, &entry) {
                     Ok(false) => {} // for the document before an Open
                     Ok(true) => {
-                        if let Some((pending, comp, node)) = self.pending_select
-                            && request == Some(pending)
+                        if let Some((_, comp, nodes)) =
+                            self.pending_select.take_if(|(pending, ..)| request == Some(*pending))
+                            && self.edited() == Some(comp)
                         {
-                            self.pending_select = None;
-                            if self.edited() == Some(comp) {
-                                self.selection = vec![node];
-                            }
+                            self.selection = nodes;
                         }
                         self.refresh_panels();
                         let step = self.smoke.as_mut().and_then(|s| s.committed(seq));
@@ -2547,13 +2691,13 @@ impl App {
                         self.supervisor.kill();
                     }
                 }
+                self.answered(request);
             }
             StageEvent::Rejected { request, reason } => {
-                if self.pending_select.is_some_and(|(pending, ..)| pending == request) {
-                    self.pending_select = None;
-                }
+                self.pending_select.take_if(|(pending, ..)| *pending == request);
                 eprintln!("stage rejected request {request}: {reason}");
                 self.status = format!("Edit rejected: {reason}");
+                self.answered(Some(request));
             }
             StageEvent::Enter { comp, node } => {
                 if self.edited() != Some(comp) {
@@ -2615,6 +2759,7 @@ impl App {
             }
             StageEvent::Exited(reason) => {
                 self.stage_ready = false;
+                self.forget_requests();
                 // The path went with it.
                 self.set_pen(PenState::default());
                 self.supervisor.reap();
@@ -2638,7 +2783,8 @@ impl App {
 
 /// Ctrl+Z / Ctrl+Shift+Z, Enter to play or pause, Escape to cancel a stage
 /// drag or deselect, Ctrl+' for grid snapping, Ctrl+= / Ctrl+- / Ctrl+0 /
-/// Ctrl+1 to zoom, the tools' keys (V, A, R, O, N, P, L), and the arrow keys to nudge
+/// Ctrl+1 to zoom, the clipboard's and the stacking order's keys
+/// (`arrange::items`), the tools' keys (V, A, R, O, N, P, L), and the arrow keys to nudge
 /// the selection (1 px, or 10 px with Shift). Capture
 /// phase, so focused buttons don't swallow the arrows; but a text field or
 /// spin button being typed in, or an open popover (a dropdown's list),
@@ -2657,6 +2803,7 @@ fn shortcuts(sender: &ComponentSender<App>) -> gtk::ShortcutController {
         Tool(Tool),
         Zoom(ZoomBy),
         ZoomFit,
+        Arrange(Arrange),
     }
     let mut bindings =
         vec![(primary_accel(false, "z"), Action::Undo), (primary_accel(true, "z"), Action::Redo)];
@@ -2679,6 +2826,11 @@ fn shortcuts(sender: &ComponentSender<App>) -> gtk::ShortcutController {
     }
     for key in ["1", "KP_1"] {
         bindings.push((primary_accel(false, key), Action::Zoom(ZoomBy::Actual)));
+    }
+    for item in arrange::items() {
+        for key in [Some(item.key), item.shifted].into_iter().flatten() {
+            bindings.push((primary_accel(item.shift, key), Action::Arrange(item.what)));
+        }
     }
     for info in tools::strip() {
         bindings.push((info.key.to_owned(), Action::Tool(info.tool)));
@@ -2708,6 +2860,7 @@ fn shortcuts(sender: &ComponentSender<App>) -> gtk::ShortcutController {
                 Action::Tool(tool) => AppMsg::SetTool(tool),
                 Action::Zoom(by) => AppMsg::Zoom(by),
                 Action::ZoomFit => AppMsg::ZoomFit,
+                Action::Arrange(what) => AppMsg::Arrange(what),
             });
             glib::Propagation::Stop
         });
@@ -2812,6 +2965,24 @@ fn cut_out_action(window: &gtk::ApplicationWindow, sender: &ComponentSender<App>
     .into()
 }
 
+/// An Edit menu command of `arrange`. As with Undo, a focused text field has
+/// its own cut, copy, paste, and select all.
+fn arrange_action(
+    window: &gtk::ApplicationWindow,
+    sender: &ComponentSender<App>,
+    item: &'static arrange::Item,
+) -> gio::SimpleAction {
+    let (win, s) = (window.clone(), sender.clone());
+    let action = gio::SimpleAction::new(item.action.trim_start_matches("win."), None);
+    action.connect_activate(move |_, _| match (focused_text(&win), item.in_text) {
+        (Some(text), Some(own)) => {
+            let _ = text.activate_action(own, None);
+        }
+        _ => s.input(AppMsg::Arrange(item.what)),
+    });
+    action
+}
+
 /// The first `T` shown under `widget`, for the smoke test to aim at.
 fn shown_inside<T: IsA<gtk::Widget>>(widget: &gtk::Widget) -> Option<T> {
     let mut child = widget.first_child();
@@ -2873,21 +3044,21 @@ const COMBINE_ITEMS: [(&str, &str); 5] = [
 
 /// The Edit menu's sections. Undo and Redo are `win.undo` and `win.redo`
 /// everywhere: they act on a focused text field, else on the document
-/// (`undo_action`). On macOS the rest of GTK's default Edit menu
-/// (`clipboard.*`, `selection.*`) follows, preserved because calling
-/// `set_menubar` replaces GTK's built-in `default-menu`; those act on the
-/// focused text field, which a popover menu can't reach, so the hamburger
-/// leaves them out.
+/// (`undo_action`), and so do Cut, Copy, Paste, and Select All
+/// (`arrange_action`). On macOS the Delete of GTK's default Edit menu
+/// follows, since `set_menubar` replaces that menu; it acts only on a focused
+/// text field, which a popover menu can't reach, so the hamburger leaves it
+/// out.
 fn edit_menu_sections(macos: bool) -> Vec<Vec<(&'static str, &'static str)>> {
-    let mut sections = vec![vec![("Undo", "win.undo"), ("Redo", "win.redo")], COMBINE_ITEMS.to_vec()];
+    let listed = |items: &[arrange::Item]| items.iter().map(|i| (i.label, i.action)).collect::<Vec<_>>();
+    let mut sections = vec![
+        vec![("Undo", "win.undo"), ("Redo", "win.redo")],
+        listed(&arrange::CLIPBOARD),
+        listed(&arrange::STACKING),
+        COMBINE_ITEMS.to_vec(),
+    ];
     if macos {
-        sections.push(vec![
-            ("Cut", "clipboard.cut"),
-            ("Copy", "clipboard.copy"),
-            ("Paste", "clipboard.paste"),
-            ("Delete", "selection.delete"),
-            ("Select All", "selection.select-all"),
-        ]);
+        sections.push(vec![("Delete", "selection.delete")]);
     }
     sections
 }
@@ -2945,7 +3116,7 @@ fn help_menu_sections() -> Vec<Vec<(&'static str, &'static str)>> {
 }
 
 /// Builds a `gio::Menu` from `(label, action)` sections. Undo, Redo, Cut Out,
-/// and the zooms show their shortcuts, which key handlers own (so text fields
+/// `arrange`'s commands, and the zooms show their shortcuts, which key handlers own (so text fields
 /// keep theirs), rather than registering them as accelerators.
 fn menu_from_sections(sections: Vec<Vec<(&'static str, &'static str)>>) -> gio::Menu {
     let menu = gio::Menu::new();
@@ -2961,7 +3132,9 @@ fn menu_from_sections(sections: Vec<Vec<(&'static str, &'static str)>>) -> gio::
                 "win.zoom-out" => Some(primary_accel(false, "minus")),
                 "win.zoom-actual" => Some(primary_accel(false, "1")),
                 "win.zoom-fit" => Some(primary_accel(false, "0")),
-                _ => None,
+                _ => arrange::items()
+                    .find(|item| item.action == action)
+                    .map(|item| primary_accel(item.shift, item.key)),
             };
             if let Some(accel) = shown {
                 item.set_attribute_value("accel", Some(&accel.to_variant()));
@@ -3040,6 +3213,9 @@ fn register_file_actions(window: &gtk::ApplicationWindow, sender: &ComponentSend
     add_stateless::<UnionAction>(window, sender, || AppMsg::Combine(Combine::Union));
     add_stateless::<SubtractAction>(window, sender, || AppMsg::Combine(Combine::Subtract));
     add_stateless::<IntersectAction>(window, sender, || AppMsg::Combine(Combine::Intersect));
+    for item in arrange::items() {
+        window.add_action(&arrange_action(window, sender, item));
+    }
     window.add_action(&undo_action(window, sender, false));
     window.add_action(&undo_action(window, sender, true));
     // Undo and Redo follow the focus into and out of text fields.
@@ -3291,14 +3467,21 @@ mod tests {
             collect_sections(&edit),
             vec![
                 vec![("Undo".into(), "win.undo".into()), ("Redo".into(), "win.redo".into())],
-                COMBINE_ITEMS.map(|(l, a)| (l.into(), a.into())).to_vec(),
                 vec![
-                    ("Cut".into(), "clipboard.cut".into()),
-                    ("Copy".into(), "clipboard.copy".into()),
-                    ("Paste".into(), "clipboard.paste".into()),
-                    ("Delete".into(), "selection.delete".into()),
-                    ("Select All".into(), "selection.select-all".into()),
+                    ("Cut".into(), "win.cut".into()),
+                    ("Copy".into(), "win.copy".into()),
+                    ("Paste".into(), "win.paste".into()),
+                    ("Duplicate".into(), "win.duplicate".into()),
+                    ("Select All".into(), "win.select-all".into()),
                 ],
+                vec![
+                    ("Bring to Front".into(), "win.bring-to-front".into()),
+                    ("Bring Forward".into(), "win.bring-forward".into()),
+                    ("Send Backward".into(), "win.send-backward".into()),
+                    ("Send to Back".into(), "win.send-to-back".into()),
+                ],
+                COMBINE_ITEMS.map(|(l, a)| (l.into(), a.into())).to_vec(),
+                vec![("Delete".into(), "selection.delete".into())],
             ]
         );
 
@@ -3351,20 +3534,19 @@ mod tests {
         let file = bar.item_link(0, "submenu").expect("File submenu");
         assert_eq!(collect_sections(&file), strings(&file_menu_sections(false)));
         let edit = bar.item_link(1, "submenu").expect("Edit submenu");
-        assert_eq!(
-            collect_sections(&edit),
-            strings(&[vec![("Undo", "win.undo"), ("Redo", "win.redo")], COMBINE_ITEMS.to_vec()])
-        );
-        let undo_accel = edit
-            .item_link(0, "section")
-            .and_then(|s| s.item_attribute_value(0, "accel", None))
-            .and_then(|v| v.get::<String>());
-        assert_eq!(undo_accel, Some(primary_accel(false, "z")));
-        let cut_accel = edit
-            .item_link(1, "section")
-            .and_then(|s| s.item_attribute_value(0, "accel", None))
-            .and_then(|v| v.get::<String>());
-        assert_eq!(cut_accel.as_deref(), Some("<Shift>Delete"));
+        let mac_edit = mac.item_link(1, "submenu").expect("Edit submenu");
+        let mut expected = collect_sections(&mac_edit);
+        assert_eq!(expected.pop(), Some(vec![("Delete".into(), "selection.delete".into())]));
+        assert_eq!(collect_sections(&edit), expected, "all but the text fields' Delete");
+        let accel = |section: i32, item: i32| {
+            edit.item_link(section, "section")
+                .and_then(|s| s.item_attribute_value(item, "accel", None))
+                .and_then(|v| v.get::<String>())
+        };
+        assert_eq!(accel(0, 0), Some(primary_accel(false, "z")));
+        assert_eq!(accel(1, 3), Some(primary_accel(false, "d")), "Duplicate");
+        assert_eq!(accel(2, 0), Some(primary_accel(true, "bracketright")), "Bring to Front");
+        assert_eq!(accel(3, 0).as_deref(), Some("<Shift>Delete"), "Cut Out");
         let view = bar.item_link(2, "submenu").expect("View submenu");
         assert_eq!(
             collect_sections(&view),

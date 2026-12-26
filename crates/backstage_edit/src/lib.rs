@@ -5,6 +5,7 @@
 //!
 //! What a project *is* lives in `backstage_core`; this crate only changes one.
 
+mod arrange;
 mod carve;
 mod combine;
 mod command;
@@ -14,6 +15,10 @@ mod edit;
 pub mod outline;
 mod region;
 
+pub use arrange::{
+    ArrangeError, Clip, Placed, Restack, copy_nodes, cut_nodes, duplicate_nodes, paste_nodes, restack,
+    selectable_nodes,
+};
 pub use carve::{CarveError, Carved, carve_lines};
 pub use combine::{Combine, CombineError, Combined, combine_shapes};
 pub use command::{Command, CommandError};

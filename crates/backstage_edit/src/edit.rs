@@ -664,7 +664,7 @@ pub fn remove_nodes(project: &Project, comp: CompId, nodes: &[NodeId]) -> Option
 }
 
 /// One command for several: `None` for none, the command itself for one.
-fn batch(mut commands: Vec<Command>) -> Option<Command> {
+pub(crate) fn batch(mut commands: Vec<Command>) -> Option<Command> {
     match commands.len() {
         0 => None,
         1 => commands.pop(),

@@ -52,6 +52,8 @@ impl Key {
             "space" => Key::Char(' '),
             "equal" => Key::Char('='),
             "minus" => Key::Char('-'),
+            "bracketleft" => Key::Char('['),
+            "bracketright" => Key::Char(']'),
             "f12" => Key::F12,
             _ => match name.as_bytes() {
                 [c @ (b'a'..=b'z' | b'0'..=b'9')] => Key::Char(*c as char),

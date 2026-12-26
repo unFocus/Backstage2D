@@ -117,7 +117,7 @@ pub enum FieldInput {
     Enter,
     /// The stage's width, left with Escape.
     Escape,
-    /// The game's title, left with Enter.
+    /// The game's title, cut and pasted back in its field, left with Enter.
     Title,
 }
 
