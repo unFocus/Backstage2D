@@ -18,7 +18,7 @@ use crate::preferences::{DesktopEnv, Preferences, PreferencesDialog, ResolvedMen
 use crate::properties::{self, Properties, PropertiesModel, PropertiesMsg, PropertiesOutput};
 use crate::recovery::{self, Candidate, Recovery};
 use crate::selection::{self, Deletes, SelectionSync};
-use crate::smoke::{self, FieldInput, SmokeStep, SmokeTest};
+use crate::smoke::{self, FieldInput, MenuBarStep, SmokeStep, SmokeTest};
 use crate::stage_view::StageView;
 use crate::supervisor::{StageEvent, Supervisor};
 use crate::timeline::{Playhead, Timeline, TimelineModel, TimelineMsg, TimelineOutput, pick_animation};
@@ -415,6 +415,8 @@ pub enum AppMsg {
     SmokeReopen,
     /// Fields smoke test: check what the last input to Properties did.
     SmokeCheckField(FieldInput),
+    /// Menu bar smoke test: check what the last F10/menu input did.
+    SmokeCheckMenuBar(MenuBarStep),
     /// Edit this composition, entered from the current one.
     Enter(CompId),
     /// Go back to this depth of the breadcrumb (0 is the root).
@@ -478,8 +480,6 @@ pub enum AppMsg {
     OpenPreferences,
     /// A setting changed in the Preferences dialog.
     PreferencesChanged(Preferences),
-    /// F10: move keyboard focus to the top menu bar when it is shown.
-    FocusMenuBar,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -932,6 +932,19 @@ impl SimpleComponent for App {
         );
         delete_key.watch(&root);
         let popover_menubar = &model.popover_menubar;
+        // Bubble phase: an open submenu popover handles Escape itself; once
+        // no popover is open, Escape leaves the menu bar back to the stage.
+        let menu_esc = gtk::EventControllerKey::new();
+        let stage = model.stage_view.clone();
+        menu_esc.connect_key_pressed(move |_, key, _, _| {
+            if key == gdk::Key::Escape {
+                stage.grab_focus();
+                glib::Propagation::Stop
+            } else {
+                glib::Propagation::Proceed
+            }
+        });
+        popover_menubar.add_controller(menu_esc);
         let widgets = view_output!();
         if let Some(controls) = &model.header_controls {
             root.set_titlebar(Some(&controls.bar));
@@ -1144,6 +1157,12 @@ impl SimpleComponent for App {
                     });
                 }
             }
+            AppMsg::SmokeCheckMenuBar(step) => {
+                let result = self.smoke_check_menubar(step);
+                self.smoke_shot("menubar");
+                let next = self.smoke.as_mut().and_then(|s| s.menubar_checked(result));
+                self.run_smoke_step(next, &sender);
+            }
             AppMsg::Enter(comp) => {
                 let path = path::enter(&self.path, comp);
                 self.edit_path(path);
@@ -1203,13 +1222,6 @@ impl SimpleComponent for App {
             }
             AppMsg::OpenPreferences => self.open_preferences(&sender),
             AppMsg::PreferencesChanged(next) => self.apply_preferences(next),
-            AppMsg::FocusMenuBar => {
-                if self.resolved_menu().show_menu_bar
-                    && let Some(first) = self.popover_menubar.first_child()
-                {
-                    first.grab_focus();
-                }
-            }
             AppMsg::FocusMoved => {}
             AppMsg::Tick => {
                 self.fps = std::mem::take(&mut self.frames_this_second);
@@ -2831,6 +2843,15 @@ impl App {
                     s.input(AppMsg::SmokeCheckField(input))
                 });
             }
+            Some(SmokeStep::MenuBar(step)) => {
+                if let Err(why) = self.smoke_menubar(step) {
+                    return self.run_smoke_step(Some(SmokeStep::Fail(why)), sender);
+                }
+                let s = sender.clone();
+                glib::timeout_add_local_once(Duration::from_millis(400), move || {
+                    s.input(AppMsg::SmokeCheckMenuBar(step))
+                });
+            }
             Some(SmokeStep::Kill) => self.supervisor.kill(),
             Some(SmokeStep::Pass) => {
                 self.player.stop();
@@ -2990,6 +3011,78 @@ impl App {
             return Err(format!("{input:?}: the tool is {key}, not {}", input.tool_key()));
         }
         Ok(())
+    }
+
+    /// Drives the top menu bar with F10, arrows, Enter, and Escape through
+    /// the UI driver, with a node selected on the stage.
+    fn smoke_menubar(&mut self, step: MenuBarStep) -> Result<(), String> {
+        if step == MenuBarStep::Drive {
+            let first = self.document.copy().and_then(|c| {
+                let comp = c.document().project().home_composition()?;
+                comp.root_node()?.children.first().copied()
+            });
+            self.on_layers(LayersOutput::Select(first));
+            self.stage_view.grab_focus();
+        }
+        let driver = self.ui_driver.as_mut().ok_or("no UI driver")?;
+        let keys: &[&str] = match step {
+            MenuBarStep::Drive => &["f10", "right", "enter"],
+            MenuBarStep::Leave => &["escape", "escape"],
+            MenuBarStep::NudgeAfter => &["right"],
+        };
+        for key in keys {
+            driver.send(&format!("key {key} down"))?;
+            driver.send(&format!("key {key} up"))?;
+        }
+        Ok(())
+    }
+
+    /// Checks that F10 + arrows + Enter drove the menu bar without editing or
+    /// playing, that Escape returned focus to the stage without deselecting,
+    /// and that Right nudged once focus was back.
+    fn smoke_check_menubar(&self, step: MenuBarStep) -> Result<(), String> {
+        let document = self.document.copy().ok_or("no project")?.document();
+        match step {
+            MenuBarStep::Drive => {
+                if !self.resolved_menu().show_menu_bar {
+                    return Err("top menu bar is not enabled".into());
+                }
+                if document.seq() != 0 {
+                    return Err(format!("arrow after F10 edited the document (seq {})", document.seq()));
+                }
+                if self.playhead.is_playing() {
+                    return Err("Enter in the menu bar toggled playback".into());
+                }
+                if self.selection.is_empty() {
+                    return Err("selection was lost while navigating the menu bar".into());
+                }
+                if !keys_belong_to_focus(self.window.upcast_ref()) {
+                    return Err("focus did not stay in the menu bar / popover".into());
+                }
+                Ok(())
+            }
+            MenuBarStep::Leave => {
+                if document.seq() != 0 {
+                    return Err(format!("unexpected edit leaving menu bar (seq {})", document.seq()));
+                }
+                if self.selection.is_empty() {
+                    return Err("Escape in the menu bar cleared the stage selection".into());
+                }
+                if !self.stage_view.has_focus() {
+                    return Err("Escape did not return focus from the menu bar to the stage".into());
+                }
+                Ok(())
+            }
+            MenuBarStep::NudgeAfter => {
+                if document.seq() != 1 {
+                    return Err(format!(
+                        "Right after leaving menu bar gave seq {}, expected 1",
+                        document.seq()
+                    ));
+                }
+                Ok(())
+            }
+        }
     }
 
     /// Clicks on the stage with real input, through the UI driver, or drags
@@ -3331,7 +3424,6 @@ fn shortcuts(sender: &ComponentSender<App>) -> gtk::ShortcutController {
         Zoom(ZoomBy),
         ZoomFit,
         Arrange(Arrange),
-        FocusMenuBar,
     }
     let mut bindings =
         vec![(primary_accel(false, "z"), Action::Undo), (primary_accel(true, "z"), Action::Redo)];
@@ -3339,7 +3431,6 @@ fn shortcuts(sender: &ComponentSender<App>) -> gtk::ShortcutController {
         bindings.push((key.to_owned(), Action::TogglePlay));
     }
     bindings.push(("Escape".to_owned(), Action::Escape));
-    bindings.push(("F10".to_owned(), Action::FocusMenuBar));
     bindings.push((primary_accel(false, "apostrophe"), Action::ToggleGridSnap));
     bindings.push((primary_accel(false, "l"), Action::NextView));
     bindings.push((primary_accel(true, "l"), Action::TogglePreviewLight));
@@ -3390,7 +3481,6 @@ fn shortcuts(sender: &ComponentSender<App>) -> gtk::ShortcutController {
                 Action::Zoom(by) => AppMsg::Zoom(by),
                 Action::ZoomFit => AppMsg::ZoomFit,
                 Action::Arrange(what) => AppMsg::Arrange(what),
-                Action::FocusMenuBar => AppMsg::FocusMenuBar,
             });
             glib::Propagation::Stop
         });
@@ -3592,14 +3682,16 @@ fn shown_inside<T: IsA<gtk::Widget>>(widget: &gtk::Widget) -> Option<T> {
 }
 
 /// Whether the focused widget needs plain keys itself: something you type
-/// into, or anything in a popover.
+/// into, a popover, or the in-window menu bar.
 fn keys_belong_to_focus(window: &gtk::Widget) -> bool {
     let Some(focus) = window.downcast_ref::<gtk::Window>().and_then(gtk::prelude::GtkWindowExt::focus) else {
         return false;
     };
     focus.is::<gtk::Text>()
+        || focus.is::<gtk::PopoverMenuBar>()
         || focus.ancestor(gtk::SpinButton::static_type()).is_some()
         || focus.ancestor(gtk::Popover::static_type()).is_some()
+        || focus.ancestor(gtk::PopoverMenuBar::static_type()).is_some()
 }
 
 /// Whether the editor uses the OS menu bar instead of the header bar's

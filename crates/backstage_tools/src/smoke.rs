@@ -32,6 +32,10 @@
 //!   keys and wheel of Properties' fields: the wheel over a number scrolls
 //!   the panel and edits nothing until the field has the focus, and Enter or Escape commits a field once
 //!   and gives the stage the keys back.
+//! - `BACKSTAGE_SMOKE=menubar` (only under `backstage_uidriver`, with the top
+//!   menu bar shown) checks that after F10, arrow keys and Enter drive the
+//!   menu bar instead of nudging or playing, Escape returns focus to the
+//!   stage without deselecting, and arrow keys nudge again afterwards.
 //!
 //! The app calls the hooks below and carries out the [`SmokeStep`]s they
 //! return.
@@ -165,6 +169,25 @@ impl FieldInput {
     }
 }
 
+/// One step of the `menubar` smoke test: drive the top menu bar with F10,
+/// leave it with Escape, then nudge on the stage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuBarStep {
+    Drive,
+    Leave,
+    NudgeAfter,
+}
+
+impl MenuBarStep {
+    fn next(self) -> Option<Self> {
+        match self {
+            Self::Drive => Some(Self::Leave),
+            Self::Leave => Some(Self::NudgeAfter),
+            Self::NudgeAfter => None,
+        }
+    }
+}
+
 /// What the app should do next.
 #[derive(Debug, PartialEq)]
 pub enum SmokeStep {
@@ -206,6 +229,8 @@ pub enum SmokeStep {
     Reopen,
     /// Give a field this input, wait a moment, then check what it did.
     Field(FieldInput),
+    /// Drive or leave the top menu bar, wait a moment, then check what it did.
+    MenuBar(MenuBarStep),
     Kill,
     Pass,
     Fail(String),
@@ -270,6 +295,10 @@ enum Phase {
     FieldsStartup,
     /// Gave a field this input; waiting for the check.
     AwaitField(FieldInput),
+    /// Menu bar mode: waiting for the startup project to load.
+    MenuBarStartup,
+    /// Drove the menu bar; waiting for the check.
+    AwaitMenuBar(MenuBarStep),
     /// Checking the second player still runs a moment later.
     AwaitStillPlaying {
         second: u64,
@@ -323,6 +352,10 @@ impl SmokeTest {
         Self { first_session: None, phase: Phase::FieldsStartup, stage_clicks: false }
     }
 
+    fn menubar() -> Self {
+        Self { first_session: None, phase: Phase::MenuBarStartup, stage_clicks: false }
+    }
+
     /// The smoke test the environment asks for; `stage_clicks` when the
     /// editor runs under the UI driver.
     pub fn from_env(stage_clicks: bool) -> Option<Self> {
@@ -333,6 +366,7 @@ impl SmokeTest {
             "play" => Some(Self::play()),
             "import" => Some(Self::import()),
             "fields" => Some(Self::fields()),
+            "menubar" => Some(Self::menubar()),
             _ => None,
         }
     }
@@ -475,7 +509,7 @@ impl SmokeTest {
     pub fn committed(&mut self, seq: u64) -> Option<SmokeStep> {
         match (&self.phase, seq) {
             // The check counts them.
-            (Phase::AwaitField(_), _) => None,
+            (Phase::AwaitField(_) | Phase::AwaitMenuBar(_), _) => None,
             (Phase::AwaitImport, 1) => {
                 eprintln!("smoke: the import committed, checking it");
                 self.phase = Phase::AwaitImportCheck;
@@ -523,6 +557,24 @@ impl SmokeTest {
             }
             (Phase::AwaitField(_), Err(why)) => Some(SmokeStep::Fail(why)),
             (phase, _) => Some(SmokeStep::Fail(format!("unexpected field check in phase {phase:?}"))),
+        }
+    }
+
+    /// A menu-bar step was checked: `Err` says what's wrong.
+    pub fn menubar_checked(&mut self, result: Result<(), String>) -> Option<SmokeStep> {
+        match (&self.phase, result) {
+            (&Phase::AwaitMenuBar(step), Ok(())) => {
+                eprintln!("smoke: menubar step {step:?} did what it should");
+                let Some(next) = step.next() else {
+                    eprintln!("smoke: menubar passed");
+                    self.phase = Phase::Done;
+                    return Some(SmokeStep::Pass);
+                };
+                self.phase = Phase::AwaitMenuBar(next);
+                Some(SmokeStep::MenuBar(next))
+            }
+            (Phase::AwaitMenuBar(_), Err(why)) => Some(SmokeStep::Fail(why)),
+            (phase, _) => Some(SmokeStep::Fail(format!("unexpected menubar check in phase {phase:?}"))),
         }
     }
 
@@ -627,6 +679,11 @@ impl SmokeTest {
                 self.phase = Phase::AwaitField(FieldInput::Wheel);
                 return Some(SmokeStep::Field(FieldInput::Wheel));
             }
+            Phase::MenuBarStartup if fresh && !untitled => {
+                eprintln!("smoke: the startup project loaded, testing F10 menu bar focus");
+                self.phase = Phase::AwaitMenuBar(MenuBarStep::Drive);
+                return Some(SmokeStep::MenuBar(MenuBarStep::Drive));
+            }
             Phase::PlayStartup if fresh && !untitled => {
                 eprintln!("smoke: the startup project loaded, Play");
                 self.phase = Phase::AwaitPlayer;
@@ -637,6 +694,7 @@ impl SmokeTest {
             | Phase::AwaitReopen
             | Phase::PlayStartup
             | Phase::FieldsStartup
+            | Phase::MenuBarStartup
             | Phase::ImportStartup => {
                 return Some(SmokeStep::Fail(format!(
                     "unexpected load {loaded:?} in phase {:?}",
@@ -692,7 +750,8 @@ pub fn stage_point(project: &Project, comp: CompId, time: Time, target: ClickTar
 #[cfg(test)]
 mod tests {
     use super::{
-        ClickTarget, FRAMES_PER_PHASE, FieldInput, Loaded, PICKS, SmokeStep, SmokeTest, Time, stage_point,
+        ClickTarget, FRAMES_PER_PHASE, FieldInput, Loaded, MenuBarStep, PICKS, SmokeStep, SmokeTest, Time,
+        stage_point,
     };
     use backstage_core::sample::{self, ids::*};
     use backstage_core::{NodeId, Vec2};
@@ -850,6 +909,16 @@ mod tests {
         smoke.loaded(1, ok(0));
         assert!(matches!(smoke.field_checked(Err("kept".into())), Some(SmokeStep::Fail(_))));
         assert!(matches!(SmokeTest::new(false).field_checked(Ok(())), Some(SmokeStep::Fail(_))));
+    }
+
+    #[test]
+    fn menubar_mode_drives_leaves_and_nudges() {
+        let mut smoke = SmokeTest::menubar();
+        assert_eq!(smoke.loaded(1, ok(0)), Some(SmokeStep::MenuBar(MenuBarStep::Drive)));
+        assert_eq!(smoke.menubar_checked(Ok(())), Some(SmokeStep::MenuBar(MenuBarStep::Leave)));
+        assert_eq!(smoke.menubar_checked(Ok(())), Some(SmokeStep::MenuBar(MenuBarStep::NudgeAfter)));
+        assert_eq!(smoke.committed(1), None, "the check counts commits");
+        assert_eq!(smoke.menubar_checked(Ok(())), Some(SmokeStep::Pass));
     }
 
     #[test]

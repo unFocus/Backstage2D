@@ -29,6 +29,8 @@ pub enum Key {
     /// A letter, digit, or unshifted punctuation key, by what it types.
     /// With ctrl, the editor's shortcuts.
     Char(char),
+    /// Menu bar focus.
+    F10,
     /// With shift: File → Publish.
     F12,
 }
@@ -54,6 +56,7 @@ impl Key {
             "minus" => Key::Char('-'),
             "bracketleft" => Key::Char('['),
             "bracketright" => Key::Char(']'),
+            "f10" => Key::F10,
             "f12" => Key::F12,
             _ => match name.as_bytes() {
                 [c @ (b'a'..=b'z' | b'0'..=b'9')] => Key::Char(*c as char),
@@ -79,6 +82,7 @@ impl Key {
             Key::Backspace => 14,
             Key::Tab => 15,
             Key::Char(c) => char_code(c).expect("parsing only makes keys in the layout"),
+            Key::F10 => 68,
             Key::F12 => 88,
         }
     }
@@ -250,6 +254,7 @@ mod tests {
             Some(Command::Click { x: 1.0, y: 2.0, mods: Mods::default(), right: true })
         );
         assert_eq!(parse("key escape down").unwrap(), Some(Command::Key { key: Key::Escape, pressed: true }));
+        assert_eq!(parse("key f10 down").unwrap(), Some(Command::Key { key: Key::F10, pressed: true }));
         assert_eq!(parse("key z up").unwrap(), Some(Command::Key { key: Key::Char('z'), pressed: false }));
         assert_eq!(parse("key n down").unwrap(), Some(Command::Key { key: Key::Char('n'), pressed: true }));
         assert_eq!(parse("key w up").unwrap(), Some(Command::Key { key: Key::Char('w'), pressed: false }));
