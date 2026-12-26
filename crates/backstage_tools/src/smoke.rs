@@ -170,20 +170,27 @@ impl FieldInput {
 }
 
 /// One step of the `menubar` smoke test: drive the top menu bar with F10,
-/// leave it with Escape, then nudge on the stage.
+/// leave it with Escape (from a popover and from the bar), choose an item with
+/// the mouse, then verify tool and arrow shortcuts still reach the stage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuBarStep {
     Drive,
     Leave,
-    NudgeAfter,
+    EscapeBar,
+    MouseOpenEdit,
+    MouseSelectAll,
+    KeysAfterMouse,
 }
 
 impl MenuBarStep {
     fn next(self) -> Option<Self> {
         match self {
             Self::Drive => Some(Self::Leave),
-            Self::Leave => Some(Self::NudgeAfter),
-            Self::NudgeAfter => None,
+            Self::Leave => Some(Self::EscapeBar),
+            Self::EscapeBar => Some(Self::MouseOpenEdit),
+            Self::MouseOpenEdit => Some(Self::MouseSelectAll),
+            Self::MouseSelectAll => Some(Self::KeysAfterMouse),
+            Self::KeysAfterMouse => None,
         }
     }
 }
@@ -916,7 +923,10 @@ mod tests {
         let mut smoke = SmokeTest::menubar();
         assert_eq!(smoke.loaded(1, ok(0)), Some(SmokeStep::MenuBar(MenuBarStep::Drive)));
         assert_eq!(smoke.menubar_checked(Ok(())), Some(SmokeStep::MenuBar(MenuBarStep::Leave)));
-        assert_eq!(smoke.menubar_checked(Ok(())), Some(SmokeStep::MenuBar(MenuBarStep::NudgeAfter)));
+        assert_eq!(smoke.menubar_checked(Ok(())), Some(SmokeStep::MenuBar(MenuBarStep::EscapeBar)));
+        assert_eq!(smoke.menubar_checked(Ok(())), Some(SmokeStep::MenuBar(MenuBarStep::MouseOpenEdit)));
+        assert_eq!(smoke.menubar_checked(Ok(())), Some(SmokeStep::MenuBar(MenuBarStep::MouseSelectAll)));
+        assert_eq!(smoke.menubar_checked(Ok(())), Some(SmokeStep::MenuBar(MenuBarStep::KeysAfterMouse)));
         assert_eq!(smoke.committed(1), None, "the check counts commits");
         assert_eq!(smoke.menubar_checked(Ok(())), Some(SmokeStep::Pass));
     }

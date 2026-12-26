@@ -338,7 +338,7 @@ fn menubar_f10_drives_menus_without_editing_the_stage() {
         run_editor_with_env("menubar", &state, &project_dir, &shots, &[("XDG_CURRENT_DESKTOP", "KDE")]);
     let _ = std::fs::remove_dir_all(&state);
     assert!(passed, "menubar smoke test failed:\n{log}");
-    for step in ["Drive", "Leave", "NudgeAfter"] {
+    for step in ["Drive", "Leave", "EscapeBar", "MouseOpenEdit", "MouseSelectAll", "KeysAfterMouse"] {
         assert!(log.contains(&format!("smoke: menubar step {step} did")), "no {step:?}:\n{log}");
     }
 }

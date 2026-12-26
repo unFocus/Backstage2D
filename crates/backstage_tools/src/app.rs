@@ -932,19 +932,7 @@ impl SimpleComponent for App {
         );
         delete_key.watch(&root);
         let popover_menubar = &model.popover_menubar;
-        // Bubble phase: an open submenu popover handles Escape itself; once
-        // no popover is open, Escape leaves the menu bar back to the stage.
-        let menu_esc = gtk::EventControllerKey::new();
-        let stage = model.stage_view.clone();
-        menu_esc.connect_key_pressed(move |_, key, _, _| {
-            if key == gdk::Key::Escape {
-                stage.grab_focus();
-                glib::Propagation::Stop
-            } else {
-                glib::Propagation::Proceed
-            }
-        });
-        popover_menubar.add_controller(menu_esc);
+        wire_menubar_focus(popover_menubar, &root, &model.stage_view);
         let widgets = view_output!();
         if let Some(controls) = &model.header_controls {
             root.set_titlebar(Some(&controls.bar));
@@ -3013,8 +3001,8 @@ impl App {
         Ok(())
     }
 
-    /// Drives the top menu bar with F10, arrows, Enter, and Escape through
-    /// the UI driver, with a node selected on the stage.
+    /// Drives the top menu bar with F10, arrows, Enter, Escape, and mouse
+    /// clicks through the UI driver, with a node selected on the stage.
     fn smoke_menubar(&mut self, step: MenuBarStep) -> Result<(), String> {
         if step == MenuBarStep::Drive {
             let first = self.document.copy().and_then(|c| {
@@ -3024,11 +3012,39 @@ impl App {
             self.on_layers(LayersOutput::Select(first));
             self.stage_view.grab_focus();
         }
+        match step {
+            MenuBarStep::MouseOpenEdit => {
+                let edit = self
+                    .popover_menubar
+                    .first_child()
+                    .and_then(|file| file.next_sibling())
+                    .ok_or("menu bar has no Edit item")?;
+                let (x, y) = widget_screen_centre(&edit)?;
+                let driver = self.ui_driver.as_mut().ok_or("no UI driver")?;
+                return driver.send(&format!("click {x:.1} {y:.1}"));
+            }
+            MenuBarStep::MouseSelectAll => {
+                let edit = self
+                    .popover_menubar
+                    .first_child()
+                    .and_then(|file| file.next_sibling())
+                    .ok_or("menu bar has no Edit item")?;
+                let popover = open_popover_in(&self.popover_menubar).ok_or("Edit menu popover isn't open")?;
+                let item = find_label_widget(popover.upcast_ref(), "Select All")
+                    .ok_or("Select All not found in Edit popover")?;
+                let (x, y) = popover_child_screen_centre(&edit, &popover, &item)?;
+                let driver = self.ui_driver.as_mut().ok_or("no UI driver")?;
+                return driver.send(&format!("click {x:.1} {y:.1}"));
+            }
+            _ => {}
+        }
         let driver = self.ui_driver.as_mut().ok_or("no UI driver")?;
         let keys: &[&str] = match step {
             MenuBarStep::Drive => &["f10", "right", "enter"],
-            MenuBarStep::Leave => &["escape", "escape"],
-            MenuBarStep::NudgeAfter => &["right"],
+            MenuBarStep::Leave => &["escape"],
+            MenuBarStep::EscapeBar => &["f10", "right", "escape"],
+            MenuBarStep::KeysAfterMouse => &["r", "right"],
+            MenuBarStep::MouseOpenEdit | MenuBarStep::MouseSelectAll => unreachable!(),
         };
         for key in keys {
             driver.send(&format!("key {key} down"))?;
@@ -3037,15 +3053,19 @@ impl App {
         Ok(())
     }
 
-    /// Checks that F10 + arrows + Enter drove the menu bar without editing or
-    /// playing, that Escape returned focus to the stage without deselecting,
-    /// and that Right nudged once focus was back.
+    /// Checks each step of the `menubar` smoke test: F10 + arrows + Enter
+    /// opens a menu without editing or playing, Escape returns focus to the
+    /// stage without deselecting, choosing Edit → Select All with the mouse
+    /// returns focus to the stage, and tool + arrow shortcuts work afterwards.
     fn smoke_check_menubar(&self, step: MenuBarStep) -> Result<(), String> {
         let document = self.document.copy().ok_or("no project")?.document();
         match step {
             MenuBarStep::Drive => {
                 if !self.resolved_menu().show_menu_bar {
                     return Err("top menu bar is not enabled".into());
+                }
+                if !any_popover_open(&self.popover_menubar) {
+                    return Err("Enter in the menu bar did not open a menu popover".into());
                 }
                 if document.seq() != 0 {
                     return Err(format!("arrow after F10 edited the document (seq {})", document.seq()));
@@ -3061,22 +3081,52 @@ impl App {
                 }
                 Ok(())
             }
-            MenuBarStep::Leave => {
+            MenuBarStep::Leave | MenuBarStep::EscapeBar => {
+                if any_popover_open(&self.popover_menubar) {
+                    return Err(format!("{step:?}: Escape did not close the menu popover"));
+                }
                 if document.seq() != 0 {
-                    return Err(format!("unexpected edit leaving menu bar (seq {})", document.seq()));
+                    return Err(format!("{step:?}: unexpected edit (seq {})", document.seq()));
                 }
                 if self.selection.is_empty() {
-                    return Err("Escape in the menu bar cleared the stage selection".into());
+                    return Err(format!("{step:?}: Escape in the menu bar cleared the stage selection"));
                 }
                 if !self.stage_view.has_focus() {
-                    return Err("Escape did not return focus from the menu bar to the stage".into());
+                    return Err(format!("{step:?}: Escape did not return focus to the stage"));
                 }
                 Ok(())
             }
-            MenuBarStep::NudgeAfter => {
+            MenuBarStep::MouseOpenEdit => {
+                if !any_popover_open(&self.popover_menubar) {
+                    return Err("clicking Edit in the menu bar did not open its popover".into());
+                }
+                Ok(())
+            }
+            MenuBarStep::MouseSelectAll => {
+                if any_popover_open(&self.popover_menubar) {
+                    return Err("clicking Select All did not close the Edit popover".into());
+                }
+                if self.selection.len() <= 1 {
+                    return Err(format!(
+                        "Edit → Select All selected {} node(s), expected several",
+                        self.selection.len()
+                    ));
+                }
+                if !self.stage_view.has_focus() {
+                    return Err("clicking Edit → Select All left focus off the stage".into());
+                }
+                Ok(())
+            }
+            MenuBarStep::KeysAfterMouse => {
+                let tool_key = crate::tools::info(self.tools.tool()).key;
+                if !tool_key.eq_ignore_ascii_case("r") {
+                    return Err(format!(
+                        "pressing R after Edit → Select All left tool {tool_key}, expected R"
+                    ));
+                }
                 if document.seq() != 1 {
                     return Err(format!(
-                        "Right after leaving menu bar gave seq {}, expected 1",
+                        "pressing Right after Edit → Select All gave seq {}, expected 1",
                         document.seq()
                     ));
                 }
@@ -3679,6 +3729,126 @@ fn shown_inside<T: IsA<gtk::Widget>>(widget: &gtk::Widget) -> Option<T> {
         child = w.next_sibling();
     }
     None
+}
+
+/// Walks every `gtk::Popover` descendant under `root`.
+fn for_each_popover(root: &gtk::Widget, f: &mut impl FnMut(&gtk::Popover)) {
+    if let Some(popover) = root.downcast_ref::<gtk::Popover>() {
+        f(popover);
+        return;
+    }
+    let mut child = root.first_child();
+    while let Some(w) = child {
+        for_each_popover(&w, f);
+        child = w.next_sibling();
+    }
+}
+
+/// The currently visible popover inside `bar`, if any.
+fn open_popover_in(bar: &gtk::PopoverMenuBar) -> Option<gtk::Popover> {
+    let mut open = None;
+    for_each_popover(bar.upcast_ref(), &mut |popover| {
+        if open.is_none() && popover.is_visible() {
+            open = Some(popover.clone());
+        }
+    });
+    open
+}
+
+/// Whether any submenu popover of `bar` is currently open.
+fn any_popover_open(bar: &gtk::PopoverMenuBar) -> bool {
+    open_popover_in(bar).is_some()
+}
+
+/// Whether the window's focused widget is `gtk::PopoverMenuBar` or inside it.
+fn focus_is_in_menubar(window: &gtk::ApplicationWindow) -> bool {
+    gtk::prelude::GtkWindowExt::focus(window).is_some_and(|focus| {
+        focus.is::<gtk::PopoverMenuBar>() || focus.ancestor(gtk::PopoverMenuBar::static_type()).is_some()
+    })
+}
+
+/// Returns focus from `bar` to `stage` once a submenu popover closes without
+/// switching to another menu (e.g. after choosing a menu item or pressing
+/// Escape), and on Escape when a top-level item is focused with no popover open.
+fn wire_menubar_focus(bar: &gtk::PopoverMenuBar, window: &gtk::ApplicationWindow, stage: &StageView) {
+    for_each_popover(bar.upcast_ref(), &mut |popover| {
+        let (bar, win, stage) = (bar.clone(), window.clone(), stage.clone());
+        popover.connect_closed(move |_| {
+            let (bar, win, stage) = (bar.clone(), win.clone(), stage.clone());
+            // Idle so a Right/Left switch between menus opens its sibling
+            // popover first, and clicking an entry in Properties claims focus
+            // before we check whether focus was stranded on the menu bar.
+            glib::idle_add_local_once(move || {
+                if !any_popover_open(&bar)
+                    && (focus_is_in_menubar(&win) || gtk::prelude::GtkWindowExt::focus(&win).is_none())
+                {
+                    stage.grab_focus();
+                }
+            });
+        });
+    });
+
+    // Bubble phase: an open submenu popover handles Escape itself; once no
+    // popover is open, Escape leaves the menu bar back to the stage.
+    let menu_esc = gtk::EventControllerKey::new();
+    let stage = stage.clone();
+    menu_esc.connect_key_pressed(move |_, key, _, _| {
+        if key == gdk::Key::Escape {
+            stage.grab_focus();
+            glib::Propagation::Stop
+        } else {
+            glib::Propagation::Proceed
+        }
+    });
+    bar.add_controller(menu_esc);
+}
+
+/// Finds a mapped `gtk::Label` with text `wanted` under `root`, for smoke tests.
+fn find_label_widget(root: &gtk::Widget, wanted: &str) -> Option<gtk::Widget> {
+    if let Some(label) = root.downcast_ref::<gtk::Label>()
+        && label.is_mapped()
+        && label.text() == wanted
+    {
+        return Some(label.clone().upcast());
+    }
+    let mut child = root.first_child();
+    while let Some(w) = child {
+        if let Some(found) = find_label_widget(&w, wanted) {
+            return Some(found);
+        }
+        child = w.next_sibling();
+    }
+    None
+}
+
+/// The centre of `widget` in headless output coordinates, for `backstage_uidriver`.
+fn widget_screen_centre(widget: &gtk::Widget) -> Result<(f64, f64), String> {
+    let at = gtk::graphene::Point::new(widget.width() as f32 / 2.0, widget.height() as f32 / 2.0);
+    let native = widget.native().ok_or("widget isn't shown")?;
+    let at = widget.compute_point(&native, &at).ok_or("widget has no position")?;
+    let (sx, sy) = native.surface_transform();
+    Ok((sx + at.x() as f64, sy + at.y() as f64))
+}
+
+/// The centre of `item` inside a menu bar `popover` anchored under `anchor`,
+/// in headless output coordinates (`GtkPopover` is its own Wayland surface).
+fn popover_child_screen_centre(
+    anchor: &gtk::Widget,
+    popover: &gtk::Popover,
+    item: &gtk::Widget,
+) -> Result<(f64, f64), String> {
+    let win = anchor.native().ok_or("anchor isn't shown")?;
+    let origin = anchor
+        .compute_point(&win, &gtk::graphene::Point::new(0.0, anchor.height() as f32))
+        .ok_or("anchor has no position")?;
+    let (sx, sy) = win.surface_transform();
+    let local = item
+        .compute_point(
+            popover,
+            &gtk::graphene::Point::new(item.width() as f32 / 2.0, item.height() as f32 / 2.0),
+        )
+        .ok_or("popover item has no position")?;
+    Ok((sx + origin.x() as f64 + local.x() as f64, sy + origin.y() as f64 + local.y() as f64))
 }
 
 /// Whether the focused widget needs plain keys itself: something you type
