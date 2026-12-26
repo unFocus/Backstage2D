@@ -6,6 +6,7 @@
 
 use crate::context_menu;
 use crate::delete_key::DeleteKey;
+use crate::properties::commit_typing;
 use crate::tree::TreeRow;
 use backstage_core::{CompId, NodeFlags, NodeId, Project, editor};
 use backstage_edit::{Command, Entry};
@@ -313,6 +314,11 @@ fn row_widget(i: usize, row: &TreeRow, renaming: bool, sender: &ComponentSender<
         let s = sender.clone();
         click.connect_pressed(move |g, _, _, _| {
             g.set_state(gtk::EventSequenceState::Claimed);
+            // It doesn't take the focus, and the panels are about to be
+            // shown again.
+            if let Some(expander) = g.widget() {
+                commit_typing(&expander);
+            }
             s.input(LayersMsg::ToggleExpand(i));
         });
         expander.add_controller(click);

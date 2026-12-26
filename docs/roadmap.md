@@ -415,6 +415,12 @@ its milestone or "Later".
   `backstage_edit`, which refuses it since its rest value is on the instance
   and not in `Props`). Keyed, it has a timeline row. Done: Properties shows,
   edits, and keys it.
+- **Quick presses of a number's + and − don't all count** (noted 2026-12-26,
+  the fields in `backstage_tools/src/properties.rs`): in a headless session,
+  14 presses 250 ms apart changed Scale X by 3 to 5 steps, before and after
+  Properties learned to key; at 600 ms all count. The cause isn't known; the
+  field being shown again when each edit is committed is a suspect. Done:
+  every press counts.
 - **Custom ease curves can't be made in the editor** (noted 2026-12-26,
   `keys.rs` in `backstage_tools`): the menus set hold, linear, and the three
   presets; a cubic Bézier in the file is kept and played. Done: a curve

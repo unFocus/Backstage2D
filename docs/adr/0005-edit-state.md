@@ -286,8 +286,8 @@ stage like the others, but scrubbing and playback don't.
 - **Each edit names the playhead its field showed,** and the key goes there.
   Pressing the timeline takes the focus from a field first, so a number
   typed before a scrub is for the time it was typed at.
-- **Editing stops playback.** A keyed field that takes the focus, or a ◆
-  that's pressed, stops it at the moment shown. Otherwise the field would
+- **Editing stops playback.** A keyed field that takes the focus or is
+  pressed or edited, or a ◆ that's pressed, stops it at the moment shown. Otherwise the field would
   change under the user.
 - **◆ asks for what its button showed,** a key added or removed, rather than
   the other of whatever is there by then. A number typed and then ◆ pressed

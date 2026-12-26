@@ -26,7 +26,7 @@ use backstage_edit::{At, Command, Entry};
 use gtk::{gdk, glib, prelude::*};
 use relm4::prelude::*;
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 /// The node properties the panel edits, in display order. Time offsets come
@@ -391,6 +391,13 @@ impl Values {
         Some(Self { at, props, keyed })
     }
 
+    /// The properties whose fields may show something else than with `old`:
+    /// the keyed ones. The others show rest values, which the playhead doesn't
+    /// change, and showing one again would wipe a number being typed there.
+    fn moved_from(&self, old: &Values) -> BTreeSet<Property> {
+        self.keyed.keys().chain(old.keyed.keys()).copied().collect()
+    }
+
     /// What `property`'s ◆ button shows.
     fn key(&self, property: Property) -> KeyMark {
         match self.keyed.get(&property) {
@@ -581,15 +588,12 @@ fn with_color(value: [f32; 4], color: Color) -> [f32; 4] {
     [color.r * strength, color.g * strength, color.b * strength, value[3]]
 }
 
-/// `value` with its brightest channel at `strength`. Black has nothing to
-/// brighten.
+/// `value` made brighter or darker, to this strength from the one shown. A
+/// colour with every channel under 1 shows 1 until its brightest gets there,
+/// and black has nothing to brighten.
 fn with_strength(value: [f32; 4], strength: f32) -> [f32; 4] {
+    let by = strength / split_color(value).1;
     let [r, g, b, a] = value;
-    let brightest = r.max(g).max(b);
-    if brightest <= 0.0 {
-        return value;
-    }
-    let by = strength / brightest;
     [r * by, g * by, b * by, a]
 }
 
@@ -714,9 +718,9 @@ pub struct Properties {
     /// Set while the widgets are being set from the model, so lists that
     /// change their entries aren't taken for picks.
     quiet: Rc<Cell<bool>>,
-    /// Only the values changed, as they do on every frame of playback: the
-    /// view leaves the rest of the page alone.
-    values_only: bool,
+    /// Only these properties' values changed, as they do on every frame of
+    /// playback: the view leaves the rest of the page alone.
+    values_only: Option<BTreeSet<Property>>,
 }
 
 /// A colour field's half that changed.
@@ -735,7 +739,7 @@ pub enum PropertiesMsg {
     /// A field's widget changed.
     Edited(Property, Value),
     ColorEdited(Property, ColorPart),
-    /// A field took the focus.
+    /// A field took the focus, or was pressed.
     Focused(Property),
     /// A property's ◆ was pressed.
     KeyClicked(Property),
@@ -994,7 +998,7 @@ fn material_fields(
     let shininess = spin(0.0, 1024.0, 1.0, 0);
     shininess.set_tooltip_text(Some("How tight its highlights are: higher is a smaller, sharper spot"));
     let shininess_row = attach("Shininess", shininess.upcast_ref());
-    let glass = gtk::Switch::new();
+    let glass = switch();
     glass.set_halign(gtk::Align::Start);
     glass.set_tooltip_text(Some(
         "See-through: shows what's drawn behind, bent by relief and tinted by the fill",
@@ -1100,7 +1104,7 @@ impl MaterialFields {
         show_number(&self.emission, m.emission as f64);
         show_number(&self.gloss, m.gloss as f64);
         show_number(&self.shininess, m.shininess as f64);
-        self.glass.set_active(m.glass.is_some());
+        show_switch(&self.glass, m.glass.is_some());
         self.refraction_row.set_visible(m.glass.is_some());
         self.refraction.set_sensitive(editable);
         if let Some(g) = m.glass {
@@ -1208,7 +1212,7 @@ fn lighting_section(
         "A scene can have its own lighting, which replaces the project's while it runs",
     ));
     let owner_row = attach("Scene", owner.upcast_ref());
-    let lit = gtk::Switch::new();
+    let lit = switch();
     lit.set_halign(gtk::Align::Start);
     lit.set_tooltip_text(Some("Light the project: lights, materials, relief, and glow"));
     let lit_row = attach("Lit", lit.upcast_ref());
@@ -1220,7 +1224,7 @@ fn lighting_section(
     let exposure = spin(0.0, 16.0, 0.05, 2);
     exposure.set_tooltip_text(Some("Scales all light before the tone map"));
     let exposure_row = attach("Exposure", exposure.upcast_ref());
-    let bloom = gtk::Switch::new();
+    let bloom = switch();
     bloom.set_halign(gtk::Align::Start);
     bloom.set_tooltip_text(Some("A glow around what's brighter than white"));
     let bloom_row = attach("Bloom", bloom.upcast_ref());
@@ -1327,7 +1331,7 @@ impl LightingWidgets {
         self.owner.set_selected(own as u32);
         // A scene's own lighting is always lit: the project's can be off.
         self.lit_row.set_visible(!own);
-        self.lit.set_active(view.lighting.is_some());
+        show_switch(&self.lit, view.lighting.is_some());
         let lit = view.lighting.is_some();
         for row in [&self.ambient_row, &self.exposure_row, &self.bloom_row] {
             row.set_visible(lit);
@@ -1339,7 +1343,7 @@ impl LightingWidgets {
         if let Some(l) = view.lighting {
             show_color(&self.ambient, l.ambient);
             show_number(&self.exposure, l.exposure as f64);
-            self.bloom.set_active(bloom.is_some());
+            show_switch(&self.bloom, bloom.is_some());
         }
         if let Some(b) = bloom {
             show_number(&self.threshold, b.threshold as f64);
@@ -2019,6 +2023,35 @@ pub(crate) fn escape_leaves_fields() -> gtk::EventControllerKey {
     keys
 }
 
+/// A switch. Pressing one doesn't take the focus, so a number being typed in
+/// another field would be shown over when the switch's edit comes back.
+fn switch() -> gtk::Switch {
+    let switch = gtk::Switch::new();
+    on_press(&switch, commit_typing);
+    switch
+}
+
+/// Shows `on`. A click takes effect only once the switch has slid across, and
+/// setting it, even to what it is, would stop it on the way.
+fn show_switch(switch: &gtk::Switch, on: bool) {
+    if switch.is_active() != on {
+        switch.set_active(on);
+    }
+}
+
+/// Calls `f` when `widget`, or anything in it, is pressed, before it hears of
+/// the press itself.
+fn on_press<W: IsA<gtk::Widget>>(widget: &W, f: impl Fn(&gtk::Widget) + 'static) {
+    let press = gtk::GestureClick::new();
+    press.set_propagation_phase(gtk::PropagationPhase::Capture);
+    press.connect_pressed(move |g, _, _, _| {
+        if let Some(widget) = g.widget() {
+            f(&widget);
+        }
+    });
+    widget.add_controller(press);
+}
+
 /// Commits a number or name being typed before what `widget` is pressed for:
 /// it was typed for the playhead and the node as they were.
 pub(crate) fn commit_typing(widget: &impl IsA<gtk::Widget>) {
@@ -2112,9 +2145,9 @@ fn value_text(p: Property, value: Value) -> String {
     }
 }
 
-/// Shows a node's properties and their keys.
-fn show_fields(rows: &BTreeMap<Property, FieldRow>, view: &NodeView) {
-    for (&p, row) in rows {
+/// Shows those of a node's properties that `which` picks, and their keys.
+fn show_fields(rows: &BTreeMap<Property, FieldRow>, view: &NodeView, which: impl Fn(Property) -> bool) {
+    for (&p, row) in rows.iter().filter(|(p, _)| which(**p)) {
         let shown = view.fields.contains(&p);
         row.label.set_visible(shown);
         let widget = row.field.widget();
@@ -2142,7 +2175,7 @@ fn show_fields(rows: &BTreeMap<Property, FieldRow>, view: &NodeView) {
                 };
                 show_number(spin, v);
             }
-            (Field::Switch(switch), Value::Bool(on)) => switch.set_active(on),
+            (Field::Switch(switch), Value::Bool(on)) => show_switch(switch, on),
             (Field::Blend(drop), Value::Blend(b)) => drop.set_selected(blend_index(b) as u32),
             (Field::Color { color, strength, .. }, Value::Rgba(v)) => {
                 let (shown, by) = split_color(v);
@@ -2213,7 +2246,7 @@ impl SimpleComponent for Properties {
             relief_layer: (None, 0),
             chosen_paint: Default::default(),
             quiet: Rc::default(),
-            values_only: false,
+            values_only: None,
         };
 
         let heading = gtk::Label::new(Some("Properties"));
@@ -2238,7 +2271,7 @@ impl SimpleComponent for Properties {
         for (i, p) in FIELDS.into_iter().enumerate() {
             let field = match p {
                 Property::Visible => {
-                    let switch = gtk::Switch::new();
+                    let switch = switch();
                     switch.set_halign(gtk::Align::Start);
                     let (s, q) = (sender.clone(), model.quiet.clone());
                     switch.connect_active_notify(move |w| {
@@ -2289,6 +2322,9 @@ impl SimpleComponent for Properties {
             let s = sender.clone();
             focus.connect_enter(move |_| s.input(PropertiesMsg::Focused(p)));
             field.widget().add_controller(focus);
+            // It may have the focus already, and a switch doesn't take it.
+            let s = sender.clone();
+            on_press(field.widget(), move |_| s.input(PropertiesMsg::Focused(p)));
             let row = i as i32 + 2;
             node_grid.attach(&label, 0, row, 1, 1);
             node_grid.attach(field.widget(), 1, row, 1, 1);
@@ -2335,10 +2371,10 @@ impl SimpleComponent for Properties {
         let height = spin(1.0, 8192.0, 1.0, 0);
         let background = gtk::ColorDialogButton::new(Some(gtk::ColorDialog::new()));
         background.set_halign(gtk::Align::Start);
-        let pixel_art = gtk::Switch::new();
+        let pixel_art = switch();
         pixel_art.set_halign(gtk::Align::Start);
         let grid_spacing = spin(1.0, 200.0, 1.0, 0);
-        let grid_snap = gtk::Switch::new();
+        let grid_snap = switch();
         grid_snap.set_halign(gtk::Align::Start);
         grid_snap.set_tooltip_text(Some(&format!(
             "Snap to grid, and show it ({})",
@@ -2483,7 +2519,7 @@ impl SimpleComponent for Properties {
     }
 
     fn update(&mut self, msg: PropertiesMsg, sender: ComponentSender<Self>) {
-        self.values_only = matches!(msg, PropertiesMsg::SetValues(..));
+        self.values_only = None;
         let model = self.model.borrow();
         match msg {
             PropertiesMsg::SetModel(new) => {
@@ -2492,9 +2528,11 @@ impl SimpleComponent for Properties {
             }
             PropertiesMsg::SetValues(node, values) => {
                 drop(model);
+                self.values_only = Some(BTreeSet::new());
                 if let PropertiesModel::Node(view) = &mut *self.model.borrow_mut()
                     && view.id == node
                 {
+                    self.values_only = Some(values.moved_from(&view.values));
                     view.values = values;
                 }
             }
@@ -2510,6 +2548,9 @@ impl SimpleComponent for Properties {
                 };
                 if new != old {
                     let (node, value, at) = (view.id, Value::Rgba(new), view.values.at);
+                    if view.values.keyed.contains_key(&property) {
+                        let _ = sender.output(PropertiesOutput::Hold(at));
+                    }
                     let _ = sender.output(PropertiesOutput::EditValue { node, property, value, at });
                 }
             }
@@ -2549,6 +2590,9 @@ impl SimpleComponent for Properties {
                 };
                 if changed {
                     let (node, at) = (view.id, view.values.at);
+                    if view.values.keyed.contains_key(&property) {
+                        let _ = sender.output(PropertiesOutput::Hold(at));
+                    }
                     let _ = sender.output(PropertiesOutput::EditValue { node, property, value, at });
                 }
             }
@@ -2718,10 +2762,10 @@ impl SimpleComponent for Properties {
     }
 
     fn update_view(&self, w: &mut Self::Widgets, _sender: ComponentSender<Self>) {
-        if self.values_only {
+        if let Some(changed) = &self.values_only {
             if let Some(view) = shown_node(&self.model.borrow()) {
                 self.quiet.set(true);
-                show_fields(&w.rows, view);
+                show_fields(&w.rows, view, |p| changed.contains(&p));
                 self.quiet.set(false);
             }
             return;
@@ -2738,9 +2782,9 @@ impl SimpleComponent for Properties {
                 show_number(&w.width, settings.stage_width as f64);
                 show_number(&w.height, settings.stage_height as f64);
                 show_color(&w.background, settings.background);
-                w.pixel_art.set_active(settings.pixel_art);
+                show_switch(&w.pixel_art, settings.pixel_art);
                 show_number(&w.grid_spacing, prefs.spatial_grid as f64);
-                w.grid_snap.set_active(prefs.spatial_snap);
+                show_switch(&w.grid_snap, prefs.spatial_snap);
                 let (title, placeholders) = (&publish.title, publish_placeholders(name));
                 if w.publish_title.text() != *title {
                     w.publish_title.set_text(title);
@@ -2765,7 +2809,7 @@ impl SimpleComponent for Properties {
                 } else {
                     view.kind.clone()
                 });
-                show_fields(&w.rows, view);
+                show_fields(&w.rows, view, |_| true);
                 let slot = view.material.as_ref();
                 w.material_row.set_visible(slot.is_some());
                 w.material.set_sensitive(!view.locked);
@@ -3060,6 +3104,23 @@ mod tests {
     }
 
     #[test]
+    fn the_playhead_moves_only_keyed_fields() {
+        let project = sample::bounce();
+        let mut still = project.compositions[&STAGE].clone();
+        let values = |comp: &Composition, tenths| {
+            Values::build(comp, playhead(STAGE_MAIN, tenths), SYNCED_BALL).unwrap()
+        };
+        let (start, later) = (values(&still, 0), values(&still, 15));
+        assert_eq!(later.moved_from(&start), BTreeSet::from([Property::X]), "the rest may be being typed in");
+        still.animations.clear();
+        assert_eq!(
+            values(&still, 0).moved_from(&start),
+            BTreeSet::from([Property::X]),
+            "its rest value's back"
+        );
+    }
+
+    #[test]
     fn a_colour_and_its_strength_make_up_the_value() {
         for value in [[1.0; 4], [0.0; 4], [2.4, 1.2, 0.0, 1.0], [0.25, 0.5, 0.5, 0.75]] {
             let (color, strength) = split_color(value);
@@ -3069,7 +3130,8 @@ mod tests {
         assert_eq!(split_color([2.4, 1.2, 0.0, 1.0]).1, 2.4);
         let red = Color { r: 1.0, g: 0.0, b: 0.0, a: 1.0 };
         assert_eq!(with_color([2.0, 2.0, 2.0, 0.5], red), [2.0, 0.0, 0.0, 0.5], "as bright; alpha stays");
-        assert_eq!(with_strength([0.5, 0.25, 0.0, 1.0], 2.0), [2.0, 1.0, 0.0, 1.0], "it shows what's typed");
+        assert_eq!(with_strength([2.0, 1.0, 0.0, 1.0], 3.0), [3.0, 1.5, 0.0, 1.0], "it shows what's typed");
+        assert_eq!(with_strength([0.5, 0.25, 0.0, 1.0], 1.5), [0.75, 0.375, 0.0, 1.0], "a dim one, no jump");
         assert_eq!(with_strength([0.0, 0.0, 0.0, 1.0], 2.0), [0.0, 0.0, 0.0, 1.0], "black stays");
     }
 
