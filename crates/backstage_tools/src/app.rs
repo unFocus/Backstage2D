@@ -1,5 +1,6 @@
 //! The editor window: panels around a live stage section.
 
+use crate::animation_menu::AnimationAsk;
 use crate::arrange::{self, Arrange, Clipboard};
 use crate::context_menu::{self, Do};
 use crate::delete_key::DeleteKey;
@@ -28,7 +29,7 @@ use crate::web_publish;
 use crate::working_copy::{self, CommitError, PutError, SaveToError, WorkingCopy};
 use crate::zoom::{self, Framing, PanAction, PanBy, PanInput, Panning, TouchPress, ZoomBy, ZoomState};
 use backstage_core::{
-    Animation, AssetFiles, AssetId, CompId, EditorPrefs, MaterialId, NodeId, NodeKind, Project, Time,
+    AnimId, Animation, AssetFiles, AssetId, CompId, EditorPrefs, MaterialId, NodeId, NodeKind, Project, Time,
     TimeGrid, Vec2, ViewMode,
 };
 use backstage_edit::{self as edit, At, Combine, DrawMode, Entry};
@@ -255,6 +256,9 @@ pub struct App {
     picked_keys: PickedKeys,
     /// Where they'll be once the stage commits this request, which moves them.
     pending_keys: Option<(u64, PickedKeys)>,
+    /// An animation being added to a composition, shown when the stage
+    /// commits it.
+    pending_animation: Option<(u64, CompId, AnimId)>,
     /// They're held, to drag: Escape puts them back.
     keys_held: bool,
     clipboard: Clipboard,
@@ -755,6 +759,7 @@ impl SimpleComponent for App {
             pending_select: None,
             picked_keys: PickedKeys::default(),
             pending_keys: None,
+            pending_animation: None,
             keys_held: false,
             clipboard: Clipboard::default(),
             sync: 0,
@@ -1450,6 +1455,8 @@ impl App {
         if repicked {
             self.playhead.pick(anim);
         }
+        let shown = project.compositions.get(&comp).zip(anim).and_then(|(c, a)| c.animations.get(&a));
+        let moved = shown.is_some_and(|a| self.playhead.keep_inside(a));
         if copy.prefs().hide_keys {
             self.picked_keys.clear();
         }
@@ -1481,7 +1488,7 @@ impl App {
         if let Some(msg) = self.selection_sync.update(comp, &selection) {
             self.supervisor.send(&msg);
         }
-        if repicked {
+        if repicked || moved {
             self.send_transport();
         }
         self.timeline.emit(TimelineMsg::SetModel(timeline));
@@ -1850,6 +1857,7 @@ impl App {
         self.waiting.clear();
         self.pending_select = None;
         self.pending_keys = None;
+        self.pending_animation = None;
         // Moved keys would otherwise stay where they were let go.
         self.timeline.emit(TimelineMsg::CancelDrag);
     }
@@ -1989,8 +1997,36 @@ impl App {
                 self.send_transport();
                 self.refresh_panels();
             }
+            TimelineOutput::Animation(ask) => self.edit_animation(&ask),
             TimelineOutput::SetSnap(on) => self.set_prefs(|p| p.time_snap = on),
             TimelineOutput::SetGrid(tps) => self.set_prefs(|p| p.time_grid = TimeGrid::new(tps)),
+        }
+    }
+
+    /// Does what the timeline's animation menu asked, as one entry, or says
+    /// why it can't.
+    fn edit_animation(&mut self, ask: &AnimationAsk) {
+        let (Some(copy), Some(comp)) = (&self.copy, self.edited()) else { return };
+        let project = copy.document().project();
+        let new = AnimId::new();
+        let mut said = ask.held(project, comp);
+        let request = match ask.command(project, comp, new) {
+            Ok(command) => self.request(Entry::Do(command)),
+            Err(edit::AnimationError::Unchanged) => None,
+            Err(why) => {
+                said = Some(why.to_string());
+                None
+            }
+        };
+        match request {
+            Some(request) if ask.adds() => self.pending_animation = Some((request, comp, new)),
+            Some(_) => {}
+            // The menu shows what was asked for: put it back.
+            None => self.refresh_panels(),
+        }
+        if let Some(why) = said {
+            self.timeline.emit(TimelineMsg::SayAnimation(why.clone()));
+            self.status = why;
         }
     }
 
@@ -3013,6 +3049,13 @@ impl App {
                         {
                             self.picked_keys = keys;
                         }
+                        if let Some((_, comp, anim)) =
+                            self.pending_animation.take_if(|(pending, ..)| request == Some(*pending))
+                            && self.edited() == Some(comp)
+                        {
+                            self.playhead.pick(Some(anim));
+                            self.send_transport();
+                        }
                         if let (Some(before), Some(copy)) = (tracks, &self.copy) {
                             self.picked_keys.stepped(&before, copy.document().project());
                         }
@@ -3034,6 +3077,7 @@ impl App {
             }
             StageEvent::Rejected { request, reason } => {
                 self.pending_select.take_if(|(pending, ..)| *pending == request);
+                self.pending_animation.take_if(|(pending, ..)| *pending == request);
                 if self.pending_keys.take_if(|(pending, _)| *pending == request).is_some() {
                     self.timeline.emit(TimelineMsg::CancelDrag);
                 }
@@ -3290,6 +3334,8 @@ fn waits(msg: &AppMsg, held: bool) -> bool {
             | TimelineOutput::PickKeys(..)
             | TimelineOutput::MoveKeys { .. }
             | TimelineOutput::DeleteKeys
+            | TimelineOutput::PickAnimation(_)
+            | TimelineOutput::Animation(_)
             | TimelineOutput::KeysMenu { .. },
         ) => true,
         // Neither the grid nor stopping playback changes the document.
@@ -3315,7 +3361,9 @@ fn asks_for_menu(msg: &AppMsg) -> Option<bool> {
         // A click elsewhere ends a rename, or commits a field, and what it
         // asked for came first.
         AppMsg::Properties(_) => None,
-        AppMsg::Timeline(TimelineOutput::Layers(LayersOutput::Rename { .. })) => None,
+        AppMsg::Timeline(
+            TimelineOutput::Layers(LayersOutput::Rename { .. }) | TimelineOutput::Animation(_),
+        ) => None,
         // What the user does to the document or the selection.
         msg => waits(msg, false).then_some(false),
     }
@@ -3832,7 +3880,8 @@ mod tests {
             by: backstage_core::Time::ZERO,
         };
         let picked = TimelineOutput::PickKeys(backstage_core::AnimId::from_raw(1), Default::default());
-        for out in [moved, TimelineOutput::DeleteKeys, picked] {
+        let new = TimelineOutput::Animation(crate::animation_menu::AnimationAsk::New);
+        for out in [moved, TimelineOutput::DeleteKeys, picked, new] {
             assert!(waits(&AppMsg::Timeline(out), false), "in the order they were asked for");
         }
         assert!(!waits(&AppMsg::Timeline(TimelineOutput::KeysHeld(true)), false), "Escape needs it");

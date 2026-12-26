@@ -464,7 +464,7 @@ fn is_transform(property: Property) -> bool {
 
 /// The name a copy of `name` gets: the same if it's free, else "Eyes 2",
 /// "Eyes 3", …, counting on from a number it has.
-fn copy_name(taken: &HashSet<String>, name: &str) -> String {
+pub(crate) fn copy_name(taken: &HashSet<String>, name: &str) -> String {
     if !taken.contains(name) {
         return name.to_owned();
     }

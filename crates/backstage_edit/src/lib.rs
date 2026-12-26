@@ -5,6 +5,7 @@
 //!
 //! What a project *is* lives in `backstage_core`; this crate only changes one.
 
+mod animations;
 mod arrange;
 mod carve;
 mod combine;
@@ -16,6 +17,10 @@ mod keys;
 pub mod outline;
 mod region;
 
+pub use animations::{
+    AnimationError, MIN_DURATION, Timing, add_animation, duplicate_animation, remove_animation,
+    rename_animation, set_default_animation, shortest_duration, time_animation,
+};
 pub use arrange::{
     ArrangeError, Clip, Cost, Placed, Regrouped, Restack, copy_nodes, cut_nodes, duplicate_nodes,
     group_nodes, paste_nodes, put_back_nodes, restack, selectable_nodes, ungroup_nodes,

@@ -421,6 +421,22 @@ its milestone or "Later".
   Properties learned to key; at 600 ms all count. The cause isn't known; the
   field being shown again when each edit is committed is a suspect. Done:
   every press counts.
+- **An instance's animation can't be chosen** (noted 2026-12-26;
+  `Instance.time` in `backstage_core`, no field in
+  `backstage_tools/src/properties.rs`): which animation it plays, and whether
+  synced or on its own clock, stays as imported or written in code. Done:
+  Properties shows and edits them.
+- **Markers can't be edited** (noted 2026-12-26, `timeline.rs` in
+  `backstage_tools`): the timeline doesn't show an animation's markers, though
+  one can stop it being made shorter. Done: markers are shown, added, named,
+  moved, and removed there.
+- **An animation's end can't be dragged** (noted 2026-12-26, the ruler in
+  `backstage_tools/src/timeline.rs`): its duration is typed in the menu. Done:
+  dragging the end on the ruler sets it, with the same limit.
+- **`thousands_of_nodes_are_grouped_at_once` can take over its 3 s** (noted
+  2026-12-26, `arrange/group.rs` in `backstage_edit`): it took 3.3 to 4.5 s on
+  the dev host, on `main` too. Done: grouping is faster, or the test measures
+  something that doesn't depend on the machine's speed that day.
 - **Custom ease curves can't be made in the editor** (noted 2026-12-26,
   `keys.rs` in `backstage_tools`): the menus set hold, linear, and the three
   presets; a cubic Bézier in the file is kept and played. Done: a curve
@@ -721,7 +737,7 @@ on its own:
   - [x] **Group** and ungroup (EP-27), on Ctrl+G and Ctrl+Shift+G.
   - [x] **The menu itself.** Protocol v25; decisions in
     [ADR 0005's addendum](adr/0005-edit-state.md).
-- [ ] **Keys on the timeline** (moved up from "Later", 2026-12-18): the
+- [x] **Keys on the timeline** (moved up from "Later", 2026-12-18): the
   break clips, the ball's squash, and the backdrop's surge are animations,
   and the editor can only key a transform by dragging on the stage. Done:
   animations added, named, and timed; keys of any property (colour and
@@ -733,8 +749,11 @@ on its own:
     Properties adds or removes its key at the playhead, and editing a keyed
     one sets a key there, as stage drags do. A node's row expands to one row
     per keyed property, so one property's keys can be moved and eased alone.
-  - [ ] **Animations:** add, rename, delete, and time them, and choose the
-    default. One can't be made shorter than its last key or marker.
+  - [x] **Animations** (EP-30): add, duplicate, rename, delete, and time
+    them, and choose the default, in a menu beside the timeline's picker.
+    One can't be made shorter than its last key or marker. Protocol v26;
+    decisions in [ADR 0004](adr/0004-commands-and-document-authority.md),
+    section 8.
 - [ ] **Holes and the shape builder** (DE-5): click a hole to select,
   move, or delete it whole; drag across regions to join or remove them.
 - [ ] **The pressure brush** (DE-10): pen pressure in the protocol, tried on

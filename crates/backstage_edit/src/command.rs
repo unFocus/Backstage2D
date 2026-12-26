@@ -7,10 +7,10 @@
 //! `apply`, so replaying the same commands always gives the same project.
 //! See `docs/adr/0002-stage-process-isolation.md`.
 
-use backstage_core::animation::{Key, LoopMode, Property, Track};
+use backstage_core::animation::{Animation, Key, LoopMode, Property, Track};
 use backstage_core::id::{AnimId, AssetId, CompId, MaterialId, NodeId, StateId};
 use backstage_core::lighting::{Lighting, Material};
-use backstage_core::node::{Node, NodeFlags, NodeKind, Props};
+use backstage_core::node::{Node, NodeFlags, NodeKind, Props, TimeMode};
 use backstage_core::project::{Asset, Composition, Project, ProjectSettings, PublishSettings};
 use backstage_core::sound::SoundSource;
 use backstage_core::time::Time;
@@ -103,6 +103,23 @@ pub enum Command {
         looping: LoopMode,
         step: Option<Time>,
     },
+    AddAnimation {
+        comp: CompId,
+        id: AnimId,
+        animation: Box<Animation>,
+    },
+    /// Removes an animation that no instance names and that isn't its
+    /// composition's default.
+    RemoveAnimation {
+        comp: CompId,
+        anim: AnimId,
+    },
+    /// Chooses the animation that plays on instances that name none (`None`:
+    /// they stand still).
+    SetDefaultAnimation {
+        comp: CompId,
+        anim: Option<AnimId>,
+    },
     SetSettings(ProjectSettings),
     SetPublishSettings(PublishSettings),
     /// Adds a composition to the library. Its `id` is the key.
@@ -152,6 +169,10 @@ pub enum CommandError {
     MissingNode { comp: CompId, node: NodeId },
     #[error("{comp}: animation {anim} does not exist")]
     MissingAnimation { comp: CompId, anim: AnimId },
+    #[error("{comp}: animation {anim} already exists")]
+    AnimationExists { comp: CompId, anim: AnimId },
+    #[error("{comp}: animation {anim} is in use by {by}")]
+    AnimationInUse { comp: CompId, anim: AnimId, by: String },
     #[error("{comp}/{anim}: no {property:?} track for {node}")]
     MissingTrack { comp: CompId, anim: AnimId, node: NodeId, property: Property },
     #[error("{comp}/{anim}: no {property:?} key for {node} at {at}")]
@@ -397,6 +418,37 @@ impl Command {
                     step: std::mem::replace(&mut a.step, *step),
                 }
             }
+            AddAnimation { comp, id, animation } => {
+                let (comp, id) = (*comp, *id);
+                let c = composition_mut(project, comp)?;
+                if c.animations.contains_key(&id) {
+                    return Err(CommandError::AnimationExists { comp, anim: id });
+                }
+                c.animations.insert(id, Animation::clone(animation));
+                RemoveAnimation { comp, anim: id }
+            }
+            RemoveAnimation { comp, anim } => {
+                let (comp, anim) = (*comp, *anim);
+                let c = composition_mut(project, comp)?;
+                animation_mut(c, anim)?;
+                let by = if c.default_animation == Some(anim) {
+                    Some("its composition, as the default".to_owned())
+                } else {
+                    animation_user(project, comp, anim).map(|(c, node)| format!("node {node} in {c}"))
+                };
+                if let Some(by) = by {
+                    return Err(CommandError::AnimationInUse { comp, anim, by });
+                }
+                let removed = composition_mut(project, comp)?.animations.remove(&anim);
+                AddAnimation { comp, id: anim, animation: Box::new(removed.expect("checked above")) }
+            }
+            SetDefaultAnimation { comp, anim } => {
+                let c = composition_mut(project, *comp)?;
+                if let Some(anim) = *anim {
+                    animation_mut(c, anim)?;
+                }
+                SetDefaultAnimation { comp: *comp, anim: std::mem::replace(&mut c.default_animation, *anim) }
+            }
             SetSettings(settings) => SetSettings(std::mem::replace(&mut project.settings, *settings)),
             SetPublishSettings(publish) => {
                 SetPublishSettings(std::mem::replace(&mut project.publish, publish.clone()))
@@ -534,6 +586,9 @@ impl Touched {
             | SetNodeFlags { comp, .. }
             | RenameAnimation { comp, .. }
             | SetAnimationTiming { comp, .. }
+            | AddAnimation { comp, .. }
+            | RemoveAnimation { comp, .. }
+            | SetDefaultAnimation { comp, .. }
             | SetNodeKind { comp, .. } => {
                 self.comps.insert(*comp);
             }
@@ -570,6 +625,23 @@ fn composition_user(project: &Project, comp: CompId) -> Option<String> {
     project.compositions.values().filter(|c| c.id != comp).find_map(|c| {
         c.nodes.iter().find_map(|(&id, n)| match &n.kind {
             NodeKind::Instance(i) if i.comp == comp => Some(format!("node {id} in {}", c.id)),
+            _ => None,
+        })
+    })
+}
+
+/// An instance of `comp` that names its animation `anim`: the composition
+/// it's in, and its node. `None` if there is none.
+pub(crate) fn animation_user(project: &Project, comp: CompId, anim: AnimId) -> Option<(CompId, NodeId)> {
+    project.compositions.values().find_map(|c| {
+        c.nodes.iter().find_map(|(&id, n)| match &n.kind {
+            NodeKind::Instance(i) if i.comp == comp => {
+                let named = match i.time {
+                    TimeMode::Synced { animation, .. } => Some(animation),
+                    TimeMode::Free { animation } => animation,
+                };
+                (named == Some(anim)).then_some((c.id, id))
+            }
             _ => None,
         })
     })
@@ -640,12 +712,12 @@ fn node_mut(c: &mut Composition, node: NodeId) -> Result<&mut Node, CommandError
     c.nodes.get_mut(&node).ok_or(CommandError::MissingNode { comp, node })
 }
 
-fn animation_mut(c: &mut Composition, anim: AnimId) -> Result<&mut backstage_core::Animation, CommandError> {
+fn animation_mut(c: &mut Composition, anim: AnimId) -> Result<&mut Animation, CommandError> {
     let comp = c.id;
     c.animations.get_mut(&anim).ok_or(CommandError::MissingAnimation { comp, anim })
 }
 
-fn track_index(a: &backstage_core::Animation, node: NodeId, property: Property) -> Option<usize> {
+fn track_index(a: &Animation, node: NodeId, property: Property) -> Option<usize> {
     a.tracks.iter().position(|t| t.node == node && t.property == property)
 }
 
@@ -698,7 +770,7 @@ fn readd(c: &Composition, id: NodeId, parent: NodeId, index: usize, out: &mut Ve
 #[cfg(test)]
 mod tests {
     use super::{Command, Command::*, CommandError as E};
-    use backstage_core::animation::{Ease, Key, LoopMode, Property, Track, Value};
+    use backstage_core::animation::{Animation, Ease, Key, LoopMode, Property, Track, Value};
     use backstage_core::geom::Color;
     use backstage_core::id::{AnimId, AssetId, CompId, MaterialId, NodeId, SoundId};
     use backstage_core::lighting::{Lighting, Material};
@@ -1047,6 +1119,57 @@ mod tests {
             fails(RenameAnimation { comp: BALL, anim: no_anim, name: "x".into() }),
             E::MissingAnimation { .. }
         ));
+    }
+
+    #[test]
+    fn animations_are_added_removed_and_made_the_default() {
+        let id = AnimId::from_raw(0xa1);
+        let new = Animation::new("hop", Time::from_secs(1), LoopMode::Once);
+        let (p, inverse) = round_trip(AddAnimation { comp: BALL, id, animation: Box::new(new.clone()) });
+        assert_eq!(p.compositions[&BALL].animations[&id], new);
+        assert_eq!(inverse, RemoveAnimation { comp: BALL, anim: id });
+        round_trip_on(p, RemoveAnimation { comp: BALL, anim: id });
+
+        // Markers and tracks come back too.
+        let clear = SetDefaultAnimation { comp: STAGE, anim: None };
+        let remove = RemoveAnimation { comp: STAGE, anim: STAGE_MAIN };
+        let (p, _) = round_trip(Batch(vec![clear, remove]));
+        assert!(p.compositions[&STAGE].animations.is_empty());
+
+        for anim in [Some(BALL_SQUASH), None] {
+            let (p, _) = round_trip(SetDefaultAnimation { comp: BALL, anim });
+            assert_eq!(p.compositions[&BALL].default_animation, anim);
+        }
+    }
+
+    #[test]
+    fn animations_that_cant_be_added_or_removed() {
+        let new = |duration| Box::new(Animation::new("hop", duration, LoopMode::Once));
+        let id = AnimId::from_raw(0xa1);
+        assert!(matches!(
+            fails(AddAnimation { comp: BALL, id: BALL_SQUASH, animation: new(Time::from_secs(1)) }),
+            E::AnimationExists { .. }
+        ));
+        assert!(matches!(fails(AddAnimation { comp: BALL, id, animation: new(Time::ZERO) }), E::Invalid(_)));
+        assert!(matches!(fails(RemoveAnimation { comp: BALL, anim: id }), E::MissingAnimation { .. }));
+        assert!(matches!(
+            fails(SetDefaultAnimation { comp: BALL, anim: Some(STAGE_MAIN) }),
+            E::MissingAnimation { .. }
+        ));
+        let in_use = |p, anim| match fails_on(p, RemoveAnimation { comp: BALL, anim }) {
+            E::AnimationInUse { by, .. } => by,
+            e => panic!("expected in use, got {e}"),
+        };
+        assert!(in_use(sample::bounce(), BALL_BOUNCE).contains("default"));
+        // A free ball starts with one, and the synced one plays the other,
+        // default or not.
+        let mut p = sample::bounce();
+        p.compositions.get_mut(&BALL).unwrap().default_animation = None;
+        let free = p.compositions.get_mut(&STAGE).unwrap().nodes.get_mut(&FREE_BALL).unwrap();
+        let NodeKind::Instance(i) = &mut free.kind else { panic!("an instance") };
+        i.time = TimeMode::Free { animation: Some(BALL_SQUASH) };
+        assert!(in_use(p.clone(), BALL_BOUNCE).contains(&SYNCED_BALL.to_string()));
+        assert!(in_use(p, BALL_SQUASH).contains(&FREE_BALL.to_string()));
     }
 
     #[test]

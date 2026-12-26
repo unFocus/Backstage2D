@@ -1,7 +1,7 @@
 //! Random edits, shared by unit tests.
 
 use crate::command::{Command, Command::*};
-use backstage_core::animation::{Ease, Key, LoopMode, Property, Value, ValueKind};
+use backstage_core::animation::{Animation, Ease, Key, LoopMode, Property, Value, ValueKind};
 use backstage_core::id::{AnimId, AssetId, CompId, NodeId};
 use backstage_core::node::{Instance, Node, NodeFlags, NodeKind, Props, TimeMode};
 use backstage_core::project::{Asset, AssetKind, Composition, Project};
@@ -52,7 +52,7 @@ pub fn pick(p: &Project, seed: &Seed) -> Command {
     };
     let children = c.nodes[&other].children.len();
     let assets: Vec<_> = p.assets.keys().copied().collect();
-    match which % 19 {
+    match which % 22 {
         0 => SetRest { comp, node, rest: Props::at(x, -x) },
         1 => SetKey { comp, anim, node, property, key: Key::new(at, value, Ease::Linear) },
         2 => {
@@ -175,6 +175,15 @@ pub fn pick(p: &Project, seed: &Seed) -> Command {
             });
             SetSceneLighting { scene, lighting }
         }
+        18 => {
+            // Fixed IDs, so later picks find them; some are taken.
+            let id = AnimId::from_raw(0x00a1_0000 + n[1] as u64 % 4);
+            let mut animation = Animation::new(format!("a{}", n[3]), duration, LoopMode::Once);
+            animation.tracks = tracks.to_vec();
+            AddAnimation { comp, id, animation: Box::new(animation) }
+        }
+        19 => RemoveAnimation { comp, anim },
+        20 => SetDefaultAnimation { comp, anim: (n[3] % 3 != 0).then_some(anim) },
         _ => SetAnimationTiming {
             comp,
             anim,

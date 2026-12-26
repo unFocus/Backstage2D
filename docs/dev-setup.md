@@ -213,6 +213,8 @@ starts, the files of any owner whose lock is free (a process that died).
   removes the one there. Right-click it to make the value there the rest
   value. Editing a property that has keys sets one at the playhead.
 - **Escape:** cancel a drag on the stage or of keys, or else clear the selection.
+- **⋮** beside the timeline's animation picker names, times, adds, and
+  deletes animations, and chooses the default.
 - **F2** or a double-click renames a row in the timeline's outliner.
 - **Double-click** a composition in the Library, or an instance on the stage (with the
   Select tool) or in the timeline's outliner, to edit that composition; the breadcrumb over the stage goes back.

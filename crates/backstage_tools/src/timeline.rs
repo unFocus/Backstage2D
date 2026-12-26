@@ -9,6 +9,7 @@
 //! scrubbing and what's done to keys to the app; the outliner's own outputs
 //! pass through.
 
+use crate::animation_menu::{AnimationAsk, AnimationMenu, AnimationMenuModel, AnimationMenuMsg};
 use crate::context_menu;
 use crate::delete_key::DeleteKey;
 use crate::layers::{Layers, LayersModel, LayersMsg, LayersOutput};
@@ -69,6 +70,10 @@ pub struct TimelineModel {
     pub animations: Vec<(AnimId, String)>,
     /// The one shown, if the composition has any.
     pub animation: Option<AnimId>,
+    /// The one that plays on instances that name none.
+    pub default: Option<AnimId>,
+    /// The shown one, for the menu that edits it.
+    pub menu: Option<AnimationMenuModel>,
     pub duration: Time,
     pub looping: LoopMode,
     pub rows: Vec<Row>,
@@ -89,6 +94,8 @@ impl Default for TimelineModel {
         Self {
             animations: Vec::new(),
             animation: None,
+            default: None,
+            menu: None,
             duration: Time::ZERO,
             looping: LoopMode::Once,
             rows: Vec::new(),
@@ -121,10 +128,12 @@ impl TimelineModel {
         };
         let Some(comp) = project.compositions.get(&comp) else { return model };
         model.animations = comp.animations.iter().map(|(id, a)| (*id, a.name.clone())).collect();
+        model.default = comp.default_animation;
         model.locked = locked_nodes(comp);
         let anim = animation.and_then(|id| Some((id, comp.animations.get(&id)?)));
         if let Some((id, anim)) = anim {
             model.animation = Some(id);
+            model.menu = Some(AnimationMenuModel::build(comp, id, anim));
             model.duration = anim.duration;
             model.looping = anim.looping;
         }
@@ -147,6 +156,12 @@ impl TimelineModel {
             model.rows.push(Row { node: row.node, property: row.property, keys, each, summary });
         }
         model
+    }
+
+    /// What the picker lists: the default is marked.
+    fn picker(&self) -> Vec<String> {
+        let mark = |id| if self.default == Some(id) { " (default)" } else { "" };
+        self.animations.iter().map(|(id, name)| format!("{name}{}", mark(*id))).collect()
     }
 }
 
@@ -370,6 +385,16 @@ impl Playhead {
         *self = Self { composition: self.composition, ..Self::new(animation) };
     }
 
+    /// Keeps a paused playhead inside `anim`, which may have been made
+    /// shorter: whether it had to move.
+    pub fn keep_inside(&mut self, anim: &Animation) -> bool {
+        let outside = matches!(self.state, PlayState::Paused(t) if t > anim.duration);
+        if outside {
+            self.state = PlayState::Paused(anim.duration);
+        }
+        outside
+    }
+
     /// The stage's copy of this transport.
     pub fn message(&self, now: Instant) -> ToStage {
         ToStage::Transport {
@@ -423,6 +448,7 @@ pub struct Timeline {
     area: gtk::DrawingArea,
     drag: Option<Drag>,
     layers: Controller<Layers>,
+    menu: Controller<AnimationMenu>,
     /// Set while the view refreshes its widgets, so the signals that
     /// refresh emits (a replaced list resets its dropdown to the first
     /// item) never become edits.
@@ -432,6 +458,8 @@ pub struct Timeline {
 #[derive(Debug)]
 pub enum TimelineMsg {
     SetModel(TimelineModel),
+    /// Why the animation menu didn't do all that was asked.
+    SayAnimation(String),
     SetLayers(LayersModel),
     /// Local time within the shown animation.
     SetPlayhead(Time),
@@ -465,6 +493,7 @@ pub enum TimelineMsg {
     SnapToggled(bool),
     GridSelected(u32),
     KeysToggled(bool),
+    Animation(AnimationAsk),
     Layers(LayersOutput),
 }
 
@@ -473,6 +502,8 @@ pub enum TimelineOutput {
     Scrub(Time),
     TogglePlay,
     PickAnimation(AnimId),
+    /// Add, change, or delete an animation.
+    Animation(AnimationAsk),
     SetSnap(bool),
     SetGrid(u32),
     /// Show or hide the key area.
@@ -505,7 +536,7 @@ pub struct TimelineWidgets {
     grid: gtk::DropDown,
     keys: gtk::ToggleButton,
     /// Hidden with the key area.
-    timing: [gtk::Widget; 5],
+    timing: [gtk::Widget; 6],
     /// The outliner and the key area.
     body: gtk::Paned,
 }
@@ -595,6 +626,7 @@ impl SimpleComponent for Timeline {
         let layers = Layers::builder()
             .launch((Box::new(move || a.queue_draw()), delete_key))
             .forward(sender.input_sender(), TimelineMsg::Layers);
+        let menu = AnimationMenu::builder().launch(()).forward(sender.input_sender(), TimelineMsg::Animation);
         let model = Timeline {
             drawn,
             playing: false,
@@ -603,6 +635,7 @@ impl SimpleComponent for Timeline {
             area: area.clone(),
             drag: None,
             layers,
+            menu,
             quiet: Rc::default(),
         };
 
@@ -628,6 +661,8 @@ impl SimpleComponent for Timeline {
         play.connect_clicked(move |_| s.input(TimelineMsg::PlayClicked));
         let animations = gtk::DropDown::from_strings(&[]);
         animations.set_tooltip_text(Some("Animation"));
+        // Its menu beside it stays put for all but long names.
+        animations.set_width_request(170);
         let (s, q) = (sender.clone(), model.quiet.clone());
         animations.connect_selected_notify(move |d| {
             if !q.get() {
@@ -659,6 +694,7 @@ impl SimpleComponent for Timeline {
             keys.upcast_ref(),
             play.upcast_ref(),
             animations.upcast_ref(),
+            model.menu.widget().upcast_ref(),
             time.upcast_ref(),
             snap.upcast_ref(),
             grid.upcast_ref(),
@@ -742,6 +778,7 @@ impl SimpleComponent for Timeline {
         let timing = [
             play.clone().upcast(),
             animations.clone().upcast(),
+            model.menu.widget().clone().upcast(),
             time.clone().upcast(),
             snap.clone().upcast(),
             grid.clone().upcast(),
@@ -764,6 +801,7 @@ impl SimpleComponent for Timeline {
                 if held && self.drag.is_none() {
                     let _ = sender.output(TimelineOutput::KeysHeld(false));
                 }
+                self.menu.emit(AnimationMenuMsg::Show(model.menu.clone()));
                 drawn.model = model;
                 match &self.drag {
                     // The app may not have heard of the press yet.
@@ -771,6 +809,7 @@ impl SimpleComponent for Timeline {
                     _ => drawn.moved = Time::ZERO,
                 }
             }
+            TimelineMsg::SayAnimation(why) => self.menu.emit(AnimationMenuMsg::Say(why)),
             TimelineMsg::SetLayers(model) => self.layers.emit(LayersMsg::SetModel(model)),
             TimelineMsg::SetPlayhead(t) => drawn.playhead = t,
             TimelineMsg::SetPlaying(playing) => self.playing = playing,
@@ -810,6 +849,9 @@ impl SimpleComponent for Timeline {
                     let _ = sender.output(TimelineOutput::SetHideKeys(!shown));
                 }
             }
+            TimelineMsg::Animation(ask) => {
+                let _ = sender.output(TimelineOutput::Animation(ask));
+            }
             TimelineMsg::Layers(out) => {
                 let _ = sender.output(TimelineOutput::Layers(out));
             }
@@ -837,7 +879,8 @@ impl SimpleComponent for Timeline {
         widgets.play.set_sensitive(model.animation.is_some());
 
         // Rebuilding the lists re-selects: `quiet` keeps that from editing.
-        let names: Vec<&str> = model.animations.iter().map(|(_, n)| n.as_str()).collect();
+        let names = model.picker();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
         if list_strings(&widgets.animations) != names {
             widgets.animations.set_model(Some(&gtk::StringList::new(&names)));
         }
@@ -992,7 +1035,7 @@ fn row_spans(list: &gtk::ListBox, area: &gtk::DrawingArea, n: usize) -> Vec<(f64
         .collect()
 }
 
-fn list_strings(dropdown: &gtk::DropDown) -> Vec<String> {
+pub(crate) fn list_strings(dropdown: &gtk::DropDown) -> Vec<String> {
     let Some(list) = dropdown.model().and_downcast::<gtk::StringList>() else { return Vec::new() };
     (0..list.n_items()).filter_map(|i| list.string(i)).map(|s| s.to_string()).collect()
 }
@@ -1459,6 +1502,33 @@ mod tests {
         playhead.seek(squash.duration);
         playhead.play(Some(squash), t0);
         assert_eq!(playhead.clock(t0), Time::ZERO);
+    }
+
+    #[test]
+    fn a_shortened_animation_keeps_the_playhead_inside() {
+        let mut project = sample::bounce();
+        let main = project.compositions.get_mut(&STAGE).unwrap().animations.get_mut(&STAGE_MAIN).unwrap();
+        let mut playhead = Playhead::new(Some(STAGE_MAIN));
+        playhead.seek(main.duration);
+        assert!(!playhead.keep_inside(main));
+        main.duration = Time::from_secs(1);
+        assert!(playhead.keep_inside(main));
+        assert_eq!(playhead.clock(Instant::now()), Time::from_secs(1));
+        // The clock of one that's playing counts past the end anyway.
+        let t0 = Instant::now();
+        playhead.play(Some(main), t0);
+        assert!(!playhead.keep_inside(main));
+    }
+
+    #[test]
+    fn the_picker_marks_the_default() {
+        let mut project = sample::bounce();
+        assert_eq!(build(&project, Some(STAGE_MAIN)).picker(), ["main (default)"]);
+        project.compositions.get_mut(&STAGE).unwrap().default_animation = None;
+        let model = build(&project, Some(STAGE_MAIN));
+        assert_eq!(model.picker(), ["main"]);
+        assert_eq!(model.menu.unwrap().id, STAGE_MAIN);
+        assert_eq!(build(&project, None).menu, None);
     }
 
     #[test]

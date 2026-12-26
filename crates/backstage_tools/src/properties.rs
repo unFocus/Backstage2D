@@ -1975,15 +1975,20 @@ pub(crate) fn spin(min: f64, max: f64, step: f64, digits: u32) -> gtk::SpinButto
 }
 
 /// Gives the stage the focus: a field left commits what was typed, and
-/// plain keys are shortcuts again.
+/// plain keys are shortcuts again. In a menu that takes the focus, the menu
+/// gets it instead: it's still open.
 fn leave_field(field: &impl IsA<gtk::Widget>) {
+    let menu = field.ancestor(gtk::Popover::static_type()).filter(|menu| menu.is_focusable());
+    if menu.is_some_and(|menu| menu.grab_focus()) {
+        return;
+    }
     let _ = field.activate_action(crate::app::FOCUS_STAGE, None);
 }
 
 /// Has `entry` call `commit` when it's left, which Enter does too. Only
 /// then: committing on Enter as well would send the edit twice, before the
 /// stage has answered the first.
-fn commit_on_leave(entry: &gtk::Entry, commit: impl Fn() + 'static) {
+pub(crate) fn commit_on_leave(entry: &gtk::Entry, commit: impl Fn() + 'static) {
     entry.connect_activate(leave_field);
     let focus = gtk::EventControllerFocus::new();
     focus.connect_leave(move |_| commit());
@@ -2025,7 +2030,7 @@ pub(crate) fn escape_leaves_fields() -> gtk::EventControllerKey {
 
 /// A switch. Pressing one doesn't take the focus, so a number being typed in
 /// another field would be shown over when the switch's edit comes back.
-fn switch() -> gtk::Switch {
+pub(crate) fn switch() -> gtk::Switch {
     let switch = gtk::Switch::new();
     on_press(&switch, commit_typing);
     switch
@@ -2033,7 +2038,7 @@ fn switch() -> gtk::Switch {
 
 /// Shows `on`. A click takes effect only once the switch has slid across, and
 /// setting it, even to what it is, would stop it on the way.
-fn show_switch(switch: &gtk::Switch, on: bool) {
+pub(crate) fn show_switch(switch: &gtk::Switch, on: bool) {
     if switch.is_active() != on {
         switch.set_active(on);
     }

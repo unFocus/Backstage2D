@@ -208,6 +208,22 @@ growing there.
 - **It's `MIT OR Apache-2.0`** (ADR 0014), as the code was in core:
   `backstage_protocol` is permissive and depends on it.
 
+### 8. Animations are added, removed, and made the default (added 2026-12-26)
+`AddAnimation`, `RemoveAnimation`, and `SetDefaultAnimation` join
+`RenameAnimation` and `SetAnimationTiming`.
+
+- **Removal is refused while an instance names the animation, or it's the
+  default,** as for compositions, assets, and materials. The editor's Delete
+  clears the default first, in the same entry, and doesn't promote another.
+  An animation only game code names can't be seen, so it can be deleted.
+- **A new animation is never made the default,** even a composition's first:
+  that would start it on every instance that names none. The brick breaker's
+  bricks have a break clip and no default, so that they stand still.
+- **Shortening stops at the last key or marker.** Keys are never dropped or
+  scaled to fit; the command itself refuses, by validation.
+- **The editor keeps names unique within a composition,** since games look
+  animations up by name. Files may still repeat them, and the first by ID wins.
+
 ## Consequences
 - **Every future editing feature only produces entries:** timeline and
   property panels (M3), on-stage drags (M4), and Save. Undo, crash

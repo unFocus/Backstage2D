@@ -4,6 +4,7 @@
 //! separate `backstage_stage` process. See `docs/adr/0001-gui-framework.md`
 //! and `docs/adr/0002-stage-process-isolation.md`.
 
+pub mod animation_menu;
 pub mod app;
 pub mod appearance;
 mod arrange;
