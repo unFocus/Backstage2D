@@ -1,5 +1,5 @@
 //! Copying nodes, putting the copies back, and changing the order nodes are
-//! drawn in (EP-25). Each edit is one command.
+//! drawn in (EP-26), and grouping them (EP-27). Each edit is one command.
 
 use crate::command::Command;
 use crate::edit::{At, batch, remove_nodes};
@@ -16,7 +16,11 @@ use backstage_core::time::Time;
 use glam::{Affine2, Mat2};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-/// Why nodes can't be copied, pasted, or moved in the order, as the status
+mod group;
+
+pub use group::{LostKeys, Regrouped, group_nodes, ungroup_nodes};
+
+/// Why nodes can't be copied, pasted, grouped, or moved in the order, as the status
 /// line says it (which has room for about 40 letters).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ArrangeError {
@@ -32,6 +36,8 @@ pub enum ArrangeError {
     InsideItself(String),
     #[error("The group it would go in has no size")]
     Flat,
+    #[error("No group is selected")]
+    NoGroup,
     #[error("Something it uses is gone: copy it again")]
     Gone,
 }
@@ -428,7 +434,7 @@ fn regrouped(t: &Transform, to_group: Affine2) -> Transform {
     let whole = to_group.matrix2 * local_matrix(t).matrix2;
     // A group only moved leaves the node's numbers as they were typed; one
     // scaled to nothing has no other numbers to find.
-    if to_group.matrix2.abs_diff_eq(Mat2::IDENTITY, 1e-6) || whole.determinant().abs() < 1e-12 {
+    if only_moves(to_group) || whole.determinant().abs() < 1e-12 {
         return Transform { position, ..*t };
     }
     // Rotation, then skew along x, then scale. A flip along x stays one.
@@ -444,6 +450,11 @@ fn regrouped(t: &Transform, to_group: Affine2) -> Transform {
         skew: Vec2::new(if skew.abs() < 1e-3 { 0.0 } else { skew }, 0.0),
         pivot: t.pivot,
     }
+}
+
+/// Whether `m` neither turns, scales, nor skews.
+fn only_moves(m: Affine2) -> bool {
+    m.matrix2.abs_diff_eq(Mat2::IDENTITY, 1e-6)
 }
 
 fn is_transform(property: Property) -> bool {
@@ -578,10 +589,10 @@ mod tests {
     use backstage_core::node::Instance;
     use backstage_core::sample::{self, ids::*};
 
-    const GROUP: NodeId = NodeId::from_raw(0x00aa_0001);
+    pub(super) const GROUP: NodeId = NodeId::from_raw(0x00aa_0001);
     const TEN: Vec2 = Vec2::splat(10.0);
 
-    fn at(secs: i64) -> At {
+    pub(super) fn at(secs: i64) -> At {
         At { anim: None, clock: Time::from_secs(secs) }
     }
 
@@ -594,7 +605,7 @@ mod tests {
     }
 
     /// Applies `command` and checks that undoing it restores the project.
-    fn applied(project: &Project, command: &Command) -> Project {
+    pub(super) fn applied(project: &Project, command: &Command) -> Project {
         let mut edited = project.clone();
         let inverse = command.apply(&mut edited).unwrap();
         edited.validate().unwrap();
@@ -604,29 +615,29 @@ mod tests {
         edited
     }
 
-    fn node_mut(p: &mut Project, node: NodeId) -> &mut Node {
+    pub(super) fn node_mut(p: &mut Project, node: NodeId) -> &mut Node {
         p.compositions.get_mut(&STAGE).unwrap().nodes.get_mut(&node).unwrap()
     }
 
-    fn node(p: &Project, comp: CompId, node: NodeId) -> &Node {
+    pub(super) fn node(p: &Project, comp: CompId, node: NodeId) -> &Node {
         &p.compositions[&comp].nodes[&node]
     }
 
-    fn children(p: &Project, parent: NodeId) -> &[NodeId] {
+    pub(super) fn children(p: &Project, parent: NodeId) -> &[NodeId] {
         &node(p, STAGE, parent).children
     }
 
-    fn track(p: &Project, node: NodeId, property: Property) -> Option<&Track> {
+    pub(super) fn track(p: &Project, node: NodeId, property: Property) -> Option<&Track> {
         p.compositions[&STAGE].animations.values().find_map(|a| a.track(node, property))
     }
 
-    fn world_of(p: &Project, comp: CompId, at: &At, node: NodeId) -> Affine2 {
+    pub(super) fn world_of(p: &Project, comp: CompId, at: &At, node: NodeId) -> Affine2 {
         evaluate_from(p, &at.state(comp), comp, at.clock).nodes[&node].world
     }
 
     /// The sample with the eyes and the synced ball in a turned, scaled, and
     /// flipped group on top.
-    fn grouped() -> Project {
+    pub(super) fn grouped() -> Project {
         let mut p = sample::bounce();
         let mut group = Node::new("group", NodeKind::Group).with_children(vec![EYES, SYNCED_BALL]);
         group.rest.transform = Transform {
@@ -639,6 +650,19 @@ mod tests {
         node_mut(&mut p, STAGE_ROOT).children = vec![GROUND, FREE_BALL, GROUP];
         p.validate().unwrap();
         p
+    }
+
+    /// The sample with 2,000 more shapes, and all there is to select.
+    pub(super) fn crowd() -> (Project, Vec<NodeId>) {
+        let mut p = sample::bounce();
+        let c = p.compositions.get_mut(&STAGE).unwrap();
+        for i in 0..2000 {
+            let id = NodeId::from_raw(0x00cc_0000 + i);
+            c.nodes.insert(id, Node::new(format!("n{i}"), c.nodes[&GROUND].kind.clone()));
+            c.nodes.get_mut(&STAGE_ROOT).unwrap().children.push(id);
+        }
+        let all = selectable_nodes(&p, STAGE, &at(0));
+        (p, all)
     }
 
     fn with_title(mut p: Project) -> Project {
@@ -931,14 +955,7 @@ mod tests {
 
     #[test]
     fn thousands_of_nodes_are_copied_at_once() {
-        let mut p = sample::bounce();
-        let c = p.compositions.get_mut(&STAGE).unwrap();
-        for i in 0..2000 {
-            let id = NodeId::from_raw(0x00cc_0000 + i);
-            c.nodes.insert(id, Node::new(format!("n{i}"), c.nodes[&GROUND].kind.clone()));
-            c.nodes.get_mut(&STAGE_ROOT).unwrap().children.push(id);
-        }
-        let all = selectable_nodes(&p, STAGE, &at(0));
+        let (mut p, all) = crowd();
         let start = std::time::Instant::now();
         let made = duplicate_nodes(&p, STAGE, &at(0), &all, TEN, &mut ids()).unwrap();
         made.command.apply(&mut p).unwrap();

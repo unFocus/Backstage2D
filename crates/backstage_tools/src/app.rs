@@ -1521,7 +1521,18 @@ impl App {
             Arrange::Cut | Arrange::Duplicate | Arrange::Restack(_) => {
                 self.stage_ready && !self.selection.is_empty()
             }
+            Arrange::Group => self.stage_ready && !self.selection.is_empty(),
+            Arrange::Ungroup => self.stage_ready && self.group_selected(),
         }
+    }
+
+    fn group_selected(&self) -> bool {
+        let project = self.copy.as_ref().map(|copy| copy.document().project());
+        let comp = project.zip(self.edited()).and_then(|(p, comp)| p.compositions.get(&comp));
+        comp.is_some_and(|c| {
+            let group = |id| c.nodes.get(id).is_some_and(|n| matches!(n.kind, NodeKind::Group));
+            self.selection.iter().any(group)
+        })
     }
 
     /// Does an Edit menu command, as one entry at most, or says why it
@@ -1584,6 +1595,10 @@ impl App {
                 self.status = arrange::restacked(how).into();
                 self.submit(Entry::Do(command));
             }),
+            Arrange::Group => edit::group_nodes(project, comp, &at, selection, NodeId::new())
+                .map(|made| self.submit_regrouped("Grouped", comp, made)),
+            Arrange::Ungroup => edit::ungroup_nodes(project, comp, &at, selection)
+                .map(|made| self.submit_regrouped("Ungrouped", comp, made)),
         };
         if let Err(why) = done {
             self.status = why.to_string();
@@ -1593,9 +1608,19 @@ impl App {
     /// Submits new nodes, to be selected once they're there.
     fn submit_placed(&mut self, verb: &str, comp: CompId, placed: edit::Placed) {
         self.status = arrange::said(verb, placed.nodes.len());
+        self.submit_and_select(comp, placed.command, placed.nodes);
+    }
+
+    /// Submits a new group, or what was in old ones, to be selected then.
+    fn submit_regrouped(&mut self, verb: &str, comp: CompId, made: edit::Regrouped) {
+        self.status = arrange::regrouped(verb, made.lost);
+        self.submit_and_select(comp, made.command, made.nodes);
+    }
+
+    fn submit_and_select(&mut self, comp: CompId, command: edit::Command, nodes: Vec<NodeId>) {
         self.inspected = None;
-        let request = self.request(Entry::Do(placed.command));
-        self.pending_select = request.map(|request| (request, comp, placed.nodes));
+        let request = self.request(Entry::Do(command));
+        self.pending_select = request.map(|request| (request, comp, nodes));
     }
 
     /// Sends something the stage may answer with an edit or a pick.
@@ -3103,6 +3128,7 @@ fn edit_menu_sections(macos: bool) -> Vec<Vec<(&'static str, &'static str)>> {
         vec![("Undo", "win.undo"), ("Redo", "win.redo")],
         listed(&arrange::CLIPBOARD),
         listed(&arrange::STACKING),
+        listed(&arrange::GROUPING),
         COMBINE_ITEMS.to_vec(),
     ];
     if macos {
@@ -3542,6 +3568,7 @@ mod tests {
                     ("Send Backward".into(), "win.send-backward".into()),
                     ("Send to Back".into(), "win.send-to-back".into()),
                 ],
+                vec![("Group".into(), "win.group".into()), ("Ungroup".into(), "win.ungroup".into())],
                 COMBINE_ITEMS.map(|(l, a)| (l.into(), a.into())).to_vec(),
                 vec![("Delete".into(), "selection.delete".into())],
             ]
@@ -3608,7 +3635,8 @@ mod tests {
         assert_eq!(accel(0, 0), Some(primary_accel(false, "z")));
         assert_eq!(accel(1, 3), Some(primary_accel(false, "d")), "Duplicate");
         assert_eq!(accel(2, 0), Some(primary_accel(true, "bracketright")), "Bring to Front");
-        assert_eq!(accel(3, 0).as_deref(), Some("<Shift>Delete"), "Cut Out");
+        assert_eq!(accel(3, 1), Some(primary_accel(true, "g")), "Ungroup");
+        assert_eq!(accel(4, 0).as_deref(), Some("<Shift>Delete"), "Cut Out");
         let view = bar.item_link(2, "submenu").expect("View submenu");
         assert_eq!(
             collect_sections(&view),

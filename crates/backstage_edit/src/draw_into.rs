@@ -110,13 +110,32 @@ struct Target<'p> {
 
 /// An upright box: its two corners. With nothing in it, it meets no other.
 #[derive(Debug, Clone, Copy)]
-struct Bounds(Vec2, Vec2);
+pub(crate) struct Bounds(Vec2, Vec2);
 
 impl Bounds {
+    pub const EMPTY: Self = Self(Vec2::INFINITY, Vec2::NEG_INFINITY);
+
+    pub fn at(p: Vec2) -> Self {
+        Self(p, p)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        !self.0.cmple(self.1).all()
+    }
+
+    pub fn union(self, other: Self) -> Self {
+        Self(self.0.min(other.0), self.1.max(other.1))
+    }
+
+    /// The middle of one that isn't empty.
+    pub fn middle(&self) -> Vec2 {
+        self.0.midpoint(self.1)
+    }
+
     /// Around the points and handles of `paths` through `to`, and their
     /// strokes if `strokes`: never too small.
-    fn of<'a>(paths: impl Iterator<Item = &'a StyledPath>, to: Affine2, strokes: bool) -> Self {
-        let mut all = Self(Vec2::INFINITY, Vec2::NEG_INFINITY);
+    pub fn of<'a>(paths: impl Iterator<Item = &'a StyledPath>, to: Affine2, strokes: bool) -> Self {
+        let mut all = Self::EMPTY;
         for path in paths {
             let reach = path.stroke.as_ref().filter(|_| strokes).map_or(0.0, |s| {
                 let join = if s.join == LineJoin::Miter { s.miter_limit.max(1.0) } else { 1.0 };

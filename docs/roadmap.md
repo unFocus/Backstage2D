@@ -411,6 +411,11 @@ its milestone or "Later".
   stage's doesn't, so a ball from the stage's middle lands far from the
   Blinker's eye. It's selected, but not seen. Done: a paste that would be
   outside the view goes to its middle.
+- **A new group's pivot ignores the size of text, bitmaps, and instances**
+  (noted 2026-12-25; `bounds` in `backstage_edit/src/arrange/group.rs`): that
+  crate can measure only paths, so the others count as their pivot points,
+  and a group of them may turn about a point off its middle. Done: the pivot
+  is the middle of the box the stage draws around the group.
 - **Pasting between projects** (noted 2026-12-25): the clipboard
   (`backstage_tools/src/arrange.rs`) empties when another project opens. Done:
   what the nodes use (materials, assets, compositions) comes with them.
@@ -690,7 +695,7 @@ on its own:
   and also reachable without the menu.
   - [x] **Cut, copy, paste, duplicate, select all, and stacking order**
     (EP-26), in the Edit menu and on keys.
-  - [ ] **Group** and ungroup.
+  - [x] **Group** and ungroup (EP-27), on Ctrl+G and Ctrl+Shift+G.
   - [ ] **The menu itself.**
 - [ ] **Keys on the timeline** (moved up from "Later", 2026-12-18): the
   break clips, the ball's squash, and the backdrop's surge are animations,

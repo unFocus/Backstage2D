@@ -1,9 +1,9 @@
-//! The Edit menu's Cut, Copy, Paste, Duplicate, Select All, and stacking
-//! commands (EP-25): their names and keys, and the editor's clipboard. What
+//! The Edit menu's Cut, Copy, Paste, Duplicate, Select All, stacking,
+//! Group, and Ungroup commands (EP-26, EP-27): their names and keys, and the editor's clipboard. What
 //! they do to the document is in `backstage_edit`.
 
 use backstage_core::Vec2;
-use backstage_edit::{Clip, Restack};
+use backstage_edit::{Clip, LostKeys, Restack};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Arrange {
@@ -13,6 +13,8 @@ pub enum Arrange {
     Duplicate,
     SelectAll,
     Restack(Restack),
+    Group,
+    Ungroup,
 }
 
 /// A command as the Edit menu lists it.
@@ -61,8 +63,13 @@ pub const STACKING: [Item; 4] = [
         .with_shift("braceleft"),
 ];
 
+pub const GROUPING: [Item; 2] = [
+    item(Arrange::Group, "Group", "win.group", "g"),
+    item(Arrange::Ungroup, "Ungroup", "win.ungroup", "g").with_shift("G"),
+];
+
 pub fn items() -> impl Iterator<Item = &'static Item> {
-    CLIPBOARD.iter().chain(&STACKING)
+    CLIPBOARD.iter().chain(&STACKING).chain(&GROUPING)
 }
 
 /// How far each copy is from the last, in stage units along both axes.
@@ -120,6 +127,15 @@ pub fn restacked(how: Restack) -> &'static str {
     }
 }
 
+/// `verb` ("Ungrouped"), and what it cost.
+pub fn regrouped(verb: &str, lost: Option<LostKeys>) -> String {
+    match lost {
+        None => verb.to_owned(),
+        Some(LostKeys::Motion) => format!("{verb}: some motion keys are gone"),
+        Some(LostKeys::Group) => format!("{verb}: its animation is gone"),
+    }
+}
+
 /// `verb` ("Copied"), and how many if several.
 pub fn said(verb: &str, count: usize) -> String {
     if count == 1 { verb.to_owned() } else { format!("{verb} {count} items") }
@@ -164,7 +180,7 @@ mod tests {
     fn every_command_has_its_own_action_and_key() {
         let actions: BTreeSet<_> = items().map(|i| i.action).collect();
         let keys: BTreeSet<_> = items().map(|i| (i.key, i.shift)).collect();
-        assert_eq!((actions.len(), keys.len()), (9, 9));
+        assert_eq!((actions.len(), keys.len()), (11, 11));
         assert!(actions.iter().all(|a| a.starts_with("win.")));
     }
 }

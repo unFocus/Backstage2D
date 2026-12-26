@@ -237,6 +237,8 @@ starts, the files of any owner whose lock is free (a process that died).
   first three and Ctrl+A act on the text.
 - **Ctrl+] / Ctrl+[** (⌘ on macOS): bring the selection forward or send it
   back one place; with **Shift**, all the way to the front or back.
+- **Ctrl+G** (⌘ on macOS): groups the selection. **Ctrl+Shift+G** takes the
+  selected groups apart. The status line says if that cost any keys.
 - **Shift+Delete** (Edit → Cut Out): deletes the selected shapes and leaves
   a hole in the shapes under them, in the same group. Union, Subtract, and
   Intersect are in the Edit menu too.

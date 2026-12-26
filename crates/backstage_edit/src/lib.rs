@@ -16,8 +16,8 @@ pub mod outline;
 mod region;
 
 pub use arrange::{
-    ArrangeError, Clip, Placed, Restack, copy_nodes, cut_nodes, duplicate_nodes, paste_nodes, put_back_nodes,
-    restack, selectable_nodes,
+    ArrangeError, Clip, LostKeys, Placed, Regrouped, Restack, copy_nodes, cut_nodes, duplicate_nodes,
+    group_nodes, paste_nodes, put_back_nodes, restack, selectable_nodes, ungroup_nodes,
 };
 pub use carve::{CarveError, Carved, carve_lines};
 pub use combine::{Combine, CombineError, Combined, combine_shapes};
