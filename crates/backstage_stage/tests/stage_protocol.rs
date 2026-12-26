@@ -1398,12 +1398,16 @@ fn the_grid_shows_while_snapping_is_on() {
     let frame = stage.next_frame();
     assert!(color_close(at(&frame, line), white), "no grid while snapping is off");
     snapping(&mut stage, true);
-    let frame = stage.next_frame();
-    assert!(
-        color_close(at(&frame, line), mix(backstage_render::GRID, white)),
-        "a grid line: {:?}",
-        at(&frame, line)
-    );
+    // The next frame can be one drawn before the stage heard.
+    let grid = mix(backstage_render::GRID, white);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let frame = loop {
+        let frame = stage.next_frame();
+        if color_close(at(&frame, line), grid) {
+            break frame;
+        }
+        assert!(Instant::now() < deadline, "a grid line: {:?}", at(&frame, line));
+    };
     assert!(color_close(at(&frame, between), white), "white between lines");
 }
 
