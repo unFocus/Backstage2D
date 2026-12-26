@@ -30,7 +30,9 @@ pub use edit::{
     new_name, pen_path, place_light, remove_nodes, rotate_node, scale_node, set_values, snap, snapped_move,
     transform_nodes,
 };
-pub use keys::{KeyAt, KeysError, ease_keys, limited_move, locked_nodes, move_keys, remove_keys};
+pub use keys::{
+    KeyAt, KeysError, ease_keys, key_here, limited_move, locked_nodes, move_keys, remove_keys, rest_from_here,
+};
 
 #[cfg(test)]
 mod test_util;

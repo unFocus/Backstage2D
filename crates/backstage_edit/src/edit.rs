@@ -12,6 +12,7 @@ use backstage_core::animation::{Animation, Key, Property, Value};
 use backstage_core::editor;
 use backstage_core::eval::clock::local_time;
 use backstage_core::eval::evaluate_from;
+use backstage_core::eval::track::sample_track;
 use backstage_core::geom::{Color, Vec2};
 use backstage_core::id::{AnimId, CompId, NodeId};
 use backstage_core::lighting::Light;
@@ -26,7 +27,7 @@ use std::collections::{BTreeMap, HashSet};
 
 /// The playhead an edit is made at: the animation shown on the edited
 /// composition (its default if `None`) and the composition's clock.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct At {
     pub anim: Option<AnimId>,
     pub clock: Time,
@@ -37,6 +38,26 @@ impl At {
     pub fn animation<'c>(&self, comp: &'c Composition) -> Option<(AnimId, &'c Animation)> {
         let id = self.anim.or(comp.default_animation)?;
         Some((id, comp.animations.get(&id)?))
+    }
+
+    /// The time within `animation` the playhead is at: where a key goes.
+    pub fn local(&self, animation: &Animation) -> Time {
+        local_time(animation, self.clock, Repeat::Natural)
+    }
+
+    /// `node`'s properties at the playhead, as `evaluate` has them: the rest
+    /// values, with those the shown animation keys as they are then.
+    pub fn props(&self, comp: &Composition, node: NodeId) -> Option<Props> {
+        let mut props = comp.nodes.get(&node)?.rest;
+        if let Some((_, animation)) = self.animation(comp) {
+            let local = self.local(animation);
+            for track in animation.tracks.iter().filter(|t| t.node == node) {
+                if let Some(value) = sample_track(track, local) {
+                    props.set(track.property, value);
+                }
+            }
+        }
+        Some(props)
     }
 
     /// What `evaluate_from` needs to show this playhead on `comp`: a root
@@ -66,7 +87,7 @@ pub fn set_values(
     for &(property, value) in values {
         match anim.and_then(|(id, a)| Some((id, a, a.track(node, property)?))) {
             Some((anim_id, animation, track)) => {
-                let local = local_time(animation, at.clock, Repeat::Natural);
+                let local = at.local(animation);
                 let existing = track.keys.iter().find(|k| k.at == local);
                 if existing.is_some_and(|k| k.value == value) {
                     continue;
@@ -1059,6 +1080,22 @@ mod tests {
         assert_ne!(key.ease, Ease::Linear);
         let same = [(Property::X, track.keys[0].value)];
         assert_eq!(set_values(&project, STAGE, &at(0), SYNCED_BALL, &same), None, "unchanged");
+    }
+
+    #[test]
+    fn props_at_the_playhead_are_what_evaluate_has() {
+        for project in [sample::bounce(), sample::lit()] {
+            for (&comp, composition) in &project.compositions {
+                let anims: Vec<_> = composition.animations.keys().map(|&a| Some(a)).chain([None]).collect();
+                for (anim, tenths) in anims.into_iter().flat_map(|a| (0..60).map(move |t| (a, t))) {
+                    let at = At { anim, clock: Time::from_ratio(tenths, 10) };
+                    let scene = evaluate_from(&project, &at.state(comp), comp, at.clock);
+                    for (&node, state) in &scene.nodes {
+                        assert_eq!(at.props(composition, node), Some(state.props), "{node:?} at {at:?}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

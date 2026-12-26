@@ -1,8 +1,8 @@
-//! Edits to an animation's keys, made on the timeline: moving, easing, and
-//! removing them. Keys of locked nodes stay as they are.
+//! Edits to an animation's keys, made on the timeline and in Properties:
+//! adding, moving, easing, and removing them. Keys of locked nodes stay as they are.
 
 use crate::command::Command;
-use crate::edit::batch;
+use crate::edit::{At, batch};
 use backstage_core::animation::{Animation, Ease, Key, Property, Track};
 use backstage_core::editor;
 use backstage_core::id::{AnimId, CompId, NodeId};
@@ -136,6 +136,65 @@ pub fn ease_keys(
         );
     }
     batch(commands).ok_or(KeysError::Unchanged)
+}
+
+/// Gives `property` of `node` a key at the playhead (`on`), or takes the one
+/// there away. A new key has the value the property has there, so nothing
+/// moves, and the ease of the key before it, so held and linear stretches
+/// stay as they were. The property's first key starts its track; its last one
+/// takes the track along, as [`remove_keys`] does.
+pub fn key_here(
+    project: &Project,
+    comp: CompId,
+    at: &At,
+    node: NodeId,
+    property: Property,
+    on: bool,
+) -> Result<Command, KeysError> {
+    let composition = project.compositions.get(&comp).ok_or(KeysError::Unchanged)?;
+    let (anim, animation) = at.animation(composition).ok_or(KeysError::Unchanged)?;
+    let props = at.props(composition, node).ok_or(KeysError::Unchanged)?;
+    // A time offset's rest value isn't among the node's properties.
+    if property == Property::TimeOffset || !property.applies_to(&composition.nodes[&node].kind) {
+        return Err(KeysError::Unchanged);
+    }
+    let local = at.local(animation);
+    let keys = animation.track(node, property).map_or(&[][..], |t| &t.keys);
+    if keys.iter().any(|k| k.at == local) == on {
+        return Err(KeysError::Unchanged);
+    }
+    if locked_nodes(composition).contains(&node) {
+        return Err(KeysError::Locked);
+    }
+    if !on {
+        return Ok(Command::RemoveKey { comp, anim, node, property, at: local });
+    }
+    let ease = keys.iter().rfind(|k| k.at < local).map(|k| k.ease).unwrap_or_default();
+    let key = Key::new(local, props.get(property), ease);
+    Ok(Command::SetKey { comp, anim, node, property, key })
+}
+
+/// Makes the value a keyed property has at the playhead its rest value, which
+/// shows when no animation keys it. The keys stay.
+pub fn rest_from_here(
+    project: &Project,
+    comp: CompId,
+    at: &At,
+    node: NodeId,
+    property: Property,
+) -> Result<Command, KeysError> {
+    let composition = project.compositions.get(&comp).ok_or(KeysError::Unchanged)?;
+    let shown = at.props(composition, node).ok_or(KeysError::Unchanged)?;
+    let current = composition.nodes[&node].rest;
+    let mut rest = current;
+    rest.set(property, shown.get(property));
+    if rest == current {
+        return Err(KeysError::Unchanged);
+    }
+    if locked_nodes(composition).contains(&node) {
+        return Err(KeysError::Locked);
+    }
+    Ok(Command::SetRest { comp, node, rest })
 }
 
 /// The nodes of `comp` whose keys can't be changed.
@@ -320,6 +379,70 @@ mod tests {
         assert_eq!(eases, [Ease::Linear, ease, Ease::Linear]);
         assert_eq!(tracks(&edited)[2], tracks(&project)[2]);
         assert_eq!(ease_keys(&edited, STAGE, ANIM, &keys, ease).unwrap_err(), KeysError::Unchanged);
+    }
+
+    fn here(tenths: i64) -> At {
+        At { anim: Some(ANIM), clock: t(tenths) }
+    }
+
+    #[test]
+    fn a_first_key_holds_the_rest_value_and_the_last_takes_the_track() {
+        let project = project();
+        let rest = project.compositions[&STAGE].nodes[&GROUND].rest;
+        for property in [Property::Rotation, Property::ColorMultiply, Property::ColorAdd, Property::Blend] {
+            let command = key_here(&project, STAGE, &here(7), GROUND, property, true).unwrap();
+            let keyed = applied(&project, &command);
+            let track = tracks(&keyed).last().unwrap();
+            assert_eq!((track.node, track.property), (GROUND, property));
+            assert_eq!(track.keys, [Key::new(t(7), rest.get(property), Ease::default())]);
+            let command = key_here(&keyed, STAGE, &here(7), GROUND, property, false).unwrap();
+            assert_eq!(applied(&keyed, &command), project);
+        }
+    }
+
+    #[test]
+    fn a_key_added_between_others_changes_nothing_shown() {
+        let mut project = project();
+        let animation = project.compositions.get_mut(&STAGE).unwrap().animations.get_mut(&ANIM).unwrap();
+        animation.tracks[0].keys[1].ease = Ease::Hold;
+        for tenths in [2, 7] {
+            let command = key_here(&project, STAGE, &here(tenths), GROUND, Property::X, true).unwrap();
+            let edited = applied(&project, &command);
+            for at in (0..=20).map(here) {
+                let x =
+                    |p: &Project| match at.props(&p.compositions[&STAGE], GROUND).unwrap().get(Property::X) {
+                        Value::Number(x) => x,
+                        other => panic!("{other:?}"),
+                    };
+                assert!((x(&edited) - x(&project)).abs() < 1e-3, "{at:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_key_goes_only_where_it_can_change_something() {
+        let mut project = project();
+        let try_at = |p: &Project, at, node, property, on| key_here(p, STAGE, &at, node, property, on);
+        let unchanged = Err(KeysError::Unchanged);
+        assert_eq!(try_at(&project, here(5), GROUND, Property::X, true), unchanged, "it has one");
+        assert_eq!(try_at(&project, here(6), GROUND, Property::X, false), unchanged, "it has none");
+        assert_eq!(try_at(&project, here(6), GROUND, Property::Drawing, true), unchanged, "no flipbook");
+        let gone = At { anim: Some(AnimId::from_raw(1)), clock: t(5) };
+        assert_eq!(try_at(&project, gone, GROUND, Property::X, true), unchanged, "no animation");
+        lock(&mut project, GROUND);
+        assert_eq!(try_at(&project, here(6), GROUND, Property::X, true), Err(KeysError::Locked));
+        assert_eq!(rest_from_here(&project, STAGE, &here(6), GROUND, Property::X), Err(KeysError::Locked));
+    }
+
+    #[test]
+    fn the_value_here_becomes_the_rest_value_and_the_keys_stay() {
+        let project = project();
+        let command = rest_from_here(&project, STAGE, &here(10), GROUND, Property::X).unwrap();
+        let edited = applied(&project, &command);
+        assert_eq!(edited.compositions[&STAGE].nodes[&GROUND].rest.get(Property::X), Value::Number(10.0));
+        assert_eq!(tracks(&edited), tracks(&project));
+        let again = rest_from_here(&edited, STAGE, &here(10), GROUND, Property::X);
+        assert_eq!(again, Err(KeysError::Unchanged));
     }
 
     #[test]
