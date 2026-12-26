@@ -10,6 +10,7 @@ use crate::imports::{Imports, ImportsModel, ImportsMsg};
 use crate::keys::{self, KeyEdit, PickedKeys};
 use crate::layers::{self, LayersModel, LayersOutput};
 use crate::library::{Library, LibraryModel, LibraryMsg, LibraryOutput};
+use crate::open_document::{Handover, OpenDocument};
 use crate::path;
 use crate::pen;
 use crate::play::{Player, PlayerEvent};
@@ -189,12 +190,8 @@ pub struct App {
     supervisor: Supervisor,
     /// The player Play runs the project in.
     player: Player,
-    /// The editor's copy of the document; `None` when no project is open
-    /// (closed, or the startup project didn't open). No stage runs then.
-    copy: Option<WorkingCopy>,
-    /// The current stage has replayed the log and matches the copy, so it
-    /// can take edits.
-    stage_ready: bool,
+    /// The open project, and whether the stage can take edits to it.
+    document: OpenDocument,
     stage_view: StageView,
     health: StageHealth,
     smoke: Option<SmokeTest>,
@@ -731,8 +728,7 @@ impl SimpleComponent for App {
             may_close: may_close.clone(),
             supervisor: Supervisor::new(stage_binary),
             player: Player::new(player_binary),
-            copy,
-            stage_ready: false,
+            document: OpenDocument::new(copy),
             stage_view: StageView::default(),
             timeline: Timeline::builder()
                 .launch(delete_key.clone())
@@ -854,7 +850,7 @@ impl SimpleComponent for App {
         if uses_native_menubar(cfg!(target_os = "macos")) {
             relm4::main_application().set_menubar(Some(&menubar(true)));
         }
-        model.path = model.copy.as_ref().map(|c| vec![c.document().project().home()]).unwrap_or_default();
+        model.path = model.document.copy().map(|c| vec![c.document().project().home()]).unwrap_or_default();
         model.expand_all();
         model.refresh_panels();
 
@@ -895,9 +891,7 @@ impl SimpleComponent for App {
     fn shutdown(&mut self, _widgets: &mut Self::Widgets, _output: relm4::Sender<()>) {
         self.player.stop();
         // Unsaved edits stay in the recovery directory.
-        if let Some(copy) = self.copy.take() {
-            copy.finish();
-        }
+        self.document.close(false);
     }
 
     fn update(&mut self, msg: AppMsg, sender: ComponentSender<Self>) {
@@ -909,14 +903,11 @@ impl SimpleComponent for App {
             return;
         }
         match msg {
-            // File → Close stopped the stage. Its last frames and its exit
-            // may still arrive; drawing or restarting it would be wrong.
-            AppMsg::Stage { .. } if self.copy.is_none() => {}
-            AppMsg::Stage { session, event } if session == self.supervisor.session() => {
+            AppMsg::Stage { session, event } if self.document.accepts(session) => {
                 self.health.saw_event(Instant::now());
                 self.handle_stage_event(event, &sender);
             }
-            AppMsg::Stage { .. } => {} // from a stage we already replaced
+            AppMsg::Stage { .. } => {} // from a stage we already replaced or closed
             AppMsg::StageResized { width, height, scale } => {
                 self.supervisor.send(&ToStage::Resize { width, height, scale });
             }
@@ -945,7 +936,7 @@ impl SimpleComponent for App {
             AppMsg::ZoomFit => self.zoom_fit(),
             // With no project there's nothing for a stage to show (also a
             // restart scheduled by a crash just before Close).
-            AppMsg::RestartStage | AppMsg::AutoRestartStage if self.copy.is_none() => {}
+            AppMsg::RestartStage | AppMsg::AutoRestartStage if !self.document.is_open() => {}
             AppMsg::RestartStage => self.start_stage(&sender, true),
             AppMsg::AutoRestartStage => self.start_stage(&sender, false),
             AppMsg::KillStage => self.supervisor.kill(),
@@ -994,7 +985,7 @@ impl SimpleComponent for App {
             AppMsg::DoubleClick(at) => self.supervisor.send(&ToStage::DoubleClick(at)),
             // The stage picks what's there, then answers `StageEvent::Menu`.
             AppMsg::RightClick(at) => {
-                if self.copy.is_some() && !self.stage_held && self.pen.points == 0 {
+                if self.document.is_open() && !self.stage_held && self.pen.points == 0 {
                     self.send_edit(&ToStage::Menu(at));
                 }
             }
@@ -1021,7 +1012,8 @@ impl SimpleComponent for App {
                 self.set_prefs(|p| p.preview_light = !p.preview_light);
                 self.status_view_change(true);
             }
-            AppMsg::PreviewLight(on) if self.copy.as_ref().is_none_or(|c| c.prefs().preview_light == on) => {}
+            AppMsg::PreviewLight(on)
+                if self.document.copy().is_none_or(|c| c.prefs().preview_light == on) => {}
             AppMsg::PreviewLight(on) => {
                 self.set_prefs(|p| p.preview_light = on);
                 self.status_view_change(true);
@@ -1127,7 +1119,7 @@ impl App {
             let name = item.action.trim_start_matches("win.");
             (name, (text && item.in_text.is_some()) || self.can_arrange(item.what))
         });
-        let can_key = self.stage_ready && !self.picked_keys.is_empty();
+        let can_key = self.document.is_ready() && !self.picked_keys.is_empty();
         let keys = keys::items().map(|item| (item.action.trim_start_matches("win."), can_key));
         for (name, enabled) in steps.into_iter().chain(arranges).chain(keys) {
             if let Some(action) =
@@ -1141,7 +1133,7 @@ impl App {
     /// Tells the view bar what it shows, if that changed.
     fn show_view_bar(&mut self) {
         let mut shown = ViewBarModel::default();
-        if let (Some(copy), Some(comp)) = (&self.copy, self.edited()) {
+        if let (Some(copy), Some(comp)) = (self.document.copy(), self.edited()) {
             shown = ViewBarModel {
                 open: true,
                 lit: copy.document().project().lighting_for(None, comp).is_some(),
@@ -1157,7 +1149,7 @@ impl App {
 
     fn zoom_by(&mut self, by: ZoomBy) {
         let size = Vec2::new(self.stage_view.width() as f32, self.stage_view.height() as f32);
-        if self.copy.is_some()
+        if self.document.is_open()
             && let Some(msg) = self.zoom.change(by, size)
         {
             self.supervisor.send(&msg);
@@ -1165,7 +1157,7 @@ impl App {
     }
 
     fn zoom_fit(&mut self) {
-        if self.copy.is_some() {
+        if self.document.is_open() {
             let msg = self.zoom.fit();
             self.supervisor.send(&msg);
         }
@@ -1241,7 +1233,7 @@ impl App {
     }
 
     fn title(&self) -> String {
-        match &self.copy {
+        match self.document.copy() {
             None => "Backstage2D".into(),
             Some(c) if c.is_dirty() => format!("{} • — Backstage2D", c.display_name()),
             Some(c) => format!("{} — Backstage2D", c.display_name()),
@@ -1265,7 +1257,7 @@ impl App {
         let Some(then) = self.leaving.ask(self.pen, then) else {
             return self.supervisor.send(&ToStage::Pen(PenAction::Finish));
         };
-        let Some(copy) = self.copy.as_ref().filter(|c| c.is_dirty()) else {
+        let Some(copy) = self.document.copy().filter(|c| c.is_dirty()) else {
             return self.proceed(then, false, sender);
         };
         let dialog = gtk::AlertDialog::builder()
@@ -1305,8 +1297,8 @@ impl App {
                 });
             }
             Then::Quit => {
-                if discard && let Some(copy) = self.copy.take() {
-                    copy.discard();
+                if discard {
+                    self.document.close(true);
                 }
                 self.may_close.set(true);
                 self.window.close();
@@ -1325,13 +1317,13 @@ impl App {
 
     /// The composition being edited: the end of the breadcrumb.
     fn edited(&self) -> Option<CompId> {
-        let project = self.copy.as_ref()?.document().project();
+        let project = self.document.copy()?.document().project();
         Some(self.path.last().copied().unwrap_or(project.home()))
     }
 
     /// The animation the timeline shows, in the current document.
     fn shown_animation(&self) -> Option<&Animation> {
-        let project = self.copy.as_ref()?.document().project();
+        let project = self.document.copy()?.document().project();
         let comp = project.compositions.get(&self.edited()?)?;
         comp.animations.get(&self.playhead.animation?)
     }
@@ -1340,7 +1332,7 @@ impl App {
     /// clears, every group expands, and the playhead shows its default
     /// animation, paused at 0.
     fn edit_path(&mut self, path: Vec<CompId>) {
-        let Some(copy) = &self.copy else { return };
+        let Some(copy) = self.document.copy() else { return };
         let project = copy.document().project();
         let path = path::prune(&path, project);
         if path == self.path {
@@ -1367,7 +1359,7 @@ impl App {
         while let Some(child) = self.crumbs.first_child() {
             self.crumbs.remove(&child);
         }
-        let Some(copy) = &self.copy else { return };
+        let Some(copy) = self.document.copy() else { return };
         let names = path::crumbs(&self.path, copy.document().project());
         self.crumbs.set_visible(names.len() > 1);
         for (depth, name) in names.iter().enumerate() {
@@ -1395,7 +1387,9 @@ impl App {
         self.timeline.emit(TimelineMsg::SetPlayhead(local));
         self.timeline.emit(TimelineMsg::SetPlaying(self.playhead.is_playing()));
         // Keyed properties follow it.
-        let (Some(copy), Some(comp), Some(&node)) = (&self.copy, self.edited(), self.selection.last()) else {
+        let (Some(copy), Some(comp), Some(&node)) =
+            (self.document.copy(), self.edited(), self.selection.last())
+        else {
             return;
         };
         let comp = copy.document().project().compositions.get(&comp);
@@ -1426,10 +1420,10 @@ impl App {
     fn refresh_panels(&mut self) {
         // With no project, the document view, the timeline's grid, and the
         // Library's + have nothing to edit.
-        self.properties.widget().set_sensitive(self.copy.is_some());
-        self.timeline.widget().set_sensitive(self.copy.is_some());
-        self.library.widget().set_sensitive(self.copy.is_some());
-        let Some(copy) = &self.copy else {
+        self.properties.widget().set_sensitive(self.document.is_open());
+        self.timeline.widget().set_sensitive(self.document.is_open());
+        self.library.widget().set_sensitive(self.document.is_open());
+        let Some(copy) = self.document.copy() else {
             self.timeline.emit(TimelineMsg::SetModel(TimelineModel::default()));
             self.timeline.emit(TimelineMsg::SetLayers(LayersModel::default()));
             self.library.emit(LibraryMsg::SetModel(LibraryModel::default()));
@@ -1504,8 +1498,8 @@ impl App {
     fn expand_all(&mut self) {
         let comp = self.edited();
         self.expanded = self
-            .copy
-            .as_ref()
+            .document
+            .copy()
             .and_then(|c| c.document().project().compositions.get(&comp?).map(tree::expandable))
             .unwrap_or_default();
     }
@@ -1534,7 +1528,7 @@ impl App {
                 self.on_properties(PropertiesOutput::Rename { node, name })
             }
             LayersOutput::ToggleFlag(node, flag) => {
-                let entry = self.copy.as_ref().and_then(|c| {
+                let entry = self.document.copy().and_then(|c| {
                     let project = c.document().project();
                     layers::flags_edit(
                         project,
@@ -1552,7 +1546,7 @@ impl App {
                 // selection, or taken the node.
                 let comp = self
                     .edited()
-                    .zip(self.copy.as_ref())
+                    .zip(self.document.copy())
                     .and_then(|(comp, copy)| copy.document().project().compositions.get(&comp));
                 if node.is_some_and(|n| comp.is_none_or(|c| !c.nodes.contains_key(&n))) {
                     return;
@@ -1590,12 +1584,12 @@ impl App {
     /// What a right-click menu is for, with a project open.
     fn menu_target(&self) -> Option<context_menu::Target<'_>> {
         Some(context_menu::Target {
-            project: self.copy.as_ref()?.document().project(),
+            project: self.document.copy()?.document().project(),
             comp: self.edited()?,
             at: self.at(),
             selection: &self.selection,
             clipboard: &self.clipboard,
-            ready: self.stage_ready,
+            ready: self.document.is_ready(),
         })
     }
 
@@ -1638,7 +1632,7 @@ impl App {
                 }
             }
             Do::RestFromHere { node, property, at } => {
-                let (Some(copy), Some(comp)) = (&self.copy, self.edited()) else { return };
+                let (Some(copy), Some(comp)) = (self.document.copy(), self.edited()) else { return };
                 match edit::rest_from_here(copy.document().project(), comp, &at, node, property) {
                     Ok(command) => self.submit(Entry::Do(command)),
                     Err(why) => self.say_keys(why),
@@ -1653,7 +1647,7 @@ impl App {
     /// Editing a composition from the Library (straight from the root),
     /// or showing, adding, or removing a material.
     fn on_library(&mut self, out: LibraryOutput) {
-        let Some(copy) = &self.copy else { return };
+        let Some(copy) = self.document.copy() else { return };
         let project = copy.document().project();
         match out {
             LibraryOutput::Edit(comp) => {
@@ -1666,7 +1660,7 @@ impl App {
             }
             // Shown once the stage commits it; until the stage is ready,
             // nothing is submitted, so nothing is shown.
-            LibraryOutput::NewMaterial if self.stage_ready => {
+            LibraryOutput::NewMaterial if self.document.is_ready() => {
                 let id = MaterialId::new();
                 let entry = properties::add_material(project, id);
                 self.inspected = Some(id);
@@ -1678,7 +1672,7 @@ impl App {
                 Err(why) => self.status = why,
             },
             LibraryOutput::Menu(item, at) => {
-                let menu = context_menu::library_menu(project, self.edited(), item, self.stage_ready);
+                let menu = context_menu::library_menu(project, self.edited(), item, self.document.is_ready());
                 self.show_menu(at, &menu);
             }
         }
@@ -1686,7 +1680,7 @@ impl App {
 
     /// The composition that instance `node` of `comp` shows.
     fn shown_by(&self, comp: CompId, node: NodeId) -> Option<CompId> {
-        let project = self.copy.as_ref()?.document().project();
+        let project = self.document.copy()?.document().project();
         match project.compositions.get(&comp)?.nodes.get(&node)?.kind {
             NodeKind::Instance(ref i) => Some(i.comp),
             _ => None,
@@ -1703,10 +1697,10 @@ impl App {
 
     /// Deletes the selected nodes, except locked ones, as one entry.
     fn delete_selection(&mut self) {
-        if !self.stage_ready || self.selection.is_empty() {
+        if !self.document.is_ready() || self.selection.is_empty() {
             return;
         }
-        let (Some(copy), Some(comp)) = (&self.copy, self.edited()) else { return };
+        let (Some(copy), Some(comp)) = (self.document.copy(), self.edited()) else { return };
         match edit::remove_nodes(copy.document().project(), comp, &self.selection) {
             Some(command) => {
                 self.submit(Entry::Do(command));
@@ -1722,21 +1716,21 @@ impl App {
 
     /// Whether the menu offers `what`.
     fn can_arrange(&self, what: Arrange) -> bool {
-        let open = self.copy.is_some() && self.pen.points == 0;
+        let open = self.document.is_open() && self.pen.points == 0;
         open && match what {
             Arrange::Copy => !self.selection.is_empty(),
             Arrange::SelectAll => true,
-            Arrange::Paste => self.stage_ready && !self.clipboard.is_empty(),
+            Arrange::Paste => self.document.is_ready() && !self.clipboard.is_empty(),
             Arrange::Cut | Arrange::Duplicate | Arrange::Restack(_) => {
-                self.stage_ready && !self.selection.is_empty()
+                self.document.is_ready() && !self.selection.is_empty()
             }
-            Arrange::Group => self.stage_ready && !self.selection.is_empty(),
-            Arrange::Ungroup => self.stage_ready && self.group_selected(),
+            Arrange::Group => self.document.is_ready() && !self.selection.is_empty(),
+            Arrange::Ungroup => self.document.is_ready() && self.group_selected(),
         }
     }
 
     fn group_selected(&self) -> bool {
-        let project = self.copy.as_ref().map(|copy| copy.document().project());
+        let project = self.document.copy().map(|copy| copy.document().project());
         let comp = project.zip(self.edited()).and_then(|(p, comp)| p.compositions.get(&comp));
         comp.is_some_and(|c| {
             let group = |id| c.nodes.get(id).is_some_and(|n| matches!(n.kind, NodeKind::Group));
@@ -1751,8 +1745,8 @@ impl App {
             return;
         }
         let changes = !matches!(what, Arrange::Copy | Arrange::SelectAll);
-        let (Some(copy), Some(comp)) = (&self.copy, self.edited()) else { return };
-        if changes && !self.stage_ready {
+        let (Some(copy), Some(comp)) = (self.document.copy(), self.edited()) else { return };
+        if changes && !self.document.is_ready() {
             return;
         }
         let project = copy.document().project();
@@ -1843,7 +1837,7 @@ impl App {
     /// Holds what `waits` until the stage is done with all sent so far.
     fn sync(&mut self) {
         // One that isn't ready may never answer, and takes no edits anyway.
-        if self.stage_ready {
+        if self.document.is_ready() {
             self.sync += 1;
             self.syncing = true;
             self.supervisor.send(&ToStage::Sync(self.sync));
@@ -1865,10 +1859,10 @@ impl App {
     /// Carves the selected lines into the filled shape selected with them,
     /// as one entry, or says why it can't.
     fn carve_selection(&mut self) {
-        if !self.stage_ready {
+        if !self.document.is_ready() {
             return;
         }
-        let (Some(copy), Some(comp)) = (&self.copy, self.edited()) else { return };
+        let (Some(copy), Some(comp)) = (self.document.copy(), self.edited()) else { return };
         let at = self.at();
         match edit::carve_lines(copy.document().project(), comp, &at, &self.selection) {
             Ok(carved) => {
@@ -1884,10 +1878,10 @@ impl App {
     /// Cuts the selected shapes out of what's under them, or combines them,
     /// as one entry, or says why it can't.
     fn combine_selection(&mut self, how: Combine) {
-        if !self.stage_ready {
+        if !self.document.is_ready() {
             return;
         }
-        let (Some(copy), Some(comp)) = (&self.copy, self.edited()) else { return };
+        let (Some(copy), Some(comp)) = (self.document.copy(), self.edited()) else { return };
         let at = self.at();
         match edit::combine_shapes(copy.document().project(), comp, &at, &self.selection, how) {
             Ok(combined) => {
@@ -1918,7 +1912,7 @@ impl App {
         if let PropertiesOutput::Hold(at) = out {
             return self.hold(at);
         }
-        let Some(copy) = &self.copy else { return };
+        let Some(copy) = self.document.copy() else { return };
         let project = copy.document().project();
         let comp = self.path.last().copied().unwrap_or(project.home());
         let entry = match out {
@@ -1932,7 +1926,8 @@ impl App {
                 }
             }
             PropertiesOutput::KeyMenu { node, property, at, place } => {
-                let menu = context_menu::property_menu(project, comp, at, node, property, self.stage_ready);
+                let menu =
+                    context_menu::property_menu(project, comp, at, node, property, self.document.is_ready());
                 return self.show_menu(place, &menu);
             }
             PropertiesOutput::Hold(_) => unreachable!("handled above: it's no edit"),
@@ -1982,11 +1977,12 @@ impl App {
             TimelineOutput::MoveKeys { anim, keys, by } => self.move_keys(anim, &keys, by),
             TimelineOutput::DeleteKeys => self.edit_keys(KeyEdit::Delete),
             TimelineOutput::KeysMenu { at } => {
-                let (Some(copy), Some(comp)) = (&self.copy, self.edited()) else { return };
+                let (Some(copy), Some(comp)) = (self.document.copy(), self.edited()) else { return };
                 // What this waited for may have taken them.
                 if !self.picked_keys.is_empty() {
                     let project = copy.document().project();
-                    let menu = context_menu::keys_menu(project, comp, &self.picked_keys, self.stage_ready);
+                    let menu =
+                        context_menu::keys_menu(project, comp, &self.picked_keys, self.document.is_ready());
                     self.show_menu(at, &menu);
                 }
             }
@@ -2006,7 +2002,7 @@ impl App {
     /// Does what the timeline's animation menu asked, as one entry, or says
     /// why it can't.
     fn edit_animation(&mut self, ask: &AnimationAsk) {
-        let (Some(copy), Some(comp)) = (&self.copy, self.edited()) else { return };
+        let (Some(copy), Some(comp)) = (self.document.copy(), self.edited()) else { return };
         let project = copy.document().project();
         let new = AnimId::new();
         let mut said = ask.held(project, comp);
@@ -2032,7 +2028,7 @@ impl App {
 
     /// Moves keys dragged on the timeline, as one entry. They stay picked.
     fn move_keys(&mut self, anim: backstage_core::AnimId, keys: &BTreeSet<edit::KeyAt>, by: Time) {
-        let (Some(copy), Some(comp)) = (&self.copy, self.edited()) else { return };
+        let (Some(copy), Some(comp)) = (self.document.copy(), self.edited()) else { return };
         let moved = edit::move_keys(copy.document().project(), comp, anim, keys, by);
         let request = match moved {
             Ok((command, keys)) => {
@@ -2053,7 +2049,7 @@ impl App {
 
     /// Eases or deletes the picked keys, as one entry.
     fn edit_keys(&mut self, what: KeyEdit) {
-        let (Some(copy), Some(comp)) = (&self.copy, self.edited()) else { return };
+        let (Some(copy), Some(comp)) = (self.document.copy(), self.edited()) else { return };
         match self.picked_keys.command(copy.document().project(), comp, what) {
             Ok(command) => self.submit(Entry::Do(command)),
             Err(why) => self.say_keys(why),
@@ -2084,7 +2080,7 @@ impl App {
     /// Says on the status line what a view key changed: the view, or the
     /// preview light.
     fn status_view_change(&mut self, light: bool) {
-        let Some(copy) = self.copy.as_ref() else { return };
+        let Some(copy) = self.document.copy() else { return };
         let Some(comp) = self.edited() else { return };
         let lit = copy.document().project().lighting_for(None, comp).is_some();
         self.status = view_status(copy.prefs(), lit, light);
@@ -2102,7 +2098,7 @@ impl App {
     }
 
     fn show_tool_options(&self) {
-        let open = self.copy.is_some();
+        let open = self.document.is_open();
         self.tool_options.emit(ToolOptionsModel {
             open,
             tool: self.tools.tool(),
@@ -2154,7 +2150,7 @@ impl App {
     }
 
     fn set_prefs(&mut self, change: impl FnOnce(&mut EditorPrefs)) {
-        let Some(copy) = self.copy.as_mut() else { return };
+        let Some(copy) = self.document.copy_mut() else { return };
         let mut prefs = *copy.prefs();
         change(&mut prefs);
         if let Some(msg) = copy.set_prefs(prefs) {
@@ -2166,65 +2162,45 @@ impl App {
     /// Makes `copy` the document, keeping the running stage if it can: the
     /// stage gets the new document with `Load`. `discard` drops the old
     /// copy's unsaved edits.
-    fn replace_copy(&mut self, mut copy: WorkingCopy, discard: bool, sender: &ComponentSender<Self>) {
+    fn replace_copy(&mut self, copy: WorkingCopy, discard: bool, sender: &ComponentSender<Self>) {
         self.banner = None;
-        self.stage_ready = false;
-        self.forget_requests();
-        self.clipboard.clear();
-        self.zoom.clear();
-        let load = copy.load_message();
         let project = copy.document().project();
         self.playhead = Playhead::new(pick_animation(project, project.home(), None));
         self.path = vec![project.home()];
+        let handover = self.document.replace(copy, discard);
+        self.forget_requests();
+        self.clipboard.clear();
+        self.zoom.clear();
         self.selection.clear();
         self.picked_keys.clear();
         self.inspected = None;
-        let Some(old) = self.copy.replace(copy) else {
-            self.expand_all();
-            // Nothing opened at startup, so no stage is running yet.
-            self.refresh_panels();
-            return self.start_stage(sender, true);
-        };
         self.expand_all();
         self.refresh_panels();
-        // The next `Loaded` must answer this load. If the stage is still
-        // loading the old document, it wouldn't, so start a fresh one.
-        let restart = old.awaiting_load();
-        if discard {
-            old.discard();
-        } else {
-            old.finish();
-        }
-        if restart {
-            self.start_stage(sender, true);
-        } else {
-            // Commits for the old document may still arrive; the new copy
-            // ignores them until the stage reports this load.
-            self.supervisor.send(&load);
-            if let Some(copy) = &self.copy {
-                self.supervisor.send(&copy.prefs_message());
+        match handover {
+            Handover::StartStage => self.start_stage(sender, true),
+            Handover::Send(load) => {
+                self.supervisor.send(&load);
+                if let Some(copy) = self.document.copy() {
+                    self.supervisor.send(&copy.prefs_message());
+                }
+                self.supervisor.send(&self.tools.message());
+                self.supervisor.send(&self.paint.message());
+                self.supervisor.send(&ToStage::DrawMode(self.draw_mode));
+                let zoom = self.zoom.message();
+                self.supervisor.send(&zoom);
+                self.send_transport();
             }
-            self.supervisor.send(&self.tools.message());
-            self.supervisor.send(&self.paint.message());
-            self.supervisor.send(&ToStage::DrawMode(self.draw_mode));
-            let zoom = self.zoom.message();
-            self.supervisor.send(&zoom);
-            self.send_transport();
         }
     }
 
     /// File → Close: drops the document and stops the stage, leaving the
     /// window with no project. `discard` drops its unsaved edits.
     fn close_project(&mut self, discard: bool, sender: &ComponentSender<Self>) {
-        let Some(old) = self.copy.take() else { return };
-        if discard {
-            old.discard();
-        } else {
-            old.finish();
+        if !self.document.close(discard) {
+            return;
         }
         // With no copy, its last events are ignored: its exit won't restart it.
         self.supervisor.stop();
-        self.stage_ready = false;
         self.forget_requests();
         self.clipboard.clear();
         self.stage_held = false;
@@ -2328,7 +2304,7 @@ impl App {
 
     /// Save: to the project's path, or Save As if it has none.
     fn save(&mut self, then: Option<Then>, sender: &ComponentSender<Self>) {
-        match self.copy.as_ref().map(|c| c.path().map(Path::to_owned)) {
+        match self.document.copy().map(|c| c.path().map(Path::to_owned)) {
             None => {}
             Some(Some(dir)) => self.save_to(&dir, then, sender),
             Some(None) => self.save_as(then, sender),
@@ -2337,7 +2313,7 @@ impl App {
 
     /// File → Import…: picks an SVG file to import.
     fn import(&mut self, sender: &ComponentSender<Self>) {
-        if self.copy.is_none() {
+        if !self.document.is_open() {
             return;
         }
         let filter = gtk::FileFilter::new();
@@ -2360,14 +2336,14 @@ impl App {
     /// and an instance on top, which is selected once it commits.
     fn import_path(&mut self, path: &Path) {
         let Some(edited) = self.edited() else { return };
-        if !self.stage_ready {
+        if !self.document.is_ready() {
             return self.alert("Could not import", "The stage isn't ready yet; try again in a moment.");
         }
         let bytes = match std::fs::read(path) {
             Ok(bytes) => bytes,
             Err(e) => return self.alert("Could not import", &format!("{}: {e}", path.display())),
         };
-        let Some(copy) = self.copy.as_mut() else { return };
+        let Some(copy) = self.document.copy_mut() else { return };
         let file_name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         let mut nodes = NodeId::new;
         let ids = import::Ids {
@@ -2391,11 +2367,10 @@ impl App {
             }
             Err(e @ PutError::Conflict(_)) => return self.alert("Could not import", &e.to_string()),
         }
-        let message = copy.submit(imported.entry);
-        if let ToStage::Submit { request, .. } = &message {
-            self.pending_select = Some((*request, edited, vec![imported.placed]));
+        if let Some((request, message)) = self.document.submit(imported.entry) {
+            self.pending_select = Some((request, edited, vec![imported.placed]));
+            self.send_edit(&message);
         }
-        self.send_edit(&message);
         eprintln!("importing {}", path.display());
         if let Some(text) = import::warnings_text(&imported.warnings) {
             self.alert(&format!("Imported {file_name}, with changes"), &text);
@@ -2403,7 +2378,7 @@ impl App {
     }
 
     fn save_as(&mut self, then: Option<Then>, sender: &ComponentSender<Self>) {
-        let Some(copy) = &self.copy else { return };
+        let Some(copy) = self.document.copy() else { return };
         let dialog = gtk::FileDialog::builder()
             .title("Save Project As")
             .initial_name(format!("{}.{}", copy.display_name(), working_copy::PROJECT_EXTENSION))
@@ -2419,7 +2394,7 @@ impl App {
     }
 
     fn save_to(&mut self, dir: &Path, then: Option<Then>, sender: &ComponentSender<Self>) {
-        let Some(copy) = self.copy.as_mut() else { return };
+        let Some(copy) = self.document.copy_mut() else { return };
         let result = copy.save_to(dir);
         let saved = match result {
             Ok(()) => true,
@@ -2446,7 +2421,7 @@ impl App {
     /// File → Publish: the movie goes where the publish settings say, or,
     /// for an untitled project, where the user picks.
     fn publish(&mut self, sender: &ComponentSender<Self>) {
-        let Some(copy) = &self.copy else { return };
+        let Some(copy) = self.document.copy() else { return };
         if let Some(path) = backstage_core::movie_path(copy.path(), &copy.document().project().publish) {
             return self.publish_to(&path);
         }
@@ -2467,7 +2442,7 @@ impl App {
     /// temporary movie and runs the player on it, replacing any running
     /// one. Needs no stage.
     fn play(&mut self, sender: &ComponentSender<Self>) {
-        let Some(copy) = &self.copy else { return };
+        let Some(copy) = self.document.copy() else { return };
         // Stop the old player before overwriting the movie it plays.
         self.player.stop();
         let project = copy.document().project();
@@ -2497,7 +2472,7 @@ impl App {
 
     /// Publishes the editor's copy, unsaved edits included, to `path`.
     fn publish_to(&mut self, path: &Path) {
-        let Some(copy) = &self.copy else { return };
+        let Some(copy) = self.document.copy() else { return };
         match backstage_core::publish_to(copy.document().project(), copy.assets(), path) {
             Ok(()) => {
                 eprintln!("published {}", path.display());
@@ -2511,7 +2486,7 @@ impl App {
     /// File → Publish for Web…: verifies the prebuilt web player runtime exists,
     /// then asks where to write the static WebGPU/WASM bundle folder.
     fn publish_web(&mut self, sender: &ComponentSender<Self>) {
-        let Some(copy) = &self.copy else { return };
+        let Some(copy) = self.document.copy() else { return };
         let exe = std::env::current_exe().unwrap_or_default();
         let env_dir = std::env::var_os(web_publish::RUNTIME_ENV).map(PathBuf::from);
         let runtime = match web_publish::find_runtime_dir(&exe, env_dir.as_deref()) {
@@ -2537,7 +2512,7 @@ impl App {
     /// Writes a self-contained WebGPU/WASM bundle (runtime + `movie.bs2m`)
     /// into `output`.
     fn publish_web_to(&mut self, runtime: &Path, output: &Path) {
-        let Some(copy) = &self.copy else { return };
+        let Some(copy) = self.document.copy() else { return };
         match web_publish::publish_web(copy.document().project(), copy.assets(), runtime, output) {
             Ok(()) => {
                 eprintln!("published web bundle {}", output.display());
@@ -2550,7 +2525,7 @@ impl App {
 
     /// Whether an edit can be sent now, and `f` allows it.
     fn can_edit(&self, f: impl Fn(&WorkingCopy) -> bool) -> bool {
-        self.stage_ready && self.copy.as_ref().is_some_and(f)
+        self.document.is_ready() && self.document.copy().is_some_and(f)
     }
 
     /// Asks the stage to apply `entry`. The copy changes when it's committed.
@@ -2560,13 +2535,9 @@ impl App {
 
     /// `submit`, giving the request's number if it was sent.
     fn request(&mut self, entry: Entry) -> Option<u64> {
-        let copy = self.copy.as_mut().filter(|_| self.stage_ready)?;
-        let message = copy.submit(entry);
+        let (request, message) = self.document.submit(entry)?;
         self.send_edit(&message);
-        match message {
-            ToStage::Submit { request, .. } => Some(request),
-            _ => None,
-        }
+        Some(request)
     }
 
     fn run_smoke_step(&mut self, step: Option<SmokeStep>, sender: &ComponentSender<Self>) {
@@ -2586,7 +2557,7 @@ impl App {
             }
             Some(SmokeStep::Nudge) => {
                 // Without real input: what Shift+Right does to the first node.
-                let first = self.copy.as_ref().and_then(|c| {
+                let first = self.document.copy().and_then(|c| {
                     let comp = c.document().project().compositions.get(&self.edited()?)?;
                     comp.root_node()?.children.first().copied()
                 });
@@ -2602,7 +2573,7 @@ impl App {
             }
             Some(SmokeStep::Select) => {
                 // The same path as clicking the first row in the outliner.
-                let first = self.copy.as_ref().and_then(|c| {
+                let first = self.document.copy().and_then(|c| {
                     let comp = c.document().project().home_composition()?;
                     comp.root_node()?.children.first().copied()
                 });
@@ -2613,7 +2584,7 @@ impl App {
             Some(SmokeStep::Enter) => {
                 // Into the first instance's composition, as a double-click in
                 // the Library does, and back out with the root crumb.
-                let target = self.copy.as_ref().and_then(|c| {
+                let target = self.document.copy().and_then(|c| {
                     let comp = c.document().project().home_composition()?;
                     comp.root_node()?.children.iter().find_map(|n| match &comp.nodes.get(n)?.kind {
                         NodeKind::Instance(i) => Some(i.comp),
@@ -2639,7 +2610,7 @@ impl App {
             }
             // Carried out by `offer_restore`, which has the candidate.
             Some(SmokeStep::Restore) => {}
-            Some(SmokeStep::Save) => match self.copy.as_ref().and_then(|c| c.path().map(Path::to_owned)) {
+            Some(SmokeStep::Save) => match self.document.copy().and_then(|c| c.path().map(Path::to_owned)) {
                 Some(dir) => self.save_to(&dir, None, sender),
                 None => self.run_smoke_step(Some(SmokeStep::Fail("the project has no path".into())), sender),
             },
@@ -2706,7 +2677,7 @@ impl App {
     /// Smoke test: after an import, the edited composition's selection is
     /// one new instance, of a composition imported from a source asset.
     fn check_import(&self) -> Result<(), String> {
-        let copy = self.copy.as_ref().ok_or("no project")?;
+        let copy = self.document.copy().ok_or("no project")?;
         let project = copy.document().project();
         let edited =
             project.compositions.get(&self.edited().ok_or("nothing edited")?).ok_or("no composition")?;
@@ -2745,7 +2716,7 @@ impl App {
     /// says so. Then opens the startup project again.
     fn smoke_reopen(&mut self, sender: &ComponentSender<Self>) {
         self.smoke_shot("closed");
-        let problem = if self.copy.is_some() {
+        let problem = if self.document.is_open() {
             Some("a project is still open".to_owned())
         } else if self.supervisor.is_running() {
             Some("a stage is running with no project".to_owned())
@@ -2810,7 +2781,7 @@ impl App {
     /// What `input` should have done: one edit (none for the wheel without
     /// the focus), and the focus and keys back with the stage.
     fn smoke_check_field(&self, input: FieldInput) -> Result<(), String> {
-        let document = self.copy.as_ref().ok_or("no project")?.document();
+        let document = self.document.copy().ok_or("no project")?.document();
         let project = document.project();
         if document.seq() != input.edits() {
             return Err(format!("{input:?}: {} edits so far, expected {}", document.seq(), input.edits()));
@@ -2891,7 +2862,7 @@ impl App {
     /// Where `target` is on the screen.
     fn smoke_screen_point(&self, target: smoke::ClickTarget) -> Result<(f64, f64), String> {
         let (Some(copy), Some(Framing { origin, scale }), Some(comp)) =
-            (&self.copy, self.zoom.framing(), self.edited())
+            (self.document.copy(), self.zoom.framing(), self.edited())
         else {
             return Err("no document or stage framing to click on".into());
         };
@@ -2926,7 +2897,7 @@ impl App {
         if self.points_action(PointsAction::Nudge(dx, dy)) {
             return;
         }
-        let (Some(copy), Some(comp)) = (&self.copy, self.edited()) else { return };
+        let (Some(copy), Some(comp)) = (self.document.copy(), self.edited()) else { return };
         let at = self.at();
         let project = copy.document().project();
         if let Some(command) = edit::move_nodes(project, comp, &at, &self.selection, Vec2::new(dx, dy)) {
@@ -2935,7 +2906,7 @@ impl App {
     }
 
     fn start_stage(&mut self, sender: &ComponentSender<Self>, manual: bool) {
-        self.stage_ready = false;
+        self.document.stage_gone();
         self.forget_requests();
         self.points = PointsState::default();
         self.set_pen(PenState::default());
@@ -2944,6 +2915,7 @@ impl App {
         let input = sender.input_sender().clone();
         let result =
             self.supervisor.start(move |session, event| input.emit(AppMsg::Stage { session, event }));
+        self.document.started(self.supervisor.session());
         if let Err(e) = result {
             self.status = "Stage failed to start".into();
             self.banner = Some(format!("Could not start stage: {e}"));
@@ -2958,8 +2930,10 @@ impl App {
                 self.status = format!("Stage pid {pid} · {adapter}");
                 // The new stage knows nothing yet: send it the document and
                 // the current view state.
-                if let Some(copy) = self.copy.as_mut() {
-                    self.supervisor.send(&copy.load_message());
+                if let Some(load) = self.document.connected() {
+                    self.supervisor.send(&load);
+                }
+                if let Some(copy) = self.document.copy() {
                     self.supervisor.send(&copy.prefs_message());
                 }
                 self.supervisor.send(&self.tools.message());
@@ -3008,18 +2982,15 @@ impl App {
             StageEvent::Synced(_) => {} // more was sent since
             StageEvent::Log(line) => eprintln!("stage: {line}"),
             StageEvent::Loaded { seq, hash } => {
-                let Some(copy) = self.copy.as_mut() else { return };
-                let check = copy.check_loaded(seq, hash);
-                match &check {
-                    Ok(()) => self.stage_ready = true,
-                    Err(e) => {
-                        // Replaying again would give the same result, so
-                        // warn instead of restarting, and take no edits. The
-                        // editor's copy stays the reference.
-                        eprintln!("stage document differs from the editor's: {e}");
-                        self.banner = Some(format!("The stage's document differs from the editor's.\n{e}"));
-                    }
+                let check = self.document.loaded(seq, hash);
+                if let Err(e) = &check {
+                    // Replaying again would give the same result, so warn
+                    // instead of restarting, and take no edits. The
+                    // editor's copy stays the reference.
+                    eprintln!("stage document differs from the editor's: {e}");
+                    self.banner = Some(format!("The stage's document differs from the editor's.\n{e}"));
                 }
+                let Some(copy) = self.document.copy() else { return };
                 let loaded = smoke::Loaded {
                     seq,
                     matches: check.is_ok(),
@@ -3031,11 +3002,11 @@ impl App {
                 self.run_smoke_step(step, sender);
             }
             StageEvent::Committed { seq, entry, request } => {
-                let Some(copy) = self.copy.as_mut() else { return };
+                let Some(copy) = self.document.copy() else { return };
                 let stepped = matches!(*entry, Entry::Undo | Entry::Redo);
                 let tracks = self.picked_keys.tracks(copy.document().project()).filter(|_| stepped);
                 let tracks = tracks.map(<[_]>::to_vec);
-                match copy.committed(seq, &entry) {
+                match self.document.committed(seq, &entry) {
                     Ok(false) => {} // for the document before an Open
                     Ok(true) => {
                         if let Some((_, comp, nodes)) =
@@ -3056,7 +3027,7 @@ impl App {
                             self.playhead.pick(Some(anim));
                             self.send_transport();
                         }
-                        if let (Some(before), Some(copy)) = (tracks, &self.copy) {
+                        if let (Some(before), Some(copy)) = (tracks, self.document.copy()) {
                             self.picked_keys.stepped(&before, copy.document().project());
                         }
                         self.refresh_panels();
@@ -3143,7 +3114,7 @@ impl App {
                 self.show_cursor();
             }
             StageEvent::Exited(reason) => {
-                self.stage_ready = false;
+                self.document.stage_gone();
                 self.forget_requests();
                 // The path went with it.
                 self.set_pen(PenState::default());

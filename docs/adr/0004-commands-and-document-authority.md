@@ -224,6 +224,19 @@ growing there.
 - **The editor keeps names unique within a composition,** since games look
   animations up by name. Files may still repeat them, and the first by ID wins.
 
+### 9. Both ends can be tested without a process (added 2026-12-26)
+Sections 3, 5, and 6 are kept by three types without a GUI or a GPU, so one
+test can run both ends in memory (`docs/verification.md`, steps 2 and 3):
+- **`DocumentHost`** (`backstage_protocol`): the stage's document and asset
+  bytes. Only the stage process runs one; the editor uses it in tests only.
+  It isn't in the stage's crate, since the editor's tests would then build
+  the renderer.
+- **`OpenDocument`** (`backstage_tools`): which stage session's messages
+  count, when edits may be sent (`stage_ready` above is its `is_ready`), and
+  whether an opened project can keep the running stage.
+- **`WorkingCopy`** (`backstage_tools`): the order of commits, the log, and
+  recovery.
+
 ## Consequences
 - **Every future editing feature only produces entries:** timeline and
   property panels (M3), on-stage drags (M4), and Save. Undo, crash

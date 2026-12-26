@@ -35,40 +35,35 @@ which would drift from the code.
   trigger was in our own parsing and maths, not in a dependency. Saturating a
   value isn't enough: what's passed on has to stop too (found in review).
 
-- [ ] **2. Make the editor and stage logic testable together.** A refactor
-  with no behaviour change, so that step 3 tests the real thing.
-  - The stage's document, `DocumentHost` (`backstage_stage/src/host.rs`), is
-    pure, but its crate has no library, so the editor's tests can't use it.
-    Move it to `backstage_protocol`, which already has the types it needs.
-    That changes its licence from `GPL-3.0-only` to `MIT OR Apache-2.0`
-    (ADR 0014), which Kevin agreed to on 2026-12-26.
-  - Not a library in `backstage_stage`: the editor must never link `wgpu`
-    (`dependency_boundaries.rs`). As a dev-dependency that would be allowed,
-    but the editor's tests would then build the whole renderer.
-  - Part of what protects the editor from stale messages is in
-    `backstage_tools/src/app.rs`, not in `WorkingCopy`: events from an old
-    session, or with no document open, are dropped (`AppMsg::Stage`), and
-    opening a project while a `Load` is unanswered restarts the stage
-    (`replace_copy`). `WorkingCopy::awaiting_load` is only a flag, so it
-    can't tell which `Load` a `Loaded` answers.
-  - Done: those decisions are in a type without GTK that `app.rs` uses, with
-    unit tests, and the editor's tests can run a `DocumentHost`.
+- [x] **2. The editor and stage logic can be tested together** (2026-12-26).
+  A refactor with no behaviour change, so that step 3 tests the real thing.
+  - The stage's document, `DocumentHost`, moved to `backstage_protocol`
+    (`host.rs`), and so from `GPL-3.0-only` to `MIT OR Apache-2.0` (ADR 0014;
+    Kevin agreed). It took over the stage's asset bytes too, or step 3 would
+    have tested its own copy of the rule that they come before their entry.
+  - Which of the stage's messages count, and when edits may be sent, moved
+    from `app.rs` to `OpenDocument` (`backstage_tools/src/open_document.rs`).
+    Its tests run both ends in memory.
+  - Learned: `Load` can be sent twice to one stage (step 3's last point).
 
 - [ ] **3. Crashes and restarts never lose an edit.** Needs step 2. The most
   valuable step: losing work is the costliest failure we have. Today it's
   tested by example only (`supervisor.rs`, `ui_smoke.rs`, `recovery.rs`).
-  - A proptest over the real `WorkingCopy`, `Recovery`, `Document`, and
-    `DocumentHost`, with queues of messages in memory between them. Steps:
-    submit, undo, redo, a gesture's commit, `put_assets` then `AddAsset`,
-    save, open another project, close the project, deliver a message, stage
-    crash, editor crash, and a log whose last line is cut short. After a
-    close, no document is open while the old stage's messages still arrive.
+  - A proptest over the real `OpenDocument`, `WorkingCopy`, `Recovery`,
+    `Document`, and `DocumentHost`, with queues of messages in memory between
+    them. Steps: submit, undo, redo, a gesture's commit, `put_assets` then
+    `AddAsset`, save, open another project, close the project, deliver a
+    message, stage crash, editor crash, and a log whose last line is cut
+    short. After a close, no document is open while the old stage's messages
+    still arrive.
   - A crash can fall between any two of them, and what's in flight either
     arrives late or never does.
   - Done, whatever the order: once all is delivered, the editor and the stage
     have the same `seq` and hash; every entry the editor applied and logged
     survives its crash; every asset a recovered log names has its bytes; and
     nothing from an old stage or document reaches the new one.
+  - It must reach a `Load` sent twice, and the fix comes with it: "A `Loaded`
+    can answer the wrong `Load`" in the roadmap's loose ends.
 
 - [ ] **4. More random edits, weekly.** The proptests in
   `backstage_edit/src/` (`document.rs`, `command.rs`, `region.rs`) set their

@@ -17,6 +17,7 @@ pub mod imports;
 mod keys;
 pub mod layers;
 pub mod library;
+pub mod open_document;
 pub mod paint;
 pub mod path;
 pub mod pen;
