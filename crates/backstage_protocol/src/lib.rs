@@ -13,10 +13,12 @@
 
 pub mod dirs;
 mod frame_ring;
+mod host;
 pub mod link;
 pub mod runtime;
 
 pub use frame_ring::{FRAME_SLOTS, FrameRing};
+pub use host::DocumentHost;
 pub use link::{TOKEN_ENV, Token};
 
 use backstage_core::{

@@ -5,11 +5,10 @@
 //! the link's token in the environment ([`backstage_protocol::link`]). Exits
 //! when the connection closes, so it never outlives its tools process. The
 //! document arrives with `Load`; the stage is its only writer (see
-//! [`host`]). See `docs/adr/0002-stage-process-isolation.md`.
+//! [`DocumentHost`]). See `docs/adr/0002-stage-process-isolation.md`.
 
 mod draw;
 mod handles;
-mod host;
 mod pen;
 mod pick;
 mod points;
@@ -18,13 +17,13 @@ mod transport;
 mod view;
 
 use anyhow::{Context, Result, bail};
-use backstage_core::{AssetFiles, Color, CompId, EditorPrefs, NodeId, Project, Scene, Vec2, evaluate_from};
+use backstage_core::{Color, CompId, EditorPrefs, NodeId, Project, Scene, Vec2, evaluate_from};
 use backstage_edit::outline::PointEdit;
 use backstage_edit::{self as edit, At, Command, DrawMode, DrawPaint, Entry, Figure};
 use backstage_protocol::{
-    CursorKind, FRAME_SLOTS, FrameRing, Modifiers, PROTOCOL_VERSION, PenAction, PenState, PickMode,
-    PointerAt, PointerEvent, PointsState, TOKEN_ENV, ToStage, ToTools, Token, Tool, Zoom, read_message,
-    write_message,
+    CursorKind, DocumentHost, FRAME_SLOTS, FrameRing, Modifiers, PROTOCOL_VERSION, PenAction, PenState,
+    PickMode, PointerAt, PointerEvent, PointsState, TOKEN_ENV, ToStage, ToTools, Token, Tool, Zoom,
+    read_message, write_message,
 };
 use backstage_render::pick::Rect;
 use backstage_render::{
@@ -161,9 +160,7 @@ enum Flow {
 struct Stage {
     gpu: HeadlessGpu,
     socket: TcpStream,
-    host: host::DocumentHost,
-    /// The asset files of the latest `Load`.
-    assets: AssetFiles,
+    host: DocumentHost,
     renderer: Renderer,
     target: Option<Target>,
     generation: u64,
@@ -223,8 +220,7 @@ impl Stage {
         Self {
             gpu,
             socket,
-            host: host::DocumentHost::default(),
-            assets: AssetFiles::new(),
+            host: DocumentHost::default(),
             renderer,
             target: None,
             generation: 0,
@@ -311,10 +307,9 @@ impl Stage {
                 self.follow_root();
                 self.leave_pen()?;
             }
-            ToStage::Load { base, assets, log } => match self.host.load(&base, &log) {
+            ToStage::Load { base, assets, log } => match self.host.load(&base, &assets, &log) {
                 Ok(reply) => {
-                    self.assets = assets.files();
-                    self.renderer.typesetter().set_files(&self.assets);
+                    self.renderer.typesetter().set_files(self.host.assets());
                     self.gesture = None;
                     self.pen = None;
                     self.points = Selected::default();
@@ -332,7 +327,7 @@ impl Stage {
                 }
             },
             ToStage::Submit { request, entry } => {
-                let reply = self.host.submit(request, &entry, &self.assets);
+                let reply = self.host.submit(request, &entry);
                 let committed = matches!(reply, ToTools::Committed { .. });
                 if committed {
                     // Meshes are cached by shape address, which adding or
@@ -350,12 +345,11 @@ impl Stage {
                 }
             }
             ToStage::PutAssets(bytes) => {
-                if let Err(id) = self.assets.put(&bytes.files()) {
-                    let e = format!("PutAssets: asset {id} already has other bytes");
+                if let Err(e) = self.host.put_assets(&bytes) {
                     let _ = self.send(&ToTools::Log(e.clone()));
                     bail!(e);
                 }
-                self.renderer.typesetter().set_files(&self.assets);
+                self.renderer.typesetter().set_files(self.host.assets());
             }
             ToStage::Prefs { prefs } => {
                 self.prefs = prefs;
@@ -1365,7 +1359,7 @@ impl Stage {
         }
         let frame = Frame {
             project,
-            assets: &self.assets,
+            assets: self.host.assets(),
             scene: &shown.scene,
             scale: self.scale as f32,
             presentation: Presentation::Editor,
@@ -1736,7 +1730,7 @@ fn shared_handles_for(
 fn shown_project<'a>(
     gesture: &'a Option<Gesture>,
     pen: &'a Option<Pen>,
-    host: &'a host::DocumentHost,
+    host: &'a DocumentHost,
 ) -> Option<&'a Project> {
     match gesture {
         Some(Gesture::Edit(drag)) if drag.preview.is_some() => drag.preview.as_ref().map(|p| &p.project),
