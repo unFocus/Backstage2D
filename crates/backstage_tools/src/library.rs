@@ -304,6 +304,8 @@ impl SimpleComponent for Library {
                 // As a click does.
                 row.grab_focus();
                 l.select_row(Some(row));
+            } else {
+                context_menu::drop_focus(&l);
             }
             s.input(LibraryMsg::Menu(row.map(|r| r.index() as usize), context_menu::in_window(&l, x, y)));
         });

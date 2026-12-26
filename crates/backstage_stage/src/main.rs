@@ -1144,10 +1144,28 @@ impl Stage {
             return Ok(());
         }
         let Some(hit) = self.hit(at) else { return Ok(()) };
-        self.pick_shape(&hit, false)?;
+        if !self.keeps_selection(&hit, at) {
+            self.pick_shape(&hit, false)?;
+        }
         self.dirty = true;
         let instance = self.any_instance_at(at).map(|(_, node)| node);
         self.send(&ToTools::Menu { comp: hit.comp, x: at.x, y: at.y, instance })
+    }
+
+    /// Whether a right-click at `at` leaves the selection alone: it's on a
+    /// selected node, or one inside a selected node. That's by the deepest
+    /// node there, since a plain press (or one with the Points tool) may pick
+    /// a group around the selected node (or something inside it). With Ctrl,
+    /// which asks for the deepest node, only if that one is selected.
+    fn keeps_selection(&self, hit: &Hit, at: PointerAt) -> bool {
+        let Some(project) = self.host.project() else { return false };
+        let Some(comp) = project.compositions.get(&hit.comp) else { return false };
+        let selected = self.selection.shown(project, hit.comp);
+        let deep = PointerAt { modifiers: Modifiers { ctrl: true, ..at.modifiers }, ..at };
+        let node = self.hit(deep).and_then(|h| h.node);
+        node.is_some_and(|n| {
+            if at.modifiers.ctrl { selected.contains(&n) } else { is_within(comp, n, &selected) }
+        })
     }
 
     /// A press picks (ADR 0005): the stage changes its mirror at once and

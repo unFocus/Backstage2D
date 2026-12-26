@@ -244,11 +244,16 @@ The right-click menu (EP-25) is for what's under the pointer, which only the
 stage knows, and lists what can be done to the selection, which the editor
 owns. So it takes a round trip, as entering does (protocol v25): the editor
 sends `ToStage::Menu`; the stage picks as a plain press would, with any tool
-and starting nothing, except that a node already selected keeps the whole
-selection; then it answers `ToTools::Menu`, after any `Picked`, with the
+and starting nothing, except that one on a selected node, or inside one, keeps
+the whole selection; then it answers `ToTools::Menu`, after any `Picked`, with the
 instance there, if any. The editor opens the menu for its selection.
 - **It waits like a command:** `Menu` is sent once the stage is done with
   earlier edits, and what's picked from the menu waits for the stage too.
+- **Only the last thing asked for gets a menu.** By the time the stage
+  answers, the user may have clicked elsewhere, and the menu's Delete would
+  take that. A later press drops a right-click still waiting, since presses
+  don't wait and would be picked first; after anything else, the right-click
+  still picks but opens nothing.
 - **Nothing during a drag or a path:** the stage ignores it then, as well as
   the editor, which may not know of one yet.
 - **What's off is found by trying:** the menu runs each edit on the document

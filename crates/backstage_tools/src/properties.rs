@@ -1956,9 +1956,11 @@ impl SimpleComponent for Properties {
                 Property::Visible => {
                     let switch = gtk::Switch::new();
                     switch.set_halign(gtk::Align::Start);
-                    let s = sender.clone();
+                    let (s, q) = (sender.clone(), model.quiet.clone());
                     switch.connect_active_notify(move |w| {
-                        s.input(PropertiesMsg::Edited(Property::Visible, Value::Bool(w.is_active())))
+                        if !q.get() {
+                            s.input(PropertiesMsg::Edited(Property::Visible, Value::Bool(w.is_active())));
+                        }
                     });
                     Field::Switch(switch)
                 }
@@ -1966,9 +1968,11 @@ impl SimpleComponent for Properties {
                     let names: Vec<String> = BLEND_MODES.iter().map(|b| format!("{b:?}")).collect();
                     let refs: Vec<&str> = names.iter().map(String::as_str).collect();
                     let drop = gtk::DropDown::from_strings(&refs);
-                    let s = sender.clone();
+                    let (s, q) = (sender.clone(), model.quiet.clone());
                     drop.connect_selected_notify(move |d| {
-                        if let Some(&b) = BLEND_MODES.get(d.selected() as usize) {
+                        if !q.get()
+                            && let Some(&b) = BLEND_MODES.get(d.selected() as usize)
+                        {
                             s.input(PropertiesMsg::Edited(Property::Blend, Value::Blend(b)));
                         }
                     });
@@ -1977,8 +1981,13 @@ impl SimpleComponent for Properties {
                 _ => {
                     let spec = number_spec(p).expect("every other field is a number");
                     let spin = spin(spec.min, spec.max, spec.step, spec.digits);
-                    let s = sender.clone();
+                    // Only what the user changes: a value being shown, handled
+                    // once another node is, would be written into that one.
+                    let (s, q) = (sender.clone(), model.quiet.clone());
                     spin.connect_value_changed(move |w| {
+                        if q.get() {
+                            return;
+                        }
                         let value = if p == Property::Drawing {
                             Value::Index(w.value().round().max(0.0) as u32)
                         } else {

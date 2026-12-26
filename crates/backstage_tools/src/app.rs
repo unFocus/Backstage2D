@@ -259,6 +259,11 @@ pub struct App {
     /// selection (`waits`). It waits for them: two quick presses of
     /// Duplicate make a copy of the copy.
     waiting: VecDeque<AppMsg>,
+    /// `update` is running what waited, not something new.
+    replaying: bool,
+    /// The last thing asked for was a right-click menu: it may open.
+    menu_wanted: bool,
+    menu: Option<context_menu::Shown>,
     library: Controller<Library>,
     /// The material picked in the Library, shown in Properties until any
     /// pick (on the stage, in the outliner, Escape, or another Library
@@ -743,6 +748,9 @@ impl SimpleComponent for App {
             sync: 0,
             syncing: false,
             waiting: VecDeque::new(),
+            replaying: false,
+            menu_wanted: false,
+            menu: None,
             library: Library::builder().launch(()).forward(sender.input_sender(), AppMsg::Library),
             inspected: None,
             imports: Imports::builder().launch(()).detach(),
@@ -876,6 +884,9 @@ impl SimpleComponent for App {
     }
 
     fn update(&mut self, msg: AppMsg, sender: ComponentSender<Self>) {
+        if !self.replaying {
+            self.note_menu(&msg);
+        }
         if self.syncing && waits(&msg, self.stage_held) {
             self.waiting.push_back(msg);
             return;
@@ -1473,8 +1484,44 @@ impl App {
                     self.submit(entry);
                 }
             }
-            LayersOutput::Menu { enters, at } => self.open_menu(enters, at),
+            LayersOutput::Menu { node, enters, at } => {
+                // Decided only now: what this waited for may have changed the
+                // selection, or taken the node.
+                let comp = self
+                    .edited()
+                    .zip(self.copy.as_ref())
+                    .and_then(|(comp, copy)| copy.document().project().compositions.get(&comp));
+                if node.is_some_and(|n| comp.is_none_or(|c| !c.nodes.contains_key(&n))) {
+                    return;
+                }
+                if layers::menu_picks(&self.selection, node) {
+                    self.select(node);
+                }
+                self.open_menu(enters, at);
+            }
         }
+    }
+
+    /// Keeps the right-click menu to the last thing asked for. While the
+    /// stage is busy, a right-click waits, and by the time its menu could open
+    /// the user may have clicked elsewhere, and the menu's Delete would take
+    /// that.
+    fn note_menu(&mut self, msg: &AppMsg) {
+        let Some(wanted) = asks_for_menu(msg) else { return };
+        self.menu_wanted = wanted;
+        if let Some(menu) = self.menu.take() {
+            menu.close();
+        }
+        // A press goes straight to the stage, so it would be picked first.
+        if matches!(msg, AppMsg::Press(PointerEvent::Down(_), _)) {
+            self.waiting.retain(|m| !matches!(m, AppMsg::RightClick(_)));
+        }
+    }
+
+    /// Whether a menu may open now: nothing was asked for since, and it's not
+    /// an earlier right-click's.
+    fn menu_allowed(&self) -> bool {
+        self.menu_wanted && !self.waiting.iter().any(|m| asks_for_menu(m) == Some(true))
     }
 
     /// What a right-click menu is for, with a project open.
@@ -1499,14 +1546,19 @@ impl App {
         if self.inspected.take().is_some() {
             self.refresh_panels();
         }
-        if let Some(target) = self.menu_target() {
-            self.show_menu(at, &target.menu(enters));
+        if let Some(menu) = self.menu_target().map(|target| target.menu(enters)) {
+            self.show_menu(at, &menu);
         }
     }
 
-    fn show_menu(&self, at: (f32, f32), menu: &[Vec<context_menu::Item>]) {
+    fn show_menu(&mut self, at: (f32, f32), menu: &[Vec<context_menu::Item>]) {
+        if !self.menu_allowed() {
+            return;
+        }
+        self.menu_wanted = false;
         let input = self.input.clone();
-        context_menu::show(&self.window, at, menu, move |what| input.emit(AppMsg::Menu(what)));
+        let chosen = move |what| input.emit(AppMsg::Menu(what));
+        self.menu = Some(context_menu::show(&self.window, &self.stage_view, at, menu, chosen));
     }
 
     fn on_menu(&mut self, what: Do) {
@@ -2777,7 +2829,9 @@ impl App {
                 while !self.syncing
                     && let Some(msg) = self.waiting.pop_front()
                 {
+                    self.replaying = true;
                     SimpleComponent::update(self, msg, sender.clone());
+                    self.replaying = false;
                 }
             }
             StageEvent::Synced(_) => {} // more was sent since
@@ -3083,6 +3137,21 @@ fn waits(msg: &AppMsg, held: bool) -> bool {
         | AppMsg::Library(_)
         | AppMsg::Timeline(TimelineOutput::Layers(_)) => true,
         _ => false,
+    }
+}
+
+/// Whether `msg` asks for a right-click menu, or for something else that a
+/// menu asked for earlier mustn't open over. `None` for the rest, a menu's own
+/// commands among them.
+fn asks_for_menu(msg: &AppMsg) -> Option<bool> {
+    match msg {
+        AppMsg::RightClick(_)
+        | AppMsg::Library(LibraryOutput::Menu(..))
+        | AppMsg::Timeline(TimelineOutput::Layers(LayersOutput::Menu { .. })) => Some(true),
+        AppMsg::Menu(_) => None,
+        AppMsg::Press(PointerEvent::Down(_), _) => Some(false),
+        // What the user does to the document or the selection.
+        msg => waits(msg, false).then_some(false),
     }
 }
 
@@ -3501,8 +3570,9 @@ const CSS: &str = "
 #[cfg(test)]
 mod tests {
     use super::{
-        AppMsg, Arrange, COMBINE_ITEMS, cursor_name, file_menu, file_menu_sections, frame_rate, menubar,
-        primary_accel, primary_accel_for, primary_shortcut_for, uses_native_menubar, view_status, waits,
+        AppMsg, Arrange, COMBINE_ITEMS, Do, LayersOutput, PointerAt, PointerEvent, TimelineOutput,
+        asks_for_menu, cursor_name, file_menu, file_menu_sections, frame_rate, menubar, primary_accel,
+        primary_accel_for, primary_shortcut_for, uses_native_menubar, view_status, waits,
     };
     use backstage_core::{EditorPrefs, ViewMode};
     use backstage_protocol::CursorKind;
@@ -3549,6 +3619,28 @@ mod tests {
         assert!(!waits(&AppMsg::Escape, true), "it cancels the drag at once");
         assert!(!waits(&AppMsg::RestartStage, false), "a stage that never answers can be restarted");
         assert!(!waits(&AppMsg::CloseRequested, false));
+    }
+
+    #[test]
+    fn a_menu_opens_only_for_the_last_thing_asked() {
+        let at = PointerAt::new(1.0, 2.0);
+        let row = LayersOutput::Menu { node: None, enters: None, at: (1.0, 2.0) };
+        for msg in [AppMsg::RightClick(at), AppMsg::Timeline(TimelineOutput::Layers(row))] {
+            assert_eq!(asks_for_menu(&msg), Some(true), "{msg:?}");
+        }
+        let click = AppMsg::Timeline(TimelineOutput::Layers(LayersOutput::Select(None)));
+        for msg in [AppMsg::Press(PointerEvent::Down(at), false), click, AppMsg::Undo] {
+            assert_eq!(asks_for_menu(&msg), Some(false), "{msg:?}");
+        }
+        // The pointer moving on, the clock, and what the menu itself does.
+        for msg in [
+            AppMsg::Pointer(PointerEvent::Move(at)),
+            AppMsg::Press(PointerEvent::Up(at), false),
+            AppMsg::Tick,
+            AppMsg::Menu(Do::Delete),
+        ] {
+            assert_eq!(asks_for_menu(&msg), None, "{msg:?}");
+        }
     }
 
     #[test]

@@ -167,6 +167,14 @@ pub fn on_right_click(widget: &impl IsA<gtk::Widget>, f: impl Fn(f64, f64) + 'st
     widget.add_controller(click);
 }
 
+/// Takes the focus from a field being edited, which commits, for a right-click
+/// on nothing that could have it.
+pub fn drop_focus(widget: &impl IsA<gtk::Widget>) {
+    if let Some(window) = widget.root().and_downcast::<gtk::Window>() {
+        gtk::prelude::GtkWindowExt::set_focus(&window, None::<&gtk::Widget>);
+    }
+}
+
 /// Point (`x`, `y`) of `widget` in its window: where `show` wants it.
 pub fn in_window(widget: &impl IsA<gtk::Widget>, x: f64, y: f64) -> (f32, f32) {
     let point = graphene::Point::new(x as f32, y as f32);
@@ -174,16 +182,33 @@ pub fn in_window(widget: &impl IsA<gtk::Widget>, x: f64, y: f64) -> (f32, f32) {
     (there.x(), there.y())
 }
 
-/// Opens `menu` at `at` in `window`, calling `chosen` with what's picked. It
+/// A menu that `show` opened, or is about to.
+pub struct Shown(gtk::PopoverMenu);
+
+impl Shown {
+    /// Closes it, if it's still there.
+    pub fn close(self) {
+        if self.0.is_visible() {
+            self.0.popdown();
+        } else if self.0.parent().is_some() {
+            self.0.unparent();
+        }
+    }
+}
+
+/// Opens `menu` at `at` in `window`, calling `chosen` with what's picked.
+/// Closed, it gives the focus back to what had it, or to `stage` if that's
+/// gone (a row that was rebuilt). It
 /// hangs off the window: the panels rebuild their rows, and a popover's
 /// events also reach the controllers of what it hangs off, the stage's drag
 /// among them.
 pub fn show(
     window: &gtk::ApplicationWindow,
+    stage: &impl IsA<gtk::Widget>,
     at: (f32, f32),
     menu: &[Vec<Item>],
     chosen: impl Fn(Do) + Clone + 'static,
-) {
+) -> Shown {
     let (model, actions) = (gio::Menu::new(), gio::SimpleActionGroup::new());
     for (i, items) in menu.iter().enumerate() {
         let section = gio::Menu::new();
@@ -213,16 +238,22 @@ pub fn show(
     // would give it to the window's first button. What was picked runs after
     // this, and may move the focus on; so does the popover's removal wait.
     let focused = gtk::prelude::GtkWindowExt::focus(window);
+    let stage = stage.clone().upcast::<gtk::Widget>();
     popover.connect_closed(move |popover| {
-        if let Some(focused) = focused.as_ref().filter(|w| w.is_mapped()) {
-            focused.grab_focus();
-        }
+        focused.as_ref().filter(|w| w.is_mapped()).unwrap_or(&stage).grab_focus();
         let popover = popover.clone();
         glib::idle_add_local_once(move || popover.unparent());
     });
     // GTK adds the lines between sections when idle. Opened before that, the
     // menu is too short for them and cuts off its last item.
-    glib::idle_add_local_once(move || popover.popup());
+    let opening = popover.clone();
+    glib::idle_add_local_once(move || {
+        // Unless it was closed first.
+        if opening.parent().is_some() {
+            opening.popup();
+        }
+    });
+    Shown(popover)
 }
 
 /// The entry turning `flag` on or off for the whole selection.

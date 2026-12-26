@@ -727,6 +727,13 @@ fn a_right_click_picks_whats_there_then_asks_for_the_menu() {
         right_click(&mut stage, ball, ctrl),
         (replaced(vec![ids::FREE_BALL]), Some(Some(ids::FREE_BALL)))
     );
+    // It's selected now, so a plain right-click keeps it, not its group.
+    assert_eq!(right_click(&mut stage, ball, plain), (vec![], Some(Some(ids::FREE_BALL))));
+    // And a selected group stays with the Points tool, which reaches into it.
+    right_click(&mut stage, nowhere, plain);
+    assert_eq!(right_click(&mut stage, ball, plain).0, replaced(vec![group]));
+    stage.send(&ToStage::Tool(Tool::Points));
+    assert_eq!(right_click(&mut stage, ball, plain), (vec![], Some(Some(ids::FREE_BALL))));
 }
 
 #[test]

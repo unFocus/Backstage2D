@@ -107,9 +107,11 @@ pub enum LayersOutput {
         repeat: bool,
         cut: bool,
     },
-    /// Open the right-click menu for the selection, at this point of the
-    /// window. `enters`: the composition of the instance clicked.
+    /// Open the right-click menu for `node` (`None`: below the rows), or for
+    /// the selection if it's in it, at this point of the window. `enters`:
+    /// the composition it shows, if it's an instance.
     Menu {
+        node: Option<NodeId>,
         enters: Option<CompId>,
         at: (f32, f32),
     },
@@ -187,6 +189,8 @@ impl SimpleComponent for Layers {
             // A name or a field being edited commits.
             if let Some(row) = &row {
                 row.grab_focus();
+            } else {
+                context_menu::drop_focus(&l);
             }
             s.input(LayersMsg::Menu(row.map(|r| r.index() as usize), context_menu::in_window(&l, x, y)));
         });
@@ -236,11 +240,8 @@ impl SimpleComponent for Layers {
             }
             LayersMsg::Menu(i, at) => {
                 let row = i.and_then(|i| self.model.rows.get(i));
-                let node = row.map(|r| r.node);
-                if menu_picks(&self.model.selected, node) {
-                    let _ = sender.output(LayersOutput::Select(node));
-                }
-                let _ = sender.output(LayersOutput::Menu { enters: row.and_then(|r| r.enters), at });
+                let (node, enters) = (row.map(|r| r.node), row.and_then(|r| r.enters));
+                let _ = sender.output(LayersOutput::Menu { node, enters, at });
             }
         }
     }
@@ -277,7 +278,7 @@ fn picks(selected: &[NodeId], node: Option<NodeId>) -> bool {
 
 /// Whether a right-click on `node`'s row picks it first: not if it's selected
 /// already, so the menu can be for several.
-fn menu_picks(selected: &[NodeId], node: Option<NodeId>) -> bool {
+pub fn menu_picks(selected: &[NodeId], node: Option<NodeId>) -> bool {
     node.map_or(!selected.is_empty(), |n| !selected.contains(&n))
 }
 
