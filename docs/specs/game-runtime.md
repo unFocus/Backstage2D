@@ -36,6 +36,7 @@ never references.
 | GR-14 | Clocks can be **ramped** linearly (landing exactly on the target), **paused** and resumed (at the old rate), and **held by a hit-stop** for a duration of their parent's time; a second hit-stop extends to the later end. Paused or held clocks stop everything on them while siblings run on. | Built | `a_ramp_is_monotonic_and_lands_exactly_on_its_target`, `a_hit_stop_holds_for_its_duration_of_parent_time`, `a_new_hit_stop_extends_to_the_later_end` |
 | GR-15 | Game code moves things on a clock by that clock's **last advance** (`cx.clock_dt`), which is zero while it's paused or held, so code motion slows and stops with the clock. A change made in a tick shows from the next tick. | Built | Game tests (`clock_dt`); the brick breaker's hit-stop tests |
 | GR-16 | Editing clocks in the editor (declaring them, choosing an instance's clock) and a preview with rate controls. | Planned (Later) | — |
+| GR-17 | **Rates and times have ends, and time never runs backwards.** A rate is at most 4,294,967,295; a larger one in a file is refused, and `Rate::new` returns `None`. A time is a signed 64-bit count of flicks (about 414 years); one past that in a file is refused, and arithmetic stops at the end instead of wrapping. A clock or instance that gets there stops, and so does what runs on it. | Built | `rates_have_a_largest_value`, `the_end_of_time_stops_children_too`, `scaled_time_never_runs_backwards`, `arithmetic_stops_at_the_ends`, `any_number_parses_or_is_refused` |
 
 ### The fixed tick
 | ID | Requirement | Status | Verifies |

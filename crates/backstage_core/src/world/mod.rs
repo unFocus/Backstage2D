@@ -649,8 +649,10 @@ impl World {
         let Some(instance) = self.get_mut(handle) else { return };
         let source = instance.clock.and_then(|c| clocks.get(&c).copied()).unwrap_or(parent_delta);
         let rate = instance.rate;
-        let delta = instance.acc.scale(source, rate);
-        instance.time += delta;
+        let before = instance.time;
+        instance.time += instance.acc.scale(source, rate);
+        // Nothing past the end of time, so its children stop there too.
+        let delta = instance.time - before;
         let children: Vec<Handle> = instance.children.values().copied().collect();
         for child in children {
             self.advance_instance(child, delta, clocks);

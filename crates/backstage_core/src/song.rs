@@ -239,14 +239,15 @@ impl Instrument {
 }
 
 /// A count of beats, exact: `"1"`, `"3/2"`, or `"0.25"` in files (the same
-/// grammar as a [`Rate`]).
+/// grammar and largest value as a [`Rate`]).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Beats(Rate);
 
 impl Beats {
     pub const ZERO: Beats = Beats(Rate::ZERO);
 
-    /// `num / den` beats. `None` if `den` is zero or the count is negative.
+    /// `num / den` beats. `None` if `den` is zero, or the count is negative
+    /// or over [`Rate::MAX`].
     pub fn new(num: i64, den: i64) -> Option<Self> {
         Rate::new(num, den).map(Beats)
     }
@@ -402,7 +403,9 @@ pub(crate) mod tests {
         assert_eq!(b(1, 3).to_string(), "1/3");
         assert!(b(1, 3) < b(1, 2) && b(2, 4) == b(1, 2));
         assert_eq!(b(1, 3).checked_add(b(1, 6)), Some(b(1, 2)));
-        assert_eq!(Beats::new(i64::MAX, 1).unwrap().checked_add(Beats::whole(1)), None);
+        assert_eq!(Beats::whole(u32::MAX).checked_add(Beats::whole(1)), None, "over the largest");
+        let tiny = |den| Beats::new(1, den).unwrap();
+        assert_eq!(tiny(i64::MAX).checked_add(tiny(i64::MAX - 1)), None, "the denominator overflows");
         assert!("-1".parse::<Beats>().is_err());
     }
 

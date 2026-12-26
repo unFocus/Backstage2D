@@ -10,7 +10,7 @@ use std::fmt;
 use std::str::FromStr;
 
 /// A non-negative rate, `num / den` of the time it runs on. Always reduced,
-/// with `den > 0`, so equal rates compare equal.
+/// with `den > 0`, so equal rates compare equal. At most [`Rate::MAX`].
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Rate {
     num: i64,
@@ -21,14 +21,21 @@ impl Rate {
     pub const ONE: Rate = Rate { num: 1, den: 1 };
     pub const ZERO: Rate = Rate { num: 0, den: 1 };
 
-    /// `num / den`, reduced. `None` if `den` is zero or the rate is negative.
+    /// The largest rate, about 4.3 billion: far past any real use, and low
+    /// enough that no tick (a second at most) overflows a [`Time`] at it.
+    pub const MAX: Rate = Rate::whole(u32::MAX);
+
+    /// `num / den`, reduced. `None` if `den` is zero, or the rate is negative
+    /// or over [`Rate::MAX`].
     pub fn new(num: i64, den: i64) -> Option<Self> {
         if den == 0 || (num != 0 && (num < 0) != (den < 0)) {
             return None;
         }
         let (num, den) = (num.unsigned_abs(), den.unsigned_abs());
         let g = gcd(num, den).max(1);
-        Some(Self { num: (num / g) as i64, den: (den / g) as i64 })
+        // `i64::MIN` has no positive counterpart, so these may not fit.
+        let (num, den) = (i64::try_from(num / g).ok()?, i64::try_from(den / g).ok()?);
+        (num as i128 <= den as i128 * Self::MAX.num as i128).then_some(Self { num, den })
     }
 
     pub const fn whole(n: u32) -> Self {
@@ -85,7 +92,8 @@ fn is_zero(v: &i64) -> bool {
 }
 
 impl Accumulator {
-    /// `delta × rate`, plus what earlier calls carried.
+    /// `delta × rate`, plus what earlier calls carried. Past the end of
+    /// [`Time`]'s range, it's the end.
     pub fn scale(&mut self, delta: Time, rate: Rate) -> Time {
         let old = self.den.max(1) as i128;
         let den = rate.den as i128;
@@ -93,12 +101,12 @@ impl Accumulator {
         let scaled = delta.flicks() as i128 * rate.num as i128 + carried;
         self.remainder = scaled.rem_euclid(den) as i64;
         self.den = if rate.den == 1 { 0 } else { rate.den };
-        Time::from_flicks(scaled.div_euclid(den) as i64)
+        Time::saturated(scaled.div_euclid(den))
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("invalid rate {0:?} (expected e.g. \"1\", \"1/3\", or \"0.5\")")]
+#[error("invalid rate {0:?} (expected e.g. \"1\", \"1/3\", or \"0.5\", up to 4294967295)")]
 pub struct ParseRateError(String);
 
 impl FromStr for Rate {
@@ -181,6 +189,7 @@ impl<'de> Deserialize<'de> for Rate {
 mod tests {
     use super::*;
     use crate::time::FLICKS_PER_SECOND;
+    use proptest::prelude::*;
 
     const TICK: Time = Time::from_flicks(FLICKS_PER_SECOND / 60);
 
@@ -226,6 +235,56 @@ mod tests {
         }
         for bad in ["", "-1", "1/0", "1/", "/2", "x", "1.2.3", ".5", "5.", "+1", "1 /2", "0.0000000001"] {
             assert!(bad.parse::<Rate>().is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn rates_have_a_largest_value() {
+        let max = u32::MAX as i64;
+        assert_eq!(Rate::new(max, 1), Some(Rate::whole(u32::MAX)));
+        assert_eq!(Rate::new(max + 1, 1), None);
+        assert_eq!(Rate::new(max * 2 + 1, 2), None, "a half over");
+        assert_eq!(Rate::new(i64::MIN, -1), None, "once came out negative");
+        assert_eq!(Rate::new(-1, i64::MIN), None, "its denominator doesn't fit");
+        assert_eq!(Rate::new(i64::MIN, i64::MIN), Some(Rate::ONE));
+        for bad in ["4294967296", "9000000000000", "9223372036854775807/2", "4294967295.5"] {
+            assert!(bad.parse::<Rate>().is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_clock_stops_at_the_end_of_time() {
+        let mut acc = Accumulator::default();
+        assert_eq!(acc.scale(Time::MAX, Rate::whole(2)), Time::MAX);
+    }
+
+    proptest! {
+        #[test]
+        fn any_rate_is_canonical_and_round_trips(num in any::<i64>(), den in any::<i64>(), by in 0u32..63) {
+            // Shifted, so that small rates with large terms come up too.
+            if let Some(rate) = Rate::new(num >> by, den) {
+                prop_assert!(rate.num >= 0 && rate.den > 0 && rate.num as i128 <= rate.den as i128 * u32::MAX as i128);
+                prop_assert_eq!(gcd(rate.num as u64, rate.den as u64), 1);
+                prop_assert_eq!(rate.to_string().parse::<Rate>().unwrap(), rate);
+            }
+        }
+
+        #[test]
+        fn scaled_time_never_runs_backwards(
+            steps in prop::collection::vec((0..=i64::MAX, 0..=i64::MAX, 1..=i64::MAX, 0u32..63), 1..8),
+        ) {
+            let mut acc = Accumulator::default();
+            for (delta, num, den, by) in steps {
+                let Some(rate) = Rate::new(num >> by, den) else { continue };
+                prop_assert!(acc.scale(Time::from_flicks(delta), rate) >= Time::ZERO);
+            }
+        }
+
+        /// One tick, however long, at any rate: exact, never cut short.
+        #[test]
+        fn one_tick_at_any_rate_is_exact(tick in 1..=FLICKS_PER_SECOND, n in any::<u32>()) {
+            let step = Accumulator::default().scale(Time::from_flicks(tick), Rate::whole(n));
+            prop_assert_eq!(step.flicks() as i128, tick as i128 * n as i128);
         }
     }
 

@@ -300,6 +300,29 @@ fn setting_a_rate_during_play_never_jumps() {
     assert!((moved.flicks() - Time::from_secs(1).flicks()).abs() <= 1, "{moved:?}");
 }
 
+/// A clock or instance at the end of time has stopped, so what runs on it
+/// stops too, however much slower it runs.
+#[test]
+fn the_end_of_time_stops_children_too() {
+    let (_, mut world, root) = clocked();
+    let free = world.child(root, FREE_BALL).unwrap();
+    // On its parent instance's time, not a clock's.
+    world.get_mut(free).unwrap().clock = None;
+    world.set_rate(free, Rate::new(1, 1_000).unwrap());
+    world.set_rate(root, Rate::MAX);
+    world.set_clock_rate(WORLD, Rate::MAX);
+    world.set_clock_rate(PLANTS, Rate::new(1, 1_000).unwrap());
+    let read = |w: &World| (w.clock_now(PLANTS).unwrap(), time(w, free));
+    world.advance(Time::from_secs(4));
+    assert_eq!((world.clock_now(WORLD), time(&world, root)), (Some(Time::MAX), Time::MAX));
+    let stopped = read(&world);
+    assert!(stopped.0 > Time::ZERO && stopped.1 > Time::ZERO);
+    world.advance(Time::from_secs(4));
+    assert_eq!(read(&world), stopped);
+    assert_eq!(world.clock_advance(WORLD), Some(Time::ZERO));
+    assert_eq!(world.clock_advance(PLANTS), Some(Time::ZERO));
+}
+
 #[test]
 fn unknown_clocks_and_gone_instances_are_refused() {
     let (_, mut world, root) = clocked();

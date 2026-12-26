@@ -158,8 +158,10 @@ impl ClockState {
                 delta
             }
         };
+        // Nothing past the end of time, so what runs on it stops there too.
+        let before = self.now;
         self.now += delta;
-        delta
+        self.now - before
     }
 }
 
@@ -176,16 +178,26 @@ impl Ramp {
     }
 
     /// The rate at `t2 / scale` into the ramp, rounded to the nearest
-    /// `1 / RAMP_DENOMINATOR`.
+    /// `1 / RAMP_DENOMINATOR`. Exact, unless the rates' terms or the
+    /// ramp's length are too large to multiply: then it's as close as `f64`.
     fn quantize(&self, t2: i128, scale: i128) -> Rate {
         let (a, b) = (self.from.num() as i128, self.from.den() as i128);
         let (c, d) = (self.to.num() as i128, self.to.den() as i128);
         let over = self.over.flicks() as i128;
-        // a/b + (c/d - a/b) · t/over, with t = t2/scale.
-        let num = a * d * over * scale + (c * b - a * d) * t2;
-        let den = b * d * over * scale;
         let q = RAMP_DENOMINATOR as i128;
-        let scaled = (2 * num * q + den) / (2 * den); // Round half up; num is never negative.
+        // a/b + (c/d - a/b) · t/over, with t = t2/scale.
+        let exact = || {
+            let length = over.checked_mul(scale)?;
+            let num = (a * d).checked_mul(length)?.checked_add((c * b - a * d).checked_mul(t2)?)?;
+            let den = (b * d).checked_mul(length)?;
+            // Round half up; num is never negative.
+            Some(num.checked_mul(2 * q)?.checked_add(den)? / den.checked_mul(2)?)
+        };
+        let scaled = exact().unwrap_or_else(|| {
+            let (from, to) = (self.from.as_f64(), self.to.as_f64());
+            let rate = from + (to - from) * (t2 as f64 / (over as f64 * scale as f64));
+            (rate.clamp(0.0, Rate::MAX.as_f64()) * q as f64).round() as i128
+        });
         Rate::new(scaled as i64, RAMP_DENOMINATOR).expect("a ramp between rates is a rate")
     }
 }
@@ -251,6 +263,32 @@ mod tests {
 
     fn ticks(clock: &mut ClockState, n: usize) -> Vec<Time> {
         (0..n).map(|_| clock.advance(TICK)).collect()
+    }
+
+    #[test]
+    fn a_ramp_between_extremes_stays_between_them() {
+        let (slow, fast) = (r(1, i64::MAX), r(i64::MAX, i64::MAX / 1_000_000));
+        for (from, to) in [(slow, fast), (fast, slow)] {
+            for over in [s(1, 2), Time::MAX] {
+                let ramp = Ramp { from, to, over, elapsed: Time::ZERO };
+                assert_eq!(ramp.rate_at(over).as_f64().round(), to.as_f64().round());
+                let half = ramp.average(Time::ZERO, over).as_f64();
+                assert!((half - fast.as_f64() / 2.0).abs() < 1e-3, "{half}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_clock_at_the_end_of_time_stays_there() {
+        let mut clock = ClockState::new(Rate::whole(u32::MAX), None);
+        let mut before = Time::ZERO;
+        for _ in 0..4 {
+            clock.advance(Time::from_secs(4));
+            assert!(clock.now() >= before, "{:?} after {before:?}", clock.now());
+            before = clock.now();
+        }
+        assert_eq!(before, Time::MAX);
+        assert_eq!(clock.last_advance(), Time::ZERO, "stopped, so code on it stops too");
     }
 
     #[test]

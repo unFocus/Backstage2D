@@ -16,10 +16,12 @@ use std::f64::consts::{LN_10, TAU};
 /// The envelope's decay ends at this level, where the voice stops.
 pub const DECAY_FLOOR_DB: f64 = -60.0;
 
-/// A time as frames at the mixer's rate (exact: 14,700 flicks a frame).
+/// A time as frames at the mixer's rate (exact: 14,700 flicks a frame), or
+/// `usize::MAX` if there are more.
 pub fn frames(t: Time) -> usize {
     let per_frame = FLICKS_PER_SECOND / RATE as i64;
-    ((t.flicks().max(0) + per_frame / 2) / per_frame) as usize
+    let frames = t.flicks().max(0).saturating_add(per_frame / 2) / per_frame;
+    usize::try_from(frames).unwrap_or(usize::MAX)
 }
 
 /// Bakes `synth` into a mono clip at [`RATE`]. A valid synth (see
@@ -218,6 +220,13 @@ mod tests {
 
     fn secs(s: f64) -> Time {
         Time::from_secs_f64(s)
+    }
+
+    #[test]
+    fn the_longest_time_has_a_frame_count() {
+        // On wasm32 that's more than a `usize` holds, so it's the largest.
+        let all = i64::MAX / (FLICKS_PER_SECOND / RATE as i64);
+        assert_eq!(frames(Time::MAX), usize::try_from(all).unwrap_or(usize::MAX));
     }
 
     fn voice(wave: Wave, hz: f32, hold: f64) -> Voice {

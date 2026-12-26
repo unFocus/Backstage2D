@@ -258,6 +258,14 @@ The addendum's clocks, in `backstage_core::rate` and `world::clocks`.
     and never jumps.
 - The player first advanced its world by the time played each frame; the
   fixed tick (below) replaced that.
+- **Extremes (2026-12-26).** A file could hold a rate that ran time
+  backwards or a time that panicked the parser. Rates now stop at
+  `Rate::MAX` (`u32::MAX`), so that no tick, a second at most, overflows at
+  one, and `Time`'s arithmetic saturates. Clocks multiply through their
+  parents, so a limit on rates alone couldn't rule overflow out. A clock
+  that reaches the end of time stops there. A ramp whose terms don't fit in
+  an `i128` is worked out in `f64` instead, with `+ - * /` and rounding
+  only, so it's still deterministic; ordinary ramps are exact as before.
 
 ### The fixed tick and input (2026-11-28, M6)
 In `backstage_core::step` and `backstage_core::input`.

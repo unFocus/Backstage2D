@@ -19,8 +19,10 @@ pub fn local_time(anim: &Animation, clock: Time, repeat: Repeat) -> Time {
         LoopMode::Once => c.clamp(0, d),
         LoopMode::Loop => c.rem_euclid(d),
         LoopMode::PingPong => {
-            let p = c.rem_euclid(2 * d);
-            if p <= d { p } else { 2 * d - p }
+            // There and back may not fit in an `i64`.
+            let there_and_back = 2 * d as i128;
+            let p = (c as i128).rem_euclid(there_and_back);
+            p.min(there_and_back - p) as i64
         }
     };
     step(anim, Time::from_flicks(local))
@@ -66,6 +68,14 @@ mod tests {
     }
 
     #[test]
+    fn ping_pong_of_the_longest_animation_stays_within_it() {
+        let a = Animation::new("a", Time::MAX, LoopMode::PingPong);
+        assert_eq!(local_time(&a, s(5, 1), Repeat::Natural), s(5, 1));
+        assert_eq!(local_time(&a, s(-5, 1), Repeat::Natural), s(5, 1));
+        assert_eq!(local_time(&a, Time::MAX, Repeat::Natural), Time::MAX);
+    }
+
+    #[test]
     fn ping_pong_reflects() {
         let a = anim(LoopMode::PingPong);
         assert_eq!(local_time(&a, s(1, 1), Repeat::Natural), s(1, 1));
@@ -94,10 +104,10 @@ mod tests {
 
     proptest! {
         #[test]
-        fn always_within_duration(clock in any::<i64>(), mode in 0..3u8, dur in 1i64..10_000_000_000) {
+        fn always_within_duration(clock in any::<i64>(), mode in 0..3u8, dur in prop_oneof![1i64..10_000_000_000, 1..=i64::MAX]) {
             let mode = [LoopMode::Once, LoopMode::Loop, LoopMode::PingPong][mode as usize];
             let a = Animation::new("a", Time::from_flicks(dur), mode);
-            let t = local_time(&a, Time::from_flicks(clock / 4), Repeat::Natural);
+            let t = local_time(&a, Time::from_flicks(clock), Repeat::Natural);
             prop_assert!(t >= Time::ZERO && t <= a.duration);
         }
     }
