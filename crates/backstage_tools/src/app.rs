@@ -1613,8 +1613,10 @@ impl App {
 
     /// Submits a new group, or what was in old ones, to be selected then.
     fn submit_regrouped(&mut self, verb: &str, comp: CompId, made: edit::Regrouped) {
-        self.status = arrange::regrouped(verb, made.lost);
+        self.status = arrange::regrouped(verb, made.cost);
         self.submit_and_select(comp, made.command, made.nodes);
+        // As after Delete: the outliner's row goes, or goes into the group.
+        self.stage_view.grab_focus();
     }
 
     fn submit_and_select(&mut self, comp: CompId, command: edit::Command, nodes: Vec<NodeId>) {

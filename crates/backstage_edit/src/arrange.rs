@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 mod group;
 
-pub use group::{LostKeys, Regrouped, group_nodes, ungroup_nodes};
+pub use group::{Cost, Regrouped, group_nodes, ungroup_nodes};
 
 /// Why nodes can't be copied, pasted, grouped, or moved in the order, as the status
 /// line says it (which has room for about 40 letters).
@@ -34,7 +34,7 @@ pub enum ArrangeError {
     AtBack,
     #[error("{0} can't go inside itself")]
     InsideItself(String),
-    #[error("The group it would go in has no size")]
+    #[error("A group has no size at the playhead")]
     Flat,
     #[error("No group is selected")]
     NoGroup,

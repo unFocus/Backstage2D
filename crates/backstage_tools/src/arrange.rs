@@ -3,7 +3,7 @@
 //! they do to the document is in `backstage_edit`.
 
 use backstage_core::Vec2;
-use backstage_edit::{Clip, LostKeys, Restack};
+use backstage_edit::{Clip, Cost, Restack};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Arrange {
@@ -128,11 +128,12 @@ pub fn restacked(how: Restack) -> &'static str {
 }
 
 /// `verb` ("Ungrouped"), and what it cost.
-pub fn regrouped(verb: &str, lost: Option<LostKeys>) -> String {
-    match lost {
+pub fn regrouped(verb: &str, cost: Option<Cost>) -> String {
+    match cost {
         None => verb.to_owned(),
-        Some(LostKeys::Motion) => format!("{verb}: some motion keys are gone"),
-        Some(LostKeys::Group) => format!("{verb}: its animation is gone"),
+        Some(Cost::Look) => format!("{verb}: some look different in there"),
+        Some(Cost::Motion) => format!("{verb}: some animation is gone"),
+        Some(Cost::Group) => format!("{verb}: its animation is gone"),
     }
 }
 

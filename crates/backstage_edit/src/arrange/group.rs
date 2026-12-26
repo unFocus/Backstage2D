@@ -6,17 +6,21 @@ use crate::draw_into::Bounds;
 use crate::edit::{At, batch, new_name};
 use backstage_core::animation::{Key, Property, Track, Value};
 use backstage_core::eval::{compose, local_matrix};
-use backstage_core::geom::{Transform, Vec2};
+use backstage_core::geom::{ColorTransform, Transform, Vec2};
 use backstage_core::id::{AnimId, CompId, NodeId};
 use backstage_core::node::{Node, NodeFlags, NodeKind, Props};
 use backstage_core::project::{Composition, Project};
 use glam::Affine2;
 use std::collections::{BTreeMap, HashSet};
 
-/// Keys that couldn't be kept, for the status line.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LostKeys {
-    /// Those of nodes that moved, turned, or scaled in a group they left.
+/// What grouping or ungrouping couldn't keep, for the status line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Cost {
+    /// The look of nodes that joined a group with an opacity, tint, or flags
+    /// of its own.
+    Look,
+    /// Keys that moved, turned, or scaled nodes in a group they left, or
+    /// animated that group.
     Motion,
     /// Those of a group that's gone.
     Group,
@@ -28,7 +32,8 @@ pub enum LostKeys {
 pub struct Regrouped {
     pub command: Command,
     pub nodes: Vec<NodeId>,
-    pub lost: Option<LostKeys>,
+    /// The worst of it.
+    pub cost: Option<Cost>,
 }
 
 /// Puts `nodes`, except locked ones, in new group `id`, where the topmost of
@@ -36,8 +41,8 @@ pub struct Regrouped {
 /// middle of them.
 ///
 /// Those beside the topmost keep their keys. The others were measured in
-/// another group: they keep their place at playhead `at`, and lose the keys
-/// of their own transform.
+/// another group: they keep their place at playhead `at` and that group's
+/// opacity, tint, and flags, and lose the keys of their own transform.
 pub fn group_nodes(
     project: &Project,
     comp: CompId,
@@ -54,22 +59,39 @@ pub fn group_nodes(
     let tracks = tracks_by_node(c);
     let parent_world = poses.world(parent);
 
+    let above_parent = lineage(&poses, parent);
+
     let mut around = Bounds::EMPTY;
     let mut commands = Vec::new();
-    let mut lost = None;
+    let mut cost = None;
     for (index, place) in picked.iter().enumerate() {
         let mut transform = poses.pose(place.id).props.transform;
         if place.parent != parent {
-            if parent_world.matrix2.determinant().abs() < 1e-12 {
+            let from = poses.world(place.parent);
+            if flat(parent_world) || flat(from) {
                 return Err(ArrangeError::Flat);
             }
-            transform = regrouped(&transform, parent_world.inverse() * poses.world(place.parent));
-            let rest = Props { transform, ..c.nodes[&place.id].rest };
-            commands.push(Command::SetRest { comp, node: place.id, rest });
-            for (anim, track) in tracks_of(&tracks, place.id).filter(|(_, t)| is_transform(t.property)) {
-                commands.push(remove_track(comp, anim, track));
-                lost = Some(LostKeys::Motion);
+            // The groups it leaves pass on what they did to it, and those it
+            // joins do theirs. What's over both does the same as before.
+            let above = lineage(&poses, place.parent);
+            let left = above.iter().filter(|id| !above_parent.contains(id));
+            let joined = above_parent.iter().filter(|id| !above.contains(id));
+            let mut look = Look::NONE;
+            for &id in left {
+                look = look.within(&Look::of(&poses, id));
+                if tracks_of(&tracks, id).next().is_some() {
+                    cost = cost.max(Some(Cost::Motion));
+                }
             }
+            for &id in joined {
+                let restyles = tracks_of(&tracks, id).any(|(_, t)| !is_transform(t.property));
+                if restyles || Look::of(&poses, id) != Look::NONE {
+                    cost = cost.max(Some(Cost::Look));
+                }
+            }
+            let left = Left { look, to_parent: parent_world.inverse() * from, by: None };
+            transform = regrouped(&transform, left.to_parent);
+            cost = cost.max(left.pass_on(comp, &poses, &tracks, place.id, &mut commands));
         }
         around = around.union(bounds(&poses, place.id, &transform, Affine2::IDENTITY));
         commands.push(Command::MoveNode { comp, node: place.id, parent: id, index });
@@ -82,7 +104,7 @@ pub fn group_nodes(
         Node::new(new_name(c, "Group"), NodeKind::Group).with_rest(Props { transform, ..Props::default() });
     let index = c.nodes[&parent].children.iter().take_while(|&&n| n != topmost.id).count() + 1;
     commands.insert(0, Command::AddNode { comp, parent, index, id, node: Box::new(group) });
-    Ok(Regrouped { command: Command::Batch(commands), nodes: vec![id], lost })
+    Ok(Regrouped { command: Command::Batch(commands), nodes: vec![id], cost })
 }
 
 /// Takes the groups among `nodes` apart, except locked ones: what's in each
@@ -108,66 +130,128 @@ pub fn ungroup_nodes(
     let poses = Poses::new(c, at);
     let tracks = tracks_by_node(c);
 
-    let (mut commands, mut freed, mut lost) = (Vec::new(), Vec::new(), None);
+    let (mut commands, mut freed, mut cost) = (Vec::new(), Vec::new(), None);
     // The groups they go to, as they fill up.
     let mut siblings: BTreeMap<NodeId, Vec<NodeId>> = BTreeMap::new();
     for place in tops(c, |id| groups.contains(&id)) {
         let group = &c.nodes[&place.id];
-        let left = Left::new(&poses.pose(place.id).props, group.editor);
+        let to_parent = local_matrix(&poses.pose(place.id).props.transform);
+        if flat(to_parent) && !group.children.is_empty() {
+            return Err(ArrangeError::Flat);
+        }
+        let by = only_moves(to_parent).then_some(to_parent.translation);
+        let left = Left { look: Look::of(&poses, place.id), to_parent, by };
         if tracks_of(&tracks, place.id).next().is_some() {
-            lost = Some(LostKeys::Group);
+            cost = Some(Cost::Group);
         }
         let now = siblings.entry(place.parent).or_insert_with(|| c.nodes[&place.parent].children.clone());
         let first = now.iter().position(|&n| n == place.id).expect("a group is in its parent");
         for (i, &child) in group.children.iter().enumerate() {
-            let node = &c.nodes[&child];
-            let rest = left.rest(node, &poses.pose(child));
-            if rest != node.rest {
-                commands.push(Command::SetRest { comp, node: child, rest });
-            }
-            let flags = left.flags(node.editor);
-            if flags != node.editor {
-                commands.push(Command::SetNodeFlags { comp, node: child, flags });
-            }
-            for (anim, track) in tracks_of(&tracks, child) {
-                let property = track.property;
-                if is_transform(property) && left.by.is_none() {
-                    commands.push(remove_track(comp, anim, track));
-                    lost = lost.or(Some(LostKeys::Motion));
-                    continue;
-                }
-                for key in &track.keys {
-                    let value = left.value(property, key.value);
-                    if value != key.value {
-                        let key = Key { value, ..*key };
-                        commands.push(Command::SetKey { comp, anim, node: child, property, key });
-                    }
-                }
-            }
+            cost = cost.max(left.pass_on(comp, &poses, &tracks, child, &mut commands));
             commands.push(Command::MoveNode { comp, node: child, parent: place.parent, index: first + i });
         }
         now.splice(first..=first, group.children.iter().copied());
-        freed.extend(&group.children);
+        // A locked one comes out too, but selected it could be dragged.
+        freed.extend(group.children.iter().filter(|child| !c.nodes[child].editor.locked));
         commands.push(Command::RemoveNode { comp, node: place.id });
     }
     let command = batch(commands).ok_or(ArrangeError::Nothing)?;
-    Ok(Regrouped { command, nodes: freed, lost })
+    Ok(Regrouped { command, nodes: freed, cost })
 }
 
-/// What a group did to the nodes in it, which now do it themselves.
+/// What a group does to how the nodes in it look.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Look {
+    opacity: f32,
+    color: ColorTransform,
+    visible: bool,
+    hidden: bool,
+    outline: bool,
+}
+
+impl Look {
+    const NONE: Self = Self {
+        opacity: 1.0,
+        color: ColorTransform { multiply: [1.0; 4], add: [0.0; 4] },
+        visible: true,
+        hidden: false,
+        outline: false,
+    };
+
+    /// `group`'s at the playhead. Where its animation has it faded out or
+    /// gone just then, what it is without: passed on, that would be for good.
+    fn of(poses: &Poses, group: NodeId) -> Self {
+        let node = &poses.c.nodes[&group];
+        let (now, rest) = (poses.pose(group).props, node.rest);
+        Self {
+            opacity: if now.opacity > 0.0 { now.opacity } else { rest.opacity },
+            color: if now.color.multiply[3] > 0.0 { now.color } else { rest.color },
+            visible: now.visible || rest.visible,
+            hidden: node.editor.hidden,
+            outline: node.editor.outline,
+        }
+    }
+
+    /// This, in a group that looks like `outer`.
+    fn within(&self, outer: &Self) -> Self {
+        Self {
+            opacity: self.opacity * outer.opacity,
+            color: compose(&self.color, &outer.color),
+            visible: self.visible && outer.visible,
+            hidden: self.hidden || outer.hidden,
+            outline: self.outline || outer.outline,
+        }
+    }
+}
+
+/// What the groups a node leaves did to it, which it now does itself.
 struct Left {
-    props: Props,
-    flags: NodeFlags,
+    look: Look,
+    /// From the coordinates it was in to those it goes to.
     to_parent: Affine2,
-    /// How far it moved them, if that's all.
+    /// How far they moved it, if that's all and its own keys can follow.
     by: Option<Vec2>,
 }
 
 impl Left {
-    fn new(props: &Props, flags: NodeFlags) -> Self {
-        let to_parent = local_matrix(&props.transform);
-        let by = only_moves(to_parent).then_some(to_parent.translation);
-        Self { props: *props, flags, to_parent, by }
+    /// Makes `id` and its keys do it.
+    fn pass_on(
+        &self,
+        comp: CompId,
+        poses: &Poses,
+        tracks: &Tracks,
+        id: NodeId,
+        commands: &mut Vec<Command>,
+    ) -> Option<Cost> {
+        let node = &poses.c.nodes[&id];
+        let rest = self.rest(node, &poses.pose(id));
+        if rest != node.rest {
+            commands.push(Command::SetRest { comp, node: id, rest });
+        }
+        // Not a lock: nodes don't leave locked groups.
+        let own = node.editor;
+        let hidden = own.hidden || self.look.hidden;
+        let flags = NodeFlags { hidden, outline: own.outline || self.look.outline, ..own };
+        if flags != own {
+            commands.push(Command::SetNodeFlags { comp, node: id, flags });
+        }
+        let mut cost = None;
+        for (anim, track) in tracks_of(tracks, id) {
+            let property = track.property;
+            if is_transform(property) && self.by.is_none() {
+                commands.push(remove_track(comp, anim, track));
+                cost = Some(Cost::Motion);
+                continue;
+            }
+            for key in &track.keys {
+                let value = self.value(property, key.value);
+                if value != key.value {
+                    let key = Key { value, ..*key };
+                    commands.push(Command::SetKey { comp, anim, node: id, property, key });
+                }
+            }
+        }
+        cost
     }
 
     fn rest(&self, node: &Node, pose: &Pose) -> Props {
@@ -176,9 +260,9 @@ impl Left {
             Some(by) => rest.transform.position += by,
             None => rest.transform = regrouped(&pose.props.transform, self.to_parent),
         }
-        rest.opacity *= self.props.opacity;
-        rest.color = compose(&rest.color, &self.props.color);
-        rest.visible &= self.props.visible;
+        rest.opacity *= self.look.opacity;
+        rest.color = compose(&rest.color, &self.look.color);
+        rest.visible &= self.look.visible;
         rest
     }
 
@@ -186,30 +270,31 @@ impl Left {
     /// two keys comes out right too.
     fn value(&self, property: Property, value: Value) -> Value {
         let by = self.by.unwrap_or_default();
-        let color = &self.props.color;
+        let ColorTransform { multiply, add } = self.look.color;
         match (property, value) {
             (Property::X, Value::Number(v)) => Value::Number(v + by.x),
             (Property::Y, Value::Number(v)) => Value::Number(v + by.y),
-            (Property::Opacity, Value::Number(v)) => Value::Number(v * self.props.opacity),
+            (Property::Opacity, Value::Number(v)) => Value::Number(v * self.look.opacity),
             (Property::ColorMultiply, Value::Rgba(v)) => {
-                Value::Rgba(std::array::from_fn(|i| v[i] * color.multiply[i]))
+                Value::Rgba(std::array::from_fn(|i| v[i] * multiply[i]))
             }
             (Property::ColorAdd, Value::Rgba(v)) => {
-                Value::Rgba(std::array::from_fn(|i| v[i] * color.multiply[i] + color.add[i]))
+                Value::Rgba(std::array::from_fn(|i| v[i] * multiply[i] + add[i]))
             }
-            (Property::Visible, Value::Bool(v)) => Value::Bool(v && self.props.visible),
+            (Property::Visible, Value::Bool(v)) => Value::Bool(v && self.look.visible),
             _ => value,
         }
     }
+}
 
-    /// Not its lock: a locked group isn't taken apart.
-    fn flags(&self, own: NodeFlags) -> NodeFlags {
-        NodeFlags {
-            hidden: own.hidden || self.flags.hidden,
-            outline: own.outline || self.flags.outline,
-            ..own
-        }
-    }
+/// Whether what `m` places has no size.
+fn flat(m: Affine2) -> bool {
+    m.matrix2.determinant().abs() < 1e-12
+}
+
+/// `node` and the groups it's in, outwards.
+fn lineage(poses: &Poses, node: NodeId) -> Vec<NodeId> {
+    std::iter::successors(Some(node), |id| poses.parents.get(id).copied()).collect()
 }
 
 type Tracks<'c> = BTreeMap<NodeId, Vec<(AnimId, &'c Track)>>;
@@ -260,7 +345,6 @@ mod tests {
     use backstage_core::Time;
     use backstage_core::animation::Ease;
     use backstage_core::eval::evaluate_from;
-    use backstage_core::geom::ColorTransform;
     use backstage_core::sample::{self, ids::*};
 
     const NEW: NodeId = NodeId::from_raw(0x00dd_0001);
@@ -294,7 +378,7 @@ mod tests {
     fn a_group_goes_where_its_topmost_node_was_and_keeps_every_key() {
         let p = sample::bounce();
         let made = group_nodes(&p, STAGE, &at(1), &[SYNCED_BALL, EYES], NEW).unwrap();
-        assert_eq!((made.nodes.as_slice(), made.lost), (&[NEW][..], None));
+        assert_eq!((made.nodes.as_slice(), made.cost), (&[NEW][..], None));
         let edited = applied(&p, &made.command);
         assert_eq!(children(&edited, STAGE_ROOT), [GROUND, FREE_BALL, NEW]);
         assert_eq!(children(&edited, NEW), [EYES, SYNCED_BALL]);
@@ -350,7 +434,7 @@ mod tests {
         let p = grouped();
         // Into the turned group, and (the ball topmost) out of the root.
         let made = group_nodes(&p, STAGE, &at(1), &[GROUND, SYNCED_BALL], NEW).unwrap();
-        assert_eq!(made.lost, None, "the ground has no keys");
+        assert_eq!(made.cost, None, "the ground has no keys");
         let edited = applied(&p, &made.command);
         assert_eq!(children(&edited, STAGE_ROOT), [FREE_BALL, GROUP]);
         assert_eq!(children(&edited, GROUP), [EYES, NEW]);
@@ -363,7 +447,7 @@ mod tests {
         let mut p = p;
         node_mut(&mut p, STAGE_ROOT).children = vec![GROUP, GROUND, FREE_BALL];
         let made = group_nodes(&p, STAGE, &at(1), &[GROUND, SYNCED_BALL], NEW).unwrap();
-        assert_eq!(made.lost, Some(LostKeys::Motion));
+        assert_eq!(made.cost, Some(Cost::Motion));
         let edited = applied(&p, &made.command);
         assert_eq!(children(&edited, STAGE_ROOT), [GROUP, NEW, FREE_BALL]);
         assert_eq!(track(&edited, SYNCED_BALL, Property::X), None);
@@ -392,7 +476,7 @@ mod tests {
         let p = sample::bounce();
         let grouped = applied(&p, &group_nodes(&p, STAGE, &at(1), &[EYES, FREE_BALL], NEW).unwrap().command);
         let made = ungroup_nodes(&grouped, STAGE, &at(1), &[NEW]).unwrap();
-        assert_eq!((made.nodes.as_slice(), made.lost), (&[EYES, FREE_BALL][..], None));
+        assert_eq!((made.nodes.as_slice(), made.cost), (&[EYES, FREE_BALL][..], None));
         assert_eq!(applied(&grouped, &made.command), p);
     }
 
@@ -410,7 +494,7 @@ mod tests {
         add_track(&mut p, SYNCED_BALL, Property::ColorMultiply, [rgba(0.0), rgba(1.0)]);
         add_track(&mut p, SYNCED_BALL, Property::ColorAdd, [rgba(1.0), rgba(0.0)]);
         let made = ungroup_nodes(&p, STAGE, &at(1), &[GROUP, GROUND]).unwrap();
-        assert_eq!((made.nodes.as_slice(), made.lost), (&[EYES, SYNCED_BALL][..], None));
+        assert_eq!((made.nodes.as_slice(), made.cost), (&[EYES, SYNCED_BALL][..], None));
         let edited = applied(&p, &made.command);
         assert_eq!(children(&edited, STAGE_ROOT), [GROUND, FREE_BALL, EYES, SYNCED_BALL]);
         assert!(!edited.compositions[&STAGE].nodes.contains_key(&GROUP));
@@ -425,7 +509,7 @@ mod tests {
         let mut p = grouped();
         add_track(&mut p, SYNCED_BALL, Property::Opacity, [Value::Number(1.0), Value::Number(0.2)]);
         let made = ungroup_nodes(&p, STAGE, &at(1), &[GROUP]).unwrap();
-        assert_eq!(made.lost, Some(LostKeys::Motion));
+        assert_eq!(made.cost, Some(Cost::Motion));
         let edited = applied(&p, &made.command);
         assert_looks_the_same(&p, &edited, &at(1));
         assert_eq!(track(&edited, SYNCED_BALL, Property::X), None);
@@ -438,8 +522,63 @@ mod tests {
         add_track(&mut p, GROUP, Property::Rotation, [Value::Number(0.0), Value::Number(90.0)]);
         add_track(&mut p, GROUP, Property::Opacity, [Value::Number(1.0), Value::Number(0.0)]);
         let made = ungroup_nodes(&p, STAGE, &at(1), &[GROUP]).unwrap();
-        assert_eq!(made.lost, Some(LostKeys::Group));
+        assert_eq!(made.cost, Some(Cost::Group));
         assert_looks_the_same(&p, &applied(&p, &made.command), &at(1));
+    }
+
+    #[test]
+    fn a_group_faded_out_at_the_playhead_doesnt_take_its_nodes_with_it() {
+        let mut p = grouped();
+        add_track(&mut p, GROUP, Property::Opacity, [Value::Number(0.0), Value::Number(1.0)]);
+        add_track(&mut p, GROUP, Property::Visible, [Value::Bool(false), Value::Bool(true)]);
+        add_track(&mut p, SYNCED_BALL, Property::Opacity, [Value::Number(0.25), Value::Number(1.0)]);
+        let edited = applied(&p, &ungroup_nodes(&p, STAGE, &at(0), &[GROUP]).unwrap().command);
+        assert_eq!(
+            (node(&edited, STAGE, EYES).rest.opacity, node(&edited, STAGE, EYES).rest.visible),
+            (1.0, true)
+        );
+        let keys = |p| track(p, SYNCED_BALL, Property::Opacity).unwrap().keys.clone();
+        assert_eq!(keys(&edited), keys(&p));
+    }
+
+    #[test]
+    fn nothing_leaves_a_group_scaled_to_nothing() {
+        let mut p = grouped();
+        node_mut(&mut p, GROUP).rest.transform.scale = Vec2::ZERO;
+        assert_eq!(ungroup_nodes(&p, STAGE, &at(0), &[GROUP]), Err(ArrangeError::Flat));
+        node_mut(&mut p, STAGE_ROOT).children = vec![GROUP, GROUND, FREE_BALL];
+        assert_eq!(group_nodes(&p, STAGE, &at(0), &[EYES, GROUND], NEW), Err(ArrangeError::Flat));
+        assert!(group_nodes(&p, STAGE, &at(0), &[EYES, SYNCED_BALL], NEW).is_ok(), "they stay in it");
+    }
+
+    #[test]
+    fn nodes_grouped_from_a_faded_group_stay_faded_and_joining_one_is_said() {
+        let mut p = grouped();
+        let rest = &mut node_mut(&mut p, GROUP).rest;
+        rest.opacity = 0.5;
+        rest.color.multiply = [1.0, 0.0, 0.0, 1.0];
+        node_mut(&mut p, GROUP).editor.outline = true;
+        let made = group_nodes(&p, STAGE, &at(1), &[GROUND, EYES], NEW).unwrap();
+        assert_eq!(made.cost, Some(Cost::Look), "the ground fades with the group it joins");
+
+        node_mut(&mut p, STAGE_ROOT).children = vec![GROUP, GROUND, FREE_BALL];
+        let made = group_nodes(&p, STAGE, &at(1), &[SYNCED_BALL, GROUND], NEW).unwrap();
+        assert_eq!(made.cost, Some(Cost::Motion));
+        let edited = applied(&p, &made.command);
+        assert_looks_the_same(&p, &edited, &at(1));
+        assert!(node(&edited, STAGE, SYNCED_BALL).editor.outline);
+        assert!(!node(&edited, STAGE, GROUND).editor.outline);
+    }
+
+    #[test]
+    fn locked_nodes_come_out_unselected() {
+        let mut p = grouped();
+        node_mut(&mut p, EYES).editor.locked = true;
+        let made = ungroup_nodes(&p, STAGE, &at(0), &[GROUP]).unwrap();
+        assert_eq!(made.nodes, [SYNCED_BALL]);
+        let edited = applied(&p, &made.command);
+        assert_eq!(children(&edited, STAGE_ROOT), [GROUND, FREE_BALL, EYES, SYNCED_BALL]);
+        assert!(node(&edited, STAGE, EYES).editor.locked);
     }
 
     #[test]
