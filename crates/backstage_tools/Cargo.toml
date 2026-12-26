@@ -23,3 +23,7 @@ thiserror.workspace = true
 # Signal names for Play's crash reports.
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
+
+[dev-dependencies]
+backstage_edit = { workspace = true, features = ["test-util"] }
+proptest.workspace = true

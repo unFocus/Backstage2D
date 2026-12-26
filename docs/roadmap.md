@@ -444,14 +444,13 @@ its milestone or "Later".
   `keys.rs` in `backstage_tools`): the menus set hold, linear, and the three
   presets; a cubic Bézier in the file is kept and played. Done: a curve
   editor for the picked keys.
-- **A `Loaded` can answer the wrong `Load`** (noted 2026-12-26 from reading
-  the code, not reproduced; `OpenDocument` in
-  `backstage_tools/src/open_document.rs`): a project opened after the stage's
-  link is up, but before the editor handles `Connected`, is sent twice. If
-  another is opened between the two answers, the second is taken for the new
-  project's: a false "differs" banner, and commits for the old project may be
-  let through. Done: each `Loaded` is matched to its `Load`, or only one is
-  ever unanswered, and step 3 of `docs/verification.md` covers it.
+- **Two ways to lose an asset's bytes or a save aren't tested** (noted
+  2026-12-26; `WorkingCopy::save_to` and `restore` in
+  `backstage_tools/src/working_copy.rs`). `tests/crash.rs` crashes the editor
+  before or after a save, never partway through one. And unsaved edits kept
+  for one document read its opened assets from the project folder, where a
+  later session may have replaced them. Done: the test does both, and restore
+  either finds the right bytes or says they changed.
 - **Four source files are too long to find things in** (noted 2026-12-24):
   `app.rs` and `properties.rs` in `backstage_tools/src/` (about 3,000 lines
   each), `backstage_player/src/lib.rs`, and `backstage_stage/src/main.rs`

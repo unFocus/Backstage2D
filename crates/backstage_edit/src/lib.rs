@@ -39,5 +39,5 @@ pub use keys::{
     KeyAt, KeysError, ease_keys, key_here, limited_move, locked_nodes, move_keys, remove_keys, rest_from_here,
 };
 
-#[cfg(test)]
-mod test_util;
+#[cfg(any(test, feature = "test-util"))]
+pub mod test_util;

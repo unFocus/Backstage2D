@@ -64,6 +64,11 @@ impl DocumentHost {
         Ok(ToTools::Committed { seq, request: None, entry: entry.clone() })
     }
 
+    /// The document with its history, for tests to compare.
+    pub fn document(&self) -> Option<&Document> {
+        self.doc.as_ref()
+    }
+
     pub fn project(&self) -> Option<&Project> {
         self.doc.as_ref().map(Document::project)
     }

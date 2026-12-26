@@ -1,4 +1,5 @@
-//! Random edits, shared by unit tests.
+//! Random edits, shared by this crate's tests and, through the `test-util`
+//! feature, by other crates' (as a dev-dependency only).
 
 use crate::command::{Command, Command::*};
 use backstage_core::animation::{Animation, Ease, Key, LoopMode, Property, Value, ValueKind};

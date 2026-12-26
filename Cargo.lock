@@ -291,6 +291,7 @@ dependencies = [
  "getrandom 0.4.3",
  "gtk4",
  "libc",
+ "proptest",
  "relm4",
  "serde",
  "serde_json",

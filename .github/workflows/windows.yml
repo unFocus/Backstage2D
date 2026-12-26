@@ -171,6 +171,6 @@ jobs:
         # supervisor run here too; lavapipe goldens and cage smoke stay
         # Linux-only (checked against `tests/*.rs` by `dependency_boundaries.rs`).
         run: |
-          cargo test --workspace --locked --lib --bins --test adapter --test feed --test mixer --test no_alloc --test spec_references --test import --test dependency_boundaries --test player --test play --test subset --test stage_protocol --test supervisor
+          cargo test --workspace --locked --lib --bins --test adapter --test feed --test mixer --test no_alloc --test spec_references --test import --test dependency_boundaries --test player --test crash --test play --test subset --test stage_protocol --test supervisor
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --workspace --locked --lib --bins --test golden sounds_as_it_did

@@ -46,24 +46,23 @@ which would drift from the code.
     Its tests run both ends in memory.
   - Learned: `Load` can be sent twice to one stage (step 3's last point).
 
-- [ ] **3. Crashes and restarts never lose an edit.** Needs step 2. The most
-  valuable step: losing work is the costliest failure we have. Today it's
-  tested by example only (`supervisor.rs`, `ui_smoke.rs`, `recovery.rs`).
-  - A proptest over the real `OpenDocument`, `WorkingCopy`, `Recovery`,
-    `Document`, and `DocumentHost`, with queues of messages in memory between
-    them. Steps: submit, undo, redo, a gesture's commit, `put_assets` then
-    `AddAsset`, save, open another project, close the project, deliver a
-    message, stage crash, editor crash, and a log whose last line is cut
-    short. After a close, no document is open while the old stage's messages
-    still arrive.
-  - A crash can fall between any two of them, and what's in flight either
-    arrives late or never does.
-  - Done, whatever the order: once all is delivered, the editor and the stage
-    have the same `seq` and hash; every entry the editor applied and logged
-    survives its crash; every asset a recovered log names has its bytes; and
-    nothing from an old stage or document reaches the new one.
-  - It must reach a `Load` sent twice, and the fix comes with it: "A `Loaded`
-    can answer the wrong `Load`" in the roadmap's loose ends.
+- [x] **3. Crashes and restarts never lose an edit** (2026-12-26).
+  `backstage_tools/tests/crash.rs`: a proptest over the real `OpenDocument`,
+  `WorkingCopy`, `Recovery`, and `DocumentHost`, with messages queued in
+  memory between them. It edits, imports, saves, opens, and closes while
+  stages and editors crash at any point. `PROPTEST_CASES` sets how many cases.
+  - It checks that the editor has exactly the entries it accepted, before and
+    after its own crash, with every asset's bytes; that once all is delivered
+    the stage has the same document; and that nothing from an old stage or
+    document gets through. It fails if some kind of crash never happened.
+  - Four bugs, all fixed: a `Load` sent twice; a project opened after the
+    stage gave up restarting got no stage; a log cut inside a non-ASCII
+    character couldn't be restored at all; and restoring could lose or mix up
+    an opened asset's bytes after a save that left it out.
+  - Learned: reading the code for the test found all four before it ran. The
+    test's first version hardly edited anything between crashes, which only
+    counting what happened showed.
+  - Not covered: "Two ways to lose an asset's bytes" in the loose ends.
 
 - [ ] **4. More random edits, weekly.** The proptests in
   `backstage_edit/src/` (`document.rs`, `command.rs`, `region.rs`) set their

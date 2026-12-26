@@ -86,5 +86,5 @@ jobs:
         # Hosted macOS VMs have no Metal GPU; Metal tests run locally on Mac
         # hardware (`dependency_boundaries.rs` checks this `--test` list).
         run: |
-          cargo test --workspace --locked --lib --bins --test adapter --test feed --test mixer --test no_alloc --test spec_references --test import --test dependency_boundaries --test player --test play --test subset
+          cargo test --workspace --locked --lib --bins --test adapter --test feed --test mixer --test no_alloc --test spec_references --test import --test dependency_boundaries --test player --test crash --test play --test subset
           cargo test --workspace --locked --lib --bins --test golden sounds_as_it_did
