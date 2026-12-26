@@ -400,6 +400,10 @@ its milestone or "Later".
   2026-12-25, `context_menu.rs` and the stage's gestures in `app.rs`).
   Done: the Menu key and Shift+F10 open it for the selection, a long press
   opens it on a touchscreen, and so does Ctrl+click on macOS.
+- **Custom ease curves can't be made in the editor** (noted 2026-12-26,
+  `keys.rs` in `backstage_tools`): the menus set hold, linear, and the three
+  presets; a cubic Bézier in the file is kept and played. Done: a curve
+  editor for the picked keys.
 - **Four source files are too long to find things in** (noted 2026-12-24):
   `app.rs` and `properties.rs` in `backstage_tools/src/` (about 3,000 lines
   each), `backstage_player/src/lib.rs`, and `backstage_stage/src/main.rs`
@@ -701,6 +705,15 @@ on its own:
   and the editor can only key a transform by dragging on the stage. Done:
   animations added, named, and timed; keys of any property (colour and
   opacity included) added, moved, eased, and removed.
+  - [x] **Pick, move, ease, and remove keys** (EP-28), on the timeline, by
+    right-click, and from Edit → Keys. Decisions in
+    [ADR 0005's addendum](adr/0005-edit-state.md).
+  - [ ] **Key any property:** each property's ◆ in Properties adds or
+    removes its key at the playhead, and editing a keyed one sets a key
+    there, as stage drags do. A node's row expands to one row per keyed
+    property, so one property's keys can be moved and eased alone.
+  - [ ] **Animations:** add, rename, delete, and time them, and choose the
+    default. One can't be made shorter than its last key or marker.
 - [ ] **Holes and the shape builder** (DE-5): click a hole to select,
   move, or delete it whole; drag across regions to join or remove them.
 - [ ] **The pressure brush** (DE-10): pen pressure in the protocol, tried on

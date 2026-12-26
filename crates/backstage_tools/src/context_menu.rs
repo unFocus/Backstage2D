@@ -1,9 +1,10 @@
-//! The right-click menu (EP-25), on the stage, the outliner, and the
-//! Library: what it lists and which of it would do something, worked out from
+//! The right-click menu (EP-25), on the stage, the outliner, the
+//! timeline's keys, and the Library: what it lists and which of it would do something, worked out from
 //! the project, and the popover that shows it. The app carries it out.
 
 use crate::app::primary_accel;
 use crate::arrange::{self, Arrange, Clipboard};
+use crate::keys::{self, KeyEdit, PickedKeys};
 use crate::layers::{self, Flag};
 use crate::library;
 use crate::properties;
@@ -12,7 +13,8 @@ use backstage_edit::{self as edit, At, Restack};
 use gtk::{gdk, gio, glib, graphene, prelude::*};
 use relm4::gtk;
 
-/// What an item does. All but the Library's act on the selection.
+/// What an item does. All but the Library's and the keys' act on the
+/// selected nodes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Do {
     /// Edit this composition, entered from the one being edited.
@@ -24,6 +26,8 @@ pub enum Do {
     Delete,
     /// Turn it on or off for all, as `layers::flags_edit` does.
     Flag(Flag),
+    /// To the picked keys.
+    Keys(KeyEdit),
     ZoomFit,
     NewMaterial,
     RemoveMaterial(MaterialId),
@@ -154,6 +158,15 @@ pub fn library_menu(
     };
     let new = item("New Material", Do::NewMaterial, ready);
     own.map(|own| vec![own]).into_iter().chain([vec![new]]).collect()
+}
+
+/// The picked keys' menu.
+pub fn keys_menu(project: &Project, comp: CompId, picked: &PickedKeys, ready: bool) -> Vec<Vec<Item>> {
+    let listed = |i: &keys::Item| {
+        item(i.label, Do::Keys(i.what), ready && picked.command(project, comp, i.what).is_ok())
+    };
+    let delete = Item { accel: Some("Delete".into()), ..listed(&keys::DELETE) };
+    vec![keys::EASES.iter().map(listed).collect(), vec![delete]]
 }
 
 /// Calls `f` with where `widget` was pressed with the secondary button.
@@ -388,5 +401,23 @@ mod tests {
         shape.paths[0].material = Some(material);
         let menu = library_menu(&used, None, Some(library::Item::Material(material)), true);
         assert_eq!(on(&menu), ["New Material"]);
+    }
+
+    #[test]
+    fn keys_offer_the_eases_they_dont_have() {
+        use backstage_core::{Ease, Property};
+        let mut project = sample::bounce();
+        let anim = project.compositions.get_mut(&BALL).unwrap().animations.get_mut(&BALL_BOUNCE).unwrap();
+        let track = anim.tracks.iter_mut().find(|t| t.property == Property::Y).unwrap();
+        track.keys[0].ease = Ease::Hold;
+        let first = edit::KeyAt::of(track, track.keys[0].at);
+        let picked = PickedKeys::new(BALL_BOUNCE, [first].into());
+        let menu = keys_menu(&project, BALL, &picked, true);
+        assert_eq!(
+            labels(&menu),
+            [vec!["Hold", "Linear", "Ease In", "Ease Out", "Ease In and Out"], vec!["Delete Keys"]]
+        );
+        assert_eq!(on(&menu), ["Linear", "Ease In", "Ease Out", "Ease In and Out", "Delete Keys"]);
+        assert_eq!(on(&keys_menu(&project, BALL, &picked, false)), [""; 0]);
     }
 }

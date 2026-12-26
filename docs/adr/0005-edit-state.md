@@ -258,3 +258,21 @@ instance there, if any. The editor opens the menu for its selection.
   the editor, which may not know of one yet.
 - **What's off is found by trying:** the menu runs each edit on the document
   when it opens and drops the result, so it can't disagree with the command.
+
+## Addendum (2026-12-26): picked keys are the editor's alone
+The keys picked on the timeline (EP-28) are edit state, as the selected nodes
+are: never saved, never undone. The stage doesn't show keys, so unlike the
+selection it isn't told of them, and the protocol doesn't change.
+- **A pick names keys by node, property, and time,** within one animation.
+  A moved key is a new name, so the editor picks the moved ones once the
+  stage commits that request, as it selects what was pasted. Whatever else
+  takes a key (undo, deleting its node) drops it from the pick.
+- **A drag previews on the timeline only.** The diamonds move; the stage
+  gets one entry when they're let go. Previewing it on the stage would send
+  it an edit that isn't one for every move of the pointer.
+- **Keys and nodes are picked separately,** and Delete goes by the focus:
+  pressing a key gives it to the key area, and pressing the stage or a row
+  takes it back. The Edit menu names its commands for keys as such.
+- **Moves, eases, and deletes wait for the stage** like other commands;
+  picking and scrubbing don't. If a commit changes the keys under a drag, the
+  drag ends and they go back.

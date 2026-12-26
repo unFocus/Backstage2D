@@ -6,8 +6,10 @@
 //!
 //! The model, layout, and playhead math are plain data, tested without
 //! GTK. The [`Timeline`] component draws them with cairo and reports
-//! scrubbing to the app; the outliner's own outputs pass through.
+//! scrubbing and what's done to keys to the app; the outliner's own outputs
+//! pass through.
 
+use crate::context_menu;
 use crate::delete_key::DeleteKey;
 use crate::layers::{Layers, LayersModel, LayersMsg, LayersOutput};
 use crate::tree::{subtree, visible_rows};
@@ -15,25 +17,33 @@ use backstage_core::eval::clock::local_time;
 use backstage_core::{
     AnimId, Animation, CompId, EditorPrefs, LoopMode, NodeId, Project, Repeat, Time, TimeGrid,
 };
+use backstage_edit::{KeyAt, limited_move, locked_nodes};
 use backstage_protocol::ToStage;
 use gtk::prelude::*;
 use relm4::prelude::*;
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::time::Instant;
 
 /// The outliner column's starting width.
 const OUTLINER_W: i32 = 240;
 pub const RULER_H: f64 = 22.0;
-/// Where time 0 sits in the key area, so its label and keys aren't cut.
-pub const START_X: f64 = 8.0;
+/// Where time 0 sits in the key area. The divider beside it takes presses up
+/// to 6 px from it, which mustn't cover the first keys.
+pub const START_X: f64 = 13.0;
 /// Space after the end of the animation.
 const PAD_R: f64 = 24.0;
 /// Grid lines closer than this are thinned out.
 const MIN_TICK_SPACING: f64 = 6.0;
 /// Grid choices offered in the toolbar, in ticks per second.
 pub const GRID_CHOICES: [u32; 4] = [12, 24, 30, 60];
+/// Half a key's diamond, corner to middle.
+const KEY_R: f64 = 4.0;
+/// How far from a key's middle a press still takes it.
+const KEY_REACH: f64 = 6.0;
+/// How far the pointer goes before a pressed key moves.
+const DRAG_START: f64 = 3.0;
 
 /// A node's row: its keys in the shown animation. Rows match the
 /// outliner's one for one.
@@ -43,6 +53,8 @@ pub struct Row {
     /// Times with a key on any of the node's tracks, ascending, no
     /// duplicates. A collapsed row has its whole subtree's keys.
     pub keys: Vec<Time>,
+    /// The keys at those times.
+    pub each: Vec<KeyAt>,
     /// A collapsed group: its keys stand for its subtree.
     pub summary: bool,
 }
@@ -61,6 +73,10 @@ pub struct TimelineModel {
     pub snap: bool,
     /// The editor's selected nodes, highlighted.
     pub selected: Vec<NodeId>,
+    /// The picked keys.
+    pub picked: BTreeSet<KeyAt>,
+    /// Nodes whose keys can't be changed.
+    pub locked: BTreeSet<NodeId>,
     /// Only the outliner shows.
     pub hide_keys: bool,
 }
@@ -76,6 +92,8 @@ impl Default for TimelineModel {
             grid: TimeGrid::default(),
             snap: true,
             selected: Vec::new(),
+            picked: BTreeSet::new(),
+            locked: BTreeSet::new(),
             hide_keys: false,
         }
     }
@@ -100,6 +118,7 @@ impl TimelineModel {
         };
         let Some(comp) = project.compositions.get(&comp) else { return model };
         model.animations = comp.animations.iter().map(|(id, a)| (*id, a.name.clone())).collect();
+        model.locked = locked_nodes(comp);
         let anim = animation.and_then(|id| Some((id, comp.animations.get(&id)?)));
         if let Some((id, anim)) = anim {
             model.animation = Some(id);
@@ -114,15 +133,16 @@ impl TimelineModel {
             } else {
                 BTreeSet::from([row.node])
             };
-            let mut keys: Vec<Time> = anim
+            let each: Vec<KeyAt> = anim
                 .iter()
                 .flat_map(|(_, a)| &a.tracks)
                 .filter(|t| nodes.contains(&t.node))
-                .flat_map(|t| t.keys.iter().map(|k| k.at))
+                .flat_map(|t| t.keys.iter().map(|k| KeyAt::of(t, k.at)))
                 .collect();
+            let mut keys: Vec<Time> = each.iter().map(|k| k.at).collect();
             keys.sort();
             keys.dedup();
-            model.rows.push(Row { node: row.node, keys, summary: row.has_children && !row.expanded });
+            model.rows.push(Row { node: row.node, keys, each, summary: row.has_children && !row.expanded });
         }
         model
     }
@@ -207,9 +227,58 @@ impl Layout {
 /// Where a scrub at `x` puts the playhead: snapped to the grid if snapping
 /// is on, and within the animation.
 pub fn scrub_time(model: &TimelineModel, layout: &Layout, x: f64) -> Time {
-    let t = layout.time_at(x);
-    let t = if model.snap { model.grid.snap(t) } else { t };
-    t.clamp(Time::ZERO, model.duration)
+    snapped(model, layout.time_at(x)).clamp(Time::ZERO, model.duration)
+}
+
+fn snapped(model: &TimelineModel, t: Time) -> Time {
+    if model.snap { model.grid.snap(t) } else { t }
+}
+
+/// The keys drawn as one diamond at (`x`, `y`) of the key area, with the rows
+/// at `spans`, and their time.
+fn keys_at(
+    model: &TimelineModel,
+    layout: &Layout,
+    spans: &[(f64, f64)],
+    x: f64,
+    y: f64,
+) -> Option<(Time, BTreeSet<KeyAt>)> {
+    let (row, _) = model.rows.iter().zip(spans).find(|(_, (top, h))| (*top..top + h).contains(&y))?;
+    let away = |t: &Time| (layout.x_of(*t) - x).abs();
+    let at = row.keys.iter().copied().min_by(|a, b| away(a).total_cmp(&away(b)))?;
+    (away(&at) <= KEY_REACH).then(|| (at, row.each.iter().filter(|k| k.at == at).copied().collect()))
+}
+
+/// What's picked after a press on the diamond of `keys`. With Shift it's
+/// added or dropped; without, it's the only one, unless it's picked already,
+/// when a drag moves all of them.
+fn pick(picked: &BTreeSet<KeyAt>, keys: &BTreeSet<KeyAt>, shift: bool) -> BTreeSet<KeyAt> {
+    match (shift, keys.is_subset(picked)) {
+        (true, true) => picked - keys,
+        (true, false) => picked | keys,
+        (false, true) => picked.clone(),
+        (false, false) => keys.clone(),
+    }
+}
+
+/// How far dragging the key at `grabbed` by `dx` moves the picked keys: it
+/// lands on the grid if snapping is on, and none leaves the animation.
+fn dragged_by(model: &TimelineModel, layout: &Layout, grabbed: Time, dx: f64) -> Time {
+    let to = snapped(model, layout.time_at(layout.x_of(grabbed) + dx));
+    let moving = model.picked.iter().filter(|k| !model.locked.contains(&k.node)).map(|k| k.at);
+    limited_move(moving, model.duration, to - grabbed)
+}
+
+/// A row's diamonds, and whether each is picked, with the picked keys moved by
+/// `by`, as a drag shows them.
+fn diamonds(model: &TimelineModel, row: &Row, by: Time) -> BTreeMap<Time, bool> {
+    let mut diamonds = BTreeMap::new();
+    for key in &row.each {
+        let picked = model.picked.contains(key);
+        let moves = picked && !model.locked.contains(&key.node);
+        *diamonds.entry(if moves { key.at + by } else { key.at }).or_insert(false) |= picked;
+    }
+    diamonds
 }
 
 /// The editor's transport: which composition is shown, which animation it
@@ -318,6 +387,27 @@ impl Playhead {
 struct Drawn {
     model: TimelineModel,
     playhead: Time,
+    /// How far the picked keys are dragged. It stays once they're let go,
+    /// until the model has them there.
+    moved: Time,
+    /// Where the rows were at the last draw, for finding a pressed key.
+    spans: Vec<(f64, f64)>,
+}
+
+/// What the primary button is doing in the key area.
+#[derive(Debug, Clone, PartialEq)]
+enum Drag {
+    Scrub,
+    Keys {
+        /// The time of the key that was pressed.
+        grabbed: Time,
+        /// What was picked then.
+        keys: BTreeSet<KeyAt>,
+        /// Picked instead if it's let go without moving: a click on one of
+        /// several picks just that.
+        click: Option<BTreeSet<KeyAt>>,
+        moving: bool,
+    },
 }
 
 pub struct Timeline {
@@ -328,6 +418,8 @@ pub struct Timeline {
     /// The key area's width at its last draw, for mapping scrubs (the
     /// ruler uses it too, so a scrollbar beside the keys can't skew it).
     width: Rc<Cell<f64>>,
+    area: gtk::DrawingArea,
+    drag: Option<Drag>,
     layers: Controller<Layers>,
     /// Set while the view refreshes its widgets, so the signals that
     /// refresh emits (a replaced list resets its dropdown to the first
@@ -342,8 +434,30 @@ pub enum TimelineMsg {
     /// Local time within the shown animation.
     SetPlayhead(Time),
     SetPlaying(bool),
-    /// The pointer pressed or dragged at x in the ruler or the key area.
+    /// The pointer pressed or dragged at x in the ruler.
     ScrubAt(f64),
+    /// The primary button in the key area.
+    Press {
+        x: f64,
+        y: f64,
+        shift: bool,
+    },
+    /// The pointer moved to `x`, `dx` from where it was pressed.
+    Drag {
+        x: f64,
+        dx: f64,
+    },
+    Release,
+    /// Leave the keys where they were: Escape, or the press was taken away.
+    CancelDrag,
+    /// The secondary button in the key area, there and in the window.
+    RightClick {
+        x: f64,
+        y: f64,
+        at: (f32, f32),
+    },
+    /// Delete or Backspace in the key area.
+    DeleteKeys,
     PlayClicked,
     AnimationSelected(u32),
     SnapToggled(bool),
@@ -361,6 +475,20 @@ pub enum TimelineOutput {
     SetGrid(u32),
     /// Show or hide the key area.
     SetHideKeys(bool),
+    PickKeys(AnimId, BTreeSet<KeyAt>),
+    /// Keys are held, to drag: Escape is theirs (`TimelineMsg::CancelDrag`).
+    KeysHeld(bool),
+    MoveKeys {
+        anim: AnimId,
+        keys: BTreeSet<KeyAt>,
+        by: Time,
+    },
+    /// Delete the picked keys.
+    DeleteKeys,
+    /// Open the picked keys' menu, here in the window.
+    KeysMenu {
+        at: (f32, f32),
+    },
     /// From the outliner.
     Layers(LayersOutput),
 }
@@ -394,6 +522,28 @@ fn scrub_on(area: &gtk::DrawingArea, sender: &ComponentSender<Timeline>) {
     area.add_controller(drag);
 }
 
+/// Reports the primary button's presses and drags in the key area.
+fn drag_on(area: &gtk::DrawingArea, sender: &ComponentSender<Timeline>) {
+    let drag = gtk::GestureDrag::new();
+    let s = sender.clone();
+    drag.connect_drag_begin(move |g, x, y| {
+        let shift = g.current_event_state().contains(gtk::gdk::ModifierType::SHIFT_MASK);
+        s.input(TimelineMsg::Press { x, y, shift });
+    });
+    let s = sender.clone();
+    drag.connect_drag_update(move |g, dx, _| {
+        if let Some((x, _)) = g.start_point() {
+            s.input(TimelineMsg::Drag { x: x + dx, dx });
+        }
+    });
+    let s = sender.clone();
+    drag.connect_drag_end(move |_, _, _| s.input(TimelineMsg::Release));
+    // Before the end that follows it, which then has nothing to finish.
+    let s = sender.clone();
+    drag.connect_cancel(move |_, _| s.input(TimelineMsg::CancelDrag));
+    area.add_controller(drag);
+}
+
 fn theme_palette(widget: &impl IsA<gtk::Widget>) -> &'static Palette {
     let fg = widget.as_ref().color();
     palette_for((fg.red() as f64, fg.green() as f64, fg.blue() as f64))
@@ -417,15 +567,29 @@ impl SimpleComponent for Timeline {
         // outliner redraws it whenever it rebuilds its rows (a rename's
         // entry, say, can shift the rows below without resizing anything).
         let area = gtk::DrawingArea::new();
+        // Pressing a key takes the focus, so Delete is for keys then.
+        area.set_focusable(true);
+        let (s, drawn) = (sender.clone(), Rc::<RefCell<Drawn>>::default());
+        delete_key.connect(
+            &area,
+            || true,
+            move |repeat, _| {
+                if !repeat {
+                    s.input(TimelineMsg::DeleteKeys)
+                }
+            },
+        );
         let a = area.clone();
         let layers = Layers::builder()
             .launch((Box::new(move || a.queue_draw()), delete_key))
             .forward(sender.input_sender(), TimelineMsg::Layers);
         let model = Timeline {
-            drawn: Rc::default(),
+            drawn,
             playing: false,
             grids: GRID_CHOICES.to_vec(),
             width: Rc::default(),
+            area: area.clone(),
+            drag: None,
             layers,
             quiet: Rc::default(),
         };
@@ -463,7 +627,7 @@ impl SimpleComponent for Timeline {
         time.set_hexpand(true);
         time.set_xalign(0.0);
         let snap = gtk::ToggleButton::with_label("Snap");
-        snap.set_tooltip_text(Some("Snap the playhead to the time grid"));
+        snap.set_tooltip_text(Some("Snap the playhead and moved keys to the time grid"));
         let (s, q) = (sender.clone(), model.quiet.clone());
         snap.connect_toggled(move |b| {
             if !q.get() {
@@ -518,14 +682,20 @@ impl SimpleComponent for Timeline {
             last_width.set(width as f64);
             let spans = row_spans(&rows, area, drawn.borrow().model.rows.len());
             let _ = draw_keys(cr, &drawn.borrow(), theme_palette(area), &spans, width as f64, height as f64);
+            drawn.borrow_mut().spans = spans;
         });
-        scrub_on(&area, &sender);
+        drag_on(&area, &sender);
+        let (a, s) = (area.clone(), sender.clone());
+        context_menu::on_right_click(&area, move |x, y| {
+            s.input(TimelineMsg::RightClick { x, y, at: context_menu::in_window(&a, x, y) });
+        });
         let body = gtk::Paned::new(gtk::Orientation::Horizontal);
         body.set_start_child(Some(&list));
         body.set_end_child(Some(&area));
         body.set_vexpand(true);
         for paned in [&header, &body] {
             paned.set_position(OUTLINER_W);
+            paned.add_css_class("backstage-timeline-split");
             paned.set_shrink_start_child(false);
             paned.set_resize_start_child(false);
         }
@@ -557,6 +727,7 @@ impl SimpleComponent for Timeline {
     }
 
     fn update(&mut self, msg: TimelineMsg, sender: ComponentSender<Self>) {
+        let Some(msg) = self.key_input(msg, &sender) else { return };
         let mut drawn = self.drawn.borrow_mut();
         match msg {
             TimelineMsg::SetModel(model) => {
@@ -564,7 +735,17 @@ impl SimpleComponent for Timeline {
                     self.grids = GRID_CHOICES.to_vec();
                     self.grids.push(model.grid.ticks_per_second);
                 }
+                let held = self.drag.is_some();
+                self.drag = kept_drag(self.drag.take(), &drawn.model, &model);
+                if held && self.drag.is_none() {
+                    let _ = sender.output(TimelineOutput::KeysHeld(false));
+                }
                 drawn.model = model;
+                match &self.drag {
+                    // The app may not have heard of the press yet.
+                    Some(Drag::Keys { keys, .. }) => drawn.model.picked = keys.clone(),
+                    _ => drawn.moved = Time::ZERO,
+                }
             }
             TimelineMsg::SetLayers(model) => self.layers.emit(LayersMsg::SetModel(model)),
             TimelineMsg::SetPlayhead(t) => drawn.playhead = t,
@@ -608,6 +789,13 @@ impl SimpleComponent for Timeline {
             TimelineMsg::Layers(out) => {
                 let _ = sender.output(TimelineOutput::Layers(out));
             }
+            // `key_input`'s.
+            TimelineMsg::Press { .. }
+            | TimelineMsg::Drag { .. }
+            | TimelineMsg::Release
+            | TimelineMsg::CancelDrag
+            | TimelineMsg::RightClick { .. }
+            | TimelineMsg::DeleteKeys => {}
         }
     }
 
@@ -666,6 +854,104 @@ impl SimpleComponent for Timeline {
     }
 }
 
+impl Timeline {
+    /// Handles input in the key area. Gives back what's left to do: a scrub,
+    /// or a message that's none of it.
+    fn key_input(&mut self, msg: TimelineMsg, sender: &ComponentSender<Self>) -> Option<TimelineMsg> {
+        let output = |out| {
+            let _ = sender.output(out);
+        };
+        let mut drawn = self.drawn.borrow_mut();
+        let layout = Layout { width: self.width.get(), duration: drawn.model.duration };
+        match msg {
+            TimelineMsg::Press { x, y, shift } => {
+                let anim = drawn.model.animation?;
+                drawn.moved = Time::ZERO;
+                let Some((grabbed, keys)) = keys_at(&drawn.model, &layout, &drawn.spans, x, y) else {
+                    self.drag = Some(Drag::Scrub);
+                    if !drawn.model.picked.is_empty() {
+                        drawn.model.picked.clear();
+                        output(TimelineOutput::PickKeys(anim, BTreeSet::new()));
+                    }
+                    return Some(TimelineMsg::ScrubAt(x));
+                };
+                let picked = pick(&drawn.model.picked, &keys, shift);
+                output(TimelineOutput::PickKeys(anim, picked.clone()));
+                // Shift may have dropped it: then there's nothing to drag.
+                self.drag = keys.is_subset(&picked).then(|| Drag::Keys {
+                    grabbed,
+                    click: (!shift && picked != keys).then_some(keys),
+                    keys: picked.clone(),
+                    moving: false,
+                });
+                if self.drag.is_some() {
+                    output(TimelineOutput::KeysHeld(true));
+                }
+                drawn.model.picked = picked;
+                // Taking the focus can run handlers that draw.
+                drop(drawn);
+                self.area.grab_focus();
+            }
+            TimelineMsg::Drag { x, dx } => match &mut self.drag {
+                Some(Drag::Scrub) => return Some(TimelineMsg::ScrubAt(x)),
+                Some(Drag::Keys { grabbed, moving, .. }) => {
+                    *moving |= dx.abs() >= DRAG_START;
+                    if *moving {
+                        let by = dragged_by(&drawn.model, &layout, *grabbed, dx);
+                        drawn.moved = by;
+                    }
+                }
+                None => {}
+            },
+            TimelineMsg::Release => {
+                let Some(Drag::Keys { keys, click, moving, .. }) = self.drag.take() else { return None };
+                output(TimelineOutput::KeysHeld(false));
+                let anim = drawn.model.animation?;
+                if moving {
+                    // Locked keys don't move, and the app says why.
+                    let stuck = keys.iter().all(|k| drawn.model.locked.contains(&k.node));
+                    if stuck || drawn.moved != Time::ZERO {
+                        output(TimelineOutput::MoveKeys { anim, keys, by: drawn.moved });
+                    }
+                } else if let Some(click) = click {
+                    drawn.model.picked = click.clone();
+                    output(TimelineOutput::PickKeys(anim, click));
+                }
+            }
+            TimelineMsg::CancelDrag => {
+                if let Some(Drag::Keys { .. }) = self.drag.take() {
+                    output(TimelineOutput::KeysHeld(false));
+                }
+                drawn.moved = Time::ZERO;
+            }
+            TimelineMsg::RightClick { x, y, at } => {
+                let anim = drawn.model.animation?;
+                if self.drag.is_some() {
+                    return None;
+                }
+                let (_, keys) = keys_at(&drawn.model, &layout, &drawn.spans, x, y)?;
+                let picked = pick(&drawn.model.picked, &keys, false);
+                drawn.model.picked = picked.clone();
+                output(TimelineOutput::PickKeys(anim, picked));
+                output(TimelineOutput::KeysMenu { at });
+                drop(drawn);
+                self.area.grab_focus();
+            }
+            TimelineMsg::DeleteKeys => output(TimelineOutput::DeleteKeys),
+            other => return Some(other),
+        }
+        None
+    }
+}
+
+/// `drag` once `new` replaces the model `old`: keys that changed under it are
+/// let go.
+fn kept_drag(drag: Option<Drag>, old: &TimelineModel, new: &TimelineModel) -> Option<Drag> {
+    let same = |m: &TimelineModel| (m.animation, m.duration);
+    let changed = same(old) != same(new) || old.rows != new.rows || old.locked != new.locked;
+    drag.filter(|drag| !(changed && matches!(drag, Drag::Keys { .. })))
+}
+
 /// Where each of the outliner's first `n` rows sits in `area`, top and
 /// height: the keys line up with whatever height the theme gives rows.
 fn row_spans(list: &gtk::ListBox, area: &gtk::DrawingArea, n: usize) -> Vec<(f64, f64)> {
@@ -699,6 +985,7 @@ pub struct Palette {
     key_span: Rgb,
     key: Rgb,
     summary_key: Rgb,
+    picked_key: Rgb,
 }
 
 impl Palette {
@@ -713,6 +1000,7 @@ impl Palette {
         key_span: (0.35, 0.55, 0.85),
         key: (0.9, 0.9, 0.95),
         summary_key: (0.6, 0.6, 0.66),
+        picked_key: (1.0, 0.7, 0.2),
     };
     pub const LIGHT: Palette = Palette {
         background: (0.97, 0.97, 0.98),
@@ -725,6 +1013,7 @@ impl Palette {
         key_span: (0.35, 0.55, 0.85),
         key: (0.15, 0.15, 0.2),
         summary_key: (0.5, 0.5, 0.56),
+        picked_key: (0.85, 0.42, 0.0),
     };
 }
 
@@ -822,15 +1111,24 @@ fn draw_keys(
         cr.move_to(0.0, (y + h).floor() - 0.5);
         cr.line_to(width, (y + h).floor() - 0.5);
         cr.stroke()?;
-        if let (Some(first), Some(last)) = (row.keys.first(), row.keys.last()) {
+        let diamonds = diamonds(model, row, drawn.moved);
+        if let (Some((first, _)), Some((last, _))) = (diamonds.first_key_value(), diamonds.last_key_value()) {
             cr.set_source_rgba(pal.key_span.0, pal.key_span.1, pal.key_span.2, 0.35);
             cr.rectangle(layout.x_of(*first), y + 4.0, layout.x_of(*last) - layout.x_of(*first), h - 8.0);
             cr.fill()?;
         }
-        // A collapsed row's keys stand for its subtree: dimmer.
-        rgb(cr, if row.summary { pal.summary_key } else { pal.key });
-        for &key in &row.keys {
-            let (x, cy, r) = (layout.x_of(key), y + h / 2.0, 4.0);
+        for (&key, &picked) in &diamonds {
+            // A collapsed row's keys stand for its subtree: dimmer.
+            rgb(
+                cr,
+                match (picked, row.summary) {
+                    (true, _) => pal.picked_key,
+                    (_, true) => pal.summary_key,
+                    _ => pal.key,
+                },
+            );
+            let r = if picked { KEY_R + 1.0 } else { KEY_R };
+            let (x, cy) = (layout.x_of(key), y + h / 2.0);
             cr.move_to(x, cy - r);
             cr.line_to(x + r, cy);
             cr.line_to(x, cy + r);
@@ -1116,5 +1414,97 @@ mod tests {
     fn the_palette_follows_the_text_colour() {
         assert_eq!(palette_for((0.95, 0.95, 0.95)), &Palette::DARK, "light text: dark theme");
         assert_eq!(palette_for((0.1, 0.1, 0.12)), &Palette::LIGHT, "dark text: light theme");
+    }
+
+    /// Two rows, 20 px each: the ball's Y at 0, 1, and 2 s with its X at 1,
+    /// and the locked ground's Y at 1. 100 px a second, on a 10/s grid.
+    fn keyed() -> (TimelineModel, Layout, [(f64, f64); 2]) {
+        use backstage_core::Property::{X, Y};
+        let key = |node, property, at| KeyAt { node, property, at: Time::from_secs(at) };
+        let row = |node, each: &[KeyAt]| Row {
+            node,
+            keys: each.iter().map(|k| k.at).collect::<BTreeSet<_>>().into_iter().collect(),
+            each: each.to_vec(),
+            summary: false,
+        };
+        let model = TimelineModel {
+            animation: Some(STAGE_MAIN),
+            duration: Time::from_secs(4),
+            grid: TimeGrid::new(10),
+            rows: vec![
+                row(
+                    FREE_BALL,
+                    &[key(FREE_BALL, Y, 0), key(FREE_BALL, Y, 1), key(FREE_BALL, Y, 2), key(FREE_BALL, X, 1)],
+                ),
+                row(GROUND, &[key(GROUND, Y, 1)]),
+            ],
+            locked: BTreeSet::from([GROUND]),
+            ..TimelineModel::default()
+        };
+        (
+            model,
+            Layout { width: START_X + 400.0 + PAD_R, duration: Time::from_secs(4) },
+            [(0.0, 20.0), (20.0, 20.0)],
+        )
+    }
+
+    #[test]
+    fn a_press_takes_the_diamond_under_it() {
+        let (model, layout, spans) = keyed();
+        let at = |x: f64, y| keys_at(&model, &layout, &spans, START_X + x, y);
+        let (time, keys) = at(104.0, 10.0).unwrap();
+        assert_eq!((time, keys.len()), (Time::from_secs(1), 2), "both properties");
+        assert!(keys.iter().all(|k| k.node == FREE_BALL));
+        assert!(at(100.0, 30.0).unwrap().1.iter().all(|k| k.node == GROUND));
+        assert_eq!(at(110.0, 10.0), None, "beside it");
+        assert_eq!(at(0.0, 30.0), None, "another row's");
+        assert_eq!(at(100.0, 50.0), None, "below the rows");
+    }
+
+    #[test]
+    fn shift_adds_and_drops_and_a_picked_key_keeps_the_rest() {
+        let (model, layout, spans) = keyed();
+        let at = |secs: f64| keys_at(&model, &layout, &spans, START_X + secs * 100.0, 10.0).unwrap().1;
+        let (first, second) = (at(0.0), at(1.0));
+        let both = &first | &second;
+        assert_eq!(pick(&first, &second, false), second);
+        assert_eq!(pick(&first, &second, true), both);
+        assert_eq!(pick(&both, &second, true), first);
+        assert_eq!(pick(&both, &second, false), both, "to drag them all");
+    }
+
+    #[test]
+    fn dragged_keys_snap_stay_in_the_animation_and_leave_locked_ones() {
+        let (mut model, layout, spans) = keyed();
+        let at = |secs: f64, y| keys_at(&model, &layout, &spans, START_X + secs * 100.0, y).unwrap().1;
+        model.picked = &(&at(1.0, 10.0) | &at(2.0, 10.0)) | &at(1.0, 30.0);
+        let by = |model: &TimelineModel, dx| dragged_by(model, &layout, Time::from_secs(1), dx);
+        assert_eq!(by(&model, 33.0), secs(3, 10));
+        assert_eq!(by(&model, 900.0), Time::from_secs(2), "the last stops at the end");
+        assert_eq!(by(&model, -900.0), Time::from_secs(-1), "the first at the start");
+
+        let shown = |row: usize, by| diamonds(&model, &model.rows[row], by).into_iter().collect::<Vec<_>>();
+        let whole = Time::from_secs;
+        assert_eq!(shown(0, secs(3, 10)), [(whole(0), false), (secs(13, 10), true), (secs(23, 10), true)]);
+        assert_eq!(shown(1, secs(3, 10)), [(whole(1), true)], "locked");
+
+        model.picked = BTreeSet::new();
+        assert_eq!(by(&model, 33.0), Time::ZERO, "nothing to move");
+        model.snap = false;
+        model.picked = model.rows[0].each[1..2].iter().copied().collect();
+        assert!((by(&model, 33.3).as_secs_f64() - 0.333).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_drag_ends_when_its_keys_change_under_it() {
+        let (model, ..) = keyed();
+        let drag =
+            || Some(Drag::Keys { grabbed: Time::ZERO, keys: BTreeSet::new(), click: None, moving: true });
+        let selected = TimelineModel { selected: vec![GROUND], ..model.clone() };
+        assert_eq!(kept_drag(drag(), &model, &selected), drag());
+        let mut fewer = model.clone();
+        fewer.rows[0].each.pop();
+        assert_eq!(kept_drag(drag(), &model, &fewer), None);
+        assert_eq!(kept_drag(Some(Drag::Scrub), &model, &fewer), Some(Drag::Scrub));
     }
 }

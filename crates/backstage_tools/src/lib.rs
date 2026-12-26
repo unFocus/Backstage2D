@@ -13,6 +13,7 @@ pub mod delete_key;
 pub mod health;
 pub mod import;
 pub mod imports;
+mod keys;
 pub mod layers;
 pub mod library;
 pub mod paint;

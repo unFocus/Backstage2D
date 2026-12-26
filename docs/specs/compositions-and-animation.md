@@ -66,8 +66,9 @@ scrubbing, seeking, rewinding, and replays come free.
 - **Editor:** the outliner shows the tree; Properties edits rest values;
   stage drags and nudges key animated properties at the playhead and set
   rest values for the rest ([ADR 0006](../adr/0006-on-stage-editing.md)).
-  Animations can be picked and played, but keys can't be edited yet, and
-  the mixer is game code's.
+  Keys can be moved, eased, and removed on the timeline
+  ([EP-28](editor-panels.md)); a property's first key can't be made yet, nor
+  can animations. The mixer is game code's.
 - **Rust:** `backstage_core::sample` and the brick breaker's `project.rs`
   build compositions and animations in code.
 - **RON:** project files by hand.

@@ -207,8 +207,9 @@ starts, the files of any owner whose lock is free (a process that died).
   the project (or the file set in the Properties panel's document view). An
   untitled project asks where.
 - **Ctrl+Z / Ctrl+Shift+Z** (`⌘Z` / `⇧⌘Z` on macOS): undo and redo (or the header buttons).
-- **Enter:** play or pause the timeline. Dragging on the timeline scrubs.
-- **Escape:** cancel a drag on the stage, or else clear the selection.
+- **Enter:** play or pause the timeline. Dragging on the timeline scrubs,
+  or moves a key if that's what was pressed; Shift+click picks several keys.
+- **Escape:** cancel a drag on the stage or of keys, or else clear the selection.
 - **F2** or a double-click renames a row in the timeline's outliner.
 - **Double-click** a composition in the Library, or an instance on the stage (with the
   Select tool) or in the timeline's outliner, to edit that composition; the breadcrumb over the stage goes back.
@@ -230,7 +231,8 @@ starts, the files of any owner whose lock is free (a process that died).
   Select, Points, Rectangle, Ellipse, Line, Pen, Bucket, or Light.
 - **Delete** (or Backspace), with the stage or the timeline's outliner
   focused: deletes the selection, except locked nodes. On the stage with the
-  Points tool, it deletes the selected points instead, and never the shape.
+  Points tool, it deletes the selected points instead, and never the shape. After pressing
+  a key on the timeline, it deletes the picked keys.
 - **Ctrl+X / Ctrl+C / Ctrl+V** (⌘ on macOS): cut, copy, and paste the
   selection; pastes go above what's selected. **Ctrl+D** duplicates it, and
   **Ctrl+A** selects everything visible and unlocked. In a text field, the
@@ -240,7 +242,7 @@ starts, the files of any owner whose lock is free (a process that died).
 - **Ctrl+G** (⌘ on macOS): groups the selection. **Ctrl+Shift+G** takes the
   selected groups apart. The status line says if that cost any keys.
 - **Right-click** a node on the stage or in the timeline's outliner, empty
-  stage, or the Library: a menu of what can be done there. It selects what's
+  stage, a key, or the Library: a menu of what can be done there. It selects what's
   under the pointer first, unless that's selected already.
 - **Shift+Delete** (Edit → Cut Out): deletes the selected shapes and leaves
   a hole in the shapes under them, in the same group. Union, Subtract, and

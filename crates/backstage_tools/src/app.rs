@@ -6,6 +6,7 @@ use crate::delete_key::DeleteKey;
 use crate::health::{AfterExit, StageHealth};
 use crate::import;
 use crate::imports::{Imports, ImportsModel, ImportsMsg};
+use crate::keys::{self, KeyEdit, PickedKeys};
 use crate::layers::{self, LayersModel, LayersOutput};
 use crate::library::{Library, LibraryModel, LibraryMsg, LibraryOutput};
 use crate::path;
@@ -250,6 +251,12 @@ pub struct App {
     /// A request that adds nodes to a composition (an import, a paste), and
     /// those nodes: selected when the stage commits it.
     pending_select: Option<(u64, CompId, Vec<NodeId>)>,
+    /// The keys picked on the timeline.
+    picked_keys: PickedKeys,
+    /// Where they'll be once the stage commits this request, which moves them.
+    pending_keys: Option<(u64, PickedKeys)>,
+    /// They're held, to drag: Escape puts them back.
+    keys_held: bool,
     clipboard: Clipboard,
     /// The number of the last `Sync` sent, and whether the stage has yet to
     /// answer it: it may still report an edit or a pick.
@@ -349,6 +356,8 @@ pub enum AppMsg {
     Combine(Combine),
     /// Cut, copy, paste, duplicate, select all, or restack.
     Arrange(Arrange),
+    /// Ease or delete the keys picked on the timeline.
+    Keys(KeyEdit),
     /// Delete or Backspace on the stage; `repeat` if it's held down, `cut`
     /// with Shift.
     Delete {
@@ -744,6 +753,9 @@ impl SimpleComponent for App {
             selection: Vec::new(),
             selection_sync: SelectionSync::default(),
             pending_select: None,
+            picked_keys: PickedKeys::default(),
+            pending_keys: None,
+            keys_held: false,
             clipboard: Clipboard::default(),
             sync: 0,
             syncing: false,
@@ -887,7 +899,7 @@ impl SimpleComponent for App {
         if !self.replaying {
             self.note_menu(&msg);
         }
-        if self.syncing && waits(&msg, self.stage_held) {
+        if self.syncing && waits(&msg, self.stage_held || self.keys_held) {
             self.waiting.push_back(msg);
             return;
         }
@@ -958,6 +970,7 @@ impl SimpleComponent for App {
             AppMsg::Combine(Combine::CutOut) if self.pen_key(pen::Key::Delete) => {}
             AppMsg::Combine(how) => self.combine_selection(how),
             AppMsg::Arrange(what) => self.arrange(what),
+            AppMsg::Keys(what) => self.edit_keys(what),
             AppMsg::Paint(change) => {
                 if let Some(msg) = self.paint.set(change) {
                     self.supervisor.send(&msg);
@@ -987,9 +1000,13 @@ impl SimpleComponent for App {
             AppMsg::TogglePlay => self.toggle_play(),
             AppMsg::Properties(out) => self.on_properties(out),
             AppMsg::Library(out) => self.on_library(out),
+            AppMsg::Escape if self.keys_held => self.timeline.emit(TimelineMsg::CancelDrag),
             AppMsg::Escape if self.stage_held => self.supervisor.send(&ToStage::CancelGesture),
             AppMsg::Escape if self.pen_key(pen::Key::Escape) => {}
-            AppMsg::Escape => self.select(None),
+            AppMsg::Escape => {
+                self.picked_keys.clear();
+                self.select(None);
+            }
             AppMsg::ToggleGridSnap => self.set_prefs(|p| p.spatial_snap = !p.spatial_snap),
             AppMsg::NextView => {
                 self.set_prefs(|p| p.view = p.view.next());
@@ -1094,7 +1111,8 @@ impl SimpleComponent for App {
 }
 
 impl App {
-    /// Enables the Edit menu's Undo and Redo, and what's in `arrange`: always
+    /// Enables the Edit menu's Undo and Redo, and what's in `arrange` and
+    /// `keys`: always
     /// for a focused text field, if they act on it, else when they'd do
     /// something to the document.
     fn sync_edit_actions(&self) {
@@ -1104,7 +1122,9 @@ impl App {
             let name = item.action.trim_start_matches("win.");
             (name, (text && item.in_text.is_some()) || self.can_arrange(item.what))
         });
-        for (name, enabled) in steps.into_iter().chain(arranges) {
+        let can_key = self.stage_ready && !self.picked_keys.is_empty();
+        let keys = keys::items().map(|item| (item.action.trim_start_matches("win."), can_key));
+        for (name, enabled) in steps.into_iter().chain(arranges).chain(keys) {
             if let Some(action) =
                 self.window.lookup_action(name).and_then(|a| a.downcast::<gio::SimpleAction>().ok())
             {
@@ -1327,6 +1347,7 @@ impl App {
         self.playhead = playhead;
         self.path = path;
         self.selection.clear();
+        self.picked_keys.clear();
         self.inspected = None;
         self.expand_all();
         // After the transport, so the framing that answers the fit is of
@@ -1402,8 +1423,13 @@ impl App {
         let inspected = self.inspected;
         self.expanded.retain(exists);
         let anim = pick_animation(project, comp, self.playhead.animation);
+        if copy.prefs().hide_keys {
+            self.picked_keys.clear();
+        }
+        self.picked_keys.retain(project.compositions.get(&comp), anim);
         let timeline = TimelineModel {
             selected: selection.clone(),
+            picked: self.picked_keys.keys().clone(),
             ..TimelineModel::build(project, copy.prefs(), comp, anim, &self.expanded)
         };
         let rows = project
@@ -1567,6 +1593,7 @@ impl App {
             Do::Edit(comp) => self.on_library(LibraryOutput::Edit(comp)),
             Do::Arrange(what) => self.arrange(what),
             Do::Delete => self.delete_selection(),
+            Do::Keys(what) => self.edit_keys(what),
             Do::Flag(flag) => {
                 let entry = self.menu_target().and_then(|t| context_menu::flag_entry(&t, flag));
                 if let Some(entry) = entry {
@@ -1785,6 +1812,9 @@ impl App {
         self.syncing = false;
         self.waiting.clear();
         self.pending_select = None;
+        self.pending_keys = None;
+        // Moved keys would otherwise stay where they were let go.
+        self.timeline.emit(TimelineMsg::CancelDrag);
     }
 
     /// Carves the selected lines into the filled shape selected with them,
@@ -1885,6 +1915,22 @@ impl App {
         match out {
             TimelineOutput::Scrub(t) => self.seek(t),
             TimelineOutput::Layers(out) => self.on_layers(out),
+            TimelineOutput::PickKeys(anim, keys) => {
+                self.picked_keys = PickedKeys::new(anim, keys);
+                self.refresh_panels();
+            }
+            TimelineOutput::KeysHeld(held) => self.keys_held = held,
+            TimelineOutput::MoveKeys { anim, keys, by } => self.move_keys(anim, &keys, by),
+            TimelineOutput::DeleteKeys => self.edit_keys(KeyEdit::Delete),
+            TimelineOutput::KeysMenu { at } => {
+                let (Some(copy), Some(comp)) = (&self.copy, self.edited()) else { return };
+                // What this waited for may have taken them.
+                if !self.picked_keys.is_empty() {
+                    let project = copy.document().project();
+                    let menu = context_menu::keys_menu(project, comp, &self.picked_keys, self.stage_ready);
+                    self.show_menu(at, &menu);
+                }
+            }
             TimelineOutput::SetHideKeys(hide) => self.set_prefs(|p| p.hide_keys = hide),
             TimelineOutput::TogglePlay => self.toggle_play(),
             TimelineOutput::PickAnimation(id) => {
@@ -1894,6 +1940,42 @@ impl App {
             }
             TimelineOutput::SetSnap(on) => self.set_prefs(|p| p.time_snap = on),
             TimelineOutput::SetGrid(tps) => self.set_prefs(|p| p.time_grid = TimeGrid::new(tps)),
+        }
+    }
+
+    /// Moves keys dragged on the timeline, as one entry. They stay picked.
+    fn move_keys(&mut self, anim: backstage_core::AnimId, keys: &BTreeSet<edit::KeyAt>, by: Time) {
+        let (Some(copy), Some(comp)) = (&self.copy, self.edited()) else { return };
+        let moved = edit::move_keys(copy.document().project(), comp, anim, keys, by);
+        let request = match moved {
+            Ok((command, keys)) => {
+                let request = self.request(Entry::Do(command));
+                self.pending_keys = request.map(|request| (request, PickedKeys::new(anim, keys)));
+                request
+            }
+            Err(why) => {
+                self.say_keys(why);
+                None
+            }
+        };
+        // Nothing will be committed, so put them back.
+        if request.is_none() {
+            self.timeline.emit(TimelineMsg::CancelDrag);
+        }
+    }
+
+    /// Eases or deletes the picked keys, as one entry.
+    fn edit_keys(&mut self, what: KeyEdit) {
+        let (Some(copy), Some(comp)) = (&self.copy, self.edited()) else { return };
+        match self.picked_keys.command(copy.document().project(), comp, what) {
+            Ok(command) => self.submit(Entry::Do(command)),
+            Err(why) => self.say_keys(why),
+        }
+    }
+
+    fn say_keys(&mut self, why: edit::KeysError) {
+        if why == edit::KeysError::Locked {
+            self.status = "Locked: unlock the node to change its keys".into();
         }
     }
 
@@ -2008,6 +2090,7 @@ impl App {
         self.playhead = Playhead::new(pick_animation(project, project.home(), None));
         self.path = vec![project.home()];
         self.selection.clear();
+        self.picked_keys.clear();
         self.inspected = None;
         let Some(old) = self.copy.replace(copy) else {
             self.expand_all();
@@ -2066,6 +2149,7 @@ impl App {
         self.stage_view.clear_frame();
         self.stage_view.set_cursor_from_name(None);
         self.selection.clear();
+        self.picked_keys.clear();
         self.inspected = None;
         self.selection_sync.reset();
         self.expanded.clear();
@@ -2870,6 +2954,11 @@ impl App {
                         {
                             self.selection = nodes;
                         }
+                        if let Some((_, keys)) =
+                            self.pending_keys.take_if(|(pending, _)| request == Some(*pending))
+                        {
+                            self.picked_keys = keys;
+                        }
                         self.refresh_panels();
                         let step = self.smoke.as_mut().and_then(|s| s.committed(seq));
                         self.run_smoke_step(step, sender);
@@ -2888,6 +2977,9 @@ impl App {
             }
             StageEvent::Rejected { request, reason } => {
                 self.pending_select.take_if(|(pending, ..)| *pending == request);
+                if self.pending_keys.take_if(|(pending, _)| *pending == request).is_some() {
+                    self.timeline.emit(TimelineMsg::CancelDrag);
+                }
                 eprintln!("stage rejected request {request}: {reason}");
                 self.status = format!("Edit rejected: {reason}");
             }
@@ -3117,11 +3209,12 @@ fn space_pans(window: &gtk::ApplicationWindow, sender: &ComponentSender<App>, st
 
 /// Whether `msg` acts on the document or the selection as they are, so that
 /// it must wait while the stage may still change them. Escape during a drag
-/// (`held`) is for the drag.
+/// (`held`, on the stage or of keys) is for the drag.
 fn waits(msg: &AppMsg, held: bool) -> bool {
     match msg {
         AppMsg::Escape => !held,
         AppMsg::Arrange(_)
+        | AppMsg::Keys(_)
         | AppMsg::Undo
         | AppMsg::Redo
         | AppMsg::Delete { .. }
@@ -3135,7 +3228,12 @@ fn waits(msg: &AppMsg, held: bool) -> bool {
         | AppMsg::Enter(_)
         | AppMsg::GoTo(_)
         | AppMsg::Library(_)
-        | AppMsg::Timeline(TimelineOutput::Layers(_)) => true,
+        | AppMsg::Timeline(
+            TimelineOutput::Layers(_)
+            | TimelineOutput::MoveKeys { .. }
+            | TimelineOutput::DeleteKeys
+            | TimelineOutput::KeysMenu { .. },
+        ) => true,
         _ => false,
     }
 }
@@ -3147,9 +3245,13 @@ fn asks_for_menu(msg: &AppMsg) -> Option<bool> {
     match msg {
         AppMsg::RightClick(_)
         | AppMsg::Library(LibraryOutput::Menu(..))
-        | AppMsg::Timeline(TimelineOutput::Layers(LayersOutput::Menu { .. })) => Some(true),
+        | AppMsg::Timeline(
+            TimelineOutput::Layers(LayersOutput::Menu { .. }) | TimelineOutput::KeysMenu { .. },
+        ) => Some(true),
         AppMsg::Menu(_) => None,
-        AppMsg::Press(PointerEvent::Down(_), _) => Some(false),
+        AppMsg::Press(PointerEvent::Down(_), _) | AppMsg::Timeline(TimelineOutput::PickKeys(..)) => {
+            Some(false)
+        }
         // What the user does to the document or the selection.
         msg => waits(msg, false).then_some(false),
     }
@@ -3274,6 +3376,10 @@ const COMBINE_ITEMS: [(&str, &str); 5] = [
     ("Carve Lines into Shape", "win.carve"),
 ];
 
+/// The Edit menu's submenu for the keys picked on the timeline (`keys`): its
+/// label, and what stands for it in `edit_menu_sections`.
+const KEYS_MENU: (&str, &str) = ("Keys", "");
+
 /// The Edit menu's sections. Undo and Redo are `win.undo` and `win.redo`
 /// everywhere: they act on a focused text field, else on the document
 /// (`undo_action`), and so do Cut, Copy, Paste, and Select All
@@ -3289,6 +3395,7 @@ fn edit_menu_sections(macos: bool) -> Vec<Vec<(&'static str, &'static str)>> {
         listed(&arrange::STACKING),
         listed(&arrange::GROUPING),
         COMBINE_ITEMS.to_vec(),
+        vec![KEYS_MENU],
     ];
     if macos {
         sections.push(vec![("Delete", "selection.delete")]);
@@ -3356,6 +3463,12 @@ fn menu_from_sections(sections: Vec<Vec<(&'static str, &'static str)>>) -> gio::
     for items in sections {
         let section = gio::Menu::new();
         for (label, action) in items {
+            if (label, action) == KEYS_MENU {
+                let listed = |i: &keys::Item| (i.label, i.action);
+                let keys = vec![keys::EASES.iter().map(listed).collect(), vec![listed(&keys::DELETE)]];
+                section.append_submenu(Some(label), &menu_from_sections(keys));
+                continue;
+            }
             let item = gio::MenuItem::new(Some(label), Some(action));
             let shown = match action {
                 "win.undo" => Some(primary_accel(false, "z")),
@@ -3449,6 +3562,12 @@ fn register_file_actions(window: &gtk::ApplicationWindow, sender: &ComponentSend
     for item in arrange::items() {
         window.add_action(&arrange_action(window, sender, item));
     }
+    for item in keys::items() {
+        let (s, what) = (sender.clone(), item.what);
+        let action = gio::SimpleAction::new(item.action.trim_start_matches("win."), None);
+        action.connect_activate(move |_, _| s.input(AppMsg::Keys(what)));
+        window.add_action(&action);
+    }
     window.add_action(&undo_action(window, sender, false));
     window.add_action(&undo_action(window, sender, true));
     // Undo and Redo follow the focus into and out of text fields.
@@ -3540,6 +3659,11 @@ const CSS: &str = "
     padding: 6px 8px;
     opacity: 0.8;
 }
+/* The theme pads its separators, to be easier to grab, over the first keys. */
+paned.backstage-timeline-split > separator {
+    margin: 0;
+    padding: 0;
+}
 .backstage-stage-status {
     background: rgba(0, 0, 0, 0.55);
     color: white;
@@ -3617,6 +3741,15 @@ mod tests {
         }
         assert!(waits(&AppMsg::Escape, false));
         assert!(!waits(&AppMsg::Escape, true), "it cancels the drag at once");
+        let moved = TimelineOutput::MoveKeys {
+            anim: backstage_core::AnimId::from_raw(1),
+            keys: Default::default(),
+            by: backstage_core::Time::ZERO,
+        };
+        for out in [moved, TimelineOutput::DeleteKeys] {
+            assert!(waits(&AppMsg::Timeline(out), false), "it's worked out from the document");
+        }
+        assert!(!waits(&AppMsg::Timeline(TimelineOutput::KeysHeld(true)), false), "Escape needs it");
         assert!(!waits(&AppMsg::RestartStage, false), "a stage that never answers can be restarted");
         assert!(!waits(&AppMsg::CloseRequested, false));
     }
@@ -3752,6 +3885,7 @@ mod tests {
                 ],
                 vec![("Group".into(), "win.group".into()), ("Ungroup".into(), "win.ungroup".into())],
                 COMBINE_ITEMS.map(|(l, a)| (l.into(), a.into())).to_vec(),
+                vec![("Keys".into(), String::new())],
                 vec![("Delete".into(), "selection.delete".into())],
             ]
         );
@@ -3819,6 +3953,10 @@ mod tests {
         assert_eq!(accel(2, 0), Some(primary_accel(true, "bracketright")), "Bring to Front");
         assert_eq!(accel(3, 1), Some(primary_accel(true, "g")), "Ungroup");
         assert_eq!(accel(4, 0).as_deref(), Some("<Shift>Delete"), "Cut Out");
+        let keys =
+            edit.item_link(5, "section").and_then(|s| s.item_link(0, "submenu")).expect("Keys submenu");
+        let listed: Vec<String> = collect_sections(&keys).into_iter().flatten().map(|(_, a)| a).collect();
+        assert_eq!(listed, crate::keys::items().map(|i| i.action).collect::<Vec<_>>());
         let view = bar.item_link(2, "submenu").expect("View submenu");
         assert_eq!(
             collect_sections(&view),
