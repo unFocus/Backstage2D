@@ -1,19 +1,19 @@
 //! Where Backstage2D keeps its files on each platform, side by side: the
-//! runtime folder (frame rings, Play's movie; see [`crate::runtime_dir`])
-//! and the editor's recovery folder.
+//! runtime folder (frame rings, Play's movie; see [`crate::runtime_dir`]),
+//! the editor's recovery folder, and the editor's configuration folder.
 //!
-//! `XDG_RUNTIME_DIR` and `XDG_STATE_HOME` win on every platform when set,
-//! which is how tests (and Windows CI) point both at scratch folders.
-//! Otherwise each platform has its own default. The rules are pure
-//! functions of a [`Platform`] and the environment, so every platform's
-//! are tested on any host.
+//! `XDG_RUNTIME_DIR`, `XDG_STATE_HOME`, and `XDG_CONFIG_HOME` win on every
+//! platform when set, which is how tests (and Windows CI) point them at
+//! scratch folders. Otherwise each platform has its own default. The rules
+//! are pure functions of a [`Platform`] and the environment, so every
+//! platform's are tested on any host.
 
 use std::ffi::OsString;
 use std::io;
 use std::path::PathBuf;
 
 /// The platforms whose folder conventions differ.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Platform {
     /// Linux and other XDG systems.
     Xdg,
@@ -79,6 +79,31 @@ fn recovery_root_from(
     })
 }
 
+/// The editor's configuration folder (not created):
+/// `$XDG_CONFIG_HOME/backstage2d` when set; otherwise
+/// `~/.config/backstage2d` on XDG systems,
+/// `~/Library/Application Support/Backstage2D` on macOS, and
+/// `%APPDATA%\Backstage2D` on Windows.
+pub fn config_dir() -> io::Result<PathBuf> {
+    let platform = Platform::CURRENT;
+    let home_var = if platform == Platform::Windows { "APPDATA" } else { "HOME" };
+    config_dir_from(platform, std::env::var_os("XDG_CONFIG_HOME"), std::env::var_os(home_var))
+}
+
+/// `home` is `HOME`, or on Windows `APPDATA`.
+fn config_dir_from(platform: Platform, xdg: Option<OsString>, home: Option<OsString>) -> io::Result<PathBuf> {
+    if let Some(base) = set(xdg) {
+        return Ok(PathBuf::from(base).join("backstage2d"));
+    }
+    let missing = if platform == Platform::Windows { "APPDATA" } else { "HOME" };
+    let home = PathBuf::from(set(home).ok_or_else(|| io::Error::other(format!("{missing} is not set")))?);
+    Ok(match platform {
+        Platform::Xdg => home.join(".config/backstage2d"),
+        Platform::Macos => home.join("Library/Application Support/Backstage2D"),
+        Platform::Windows => home.join("Backstage2D"),
+    })
+}
+
 /// A variable's value, unless it's unset or empty.
 fn set(var: Option<OsString>) -> Option<OsString> {
     var.filter(|v| !v.is_empty())
@@ -97,6 +122,8 @@ mod tests {
             assert_eq!(runtime, PathBuf::from("/run/user/1000").join("backstage2d"));
             let recovery = recovery_root_from(platform, Some("/s".into()), Some("/h".into())).unwrap();
             assert_eq!(recovery, PathBuf::from("/s").join("backstage2d").join("recovery"));
+            let config = config_dir_from(platform, Some("/c".into()), Some("/h".into())).unwrap();
+            assert_eq!(config, PathBuf::from("/c").join("backstage2d"));
         }
     }
 
@@ -128,6 +155,27 @@ mod tests {
             for home in [None, Some(OsString::new())] {
                 let err = recovery_root_from(platform, None, home).unwrap_err();
                 let wanted = if platform == Platform::Windows { "LOCALAPPDATA" } else { "HOME" };
+                assert!(err.to_string().contains(wanted), "{platform:?}: {err}");
+            }
+        }
+    }
+
+    #[test]
+    fn config_dir_defaults_per_platform() {
+        let xdg = config_dir_from(Platform::Xdg, None, Some("/home/u".into())).unwrap();
+        assert_eq!(xdg, PathBuf::from("/home/u/.config/backstage2d"));
+        let mac = config_dir_from(Platform::Macos, None, Some("/Users/u".into())).unwrap();
+        assert_eq!(mac, PathBuf::from("/Users/u/Library/Application Support/Backstage2D"));
+        let win = config_dir_from(Platform::Windows, Some("".into()), Some("C:/R".into())).unwrap();
+        assert_eq!(win, PathBuf::from("C:/R").join("Backstage2D"));
+    }
+
+    #[test]
+    fn config_dir_needs_its_home_variable() {
+        for platform in ALL {
+            for home in [None, Some(OsString::new())] {
+                let err = config_dir_from(platform, None, home).unwrap_err();
+                let wanted = if platform == Platform::Windows { "APPDATA" } else { "HOME" };
                 assert!(err.to_string().contains(wanted), "{platform:?}: {err}");
             }
         }

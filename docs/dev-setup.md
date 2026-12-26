@@ -170,9 +170,18 @@ BACKSTAGE_PROJECT=samples/bounce.bs2d cargo run -p backstage_tools
 ```
 The File menu has New (Ctrl+N, a blank untitled project), Open… (Ctrl+O),
 Save (Ctrl+S), Save As… (Ctrl+Shift+S), Import… (Ctrl+R), Play (Ctrl+Enter), Publish
-(Shift+F12), Publish for Web…, Close (Ctrl+W), and Quit (Ctrl+Q). New, Open,
+(Shift+F12), Publish for Web…, Preferences… (Ctrl+,), Close (Ctrl+W), and Quit (Ctrl+Q). New, Open,
 Close, and Quit ask to save unsaved changes first. Close leaves the window open
 with no project: the stage process stops and the panels empty until New or Open.
+
+Editor preferences (`preferences.ron`) live in `$XDG_CONFIG_HOME/backstage2d/`
+(defaulting to `~/.config/backstage2d/` on Linux,
+`~/Library/Application Support/Backstage2D/` on macOS, or
+`%APPDATA%\Backstage2D\` on Windows). **Show top menu bar** switches between
+a Windows/KDE-style top menu bar (default on Windows and KDE) and the header
+bar layout (default on GNOME and macOS); in header bar mode, **Show hamburger
+menu button** toggles the header bar's menu button (off by default on macOS,
+where the native OS menu bar already holds every menu, and on elsewhere).
 
 `File → Publish for Web…` writes a self-contained static folder (`index.html`,
 `backstage_player.js`, `backstage_player_bg.wasm`, and `movie.bs2m`) using a
@@ -196,6 +205,9 @@ starts, the files of any owner whose lock is free (a process that died).
 - **Ctrl+O / Ctrl+S / Ctrl+Shift+S** (⌘ on macOS): open, save, save as (in the
   header menu on Linux, or the native File menu on macOS). Opening or closing with unsaved changes asks first.
 - **Ctrl+N / Ctrl+W / Ctrl+Q** (⌘ on macOS): new, close, quit.
+- **Ctrl+,** (`⌘,` on macOS): File → Preferences… (menu bar and header bar
+  layout options). When the top menu bar is shown, **F10** focuses it and
+  **Alt+F / E / V / H** open its menus.
 - **Ctrl+R** (`⌘R` on macOS): File → Import…: an SVG becomes a composition
   in the Library plus an instance of it on the edited composition, in one
   undoable step.

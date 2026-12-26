@@ -292,6 +292,7 @@ dependencies = [
  "gtk4",
  "libc",
  "relm4",
+ "ron",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

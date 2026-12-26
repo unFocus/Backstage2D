@@ -83,6 +83,7 @@ fn private_dir(state: &Path, name: &str) -> PathBuf {
 fn run_editor(mode: &str, state: &Path, project: &Path, shots: &Path) -> (bool, String) {
     let runtime_dir = RuntimeDir::new();
     let data_dir = private_dir(state, "data");
+    let config_dir = private_dir(state, "config");
     let output = Command::new("timeout")
         .arg("-k5")
         .arg(Duration::from_secs(60).as_secs().to_string())
@@ -102,6 +103,7 @@ fn run_editor(mode: &str, state: &Path, project: &Path, shots: &Path) -> (bool, 
         .env("GIO_USE_VFS", "local")
         .env("XDG_RUNTIME_DIR", &runtime_dir.0)
         .env("XDG_DATA_HOME", &data_dir)
+        .env("XDG_CONFIG_HOME", &config_dir)
         .env_remove("WAYLAND_DISPLAY")
         .env_remove("DISPLAY")
         .env("WLR_BACKENDS", "headless")

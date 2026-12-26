@@ -548,9 +548,9 @@ its milestone or "Later".
   line has, seen in a headless session over dark and light stages.
 - **Help menu is a stub** (`help_menu_sections` in
   `backstage_tools/src/app.rs`): `app.help` is unregistered, so Help →
-  Backstage2D Help is always disabled, and there's no `app.about` or
-  `app.preferences` (ADR 0001's parity note). Done: each opens something
-  real on every platform, or the item is gone.
+  Backstage2D Help is always disabled, and there's no `app.about`
+  (ADR 0001's parity note; `app.preferences` is wired). Done: each opens
+  something real on every platform, or the item is gone.
 - **A line of many contours carves into as many relief layers**
   (`grooves` in `backstage_edit/src/outline.rs`, DE-21): an inscription
   drawn as one path gets a layer a stroke, and Properties edits their widths
