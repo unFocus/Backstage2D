@@ -413,6 +413,7 @@ impl Stage {
                     self.send(&ToTools::Enter { comp, node })?;
                 }
             }
+            ToStage::Sync(id) => self.send(&ToTools::Synced(id))?,
             ToStage::Shutdown => return Ok(Flow::Exit),
         }
         Ok(Flow::Continue)

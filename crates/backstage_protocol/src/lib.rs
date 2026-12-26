@@ -28,7 +28,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
 /// Bumped on any incompatible change to the messages below.
-pub const PROTOCOL_VERSION: u32 = 23;
+pub const PROTOCOL_VERSION: u32 = 24;
 
 /// Upper bound on a single control message, to reject garbage early. Big
 /// enough for a project snapshot.
@@ -176,6 +176,9 @@ pub enum ToStage {
     /// mirrors (ADR 0005). Session state, never saved. Sent on every change
     /// and after every `Load`.
     DrawMode(DrawMode),
+    /// Answered with `Synced` and the same number, once all sent before it
+    /// has been dealt with and what came of it reported (ADR 0005).
+    Sync(u64),
 }
 
 /// What of the stage the stage section shows.
@@ -422,6 +425,8 @@ pub enum ToTools {
     /// Something for the status line: what drawing a shape came to (DE-7).
     /// Follows the `Committed` and `Picked` it's about, if any.
     Notice(String),
+    /// Answers `Sync`: everything sent before it is done.
+    Synced(u64),
 }
 
 /// Pointer cursors the stage asks for.
@@ -911,6 +916,7 @@ mod tests {
             ToStage::DoubleClick(PointerAt::new(12.0, 34.5)),
             ToStage::DrawMode(DrawMode::Merge),
             ToStage::DrawMode(DrawMode::Separate),
+            ToStage::Sync(9),
         ] {
             out += &format!("{msg:?} => {}\n", hex(&msg));
         }
@@ -943,6 +949,7 @@ mod tests {
             ToTools::Pen(PenState { points: 3, drawable: true }),
             ToTools::Enter { comp: ids::STAGE, node: ids::FREE_BALL },
             ToTools::Notice("hi".into()),
+            ToTools::Synced(9),
         ] {
             out += &format!("{msg:?} => {}\n", hex(&msg));
         }

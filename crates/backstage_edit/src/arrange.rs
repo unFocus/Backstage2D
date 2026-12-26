@@ -71,6 +71,8 @@ struct Item {
     /// The group it was in, and that group's place on the stage.
     parent: NodeId,
     parent_world: Affine2,
+    /// The nodes under it in that group, from the bottom.
+    under: Vec<NodeId>,
     tracks: Vec<(AnimId, Track)>,
 }
 
@@ -104,23 +106,29 @@ pub fn copy_nodes(project: &Project, comp: CompId, at: &At, nodes: &[NodeId]) ->
     if picked.is_empty() {
         return Err(ArrangeError::Nothing);
     }
+    let poses = Poses::new(c, at);
+    let mut tracks_of: BTreeMap<NodeId, Vec<(AnimId, &Track)>> = BTreeMap::new();
+    for (&anim, a) in &c.animations {
+        for track in &a.tracks {
+            tracks_of.entry(track.node).or_default().push((anim, track));
+        }
+    }
     let item = |place: &Place| {
         let mut copied = Vec::new();
         let mut stack = vec![place.id];
         while let Some(id) = stack.pop() {
             let Some(node) = c.nodes.get(&id) else { continue };
-            copied.push(Copied { id, node: node.clone(), pose: pose(c, at, id) });
+            copied.push(Copied { id, node: node.clone(), pose: poses.pose(id) });
             stack.extend(node.children.iter().rev());
         }
-        let ids: HashSet<NodeId> = copied.iter().map(|n| n.id).collect();
-        let tracks = c
-            .animations
+        let tracks = copied
             .iter()
-            .flat_map(|(&anim, a)| a.tracks.iter().map(move |t| (anim, t)))
-            .filter(|(_, t)| ids.contains(&t.node))
-            .map(|(anim, t)| (anim, t.clone()))
+            .flat_map(|n| tracks_of.get(&n.id).into_iter().flatten())
+            .map(|&(anim, t)| (anim, t.clone()))
             .collect();
-        Item { nodes: copied, parent: place.parent, parent_world: world(c, at, place.parent), tracks }
+        let siblings = &c.nodes[&place.parent].children;
+        let under = siblings.iter().copied().take_while(|&n| n != place.id).collect();
+        Item { nodes: copied, parent: place.parent, parent_world: poses.world(place.parent), under, tracks }
     };
     Ok(Clip { comp, items: picked.iter().map(item).collect() })
 }
@@ -159,12 +167,33 @@ pub fn paste_nodes(
     new_id: &mut dyn FnMut() -> NodeId,
 ) -> Result<Placed, ArrangeError> {
     let c = project.compositions.get(&comp).ok_or(ArrangeError::Gone)?;
-    let landing = above.and_then(|id| landing(c, id)).or_else(|| {
-        let root = c.nodes.get(&c.root)?;
-        Some(Landing { parent: c.root, above: root.children.last().copied() })
-    });
-    let landing = landing.ok_or(ArrangeError::Gone)?;
+    let parents = parents(c);
+    let landing = above
+        .and_then(|id| Landing::unlocked(c, &parents, *parents.get(&id)?, Some(id)))
+        .unwrap_or_else(|| Landing::on_top(c));
     place(project, comp, at, clip, |_| landing, offset, new_id)
+}
+
+/// Puts the nodes of `clip`, which was cut, back where they were cut from:
+/// each in its group, above what was under it. On top of everything if that
+/// group is gone, or in another composition.
+pub fn put_back_nodes(
+    project: &Project,
+    comp: CompId,
+    at: &At,
+    clip: &Clip,
+    new_id: &mut dyn FnMut() -> NodeId,
+) -> Result<Placed, ArrangeError> {
+    let c = project.compositions.get(&comp).ok_or(ArrangeError::Gone)?;
+    let parents = parents(c);
+    let landing = |item: &Item| {
+        let group = c.nodes.get(&item.parent).filter(|_| clip.comp == comp)?;
+        let here: HashSet<NodeId> = group.children.iter().copied().collect();
+        let above = item.under.iter().rev().copied().find(|n| here.contains(n));
+        Landing::unlocked(c, &parents, item.parent, above)
+    };
+    let landing = |item: &Item| landing(item).unwrap_or_else(|| Landing::on_top(c));
+    place(project, comp, at, clip, landing, Vec2::ZERO, new_id)
 }
 
 /// Copies `nodes`, moved by `offset` stage units, above the topmost of them
@@ -179,10 +208,13 @@ pub fn duplicate_nodes(
 ) -> Result<Placed, ArrangeError> {
     let clip = copy_nodes(project, comp, at, nodes)?;
     let c = &project.compositions[&comp];
+    let parents = parents(c);
     // Later ones are higher.
     let topmost: BTreeMap<NodeId, NodeId> = clip.items.iter().map(|i| (i.parent, i.nodes[0].id)).collect();
-    let landings: BTreeMap<NodeId, Landing> =
-        topmost.into_iter().filter_map(|(parent, top)| Some((parent, landing(c, top)?))).collect();
+    let landings: BTreeMap<NodeId, Landing> = topmost
+        .into_iter()
+        .filter_map(|(parent, top)| Some((parent, Landing::unlocked(c, &parents, parent, Some(top))?)))
+        .collect();
     place(project, comp, at, &clip, |item| landings[&item.parent], offset, new_id)
 }
 
@@ -237,8 +269,9 @@ pub fn restack(
 pub fn selectable_nodes(project: &Project, comp: CompId, at: &At) -> Vec<NodeId> {
     let Some(c) = project.compositions.get(&comp) else { return Vec::new() };
     let flags = editor::effective(c);
+    let poses = Poses::new(c, at);
     let selectable =
-        |id: &NodeId| flags.get(id).is_some_and(|f| !f.locked && !f.hidden) && pose(c, at, *id).props.visible;
+        |id: &NodeId| flags.get(id).is_some_and(|f| !f.locked && !f.hidden) && poses.pose(*id).props.visible;
     c.nodes
         .get(&c.root)
         .map_or_else(Vec::new, |root| root.children.iter().copied().filter(selectable).collect())
@@ -252,19 +285,30 @@ struct Landing {
     above: Option<NodeId>,
 }
 
-/// Above `node` in its group, or above the outermost locked group it's in.
-/// `None` for the root, which nothing goes above.
-fn landing(c: &Composition, node: NodeId) -> Option<Landing> {
-    let parents = parents(c);
-    let mut landing = Landing { parent: *parents.get(&node)?, above: Some(node) };
-    let mut group = landing.parent;
-    while let Some(&parent) = parents.get(&group) {
-        if c.nodes[&group].editor.locked {
-            landing = Landing { parent, above: Some(group) };
-        }
-        group = parent;
+impl Landing {
+    fn on_top(c: &Composition) -> Self {
+        Self { parent: c.root, above: c.nodes[&c.root].children.last().copied() }
     }
-    Some(landing)
+
+    /// In `parent` above `above`, or if that's in a locked group, above the
+    /// outermost one. `None` if `parent` isn't in the composition.
+    fn unlocked(
+        c: &Composition,
+        parents: &BTreeMap<NodeId, NodeId>,
+        parent: NodeId,
+        above: Option<NodeId>,
+    ) -> Option<Self> {
+        c.nodes.get(&parent)?;
+        let mut landing = Self { parent, above };
+        let mut group = parent;
+        while let Some(&parent) = parents.get(&group) {
+            if c.nodes[&group].editor.locked {
+                landing = Self { parent, above: Some(group) };
+            }
+            group = parent;
+        }
+        Some(landing)
+    }
 }
 
 fn place(
@@ -284,11 +328,13 @@ fn place(
     let mut last: BTreeMap<(NodeId, Option<NodeId>), NodeId> = BTreeMap::new();
     let mut track_counts: BTreeMap<AnimId, usize> =
         c.animations.iter().map(|(&id, a)| (id, a.tracks.len())).collect();
+    let poses = Poses::new(c, at);
     let (mut commands, mut tracks, mut placed) = (Vec::new(), Vec::new(), Vec::new());
+    let mut inside: BTreeMap<CompId, bool> = BTreeMap::new();
     for item in &clip.items {
         for copied in &item.nodes {
             if let NodeKind::Instance(i) = &copied.node.kind
-                && shows(project, i.comp, comp)
+                && *inside.entry(i.comp).or_insert_with(|| shows(project, i.comp, comp))
             {
                 return Err(ArrangeError::InsideItself(copied.node.name.clone()));
             }
@@ -296,7 +342,7 @@ fn place(
         let Landing { parent, above } = landing(item);
         let same_comp = clip.comp == comp;
         let same_group = same_comp && item.parent == parent;
-        let into_parent = world(c, at, parent);
+        let into_parent = poses.world(parent);
         if into_parent.matrix2.determinant().abs() < 1e-12 {
             return Err(ArrangeError::Flat);
         }
@@ -477,32 +523,51 @@ fn parents(c: &Composition) -> BTreeMap<NodeId, NodeId> {
     c.nodes.iter().flat_map(|(&id, n)| n.children.iter().map(move |&child| (child, id))).collect()
 }
 
-/// `node` at playhead `at`. Not from `evaluate`, which leaves out what's
-/// inside an invisible node.
-fn pose(c: &Composition, at: &At, node: NodeId) -> Pose {
-    let mut pose = Pose { props: c.nodes[&node].rest, time_offset: None };
-    let Some((_, anim)) = at.animation(c) else { return pose };
-    let local = local_time(anim, at.clock, Repeat::Natural);
-    for track in anim.tracks.iter().filter(|t| t.node == node) {
-        match sample_track(track, local) {
-            Some(Value::Time(t)) if track.property == Property::TimeOffset => pose.time_offset = Some(t),
-            Some(value) => pose.props.set(track.property, value),
-            None => {}
-        }
-    }
-    pose
+/// A composition's nodes at a playhead. Not from `evaluate`, which leaves out
+/// what's inside an invisible node.
+struct Poses<'c> {
+    c: &'c Composition,
+    parents: BTreeMap<NodeId, NodeId>,
+    /// What the animation shown gives each node it moves.
+    values: BTreeMap<NodeId, Vec<(Property, Value)>>,
 }
 
-/// `node`'s coordinates to the stage's, at playhead `at`.
-fn world(c: &Composition, at: &At, node: NodeId) -> Affine2 {
-    let parents = parents(c);
-    let mut world = local_matrix(&pose(c, at, node).props.transform);
-    let mut node = node;
-    while let Some(&parent) = parents.get(&node) {
-        world = local_matrix(&pose(c, at, parent).props.transform) * world;
-        node = parent;
+impl<'c> Poses<'c> {
+    fn new(c: &'c Composition, at: &At) -> Self {
+        let mut values: BTreeMap<NodeId, Vec<(Property, Value)>> = BTreeMap::new();
+        if let Some((_, anim)) = at.animation(c) {
+            let local = local_time(anim, at.clock, Repeat::Natural);
+            for track in &anim.tracks {
+                if let Some(value) = sample_track(track, local) {
+                    values.entry(track.node).or_default().push((track.property, value));
+                }
+            }
+        }
+        Self { c, parents: parents(c), values }
     }
-    world
+
+    fn pose(&self, node: NodeId) -> Pose {
+        let mut pose = Pose { props: self.c.nodes[&node].rest, time_offset: None };
+        for &(property, value) in self.values.get(&node).into_iter().flatten() {
+            match value {
+                Value::Time(t) if property == Property::TimeOffset => pose.time_offset = Some(t),
+                value => pose.props.set(property, value),
+            }
+        }
+        pose
+    }
+
+    /// `node`'s coordinates to the stage's.
+    fn world(&self, node: NodeId) -> Affine2 {
+        let local = |node| local_matrix(&self.pose(node).props.transform);
+        let mut world = local(node);
+        let mut node = node;
+        while let Some(&parent) = self.parents.get(&node) {
+            world = local(parent) * world;
+            node = parent;
+        }
+        world
+    }
 }
 
 #[cfg(test)]
@@ -737,6 +802,29 @@ mod tests {
     }
 
     #[test]
+    fn a_cut_goes_back_in_its_group_and_order_with_nothing_selected() {
+        let p = grouped();
+        // The lowest in one group, and all of another.
+        let picked = [GROUND, EYES, SYNCED_BALL];
+        let (clip, cut) = cut_nodes(&p, STAGE, &at(1), &picked).unwrap();
+        let without = applied(&p, &cut);
+        let made = put_back_nodes(&without, STAGE, &at(1), &clip, &mut ids()).unwrap();
+        let back = applied(&without, &made.command);
+        let [ground, eyes, ball] = made.nodes[..] else { panic!("{:?}", made.nodes) };
+        assert_eq!(children(&back, STAGE_ROOT), [ground, FREE_BALL, GROUP]);
+        assert_eq!(children(&back, GROUP), [eyes, ball]);
+        for (was, is) in picked.into_iter().zip([ground, eyes, ball]) {
+            assert_eq!(node(&back, STAGE, is), node(&p, STAGE, was));
+        }
+        assert!(track(&back, ball, Property::X).is_some());
+
+        let without = applied(&without, &Command::RemoveNode { comp: STAGE, node: GROUP });
+        let made = put_back_nodes(&without, STAGE, &at(1), &clip, &mut ids()).unwrap();
+        let back = applied(&without, &made.command);
+        assert_eq!(children(&back, STAGE_ROOT).last(), Some(&made.nodes[2]), "its group is gone");
+    }
+
+    #[test]
     fn copies_of_locked_nodes_are_unlocked_and_out_of_locked_groups() {
         let mut p = grouped();
         node_mut(&mut p, EYES).editor.locked = true;
@@ -839,5 +927,23 @@ mod tests {
         let taken: HashSet<String> = ["Eyes", "Eyes 2", "7", "Level 9"].map(String::from).into();
         let names = ["Eyes", "Eyes 2", "7", "Level 9", "Nose"].map(|n| copy_name(&taken, n));
         assert_eq!(names, ["Eyes 3", "Eyes 3", "7 2", "Level 10", "Nose"]);
+    }
+
+    #[test]
+    fn thousands_of_nodes_are_copied_at_once() {
+        let mut p = sample::bounce();
+        let c = p.compositions.get_mut(&STAGE).unwrap();
+        for i in 0..2000 {
+            let id = NodeId::from_raw(0x00cc_0000 + i);
+            c.nodes.insert(id, Node::new(format!("n{i}"), c.nodes[&GROUND].kind.clone()));
+            c.nodes.get_mut(&STAGE_ROOT).unwrap().children.push(id);
+        }
+        let all = selectable_nodes(&p, STAGE, &at(0));
+        let start = std::time::Instant::now();
+        let made = duplicate_nodes(&p, STAGE, &at(0), &all, TEN, &mut ids()).unwrap();
+        made.command.apply(&mut p).unwrap();
+        // The editor takes a stage silent for 3 s for hung. This is 0.2 s in
+        // a dev build; validating after every node took over 10.
+        assert!(start.elapsed().as_secs() < 3, "{:?}", start.elapsed());
     }
 }

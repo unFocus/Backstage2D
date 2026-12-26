@@ -200,17 +200,26 @@ impl Command {
     /// Applies the command and returns its inverse. On error the project is
     /// unchanged. Assumes the project was valid, and keeps it valid.
     pub fn apply(&self, project: &mut Project) -> Result<Command, CommandError> {
+        let mut touched = Touched::default();
+        let inverse = self.apply_touching(project, &mut touched)?;
+        if let Err(errors) = touched.validate(project) {
+            undo(project, &inverse);
+            return Err(CommandError::Invalid(errors));
+        }
+        Ok(inverse)
+    }
+
+    /// Applies the command, leaving what's to validate in `touched`: once
+    /// for a whole batch, or a big one would take the square of its size.
+    fn apply_touching(&self, project: &mut Project, touched: &mut Touched) -> Result<Command, CommandError> {
         let Command::Batch(commands) = self else {
             let inverse = self.apply_unchecked(project)?;
-            if let Err(errors) = self.validate_change(project) {
-                undo(project, &inverse);
-                return Err(CommandError::Invalid(errors));
-            }
+            touched.add(self);
             return Ok(inverse);
         };
         let mut inverses = Vec::with_capacity(commands.len());
         for (index, command) in commands.iter().enumerate() {
-            match command.apply(project) {
+            match command.apply_touching(project, touched) {
                 Ok(inverse) => inverses.push(inverse),
                 Err(e) => {
                     inverses.iter().rev().for_each(|inverse| undo(project, inverse));
@@ -220,32 +229,6 @@ impl Command {
         }
         inverses.reverse();
         Ok(Command::Batch(inverses))
-    }
-
-    /// Validates what a single command touched, which is all that needs
-    /// rechecking after it.
-    fn validate_change(&self, project: &Project) -> Result<(), Vec<ValidationError>> {
-        use Command::*;
-        match self {
-            SetRest { comp, .. }
-            | SetKey { comp, .. }
-            | RemoveKey { comp, .. }
-            | InsertTrack { comp, .. }
-            | RemoveTrack { comp, .. }
-            | AddNode { comp, .. }
-            | RemoveNode { comp, .. }
-            | MoveNode { comp, .. }
-            | RenameNode { comp, .. }
-            | SetNodeFlags { comp, .. }
-            | RenameAnimation { comp, .. }
-            | SetAnimationTiming { comp, .. }
-            | SetNodeKind { comp, .. } => project.validate_composition(*comp),
-            SetSettings(_) | SetSceneLighting { .. } => project.validate_settings(),
-            SetMaterial { .. } => project.validate_materials(),
-            // Rare, and they touch references across the whole project.
-            AddComposition(_) | RemoveComposition(_) | AddAsset { .. } | RemoveAsset(_) => project.validate(),
-            SetPublishSettings(_) | Batch(_) => Ok(()),
-        }
     }
 
     /// Makes the change without validating the result. Checks everything it
@@ -522,6 +505,59 @@ impl Command {
     /// A batch, or the command itself if there is only one.
     fn batch(mut commands: Vec<Command>) -> Command {
         if commands.len() == 1 { commands.pop().unwrap() } else { Command::Batch(commands) }
+    }
+}
+
+/// What commands touched, which is all that needs rechecking after them.
+#[derive(Default)]
+struct Touched {
+    comps: BTreeSet<CompId>,
+    settings: bool,
+    materials: bool,
+    /// Rare changes, to references across the whole project.
+    everything: bool,
+}
+
+impl Touched {
+    fn add(&mut self, command: &Command) {
+        use Command::*;
+        match command {
+            SetRest { comp, .. }
+            | SetKey { comp, .. }
+            | RemoveKey { comp, .. }
+            | InsertTrack { comp, .. }
+            | RemoveTrack { comp, .. }
+            | AddNode { comp, .. }
+            | RemoveNode { comp, .. }
+            | MoveNode { comp, .. }
+            | RenameNode { comp, .. }
+            | SetNodeFlags { comp, .. }
+            | RenameAnimation { comp, .. }
+            | SetAnimationTiming { comp, .. }
+            | SetNodeKind { comp, .. } => {
+                self.comps.insert(*comp);
+            }
+            SetSettings(_) | SetSceneLighting { .. } => self.settings = true,
+            SetMaterial { .. } => self.materials = true,
+            AddComposition(_) | RemoveComposition(_) | AddAsset { .. } | RemoveAsset(_) => {
+                self.everything = true;
+            }
+            SetPublishSettings(_) | Batch(_) => {}
+        }
+    }
+
+    fn validate(&self, project: &Project) -> Result<(), Vec<ValidationError>> {
+        if self.everything {
+            return project.validate();
+        }
+        self.comps.iter().try_for_each(|&comp| project.validate_composition(comp))?;
+        if self.settings {
+            project.validate_settings()?;
+        }
+        if self.materials {
+            project.validate_materials()?;
+        }
+        Ok(())
     }
 }
 

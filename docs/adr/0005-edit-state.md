@@ -222,3 +222,19 @@ playback may have moved it by the release. A press that took a handle, became
 a drag, or was cancelled enters nothing, except that a selected instance's
 own handles, which can cover it, still enter it. An `Enter` for a composition it has since left is ignored, as a
 `Picked` is.
+
+## Addendum (2026-12-25): commands wait for the stage to be done
+The editor works out most edits from its copy of the document and its
+selection, and the stage may be about to change both: by committing an entry,
+or by finishing a drag, a drawing, or a pick the editor doesn't know the
+result of. Duplicate pressed twice would copy the original twice, and Cut
+pressed while a drawing is still being merged would take what was selected
+before it.
+
+So after an entry, a release, or a Points or Pen action the editor sends
+`ToStage::Sync` with a new number (protocol v24). The stage handles messages
+in order, so its `ToTools::Synced` comes after everything it had to report.
+Until the last one is answered, whatever acts on the document or the selection
+(the Edit menu, undo, Delete, nudges, the outliner) waits in the order it was
+pressed. Presses on the stage don't wait: the stage has them in order already.
+A stage that's restarted, or a document that's replaced, drops what waited.

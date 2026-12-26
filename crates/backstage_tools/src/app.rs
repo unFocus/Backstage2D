@@ -250,12 +250,14 @@ pub struct App {
     /// those nodes: selected when the stage commits it.
     pending_select: Option<(u64, CompId, Vec<NodeId>)>,
     clipboard: Clipboard,
-    /// The last request sent, until the stage answers it.
-    in_flight: Option<u64>,
-    /// Edit menu commands pressed since then. They're worked out from the
-    /// document, so they wait for it: two quick presses of Duplicate make a
-    /// copy of the copy.
-    waiting: VecDeque<Arrange>,
+    /// The number of the last `Sync` sent, and whether the stage has yet to
+    /// answer it: it may still report an edit or a pick.
+    sync: u64,
+    syncing: bool,
+    /// What was asked for since then that acts on the document or the
+    /// selection (`waits`). It waits for them: two quick presses of
+    /// Duplicate make a copy of the copy.
+    waiting: VecDeque<AppMsg>,
     library: Controller<Library>,
     /// The material picked in the Library, shown in Properties until any
     /// pick (on the stage, in the outliner, Escape, or another Library
@@ -723,7 +725,8 @@ impl SimpleComponent for App {
             selection_sync: SelectionSync::default(),
             pending_select: None,
             clipboard: Clipboard::default(),
-            in_flight: None,
+            sync: 0,
+            syncing: false,
             waiting: VecDeque::new(),
             library: Library::builder().launch(()).forward(sender.input_sender(), AppMsg::Library),
             inspected: None,
@@ -858,6 +861,10 @@ impl SimpleComponent for App {
     }
 
     fn update(&mut self, msg: AppMsg, sender: ComponentSender<Self>) {
+        if self.syncing && waits(&msg, self.stage_held) {
+            self.waiting.push_back(msg);
+            return;
+        }
         match msg {
             // File → Close stopped the stage. Its last frames and its exit
             // may still arrive; drawing or restarting it would be wrong.
@@ -907,7 +914,7 @@ impl SimpleComponent for App {
             AppMsg::Points(action) => {
                 self.points_action(action);
             }
-            AppMsg::Pen(action) => self.supervisor.send(&ToStage::Pen(action)),
+            AppMsg::Pen(action) => self.send_edit(&ToStage::Pen(action)),
             AppMsg::Delete { .. } if self.pen_key(pen::Key::Delete) => {}
             AppMsg::Delete { repeat, cut } => {
                 match selection::deletes(self.tools.tool(), self.points.selected, repeat, self.stage_held) {
@@ -1129,7 +1136,11 @@ impl App {
             }
             PointerEvent::Move(_) => {}
         }
+        let done = matches!(p, PointerEvent::Up(_));
         self.supervisor.send(&ToStage::Pointer(p));
+        if done {
+            self.sync();
+        }
     }
 
     /// Routes a button's event on the stage through any pan: true if it's
@@ -1282,7 +1293,6 @@ impl App {
         playhead.composition = (comp != project.home()).then_some(comp);
         self.playhead = playhead;
         self.path = path;
-        self.waiting.clear();
         self.selection.clear();
         self.inspected = None;
         self.expand_all();
@@ -1520,10 +1530,6 @@ impl App {
         if self.stage_held || self.pen.points > 0 {
             return;
         }
-        if self.in_flight.is_some() {
-            self.waiting.push_back(what);
-            return;
-        }
         let changes = !matches!(what, Arrange::Copy | Arrange::SelectAll);
         let (Some(copy), Some(comp)) = (&self.copy, self.edited()) else { return };
         if changes && !self.stage_ready {
@@ -1556,8 +1562,16 @@ impl App {
                     self.status = "Nothing to paste".into();
                     return;
                 };
-                let above = selection.last().copied();
-                edit::paste_nodes(project, comp, &at, clip, above, offset, &mut NodeId::new).map(|placed| {
+                let placed = match selection.last() {
+                    None if self.clipboard.back_in_place() => {
+                        edit::put_back_nodes(project, comp, &at, clip, &mut NodeId::new)
+                    }
+                    above => {
+                        let above = above.copied();
+                        edit::paste_nodes(project, comp, &at, clip, above, offset, &mut NodeId::new)
+                    }
+                };
+                placed.map(|placed| {
                     self.clipboard.pasted();
                     self.submit_placed("Pasted", comp, placed);
                 })
@@ -1579,29 +1593,31 @@ impl App {
     /// Submits new nodes, to be selected once they're there.
     fn submit_placed(&mut self, verb: &str, comp: CompId, placed: edit::Placed) {
         self.status = arrange::said(verb, placed.nodes.len());
-        self.submit(Entry::Do(placed.command));
         self.inspected = None;
-        self.pending_select = self.in_flight.map(|request| (request, comp, placed.nodes));
+        let request = self.request(Entry::Do(placed.command));
+        self.pending_select = request.map(|request| (request, comp, placed.nodes));
     }
 
-    /// The stage answered `request`. Once it's the last one sent, the
-    /// commands that waited go on.
-    fn answered(&mut self, request: Option<u64>) {
-        if request.is_none() || request != self.in_flight {
-            return;
-        }
-        self.in_flight = None;
-        while self.in_flight.is_none()
-            && let Some(what) = self.waiting.pop_front()
-        {
-            self.arrange(what);
+    /// Sends something the stage may answer with an edit or a pick.
+    fn send_edit(&mut self, msg: &ToStage) {
+        self.supervisor.send(msg);
+        self.sync();
+    }
+
+    /// Holds what `waits` until the stage is done with all sent so far.
+    fn sync(&mut self) {
+        // One that isn't ready may never answer, and takes no edits anyway.
+        if self.stage_ready {
+            self.sync += 1;
+            self.syncing = true;
+            self.supervisor.send(&ToStage::Sync(self.sync));
         }
     }
 
-    /// Requests sent so far won't be answered: the stage or the document
-    /// they were for is gone.
+    /// Nothing sent so far will be answered: the stage or the document it
+    /// was for is gone.
     fn forget_requests(&mut self) {
-        self.in_flight = None;
+        self.syncing = false;
         self.waiting.clear();
         self.pending_select = None;
     }
@@ -1778,7 +1794,7 @@ impl App {
     fn pen_key(&mut self, key: pen::Key) -> bool {
         let answer = pen::answer(self.pen, key);
         if let Some(pen::Answer::Act(action)) = answer {
-            self.supervisor.send(&ToStage::Pen(action));
+            self.send_edit(&ToStage::Pen(action));
         }
         answer.is_some()
     }
@@ -1798,7 +1814,7 @@ impl App {
     fn points_action(&mut self, action: PointsAction) -> bool {
         let any = self.tools.tool() == Tool::Points && self.points.selected > 0;
         if any {
-            self.supervisor.send(&ToStage::Points(action));
+            self.send_edit(&ToStage::Points(action));
         }
         any
     }
@@ -2041,10 +2057,9 @@ impl App {
         }
         let message = copy.submit(imported.entry);
         if let ToStage::Submit { request, .. } = &message {
-            self.in_flight = Some(*request);
             self.pending_select = Some((*request, edited, vec![imported.placed]));
         }
-        self.supervisor.send(&message);
+        self.send_edit(&message);
         eprintln!("importing {}", path.display());
         if let Some(text) = import::warnings_text(&imported.warnings) {
             self.alert(&format!("Imported {file_name}, with changes"), &text);
@@ -2204,15 +2219,17 @@ impl App {
 
     /// Asks the stage to apply `entry`. The copy changes when it's committed.
     fn submit(&mut self, entry: Entry) {
-        if !self.stage_ready {
-            return;
-        }
-        if let Some(copy) = self.copy.as_mut() {
-            let message = copy.submit(entry);
-            if let ToStage::Submit { request, .. } = &message {
-                self.in_flight = Some(*request);
-            }
-            self.supervisor.send(&message);
+        self.request(entry);
+    }
+
+    /// `submit`, giving the request's number if it was sent.
+    fn request(&mut self, entry: Entry) -> Option<u64> {
+        let copy = self.copy.as_mut().filter(|_| self.stage_ready)?;
+        let message = copy.submit(entry);
+        self.send_edit(&message);
+        match message {
+            ToStage::Submit { request, .. } => Some(request),
+            _ => None,
         }
     }
 
@@ -2583,6 +2600,7 @@ impl App {
 
     fn start_stage(&mut self, sender: &ComponentSender<Self>, manual: bool) {
         self.stage_ready = false;
+        self.forget_requests();
         self.points = PointsState::default();
         self.set_pen(PenState::default());
         self.health.started(Instant::now(), manual);
@@ -2641,6 +2659,15 @@ impl App {
             }
             StageEvent::Alive => {}
             StageEvent::Notice(text) => self.status = text,
+            StageEvent::Synced(id) if self.syncing && id == self.sync => {
+                self.syncing = false;
+                while !self.syncing
+                    && let Some(msg) = self.waiting.pop_front()
+                {
+                    SimpleComponent::update(self, msg, sender.clone());
+                }
+            }
+            StageEvent::Synced(_) => {} // more was sent since
             StageEvent::Log(line) => eprintln!("stage: {line}"),
             StageEvent::Loaded { seq, hash } => {
                 let Some(copy) = self.copy.as_mut() else { return };
@@ -2691,13 +2718,11 @@ impl App {
                         self.supervisor.kill();
                     }
                 }
-                self.answered(request);
             }
             StageEvent::Rejected { request, reason } => {
                 self.pending_select.take_if(|(pending, ..)| *pending == request);
                 eprintln!("stage rejected request {request}: {reason}");
                 self.status = format!("Edit rejected: {reason}");
-                self.answered(Some(request));
             }
             StageEvent::Enter { comp, node } => {
                 if self.edited() != Some(comp) {
@@ -2921,6 +2946,29 @@ fn space_pans(window: &gtk::ApplicationWindow, sender: &ComponentSender<App>, st
         }
     });
     window.add_controller(controller);
+}
+
+/// Whether `msg` acts on the document or the selection as they are, so that
+/// it must wait while the stage may still change them. Escape during a drag
+/// (`held`) is for the drag.
+fn waits(msg: &AppMsg, held: bool) -> bool {
+    match msg {
+        AppMsg::Escape => !held,
+        AppMsg::Arrange(_)
+        | AppMsg::Undo
+        | AppMsg::Redo
+        | AppMsg::Delete { .. }
+        | AppMsg::Carve
+        | AppMsg::Combine(_)
+        | AppMsg::Nudge(..)
+        | AppMsg::Points(_)
+        | AppMsg::Pen(_)
+        | AppMsg::Enter(_)
+        | AppMsg::GoTo(_)
+        | AppMsg::Library(_)
+        | AppMsg::Timeline(TimelineOutput::Layers(_)) => true,
+        _ => false,
+    }
 }
 
 /// The window's focused text field, if one has focus. A spin button's or
@@ -3337,8 +3385,8 @@ const CSS: &str = "
 #[cfg(test)]
 mod tests {
     use super::{
-        COMBINE_ITEMS, cursor_name, file_menu, file_menu_sections, frame_rate, menubar, primary_accel,
-        primary_accel_for, primary_shortcut_for, uses_native_menubar, view_status,
+        AppMsg, Arrange, COMBINE_ITEMS, cursor_name, file_menu, file_menu_sections, frame_rate, menubar,
+        primary_accel, primary_accel_for, primary_shortcut_for, uses_native_menubar, view_status, waits,
     };
     use backstage_core::{EditorPrefs, ViewMode};
     use backstage_protocol::CursorKind;
@@ -3371,6 +3419,20 @@ mod tests {
         assert_eq!(cursor_name(CursorKind::ResizeNwse), "nwse-resize");
         assert_eq!(cursor_name(CursorKind::Rotate), "crosshair");
         assert_eq!(cursor_name(CursorKind::Move), "move");
+    }
+
+    #[test]
+    fn what_acts_on_the_selection_waits_for_the_stage() {
+        let delete = AppMsg::Delete { repeat: false, cut: false };
+        for msg in
+            [AppMsg::Arrange(Arrange::Cut), AppMsg::Undo, AppMsg::Redo, AppMsg::Nudge(1.0, 0.0), delete]
+        {
+            assert!(waits(&msg, false), "{msg:?}");
+        }
+        assert!(waits(&AppMsg::Escape, false));
+        assert!(!waits(&AppMsg::Escape, true), "it cancels the drag at once");
+        assert!(!waits(&AppMsg::RestartStage, false), "a stage that never answers can be restarted");
+        assert!(!waits(&AppMsg::CloseRequested, false));
     }
 
     #[test]

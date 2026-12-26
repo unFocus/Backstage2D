@@ -2319,3 +2319,22 @@ fn the_points_tool_reaches_into_groups_and_leaves_locked_shapes() {
     drag(&mut stage, p, p + backstage_core::Vec2::new(0.0, -30.0), Modifiers::default());
     assert!(!edits(&mut stage).iter().any(|m| matches!(m, ToTools::Committed { .. })));
 }
+
+/// What the editor holds until `Synced` must see what a release came to.
+#[test]
+fn a_sync_is_answered_after_what_the_release_before_it_did() {
+    let mut stage = ready_to_click();
+    stage.send(&ToStage::DrawMode(backstage_edit::DrawMode::Merge));
+    stage.send(&ToStage::Tool(backstage_protocol::Tool::Rectangle));
+    stage.send(&ToStage::Pointer(PointerEvent::Down(PointerAt::new(100.0, 100.0))));
+    stage.send(&ToStage::Pointer(PointerEvent::Move(PointerAt::new(200.0, 180.0))));
+    stage.send(&ToStage::Pointer(PointerEvent::Up(PointerAt::new(200.0, 180.0))));
+    stage.send(&ToStage::Sync(7));
+    let (mut committed, mut picked) = (false, false);
+    stage.recv_until(|m| {
+        committed |= matches!(m, ToTools::Committed { .. });
+        picked |= matches!(m, ToTools::Picked { .. });
+        matches!(m, ToTools::Synced(7)).then_some(())
+    });
+    assert!(committed && picked, "committed: {committed}, picked: {picked}");
+}

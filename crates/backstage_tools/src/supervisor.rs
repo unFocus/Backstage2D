@@ -41,6 +41,8 @@ pub enum StageEvent {
     Log(String),
     /// Something for the status line: see `ToTools::Notice`.
     Notice(String),
+    /// The stage is done with all sent before: see `ToTools::Synced`.
+    Synced(u64),
     /// The stage finished `Load`: see `ToTools::Loaded`.
     Loaded {
         seq: u64,
@@ -287,6 +289,7 @@ fn run_session(
             ToTools::Heartbeat => emit(StageEvent::Alive),
             ToTools::Log(line) => emit(StageEvent::Log(line)),
             ToTools::Notice(text) => emit(StageEvent::Notice(text)),
+            ToTools::Synced(id) => emit(StageEvent::Synced(id)),
             ToTools::Loaded { seq, hash } => emit(StageEvent::Loaded { seq, hash }),
             ToTools::Committed { seq, request, entry } => {
                 emit(StageEvent::Committed { seq, request, entry: Box::new(entry) })

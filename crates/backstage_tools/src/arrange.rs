@@ -93,6 +93,11 @@ impl Clipboard {
         Some((self.clip.as_ref()?, STEP * f32::from(self.steps)))
     }
 
+    /// Whether nothing was pasted since a cut, so the next paste undoes it.
+    pub fn back_in_place(&self) -> bool {
+        self.clip.is_some() && self.steps == 0
+    }
+
     pub fn pasted(&mut self) {
         self.steps = self.steps.saturating_add(1);
     }
@@ -145,8 +150,11 @@ mod tests {
         };
         clipboard.copied(clip(EYES));
         assert_eq!(pastes(&mut clipboard), [10.0, 20.0, 30.0]);
+        assert!(!clipboard.back_in_place());
         clipboard.cut(clip(GROUND));
+        assert!(clipboard.back_in_place());
         assert_eq!(pastes(&mut clipboard), [0.0, 10.0, 20.0]);
+        assert!(!clipboard.back_in_place());
         assert_eq!(clipboard.next().unwrap().0, &clip(GROUND));
         clipboard.clear();
         assert!(clipboard.is_empty());
