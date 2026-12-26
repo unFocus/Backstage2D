@@ -89,7 +89,8 @@ pub fn rename_animation(
     Ok(Command::RenameAnimation { comp, anim, name: name.to_owned() })
 }
 
-/// Times `anim`, no shorter than [`shortest_duration`].
+/// Times `anim`. A new duration is no shorter than [`shortest_duration`]; one
+/// that isn't changed stays, however short.
 pub fn time_animation(
     project: &Project,
     comp: CompId,
@@ -97,7 +98,11 @@ pub fn time_animation(
     timing: Timing,
 ) -> Result<Command, AnimationError> {
     let (_, timed) = animation(project, comp, anim)?;
-    let duration = timing.duration.max(shortest_duration(timed));
+    let duration = if timing.duration == timed.duration {
+        timed.duration
+    } else {
+        timing.duration.max(shortest_duration(timed))
+    };
     if (Timing { duration, ..timing }) == Timing::of(timed) {
         return Err(AnimationError::Unchanged);
     }
@@ -233,6 +238,17 @@ mod tests {
         let p = done(&p, time_animation(&p, BALL, NEW, none).unwrap());
         assert_eq!(p.compositions[&BALL].animations[&NEW].duration, MIN_DURATION);
         assert_eq!(time_animation(&p, BALL, NEW, none), Err(AnimationError::Unchanged));
+    }
+
+    #[test]
+    fn a_very_short_animation_keeps_its_duration_when_only_the_rest_changes() {
+        let mut p = sample::bounce();
+        let short = Time::from_ratio(1, 120);
+        let blip = Animation::new("blip", short, LoopMode::Once);
+        p.compositions.get_mut(&BALL).unwrap().animations.insert(NEW, blip);
+        let timing = Timing { duration: short, looping: LoopMode::Loop, step: None };
+        let p = done(&p, time_animation(&p, BALL, NEW, timing).unwrap());
+        assert_eq!(Timing::of(&p.compositions[&BALL].animations[&NEW]), timing);
     }
 
     #[test]

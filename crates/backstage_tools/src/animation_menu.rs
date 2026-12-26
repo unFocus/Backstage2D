@@ -86,7 +86,11 @@ impl AnimationAsk {
             Self::Duplicate(anim) => edit::duplicate_animation(project, comp, anim, new),
             Self::Delete(anim) => edit::remove_animation(project, comp, anim),
             Self::Rename(anim, ref name) => edit::rename_animation(project, comp, anim, name),
-            Self::Duration(anim, duration) => timed(anim, &|t| t.duration = duration),
+            Self::Duration(anim, duration) => timed(anim, &|t| {
+                if !shows(t.duration, duration) {
+                    t.duration = duration;
+                }
+            }),
             Self::Looping(anim, looping) => timed(anim, &|t| t.looping = looping),
             Self::Step(anim, step) => timed(anim, &|t| t.step = step),
             Self::Default(anim, true) => edit::set_default_animation(project, comp, Some(anim)),
@@ -103,8 +107,9 @@ impl AnimationAsk {
     /// Why the animation ends later than was asked, if it does.
     pub fn held(&self, project: &Project, comp: CompId) -> Option<String> {
         let Self::Duration(anim, duration) = *self else { return None };
-        let shortest = edit::shortest_duration(find(project, comp, anim)?);
-        (duration < shortest).then(|| {
+        let animation = find(project, comp, anim)?;
+        let shortest = edit::shortest_duration(animation);
+        (duration < shortest && !shows(animation.duration, duration)).then(|| {
             format!(
                 "An animation can't end before its last key or marker, at {:.2} s",
                 shortest.as_secs_f64()
@@ -123,7 +128,21 @@ fn typed_time(value: f64) -> Time {
     Time::from_ratio((value * scale as f64).round() as i64, scale)
 }
 
-/// Makes what to ask of what the menu shows, if anything.
+/// Whether a duration field showing `duration` reads `typed`. Showing one it
+/// can't show exactly isn't an edit.
+fn shows(duration: Time, typed: Time) -> bool {
+    typed_time(duration.as_secs_f64()) == typed
+}
+
+/// Whether `text` in a duration field at `value` is still being typed.
+fn half_typed(text: &str, value: f64) -> bool {
+    // Some locales write a decimal comma.
+    text.replace(',', ".") != format!("{value:.*}", DURATION_DIGITS as usize)
+}
+
+/// Makes what to ask of what the menu shows, if anything. It asks even for
+/// what's shown already: an edit the stage hasn't answered yet may be about to
+/// change that, and [`AnimationAsk::command`] knows when nothing would.
 type Ask<'a> = &'a dyn Fn(&AnimationMenuModel) -> Option<AnimationAsk>;
 
 #[derive(Debug)]
@@ -145,6 +164,7 @@ pub struct AnimationMenu {
 }
 
 pub struct AnimationMenuWidgets {
+    popover: gtk::Popover,
     /// What needs an animation.
     fields: gtk::Grid,
     duplicate: gtk::Button,
@@ -212,7 +232,7 @@ impl SimpleComponent for AnimationMenu {
         let (a, entry) = (ask.clone(), name.clone());
         commit_on_leave(&name, move || {
             let text = entry.text().to_string();
-            a(&|m| (text != m.name).then(|| AnimationAsk::Rename(m.id, text.clone())));
+            a(&|m| Some(AnimationAsk::Rename(m.id, text.clone())));
         });
         attach("Name", name.upcast_ref());
 
@@ -221,11 +241,7 @@ impl SimpleComponent for AnimationMenu {
         let a = ask.clone();
         duration.connect_value_changed(move |w| {
             let to = typed_time(w.value());
-            // Showing one it can't show exactly isn't an edit.
-            a(&|m| {
-                let same = to == typed_time(m.timing.duration.as_secs_f64());
-                (!same).then_some(AnimationAsk::Duration(m.id, to))
-            });
+            a(&|m| Some(AnimationAsk::Duration(m.id, to)));
         });
         attach("Duration", duration.upcast_ref());
 
@@ -233,7 +249,7 @@ impl SimpleComponent for AnimationMenu {
         let a = ask.clone();
         looping.connect_selected_notify(move |d| {
             let to = LOOPS.get(d.selected() as usize).map(|(mode, _)| *mode);
-            a(&|m| to.filter(|to| *to != m.timing.looping).map(|to| AnimationAsk::Looping(m.id, to)));
+            a(&|m| to.map(|to| AnimationAsk::Looping(m.id, to)));
         });
         attach("Plays", looping.upcast_ref());
 
@@ -244,7 +260,7 @@ impl SimpleComponent for AnimationMenu {
             let i = d.selected() as usize;
             a(&|m| {
                 let (to, _) = m.steps().into_iter().nth(i)?;
-                (to != m.timing.step).then_some(AnimationAsk::Step(m.id, to))
+                Some(AnimationAsk::Step(m.id, to))
             });
         });
         attach("Motion", step.upcast_ref());
@@ -255,7 +271,7 @@ impl SimpleComponent for AnimationMenu {
         let a = ask.clone();
         default.connect_active_notify(move |w| {
             let on = w.is_active();
-            a(&|m| (on != m.default).then_some(AnimationAsk::Default(m.id, on)));
+            a(&|m| Some(AnimationAsk::Default(m.id, on)));
         });
         attach("Plays by default", default.upcast_ref());
 
@@ -270,6 +286,7 @@ impl SimpleComponent for AnimationMenu {
         }
         model.note.set_visible(false);
         model.note.set_wrap(true);
+        model.note.set_wrap_mode(gtk::pango::WrapMode::WordChar);
         model.note.set_xalign(0.0);
         model.note.set_max_width_chars(30);
         model.note.add_css_class("warning");
@@ -282,8 +299,10 @@ impl SimpleComponent for AnimationMenu {
         // Enter in a field leaves the focus here, not on the stage behind.
         popover.set_focusable(true);
         let note = model.note.clone();
+        // Not on closing: that commits the field being typed in, which may be
+        // refused after it.
+        popover.connect_show(move |_| note.set_visible(false));
         popover.connect_closed(move |popover| {
-            note.set_visible(false);
             // GTK gives it to the button first, where Enter would open the
             // menu again and not play.
             let popover = popover.clone();
@@ -316,8 +335,17 @@ impl SimpleComponent for AnimationMenu {
         let delete = command("Delete");
         delete.connect_clicked(move |_| ask(&|m| Some(AnimationAsk::Delete(m.id))));
 
-        let widgets =
-            AnimationMenuWidgets { fields, duplicate, delete, name, duration, looping, step, default };
+        let widgets = AnimationMenuWidgets {
+            popover,
+            fields,
+            duplicate,
+            delete,
+            name,
+            duration,
+            looping,
+            step,
+            default,
+        };
         ComponentParts { model, widgets }
     }
 
@@ -334,6 +362,11 @@ impl SimpleComponent for AnimationMenu {
     fn update_view(&self, widgets: &mut Self::Widgets, _sender: ComponentSender<Self>) {
         let w = widgets;
         let another = self.shown.borrow().as_ref().map(|m| m.id) != self.next.as_ref().map(|m| m.id);
+        // Deleting the last one turns off the button that has the focus, and
+        // the arrow keys would move on to what's behind the menu.
+        if self.next.is_none() && w.popover.is_visible() {
+            w.popover.grab_focus();
+        }
         for widget in [w.fields.upcast_ref::<gtk::Widget>(), w.duplicate.upcast_ref(), w.delete.upcast_ref()]
         {
             widget.set_sensitive(self.next.is_some());
@@ -346,7 +379,12 @@ impl SimpleComponent for AnimationMenu {
             w.name.set_text(name);
         }
         if let Some(m) = &self.next {
-            show_number(&w.duration, m.timing.duration.as_secs_f64());
+            // So does a duration.
+            let typing = w.duration.focus_child().is_some_and(|text| text.has_focus())
+                && half_typed(&w.duration.text(), w.duration.value());
+            if another || !typing {
+                show_number(&w.duration, m.timing.duration.as_secs_f64());
+            }
             if let Some(i) = LOOPS.iter().position(|(mode, _)| *mode == m.timing.looping) {
                 w.looping.set_selected(i as u32);
             }
@@ -429,6 +467,43 @@ mod tests {
         let held = |secs| AnimationAsk::Duration(BALL_BOUNCE, secs).held(&p, BALL);
         assert!(held(Time::from_flicks(1)).unwrap().contains("last key"));
         assert_eq!(held(Time::from_secs(60)), None);
+    }
+
+    #[test]
+    fn a_field_put_back_before_the_stage_answers_is_put_back() {
+        let mut p = sample::bounce();
+        let start = model(&p);
+        // Both are asked while the menu still shows the start.
+        after(&mut p, AnimationAsk::Duration(BALL_BOUNCE, Time::from_secs(9)));
+        let m = after(&mut p, AnimationAsk::Duration(BALL_BOUNCE, start.timing.duration));
+        assert_eq!(m, start);
+        for ask in [
+            AnimationAsk::Rename(BALL_BOUNCE, start.name.clone()),
+            AnimationAsk::Duration(BALL_BOUNCE, start.timing.duration),
+            AnimationAsk::Looping(BALL_BOUNCE, start.timing.looping),
+            AnimationAsk::Step(BALL_BOUNCE, start.timing.step),
+            AnimationAsk::Default(BALL_BOUNCE, start.default),
+        ] {
+            assert_eq!(ask.command(&p, BALL, NEW), Err(AnimationError::Unchanged), "{ask:?}");
+        }
+    }
+
+    #[test]
+    fn leaving_a_duration_shown_rounded_changes_nothing() {
+        let mut p = sample::bounce();
+        let blip = Animation::new("blip", Time::from_ratio(1, 120), LoopMode::Once);
+        p.compositions.get_mut(&BALL).unwrap().animations.insert(NEW, blip);
+        let ask = AnimationAsk::Duration(NEW, Time::from_ratio(8, 1000));
+        assert_eq!(ask.command(&p, BALL, NEW), Err(AnimationError::Unchanged));
+        assert_eq!(ask.held(&p, BALL), None);
+    }
+
+    #[test]
+    fn a_duration_is_half_typed_until_its_committed() {
+        assert!(!half_typed("1.000", 1.0));
+        assert!(!half_typed("1,000", 1.0));
+        assert!(half_typed("2", 1.0));
+        assert!(half_typed("1.", 1.0));
     }
 
     #[test]

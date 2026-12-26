@@ -350,7 +350,7 @@ impl Playhead {
     }
 
     /// Starts playing from where the playhead is. A play-once animation
-    /// sitting at its end starts over.
+    /// sitting at its end, or in its last held pose, starts over.
     pub fn play(&mut self, anim: Option<&Animation>, now: Instant) {
         if self.is_playing() {
             return;
@@ -358,7 +358,7 @@ impl Playhead {
         let mut from = self.local(anim, now);
         if let Some(anim) = anim
             && anim.looping == LoopMode::Once
-            && from >= anim.duration
+            && from >= local_time(anim, anim.duration, Repeat::Natural)
         {
             from = Time::ZERO;
         }
@@ -661,8 +661,11 @@ impl SimpleComponent for Timeline {
         play.connect_clicked(move |_| s.input(TimelineMsg::PlayClicked));
         let animations = gtk::DropDown::from_strings(&[]);
         animations.set_tooltip_text(Some("Animation"));
-        // Its menu beside it stays put for all but long names.
+        // Its menu beside it stays put for all but long names, and those are
+        // shortened.
         animations.set_width_request(170);
+        animations.set_factory(Some(&short_names(false)));
+        animations.set_list_factory(Some(&short_names(true)));
         let (s, q) = (sender.clone(), model.quiet.clone());
         animations.connect_selected_notify(move |d| {
             if !q.get() {
@@ -1033,6 +1036,37 @@ fn row_spans(list: &gtk::ListBox, area: &gtk::DrawingArea, n: usize) -> Vec<(f64
             Some((b.y() as f64, b.height() as f64))
         })
         .collect()
+}
+
+/// Shows a dropdown's strings, long ones shortened in the middle, which keeps
+/// "(default)". In its list, the chosen one has a check mark (`check`).
+fn short_names(check: bool) -> gtk::SignalListItemFactory {
+    let factory = gtk::SignalListItemFactory::new();
+    factory.connect_setup(move |_, item| {
+        let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+        let name = gtk::Label::new(None);
+        name.set_xalign(0.0);
+        name.set_hexpand(true);
+        name.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+        name.set_max_width_chars(if check { 40 } else { 24 });
+        item.property_expression("item").chain_property::<gtk::StringObject>("string").bind(
+            &name,
+            "label",
+            gtk::Widget::NONE,
+        );
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        row.append(&name);
+        if check {
+            let mark = gtk::Image::from_icon_name("object-select-symbolic");
+            item.bind_property("selected", &mark, "opacity")
+                .transform_to(|_, on: bool| Some(if on { 1.0 } else { 0.0 }))
+                .sync_create()
+                .build();
+            row.append(&mark);
+        }
+        item.set_child(Some(&row));
+    });
+    factory
 }
 
 pub(crate) fn list_strings(dropdown: &gtk::DropDown) -> Vec<String> {
@@ -1502,6 +1536,24 @@ mod tests {
         playhead.seek(squash.duration);
         playhead.play(Some(squash), t0);
         assert_eq!(playhead.clock(t0), Time::ZERO);
+    }
+
+    #[test]
+    fn a_play_once_animation_in_its_last_held_pose_starts_over() {
+        let mut anim = Animation::new("a", Time::from_ratio(11, 10), LoopMode::Once);
+        anim.step = Some(Time::from_ratio(1, 12));
+        let t0 = Instant::now();
+        let end = t0 + Duration::from_secs(3);
+        let mut playhead = Playhead::new(None);
+        playhead.play(Some(&anim), t0);
+        playhead.pause(Some(&anim), end);
+        assert_eq!(playhead.clock(end), Time::from_ratio(13, 12), "the last pose, before the end");
+        playhead.play(Some(&anim), end);
+        assert_eq!(playhead.clock(end), Time::ZERO);
+        // The pose before it still plays on.
+        playhead.seek(Time::from_ratio(1, 1));
+        playhead.play(Some(&anim), end);
+        assert_eq!(playhead.clock(end), Time::from_ratio(1, 1));
     }
 
     #[test]
