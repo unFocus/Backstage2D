@@ -265,14 +265,16 @@ are: never saved, never undone. The stage doesn't show keys, so unlike the
 selection it isn't told of them, and the protocol doesn't change.
 - **A pick names keys by node, property, and time,** within one animation.
   A moved key is a new name, so the editor picks the moved ones once the
-  stage commits that request, as it selects what was pasted. Whatever else
-  takes a key (undo, deleting its node) drops it from the pick.
+  stage commits that request, as it selects what was pasted. Deleting a
+  key, or its node, drops it from the pick. An undo or redo that changes the
+  animation clears the pick, since another key may be at that time then.
 - **A drag previews on the timeline only.** The diamonds move; the stage
   gets one entry when they're let go. Previewing it on the stage would send
   it an edit that isn't one for every move of the pointer.
 - **Keys and nodes are picked separately,** and Delete goes by the focus:
   pressing a key gives it to the key area, and pressing the stage or a row
   takes it back. The Edit menu names its commands for keys as such.
-- **Moves, eases, and deletes wait for the stage** like other commands;
-  picking and scrubbing don't. If a commit changes the keys under a drag, the
-  drag ends and they go back.
+- **Picks wait for the stage** with the moves, eases, and deletes, so each
+  command is for what was picked when it was asked for. The timeline shows a
+  pick at once, and scrubbing doesn't wait. If a commit takes a key that's
+  being dragged, the drag ends and the others go back.

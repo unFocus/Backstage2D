@@ -2945,6 +2945,9 @@ impl App {
             }
             StageEvent::Committed { seq, entry, request } => {
                 let Some(copy) = self.copy.as_mut() else { return };
+                let stepped = matches!(*entry, Entry::Undo | Entry::Redo);
+                let tracks = self.picked_keys.tracks(copy.document().project()).filter(|_| stepped);
+                let tracks = tracks.map(<[_]>::to_vec);
                 match copy.committed(seq, &entry) {
                     Ok(false) => {} // for the document before an Open
                     Ok(true) => {
@@ -2958,6 +2961,9 @@ impl App {
                             self.pending_keys.take_if(|(pending, _)| request == Some(*pending))
                         {
                             self.picked_keys = keys;
+                        }
+                        if let (Some(before), Some(copy)) = (tracks, &self.copy) {
+                            self.picked_keys.stepped(&before, copy.document().project());
                         }
                         self.refresh_panels();
                         let step = self.smoke.as_mut().and_then(|s| s.committed(seq));
@@ -3230,6 +3236,7 @@ fn waits(msg: &AppMsg, held: bool) -> bool {
         | AppMsg::Library(_)
         | AppMsg::Timeline(
             TimelineOutput::Layers(_)
+            | TimelineOutput::PickKeys(..)
             | TimelineOutput::MoveKeys { .. }
             | TimelineOutput::DeleteKeys
             | TimelineOutput::KeysMenu { .. },
@@ -3249,9 +3256,9 @@ fn asks_for_menu(msg: &AppMsg) -> Option<bool> {
             TimelineOutput::Layers(LayersOutput::Menu { .. }) | TimelineOutput::KeysMenu { .. },
         ) => Some(true),
         AppMsg::Menu(_) => None,
-        AppMsg::Press(PointerEvent::Down(_), _) | AppMsg::Timeline(TimelineOutput::PickKeys(..)) => {
-            Some(false)
-        }
+        AppMsg::Press(PointerEvent::Down(_), _) => Some(false),
+        // A click elsewhere ends a rename, and what it asked for came first.
+        AppMsg::Timeline(TimelineOutput::Layers(LayersOutput::Rename { .. })) => None,
         // What the user does to the document or the selection.
         msg => waits(msg, false).then_some(false),
     }
@@ -3746,8 +3753,9 @@ mod tests {
             keys: Default::default(),
             by: backstage_core::Time::ZERO,
         };
-        for out in [moved, TimelineOutput::DeleteKeys] {
-            assert!(waits(&AppMsg::Timeline(out), false), "it's worked out from the document");
+        let picked = TimelineOutput::PickKeys(backstage_core::AnimId::from_raw(1), Default::default());
+        for out in [moved, TimelineOutput::DeleteKeys, picked] {
+            assert!(waits(&AppMsg::Timeline(out), false), "in the order they were asked for");
         }
         assert!(!waits(&AppMsg::Timeline(TimelineOutput::KeysHeld(true)), false), "Escape needs it");
         assert!(!waits(&AppMsg::RestartStage, false), "a stage that never answers can be restarted");
@@ -3771,6 +3779,11 @@ mod tests {
             AppMsg::Press(PointerEvent::Up(at), false),
             AppMsg::Tick,
             AppMsg::Menu(Do::Delete),
+            // The right-click that ended it asked for the menu first.
+            AppMsg::Timeline(TimelineOutput::Layers(LayersOutput::Rename {
+                node: backstage_core::NodeId::from_raw(1),
+                name: "n".into(),
+            })),
         ] {
             assert_eq!(asks_for_menu(&msg), None, "{msg:?}");
         }

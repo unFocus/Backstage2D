@@ -709,7 +709,19 @@ impl SimpleComponent for Timeline {
         });
         let scroller = gtk::ScrolledWindow::new();
         scroller.set_hscrollbar_policy(gtk::PolicyType::Never);
-        scroller.set_child(Some(&body));
+        // The viewport scrolls to what takes the focus, such as an outliner
+        // row. The key area is as tall as all the rows, so scrolling to it
+        // would take the pressed key out from under the pointer.
+        let viewport = gtk::Viewport::new(None::<&gtk::Adjustment>, None::<&gtk::Adjustment>);
+        viewport.set_child(Some(&body));
+        viewport.set_scroll_to_focus(true);
+        let focus = gtk::EventControllerFocus::new();
+        let v = viewport.clone();
+        focus.connect_enter(move |_| v.set_scroll_to_focus(false));
+        let v = viewport.clone();
+        focus.connect_leave(move |_| v.set_scroll_to_focus(true));
+        area.add_controller(focus);
+        scroller.set_child(Some(&viewport));
         scroller.set_vexpand(true);
 
         root.append(&bar);
@@ -944,12 +956,16 @@ impl Timeline {
     }
 }
 
-/// `drag` once `new` replaces the model `old`: keys that changed under it are
-/// let go.
+/// `drag` once `new` replaces the model `old`: keys are let go if one is gone,
+/// or can't move as it could.
 fn kept_drag(drag: Option<Drag>, old: &TimelineModel, new: &TimelineModel) -> Option<Drag> {
     let same = |m: &TimelineModel| (m.animation, m.duration);
-    let changed = same(old) != same(new) || old.rows != new.rows || old.locked != new.locked;
-    drag.filter(|drag| !(changed && matches!(drag, Drag::Keys { .. })))
+    let changed = same(old) != same(new) || old.locked != new.locked;
+    let there = |key: &KeyAt| new.rows.iter().any(|row| row.each.contains(key));
+    drag.filter(|drag| match drag {
+        Drag::Scrub => true,
+        Drag::Keys { keys, .. } => !changed && keys.iter().all(there),
+    })
 }
 
 /// Where each of the outliner's first `n` rows sits in `area`, top and
@@ -1498,12 +1514,12 @@ mod tests {
     #[test]
     fn a_drag_ends_when_its_keys_change_under_it() {
         let (model, ..) = keyed();
-        let drag =
-            || Some(Drag::Keys { grabbed: Time::ZERO, keys: BTreeSet::new(), click: None, moving: true });
-        let selected = TimelineModel { selected: vec![GROUND], ..model.clone() };
-        assert_eq!(kept_drag(drag(), &model, &selected), drag());
+        let keys = BTreeSet::from([model.rows[0].each[0]]);
+        let drag = || Some(Drag::Keys { grabbed: Time::ZERO, keys: keys.clone(), click: None, moving: true });
         let mut fewer = model.clone();
         fewer.rows[0].each.pop();
+        assert_eq!(kept_drag(drag(), &model, &fewer), drag(), "another key went");
+        fewer.rows[0].each.remove(0);
         assert_eq!(kept_drag(drag(), &model, &fewer), None);
         assert_eq!(kept_drag(Some(Drag::Scrub), &model, &fewer), Some(Drag::Scrub));
     }

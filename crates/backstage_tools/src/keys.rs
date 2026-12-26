@@ -1,7 +1,7 @@
 //! The keys picked on the timeline (EP-28), and what can be done to them from
 //! the Edit menu, their right-click menu, and Delete.
 
-use backstage_core::{AnimId, CompId, Composition, Ease, EasePreset, Project};
+use backstage_core::{AnimId, CompId, Composition, Ease, EasePreset, Project, Track};
 use backstage_edit::{self as edit, Command, KeyAt, KeysError};
 use std::collections::BTreeSet;
 
@@ -75,6 +75,20 @@ impl PickedKeys {
         });
     }
 
+    /// The tracks of their animation.
+    pub fn tracks<'a>(&self, project: &'a Project) -> Option<&'a [Track]> {
+        let anim = self.anim?;
+        project.compositions.values().find_map(|c| c.animations.get(&anim)).map(|a| &a.tracks[..])
+    }
+
+    /// After an undo or redo of an animation that had the tracks `before`: if
+    /// it changed them, a pick's time may be another key's now.
+    pub fn stepped(&mut self, before: &[Track], project: &Project) {
+        if self.tracks(project) != Some(before) {
+            self.clear();
+        }
+    }
+
     /// The command that does `what` to them.
     pub fn command(&self, project: &Project, comp: CompId, what: KeyEdit) -> Result<Command, KeysError> {
         let anim = self.anim.ok_or(KeysError::Unchanged)?;
@@ -134,5 +148,25 @@ mod tests {
         }
         let none = PickedKeys::default();
         assert_eq!(none.command(&project, BALL, KeyEdit::Hold), Err(KeysError::Unchanged));
+    }
+
+    #[test]
+    fn undoing_a_move_picks_no_other_key_in_its_place() {
+        let mut project = sample::bounce();
+        let all = picked(&project);
+        let first = *all.keys().first().unwrap();
+        let second = *all.keys().iter().nth(1).unwrap();
+        let one = BTreeSet::from([first]);
+        // Onto the second key, which it replaces.
+        let (command, moved) =
+            edit::move_keys(&project, BALL, BALL_BOUNCE, &one, second.at - first.at).unwrap();
+        let undo = command.apply(&mut project).unwrap();
+        let mut keys = PickedKeys::new(BALL_BOUNCE, moved);
+        let before = keys.tracks(&project).unwrap().to_vec();
+        keys.stepped(&before, &project);
+        assert!(!keys.is_empty(), "undoing something else keeps them");
+        undo.apply(&mut project).unwrap();
+        keys.stepped(&before, &project);
+        assert!(keys.is_empty(), "the key there now was never picked");
     }
 }
