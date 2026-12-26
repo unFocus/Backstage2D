@@ -667,7 +667,7 @@ on its own:
   starts at its stroke's width, follows its path's points, and is a ridge
   with a positive amount. Relief fields take hundredths. Decisions in
   [ADR 0006's addendum](adr/0006-on-stage-editing.md#addendum-2026-12-25-carving-lines).
-- [ ] **Cut and combine shapes:** Flash's cutting, without the accidents.
+- [x] **Cut and combine shapes:** Flash's cutting, without the accidents.
   Decisions in
   [ADR 0011](adr/0011-art-with-relief.md#cutting-out-and-drawing-modes-2026-12-25).
   Subtraction that stays live (DE-11) waits, since it changes the file format.
@@ -676,16 +676,17 @@ on its own:
   - [x] **Drawing modes** (DE-7): Merge, Add, Cut, and Separate in the
     options bar. A merge that fails draws the shape as Separate and says so.
     Protocol v23; decisions in the addenda of ADRs 0005 and 0006.
-  - [ ] **What art costs to draw:** a stage view that colours overdraw, and
-    counts (draw calls, triangles, points, relief size) for the selection
-    and the scene. Measure first which of them cost time.
-  - [ ] **Flatten for drawing,** on request: join shapes that look the same
-    and trim art hidden under opaque shapes, showing the cost before and
-    after and saying what's given up (separate parts, their animation, seams
-    where trimmed edges meet). Publishing can later do the safe part by
-    itself (ADR 0013).
-  - [ ] **Holes and the shape builder** (DE-5): click a hole to select,
-    move, or delete it whole; drag across regions to join or remove them.
+- [ ] **A right-click menu** on the stage, the outliner, and the Library
+  (EP-25), with the commands it needs that don't exist yet: cut, copy,
+  paste, duplicate, group, select all, and changing the stacking order.
+  Done: what EP-25 lists, each undoable and also reachable without the menu.
+- [ ] **Keys on the timeline** (moved up from "Later", 2026-12-18): the
+  break clips, the ball's squash, and the backdrop's surge are animations,
+  and the editor can only key a transform by dragging on the stage. Done:
+  animations added, named, and timed; keys of any property (colour and
+  opacity included) added, moved, eased, and removed.
+- [ ] **Holes and the shape builder** (DE-5): click a hole to select,
+  move, or delete it whole; drag across regions to join or remove them.
 - [ ] **The pressure brush** (DE-10): pen pressure in the protocol, tried on
   a pen laptop. Two-finger pan and zoom on a touchscreen came with EP-18;
   rotating the canvas and pen-button modifiers (the rest of DE-9) go here.
@@ -696,15 +697,6 @@ on its own:
   and bronze looks become authored.
 - [ ] **Features and expand** (DE-70, DE-71): repeat, scatter, shatter;
   the backdrop and the break clips.
-- [ ] **Keys on the timeline** (moved up from "Later", 2026-12-18): the
-  break clips, the ball's squash, and the backdrop's surge are animations,
-  and the editor can only key a transform by dragging on the stage. Done:
-  animations added, named, and timed; keys of any property (colour and
-  opacity included) added, moved, eased, and removed.
-- [ ] **A right-click menu** on the stage, the outliner, and the Library
-  (EP-25), with the commands it needs that don't exist yet: cut, copy,
-  paste, duplicate, group, select all, and changing the stacking order. Done: what
-  EP-25 lists, each undoable and also reachable without the menu.
 - [ ] **Level layouts:** a grid painter that places instances, brought
   forward from M9's tile painter for the brick breaker's levels.
 - [ ] **The rest of the game's data:** what `project.rs` sets that no panel
@@ -719,6 +711,14 @@ on its own:
   subtrees folded, identity opt-in, the same picture compiled and
   uncompiled. When a scene's node count starts to cost, and before M8's
   larger scenes.
+  Trimming art hidden under opaque shapes, and joining shapes that look the
+  same, belong here, where the publisher can do them without the artist
+  giving up editable parts. Decided 2026-12-25: no editor tools for either,
+  nor a stage view of what art costs to draw. They'd ask artists to fix by
+  hand what publishing is meant to handle, going by costs the published game
+  won't have.
+  If drawing cost needs watching, measure it on the published movie, in the
+  player or a test tool.
 
 ### Then: downloadable builds
 Once the brick breaker can be made start to finish in the editor, the

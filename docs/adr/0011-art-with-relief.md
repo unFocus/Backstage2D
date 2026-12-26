@@ -251,7 +251,9 @@ and without cutting by accident.
 
 **What it costs an artist:** covered art still draws, and more shapes mean
 more draw calls. Flattening on request and a view of what art costs to draw
-are planned (the roadmap), with measuring first.
+were planned, and dropped on 2026-12-25: that work is the publisher's
+([ADR 0013](0013-authoring-and-runtime-graphs.md)), and the cost worth
+measuring is the published game's, in the player or a test tool.
 
 ### Layers: content, target, and blend (2026-12-10)
 A refinement of ADR 0010's channel layers, from the same planning.
