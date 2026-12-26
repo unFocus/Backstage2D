@@ -238,3 +238,18 @@ Until the last one is answered, whatever acts on the document or the selection
 (the Edit menu, undo, Delete, nudges, the outliner) waits in the order it was
 pressed. Presses on the stage don't wait: the stage has them in order already.
 A stage that's restarted, or a document that's replaced, drops what waited.
+
+## Addendum (2026-12-25): a right-click picks on the stage, the editor shows the menu
+The right-click menu (EP-25) is for what's under the pointer, which only the
+stage knows, and lists what can be done to the selection, which the editor
+owns. So it takes a round trip, as entering does (protocol v25): the editor
+sends `ToStage::Menu`; the stage picks as a plain press would, with any tool
+and starting nothing, except that a node already selected keeps the whole
+selection; then it answers `ToTools::Menu`, after any `Picked`, with the
+instance there, if any. The editor opens the menu for its selection.
+- **It waits like a command:** `Menu` is sent once the stage is done with
+  earlier edits, and what's picked from the menu waits for the stage too.
+- **Nothing during a drag or a path:** the stage ignores it then, as well as
+  the editor, which may not know of one yet.
+- **What's off is found by trying:** the menu runs each edit on the document
+  when it opens and drops the result, so it can't disagree with the command.

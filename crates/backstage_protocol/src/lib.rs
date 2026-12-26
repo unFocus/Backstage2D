@@ -28,7 +28,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
 /// Bumped on any incompatible change to the messages below.
-pub const PROTOCOL_VERSION: u32 = 24;
+pub const PROTOCOL_VERSION: u32 = 25;
 
 /// Upper bound on a single control message, to reject garbage early. Big
 /// enough for a project snapshot.
@@ -179,6 +179,11 @@ pub enum ToStage {
     /// Answered with `Synced` and the same number, once all sent before it
     /// has been dealt with and what came of it reported (ADR 0005).
     Sync(u64),
+    /// The secondary button was pressed here, with any tool: picks what's
+    /// there unless it's selected already (nothing there clears the
+    /// selection), then answers `Menu`. Ignored during a press or while a
+    /// path is being drawn.
+    Menu(PointerAt),
 }
 
 /// What of the stage the stage section shows.
@@ -427,6 +432,16 @@ pub enum ToTools {
     Notice(String),
     /// Answers `Sync`: everything sent before it is done.
     Synced(u64),
+    /// Answers `ToStage::Menu`, after any `Picked`: the editor opens the
+    /// right-click menu for its selection at (`x`, `y`), as sent, if it still
+    /// edits `comp`. `instance`: the one there, inside groups too, whose
+    /// composition the menu offers to edit.
+    Menu {
+        comp: CompId,
+        x: f32,
+        y: f32,
+        instance: Option<NodeId>,
+    },
 }
 
 /// Pointer cursors the stage asks for.
@@ -621,6 +636,7 @@ mod tests {
                 ),
             proptest::sample::select(Tool::ALL.to_vec()).prop_map(ToStage::Tool),
             (-1e6f32..1e6, -1e6f32..1e6).prop_map(|(x, y)| ToStage::DoubleClick(PointerAt::new(x, y))),
+            (-1e6f32..1e6, -1e6f32..1e6).prop_map(|(x, y)| ToStage::Menu(PointerAt::new(x, y))),
             // Colours travel as files keep them: 8 bits a channel.
             (any::<([u8; 4], bool)>(), any::<[u8; 4]>(), any::<bool>(), 0.0f32..1e3).prop_map(
                 |((fill, filled), stroke, outlined, width)| {
@@ -709,6 +725,14 @@ mod tests {
                 comp: backstage_core::CompId::from_raw(comp),
                 node: NodeId::from_raw(node),
             }),
+            (any::<u64>(), -1e6f32..1e6, -1e6f32..1e6, any::<Option<u64>>()).prop_map(
+                |(comp, x, y, instance)| ToTools::Menu {
+                    comp: backstage_core::CompId::from_raw(comp),
+                    x,
+                    y,
+                    instance: instance.map(NodeId::from_raw),
+                }
+            ),
             (-1e6f32..1e6, -1e6f32..1e6, 0.0f32..100.0, any::<u64>())
                 .prop_map(|(x, y, scale, zoom)| ToTools::Framing { origin: (x, y), scale, zoom }),
             prop_oneof![
@@ -917,6 +941,7 @@ mod tests {
             ToStage::DrawMode(DrawMode::Merge),
             ToStage::DrawMode(DrawMode::Separate),
             ToStage::Sync(9),
+            ToStage::Menu(PointerAt::new(12.0, 34.5)),
         ] {
             out += &format!("{msg:?} => {}\n", hex(&msg));
         }
@@ -950,6 +975,7 @@ mod tests {
             ToTools::Enter { comp: ids::STAGE, node: ids::FREE_BALL },
             ToTools::Notice("hi".into()),
             ToTools::Synced(9),
+            ToTools::Menu { comp: ids::STAGE, x: 12.0, y: 34.5, instance: Some(ids::FREE_BALL) },
         ] {
             out += &format!("{msg:?} => {}\n", hex(&msg));
         }

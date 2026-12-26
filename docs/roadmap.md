@@ -396,6 +396,10 @@ aren't lost in a conversation. Each says where it is and what done looks
 like; the commit that fixes one deletes it. Bigger deferred work goes under
 its milestone or "Later".
 
+- **The right-click menu opens only by the secondary button** (noted
+  2026-12-25, `context_menu.rs` and the stage's gestures in `app.rs`).
+  Done: the Menu key and Shift+F10 open it for the selection, a long press
+  opens it on a touchscreen, and so does Ctrl+click on macOS.
 - **Four source files are too long to find things in** (noted 2026-12-24):
   `app.rs` and `properties.rs` in `backstage_tools/src/` (about 3,000 lines
   each), `backstage_player/src/lib.rs`, and `backstage_stage/src/main.rs`
@@ -690,13 +694,14 @@ on its own:
   - [x] **Drawing modes** (DE-7): Merge, Add, Cut, and Separate in the
     options bar. A merge that fails draws the shape as Separate and says so.
     Protocol v23; decisions in the addenda of ADRs 0005 and 0006.
-- [ ] **A right-click menu** on the stage, the outliner, and the Library
+- [x] **A right-click menu** on the stage, the outliner, and the Library
   (EP-25), with the commands it needs. Done: what EP-25 lists, each undoable
   and also reachable without the menu.
   - [x] **Cut, copy, paste, duplicate, select all, and stacking order**
     (EP-26), in the Edit menu and on keys.
   - [x] **Group** and ungroup (EP-27), on Ctrl+G and Ctrl+Shift+G.
-  - [ ] **The menu itself.**
+  - [x] **The menu itself.** Protocol v25; decisions in
+    [ADR 0005's addendum](adr/0005-edit-state.md).
 - [ ] **Keys on the timeline** (moved up from "Later", 2026-12-18): the
   break clips, the ball's squash, and the backdrop's surge are animations,
   and the editor can only key a transform by dragging on the stage. Done:

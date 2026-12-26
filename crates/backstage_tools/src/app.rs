@@ -1,6 +1,7 @@
 //! The editor window: panels around a live stage section.
 
 use crate::arrange::{self, Arrange, Clipboard};
+use crate::context_menu::{self, Do};
 use crate::delete_key::DeleteKey;
 use crate::health::{AfterExit, StageHealth};
 use crate::import;
@@ -103,7 +104,7 @@ fn primary_shortcut_for(shift: bool, key: &str, macos: bool) -> String {
 
 /// Formats a GTK 4 accelerator trigger (`<Meta>...` on macOS, `<Control>...`
 /// elsewhere). GTK 4 maps `<Primary>` to `<Control>` everywhere, not `⌘`.
-fn primary_accel(shift: bool, key: &str) -> String {
+pub(crate) fn primary_accel(shift: bool, key: &str) -> String {
     primary_accel_for(shift, key, cfg!(target_os = "macos"))
 }
 
@@ -354,6 +355,10 @@ pub enum AppMsg {
     DrawMode(DrawMode),
     /// The primary button was clicked twice on the stage.
     DoubleClick(PointerAt),
+    /// The secondary button on the stage: its menu (EP-25).
+    RightClick(PointerAt),
+    /// Picked from a right-click menu.
+    Menu(Do),
     /// Arrow keys: move the selection by this many stage pixels.
     Nudge(f32, f32),
     Timeline(TimelineOutput),
@@ -555,6 +560,16 @@ impl SimpleComponent for App {
                                                 let at = pointer_at(g.current_event_state(), x, y);
                                                 sender.input(AppMsg::DoubleClick(at));
                                             }
+                                        },
+                                    },
+                                    add_controller = gtk::GestureClick {
+                                        set_button: gdk::BUTTON_SECONDARY,
+                                        connect_pressed[sender] => move |g, _, x, y| {
+                                            if let Some(stage) = g.widget() {
+                                                stage.grab_focus();
+                                            }
+                                            let at = pointer_at(g.current_event_state(), x, y);
+                                            sender.input(AppMsg::RightClick(at));
                                         },
                                     },
                                     // The primary button, and moves while it's held (also
@@ -948,6 +963,13 @@ impl SimpleComponent for App {
             // Space+click pans: the stage never saw these.
             AppMsg::DoubleClick(_) if self.space => {}
             AppMsg::DoubleClick(at) => self.supervisor.send(&ToStage::DoubleClick(at)),
+            // The stage picks what's there, then answers `StageEvent::Menu`.
+            AppMsg::RightClick(at) => {
+                if self.copy.is_some() && !self.stage_held && self.pen.points == 0 {
+                    self.send_edit(&ToStage::Menu(at));
+                }
+            }
+            AppMsg::Menu(what) => self.on_menu(what),
             AppMsg::Nudge(dx, dy) => self.update_nudge(dx, dy),
             AppMsg::Timeline(out) => self.on_timeline(out),
             AppMsg::TogglePlay if self.pen_key(pen::Key::Enter) => {}
@@ -1443,7 +1465,7 @@ impl App {
                     layers::flags_edit(
                         project,
                         self.path.last().copied().unwrap_or(project.home()),
-                        node,
+                        &[node],
                         flag,
                     )
                 });
@@ -1451,6 +1473,57 @@ impl App {
                     self.submit(entry);
                 }
             }
+            LayersOutput::Menu { enters, at } => self.open_menu(enters, at),
+        }
+    }
+
+    /// What a right-click menu is for, with a project open.
+    fn menu_target(&self) -> Option<context_menu::Target<'_>> {
+        Some(context_menu::Target {
+            project: self.copy.as_ref()?.document().project(),
+            comp: self.edited()?,
+            at: At { anim: self.playhead.animation, clock: self.playhead.clock(Instant::now()) },
+            selection: &self.selection,
+            clipboard: &self.clipboard,
+            ready: self.stage_ready,
+        })
+    }
+
+    /// Opens the right-click menu for the selection, at `at` in the window.
+    /// `enters`: the composition of the instance clicked, if one was.
+    fn open_menu(&mut self, enters: Option<CompId>, at: (f32, f32)) {
+        if self.stage_held || self.pen.points > 0 {
+            return;
+        }
+        // As any pick does, leave a Library material for the selection.
+        if self.inspected.take().is_some() {
+            self.refresh_panels();
+        }
+        if let Some(target) = self.menu_target() {
+            self.show_menu(at, &target.menu(enters));
+        }
+    }
+
+    fn show_menu(&self, at: (f32, f32), menu: &[Vec<context_menu::Item>]) {
+        let input = self.input.clone();
+        context_menu::show(&self.window, at, menu, move |what| input.emit(AppMsg::Menu(what)));
+    }
+
+    fn on_menu(&mut self, what: Do) {
+        match what {
+            Do::Enter(comp) => self.on_layers(LayersOutput::Enter(comp)),
+            Do::Edit(comp) => self.on_library(LibraryOutput::Edit(comp)),
+            Do::Arrange(what) => self.arrange(what),
+            Do::Delete => self.delete_selection(),
+            Do::Flag(flag) => {
+                let entry = self.menu_target().and_then(|t| context_menu::flag_entry(&t, flag));
+                if let Some(entry) = entry {
+                    self.submit(entry);
+                }
+            }
+            Do::ZoomFit => self.zoom_fit(),
+            Do::NewMaterial => self.on_library(LibraryOutput::NewMaterial),
+            Do::RemoveMaterial(id) => self.on_library(LibraryOutput::RemoveMaterial(id)),
         }
     }
 
@@ -1481,6 +1554,19 @@ impl App {
                 Ok(entry) => self.submit(entry),
                 Err(why) => self.status = why,
             },
+            LibraryOutput::Menu(item, at) => {
+                let menu = context_menu::library_menu(project, self.edited(), item, self.stage_ready);
+                self.show_menu(at, &menu);
+            }
+        }
+    }
+
+    /// The composition that instance `node` of `comp` shows.
+    fn shown_by(&self, comp: CompId, node: NodeId) -> Option<CompId> {
+        let project = self.copy.as_ref()?.document().project();
+        match project.compositions.get(&comp)?.nodes.get(&node)?.kind {
+            NodeKind::Instance(ref i) => Some(i.comp),
+            _ => None,
         }
     }
 
@@ -2755,14 +2841,14 @@ impl App {
                 if self.edited() != Some(comp) {
                     return;
                 }
-                let shown = self.copy.as_ref().and_then(|c| {
-                    match c.document().project().compositions.get(&comp)?.nodes.get(&node)?.kind {
-                        NodeKind::Instance(ref i) => Some(i.comp),
-                        _ => None,
-                    }
-                });
-                if let Some(shown) = shown {
+                if let Some(shown) = self.shown_by(comp, node) {
                     self.on_layers(LayersOutput::Enter(shown));
+                }
+            }
+            StageEvent::Menu { comp, x, y, instance } => {
+                if self.edited() == Some(comp) {
+                    let enters = instance.and_then(|node| self.shown_by(comp, node));
+                    self.open_menu(enters, context_menu::in_window(&self.stage_view, x.into(), y.into()));
                 }
             }
             StageEvent::Picked { comp, nodes, mode } => {
@@ -2990,6 +3076,8 @@ fn waits(msg: &AppMsg, held: bool) -> bool {
         | AppMsg::Nudge(..)
         | AppMsg::Points(_)
         | AppMsg::Pen(_)
+        | AppMsg::RightClick(_)
+        | AppMsg::Menu(_)
         | AppMsg::Enter(_)
         | AppMsg::GoTo(_)
         | AppMsg::Library(_)

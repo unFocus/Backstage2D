@@ -503,7 +503,7 @@ impl Command {
     }
 
     /// A batch, or the command itself if there is only one.
-    fn batch(mut commands: Vec<Command>) -> Command {
+    pub fn batch(mut commands: Vec<Command>) -> Command {
         if commands.len() == 1 { commands.pop().unwrap() } else { Command::Batch(commands) }
     }
 }

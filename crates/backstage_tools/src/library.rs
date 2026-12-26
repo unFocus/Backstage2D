@@ -7,6 +7,7 @@
 //! adds one, and Delete removes an unused one. Other items are listed but
 //! can't be opened yet.
 
+use crate::context_menu;
 use backstage_core::{AssetId, AssetKind, CompId, Material, MaterialId, Project, SoundId, SoundSource};
 use gtk::prelude::*;
 use relm4::prelude::*;
@@ -216,6 +217,8 @@ pub enum LibraryMsg {
     /// Delete was pressed on a row.
     Delete(usize),
     NewMaterial,
+    /// A right-click on a row, or below them all, at this point of the window.
+    Menu(Option<usize>, (f32, f32)),
 }
 
 #[derive(Debug)]
@@ -225,6 +228,8 @@ pub enum LibraryOutput {
     Inspect(Option<MaterialId>),
     NewMaterial,
     RemoveMaterial(MaterialId),
+    /// Open the right-click menu for this, at this point of the window.
+    Menu(Option<Item>, (f32, f32)),
 }
 
 pub struct LibraryWidgets {
@@ -292,6 +297,16 @@ impl SimpleComponent for Library {
             gtk::glib::Propagation::Proceed
         });
         list.add_controller(keys);
+        let (s, l) = (sender.clone(), list.clone());
+        context_menu::on_right_click(&list, move |x, y| {
+            let row = l.row_at_y(y as i32);
+            if let Some(row) = &row {
+                // As a click does.
+                row.grab_focus();
+                l.select_row(Some(row));
+            }
+            s.input(LibraryMsg::Menu(row.map(|r| r.index() as usize), context_menu::in_window(&l, x, y)));
+        });
         // A heading over the first row of each section.
         let sections: Rc<RefCell<Vec<Section>>> = Rc::default();
         let of = sections.clone();
@@ -343,6 +358,10 @@ impl SimpleComponent for Library {
             }
             LibraryMsg::NewMaterial => {
                 let _ = sender.output(LibraryOutput::NewMaterial);
+            }
+            LibraryMsg::Menu(i, at) => {
+                let item = i.and_then(|i| self.model.rows.get(i)).map(|r| r.item);
+                let _ = sender.output(LibraryOutput::Menu(item, at));
             }
         }
     }

@@ -413,6 +413,7 @@ impl Stage {
                     self.send(&ToTools::Enter { comp, node })?;
                 }
             }
+            ToStage::Menu(at) => self.open_menu(at)?,
             ToStage::Sync(id) => self.send(&ToTools::Synced(id))?,
             ToStage::Shutdown => return Ok(Flow::Exit),
         }
@@ -1122,6 +1123,11 @@ impl Stage {
         if self.tool != Tool::Select || at.modifiers.shift {
             return None;
         }
+        self.any_instance_at(at)
+    }
+
+    /// The instance at `at`, inside groups too, with any tool.
+    fn any_instance_at(&self, at: PointerAt) -> Option<(CompId, NodeId)> {
         // Ctrl picks the deepest node; an instance's own content isn't
         // the edited composition's, so that's never deeper than it.
         let deep = PointerAt { modifiers: Modifiers { ctrl: true, ..at.modifiers }, ..at };
@@ -1129,6 +1135,19 @@ impl Stage {
         let node = hit.node?;
         let kind = &self.host.project()?.compositions.get(&hit.comp)?.nodes.get(&node)?.kind;
         matches!(kind, backstage_core::NodeKind::Instance(_)).then_some((hit.comp, node))
+    }
+
+    /// A right-click (EP-25): picks as a plain press does, with any tool,
+    /// starts nothing, and asks the editor for its menu.
+    fn open_menu(&mut self, at: PointerAt) -> Result<()> {
+        if self.held || self.pen.is_some() {
+            return Ok(());
+        }
+        let Some(hit) = self.hit(at) else { return Ok(()) };
+        self.pick_shape(&hit, false)?;
+        self.dirty = true;
+        let instance = self.any_instance_at(at).map(|(_, node)| node);
+        self.send(&ToTools::Menu { comp: hit.comp, x: at.x, y: at.y, instance })
     }
 
     /// A press picks (ADR 0005): the stage changes its mirror at once and

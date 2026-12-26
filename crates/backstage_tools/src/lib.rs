@@ -8,6 +8,7 @@ pub mod app;
 pub mod appearance;
 mod arrange;
 pub mod cli;
+mod context_menu;
 pub mod delete_key;
 pub mod health;
 pub mod import;

@@ -142,7 +142,7 @@ env -u WAYLAND_DISPLAY WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO
   cage -- target/debug/backstage_uidriver --script /tmp/s.txt -- target/debug/backstage_tools
 ```
 - **Commands:** `move X Y`, `down`, `up`, `scroll N` (wheel notches,
-  positive down), `click X Y [shift] [ctrl] [alt]`,
+  positive down), `click X Y [shift] [ctrl] [alt]`, `rightclick` (the same, secondary button),
   `key NAME down|up` (shift, ctrl, alt, escape, enter, delete, the arrows,
   tab, backspace, space, apostrophe, equal, minus, bracketleft, bracketright, f12, a letter, or a digit), `type TEXT` (the
   rest of the line, into whatever has the focus), `shot PATH`, and

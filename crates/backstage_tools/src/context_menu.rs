@@ -1,0 +1,361 @@
+//! The right-click menu (EP-25), on the stage, the outliner, and the
+//! Library: what it lists and which of it would do something, worked out from
+//! the project, and the popover that shows it. The app carries it out.
+
+use crate::app::primary_accel;
+use crate::arrange::{self, Arrange, Clipboard};
+use crate::layers::{self, Flag};
+use crate::library;
+use crate::properties;
+use backstage_core::{CompId, MaterialId, NodeId, NodeKind, Project};
+use backstage_edit::{self as edit, At, Restack};
+use gtk::{gdk, gio, glib, graphene, prelude::*};
+use relm4::gtk;
+
+/// What an item does. All but the Library's act on the selection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Do {
+    /// Edit this composition, entered from the one being edited.
+    Enter(CompId),
+    /// Edit this composition, straight from the root.
+    Edit(CompId),
+    Arrange(Arrange),
+    /// Delete the nodes, whatever the tool.
+    Delete,
+    /// Turn it on or off for all, as `layers::flags_edit` does.
+    Flag(Flag),
+    ZoomFit,
+    NewMaterial,
+    RemoveMaterial(MaterialId),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Item {
+    pub label: &'static str,
+    pub what: Do,
+    /// It would do something. Off otherwise.
+    pub on: bool,
+    /// The key that does the same, if any.
+    pub accel: Option<String>,
+}
+
+fn item(label: &'static str, what: Do, on: bool) -> Item {
+    Item { label, what, on, accel: None }
+}
+
+/// What a menu for the edited composition is made from.
+pub struct Target<'a> {
+    pub project: &'a Project,
+    pub comp: CompId,
+    pub at: At,
+    pub selection: &'a [NodeId],
+    pub clipboard: &'a Clipboard,
+    /// The stage takes edits.
+    pub ready: bool,
+}
+
+impl Target<'_> {
+    /// Whether `what` would do something, by trying it.
+    fn does(&self, what: Arrange) -> bool {
+        let Self { project, comp, ref at, selection, clipboard, ready } = *self;
+        let new = &mut NodeId::new;
+        match what {
+            Arrange::Copy => edit::copy_nodes(project, comp, at, selection).is_ok(),
+            Arrange::SelectAll => {
+                let all = edit::selectable_nodes(project, comp, at);
+                !all.is_empty() && all != selection
+            }
+            _ if !ready => false,
+            Arrange::Cut => edit::cut_nodes(project, comp, at, selection).is_ok(),
+            Arrange::Paste => clipboard.next().is_some_and(|(clip, offset)| {
+                if selection.is_empty() && clipboard.back_in_place() {
+                    edit::put_back_nodes(project, comp, at, clip, new).is_ok()
+                } else {
+                    let above = selection.last().copied();
+                    edit::paste_nodes(project, comp, at, clip, above, offset, new).is_ok()
+                }
+            }),
+            Arrange::Duplicate => {
+                edit::duplicate_nodes(project, comp, at, selection, arrange::STEP, new).is_ok()
+            }
+            Arrange::Restack(how) => edit::restack(project, comp, selection, how).is_ok(),
+            Arrange::Group => edit::group_nodes(project, comp, at, selection, NodeId::new()).is_ok(),
+            Arrange::Ungroup => edit::ungroup_nodes(project, comp, at, selection).is_ok(),
+        }
+    }
+
+    fn arrange(&self, what: Arrange) -> Item {
+        let listed = arrange::items().find(|i| i.what == what).expect("every command is listed");
+        let accel = Some(primary_accel(listed.shift, listed.key));
+        Item { accel, ..item(listed.label, Do::Arrange(what), self.does(what)) }
+    }
+
+    /// The menu for the selection, or for empty space with nothing selected.
+    /// `enters`: the composition of the instance that was clicked.
+    pub fn menu(&self, enters: Option<CompId>) -> Vec<Vec<Item>> {
+        let nodes = self.project.compositions.get(&self.comp).map(|c| &c.nodes);
+        let node = |id: &NodeId| nodes.and_then(|nodes| nodes.get(id));
+        let Some(primary) = self.selection.last().and_then(node) else {
+            let fit =
+                Item { accel: Some(primary_accel(false, "0")), ..item("Zoom to Fit", Do::ZoomFit, true) };
+            return vec![vec![self.arrange(Arrange::Paste), self.arrange(Arrange::SelectAll)], vec![fit]];
+        };
+        let deletes = edit::remove_nodes(self.project, self.comp, self.selection).is_some();
+        let delete =
+            Item { accel: Some("Delete".into()), ..item("Delete", Do::Delete, self.ready && deletes) };
+        let mut grouping = vec![self.arrange(Arrange::Group)];
+        if self.selection.iter().filter_map(node).any(|n| matches!(n.kind, NodeKind::Group)) {
+            grouping.push(self.arrange(Arrange::Ungroup));
+        }
+        let flags = primary.editor;
+        let flag = |label, flag| item(label, Do::Flag(flag), self.ready);
+        let mut menu = vec![
+            vec![
+                self.arrange(Arrange::Cut),
+                self.arrange(Arrange::Copy),
+                self.arrange(Arrange::Paste),
+                self.arrange(Arrange::Duplicate),
+                delete,
+            ],
+            vec![
+                self.arrange(Arrange::Restack(Restack::Forward)),
+                self.arrange(Arrange::Restack(Restack::Backward)),
+            ],
+            grouping,
+            vec![
+                flag(if flags.hidden { "Show" } else { "Hide" }, Flag::Hidden),
+                flag(if flags.locked { "Unlock" } else { "Lock" }, Flag::Locked),
+            ],
+        ];
+        if let Some(comp) = enters {
+            menu.insert(0, vec![item("Edit Composition", Do::Enter(comp), true)]);
+        }
+        menu
+    }
+}
+
+/// The Library's menu, on `row` or below them all.
+pub fn library_menu(
+    project: &Project,
+    editing: Option<CompId>,
+    row: Option<library::Item>,
+    ready: bool,
+) -> Vec<Vec<Item>> {
+    let own = match row {
+        Some(library::Item::Composition(c)) => {
+            Some(item("Edit Composition", Do::Edit(c), editing != Some(c)))
+        }
+        Some(library::Item::Material(m)) => {
+            let unused = properties::remove_material(project, m).is_ok();
+            let delete = item("Delete", Do::RemoveMaterial(m), ready && unused);
+            Some(Item { accel: Some("Delete".into()), ..delete })
+        }
+        Some(library::Item::Asset(_) | library::Item::Sound(_)) | None => None,
+    };
+    let new = item("New Material", Do::NewMaterial, ready);
+    own.map(|own| vec![own]).into_iter().chain([vec![new]]).collect()
+}
+
+/// Calls `f` with where `widget` was pressed with the secondary button.
+pub fn on_right_click(widget: &impl IsA<gtk::Widget>, f: impl Fn(f64, f64) + 'static) {
+    let click = gtk::GestureClick::new();
+    click.set_button(gdk::BUTTON_SECONDARY);
+    click.connect_pressed(move |g, _, x, y| {
+        g.set_state(gtk::EventSequenceState::Claimed);
+        f(x, y);
+    });
+    widget.add_controller(click);
+}
+
+/// Point (`x`, `y`) of `widget` in its window: where `show` wants it.
+pub fn in_window(widget: &impl IsA<gtk::Widget>, x: f64, y: f64) -> (f32, f32) {
+    let point = graphene::Point::new(x as f32, y as f32);
+    let there = widget.root().and_then(|root| widget.compute_point(&root, &point)).unwrap_or(point);
+    (there.x(), there.y())
+}
+
+/// Opens `menu` at `at` in `window`, calling `chosen` with what's picked. It
+/// hangs off the window: the panels rebuild their rows, and a popover's
+/// events also reach the controllers of what it hangs off, the stage's drag
+/// among them.
+pub fn show(
+    window: &gtk::ApplicationWindow,
+    at: (f32, f32),
+    menu: &[Vec<Item>],
+    chosen: impl Fn(Do) + Clone + 'static,
+) {
+    let (model, actions) = (gio::Menu::new(), gio::SimpleActionGroup::new());
+    for (i, items) in menu.iter().enumerate() {
+        let section = gio::Menu::new();
+        for (j, item) in items.iter().enumerate() {
+            let name = format!("item-{i}-{j}");
+            let action = gio::SimpleAction::new(&name, None);
+            action.set_enabled(item.on);
+            let (chosen, what) = (chosen.clone(), item.what);
+            action.connect_activate(move |_, _| chosen(what));
+            actions.add_action(&action);
+            let entry = gio::MenuItem::new(Some(item.label), Some(&format!("context.{name}")));
+            if let Some(accel) = &item.accel {
+                entry.set_attribute_value("accel", Some(&accel.to_variant()));
+            }
+            section.append_item(&entry);
+        }
+        model.append_section(None, &section);
+    }
+    let popover = gtk::PopoverMenu::from_model(Some(&model));
+    popover.insert_action_group("context", Some(&actions));
+    popover.set_parent(window);
+    popover.set_has_arrow(false);
+    popover.set_halign(gtk::Align::Start);
+    popover.set_position(gtk::PositionType::Bottom);
+    popover.set_pointing_to(Some(&gdk::Rectangle::new(at.0 as i32, at.1 as i32, 1, 1)));
+    // The focus goes back to what had it, so keys act where the click was. GTK
+    // would give it to the window's first button. What was picked runs after
+    // this, and may move the focus on; so does the popover's removal wait.
+    let focused = gtk::prelude::GtkWindowExt::focus(window);
+    popover.connect_closed(move |popover| {
+        if let Some(focused) = focused.as_ref().filter(|w| w.is_mapped()) {
+            focused.grab_focus();
+        }
+        let popover = popover.clone();
+        glib::idle_add_local_once(move || popover.unparent());
+    });
+    // GTK adds the lines between sections when idle. Opened before that, the
+    // menu is too short for them and cuts off its last item.
+    glib::idle_add_local_once(move || popover.popup());
+}
+
+/// The entry turning `flag` on or off for the whole selection.
+pub fn flag_entry(target: &Target, flag: Flag) -> Option<edit::Entry> {
+    layers::flags_edit(target.project, target.comp, target.selection, flag)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use backstage_core::sample::{self, ids::*};
+    use backstage_core::{Material, Time};
+    use backstage_edit::Entry;
+
+    const AT: At = At { anim: None, clock: Time::ZERO };
+
+    fn target<'a>(project: &'a Project, selection: &'a [NodeId], clipboard: &'a Clipboard) -> Target<'a> {
+        Target { project, comp: STAGE, at: AT, selection, clipboard, ready: true }
+    }
+
+    fn labels(menu: &[Vec<Item>]) -> Vec<Vec<&str>> {
+        menu.iter().map(|s| s.iter().map(|i| i.label).collect()).collect()
+    }
+
+    /// The labels of what's on.
+    fn on(menu: &[Vec<Item>]) -> Vec<&str> {
+        menu.iter().flatten().filter(|i| i.on).map(|i| i.label).collect()
+    }
+
+    fn apply(project: &mut Project, entry: Option<Entry>) {
+        let Some(Entry::Do(command)) = entry else { panic!("{entry:?}") };
+        command.apply(project).unwrap();
+    }
+
+    #[test]
+    fn a_node_lists_what_can_be_done_to_it() {
+        let project = sample::bounce();
+        let clipboard = Clipboard::default();
+        let menu = target(&project, &[GROUND], &clipboard).menu(None);
+        assert_eq!(
+            labels(&menu),
+            [
+                vec!["Cut", "Copy", "Paste", "Duplicate", "Delete"],
+                vec!["Bring Forward", "Send Backward"],
+                vec!["Group"],
+                vec!["Hide", "Lock"],
+            ]
+        );
+        assert!(!on(&menu).contains(&"Paste"), "nothing was copied");
+        let menu = target(&project, &[FREE_BALL], &clipboard).menu(Some(BLINKER));
+        assert_eq!(menu[0], [item("Edit Composition", Do::Enter(BLINKER), true)]);
+    }
+
+    #[test]
+    fn stacking_is_off_at_the_ends_of_the_order() {
+        let project = sample::bounce();
+        let clipboard = Clipboard::default();
+        let order = &project.compositions[&STAGE].nodes[&STAGE_ROOT].children;
+        let stacks = |node: NodeId| {
+            let menu = target(&project, &[node], &clipboard).menu(None);
+            (menu[1][0].on, menu[1][1].on)
+        };
+        assert_eq!(stacks(order[0]), (true, false), "at the back");
+        assert_eq!(stacks(*order.last().unwrap()), (false, true), "at the front");
+    }
+
+    #[test]
+    fn empty_space_pastes_selects_all_and_fits() {
+        let mut project = sample::bounce();
+        let mut clipboard = Clipboard::default();
+        let menu = target(&project, &[], &clipboard).menu(None);
+        assert_eq!(labels(&menu), [vec!["Paste", "Select All"], vec!["Zoom to Fit"]]);
+        assert_eq!(on(&menu), ["Select All", "Zoom to Fit"]);
+
+        let clip = edit::copy_nodes(&project, STAGE, &AT, &[GROUND]).unwrap();
+        clipboard.copied(clip);
+        assert_eq!(on(&target(&project, &[], &clipboard).menu(None)).len(), 3);
+        let waiting = Target { ready: false, ..target(&project, &[], &clipboard) };
+        assert_eq!(on(&waiting.menu(None)), ["Select All", "Zoom to Fit"], "the stage takes no edits");
+
+        // Everything locked: nothing to select.
+        let all = edit::selectable_nodes(&project, STAGE, &AT);
+        let entry = flag_entry(&target(&project, &all, &clipboard), Flag::Locked);
+        apply(&mut project, entry);
+        assert_eq!(on(&target(&project, &[], &clipboard).menu(None)), ["Paste", "Zoom to Fit"]);
+    }
+
+    #[test]
+    fn a_locked_node_is_only_copied_and_unlocked() {
+        let mut project = sample::bounce();
+        let clipboard = Clipboard::default();
+        let entry = flag_entry(&target(&project, &[GROUND], &clipboard), Flag::Locked);
+        apply(&mut project, entry);
+        let menu = target(&project, &[GROUND], &clipboard).menu(None);
+        assert_eq!(on(&menu), ["Copy", "Duplicate", "Hide", "Unlock"]);
+    }
+
+    #[test]
+    fn a_group_can_be_ungrouped() {
+        let mut project = sample::bounce();
+        let clipboard = Clipboard::default();
+        let group = NodeId::from_raw(0x6709);
+        let made = edit::group_nodes(&project, STAGE, &AT, &[GROUND, FREE_BALL], group).unwrap();
+        made.command.apply(&mut project).unwrap();
+        let menu = target(&project, &[group], &clipboard).menu(None);
+        assert_eq!(labels(&menu)[2], ["Group", "Ungroup"]);
+        assert!(on(&menu).contains(&"Ungroup"));
+    }
+
+    #[test]
+    fn the_library_edits_compositions_and_deletes_unused_materials() {
+        let mut project = sample::bounce();
+        let material = MaterialId::from_raw(0x3a7);
+        project.materials.insert(material, Material::new("Stone"));
+        let menu = |row, ready| library_menu(&project, Some(STAGE), row, ready);
+        let blinker = menu(Some(library::Item::Composition(BLINKER)), true);
+        assert_eq!(labels(&blinker), [["Edit Composition"], ["New Material"]]);
+        assert_eq!(on(&blinker).len(), 2);
+        assert_eq!(
+            on(&menu(Some(library::Item::Composition(STAGE)), true)),
+            ["New Material"],
+            "open already"
+        );
+        assert_eq!(on(&menu(Some(library::Item::Material(material)), true)), ["Delete", "New Material"]);
+        assert_eq!(on(&menu(Some(library::Item::Material(material)), false)), [""; 0]);
+        assert_eq!(labels(&menu(None, true)), [["New Material"]]);
+
+        // Used by the ground, it can't go.
+        let mut used = project.clone();
+        let ground = used.compositions.get_mut(&STAGE).unwrap().nodes.get_mut(&GROUND).unwrap();
+        let NodeKind::Shape(shape) = &mut ground.kind else { panic!() };
+        shape.paths[0].material = Some(material);
+        let menu = library_menu(&used, None, Some(library::Item::Material(material)), true);
+        assert_eq!(on(&menu), ["New Material"]);
+    }
+}

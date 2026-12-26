@@ -136,6 +136,8 @@ pub enum Command {
         x: f64,
         y: f64,
         mods: Mods,
+        /// The secondary button, not the primary.
+        right: bool,
     },
     Key {
         key: Key,
@@ -170,17 +172,17 @@ pub fn parse(line: &str) -> Result<Option<Command>> {
         "down" => Command::Button { pressed: true },
         "up" => Command::Button { pressed: false },
         "scroll" => Command::Scroll(num(0)? as i32),
-        "click" => {
+        "click" | "rightclick" => {
             let mut mods = Mods::default();
             for word in rest.iter().skip(2) {
                 match *word {
                     "shift" => mods.shift = true,
                     "ctrl" => mods.ctrl = true,
                     "alt" => mods.alt = true,
-                    other => bail!("click: unknown modifier {other:?}"),
+                    other => bail!("{verb}: unknown modifier {other:?}"),
                 }
             }
-            Command::Click { x: num(0)?, y: num(1)?, mods }
+            Command::Click { x: num(0)?, y: num(1)?, mods, right: verb == "rightclick" }
         }
         "key" => {
             let name = rest.first().context("key: missing key name")?;
@@ -232,11 +234,20 @@ mod tests {
         assert_eq!(parse("up").unwrap(), Some(Command::Button { pressed: false }));
         assert_eq!(
             parse("click 1 2 shift ctrl").unwrap(),
-            Some(Command::Click { x: 1.0, y: 2.0, mods: Mods { shift: true, ctrl: true, alt: false } })
+            Some(Command::Click {
+                x: 1.0,
+                y: 2.0,
+                mods: Mods { shift: true, ctrl: true, alt: false },
+                right: false
+            })
         );
         assert_eq!(
             parse("click 1 2").unwrap(),
-            Some(Command::Click { x: 1.0, y: 2.0, mods: Mods::default() })
+            Some(Command::Click { x: 1.0, y: 2.0, mods: Mods::default(), right: false })
+        );
+        assert_eq!(
+            parse("rightclick 1 2").unwrap(),
+            Some(Command::Click { x: 1.0, y: 2.0, mods: Mods::default(), right: true })
         );
         assert_eq!(parse("key escape down").unwrap(), Some(Command::Key { key: Key::Escape, pressed: true }));
         assert_eq!(parse("key z up").unwrap(), Some(Command::Key { key: Key::Char('z'), pressed: false }));

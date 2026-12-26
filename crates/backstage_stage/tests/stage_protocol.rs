@@ -656,6 +656,99 @@ fn double_clicking_an_instance_asks_to_enter_it() {
     assert_eq!(double(&mut stage, ball, plain), [ids::FREE_BALL]);
 }
 
+/// Right-clicks stage point `p`: what the stage picked, and the instance
+/// its `Menu` named, if it answered with one.
+fn right_click(
+    stage: &mut StageHarness,
+    p: backstage_core::Vec2,
+    modifiers: backstage_protocol::Modifiers,
+) -> (Vec<ToTools>, Option<Option<backstage_core::NodeId>>) {
+    let (x, y) = stage_to_view(VIEW, p);
+    stage.send(&ToStage::Menu(PointerAt { x, y, modifiers }));
+    stage.send(&ToStage::Sync(77));
+    let (mut picked, mut menu) = (Vec::new(), None);
+    stage.recv_until(|m| {
+        match m {
+            ToTools::Picked { .. } => {
+                assert!(menu.is_none(), "the menu is for what was picked");
+                picked.push(m.clone());
+            }
+            ToTools::Menu { comp: ids::STAGE, x: at_x, y: at_y, instance } => {
+                assert_eq!((*at_x, *at_y), (x, y));
+                menu = Some(*instance);
+            }
+            ToTools::Synced(77) => return Some(()),
+            _ => {}
+        }
+        None
+    });
+    (picked, menu)
+}
+
+#[test]
+fn a_right_click_picks_whats_there_then_asks_for_the_menu() {
+    use backstage_core::{Node, NodeId, NodeKind, Vec2};
+    use backstage_protocol::{Modifiers, PickMode, Tool};
+    let plain = Modifiers::default();
+    let mut stage = ready_to_click();
+    let (ground, ball, nowhere) = (centre_of(ids::GROUND), centre_of(ids::FREE_BALL), Vec2::splat(10.0));
+    let replaced = |nodes| picked(nodes, PickMode::Replace);
+
+    assert_eq!(right_click(&mut stage, ground, plain), (replaced(vec![ids::GROUND]), Some(None)));
+    assert_eq!(
+        right_click(&mut stage, ball, plain),
+        (replaced(vec![ids::FREE_BALL]), Some(Some(ids::FREE_BALL)))
+    );
+    // Part of a multi-selection: all of it stays.
+    click(&mut stage, ground, Modifiers { shift: true, ..plain });
+    assert_eq!(picks(&mut stage).len(), 1);
+    assert_eq!(right_click(&mut stage, ball, plain), (vec![], Some(Some(ids::FREE_BALL))));
+    assert_eq!(right_click(&mut stage, ground, plain), (vec![], Some(None)));
+    assert_eq!(right_click(&mut stage, nowhere, plain), (replaced(vec![]), Some(None)));
+    assert_eq!(right_click(&mut stage, nowhere, plain), (vec![], Some(None)), "nothing to clear");
+
+    // With another tool it still only picks.
+    stage.send(&ToStage::Tool(Tool::Rectangle));
+    assert_eq!(right_click(&mut stage, ground, plain), (replaced(vec![ids::GROUND]), Some(None)));
+    stage.send(&ToStage::Tool(Tool::Select));
+
+    // Inside a group: the group is picked, or with Ctrl what's in it. Either
+    // way the instance can be entered.
+    let group = NodeId::from_raw(0x6709);
+    let node = Box::new(Node::new("Group", NodeKind::Group));
+    let into = Entry::Do(Command::Batch(vec![
+        Command::AddNode { comp: ids::STAGE, parent: ids::STAGE_ROOT, index: 0, id: group, node },
+        Command::MoveNode { comp: ids::STAGE, node: ids::FREE_BALL, parent: group, index: 0 },
+    ]));
+    assert!(matches!(stage.submit(1, into), ToTools::Committed { .. }));
+    assert_eq!(right_click(&mut stage, ball, plain), (replaced(vec![group]), Some(Some(ids::FREE_BALL))));
+    let ctrl = Modifiers { ctrl: true, ..plain };
+    assert_eq!(
+        right_click(&mut stage, ball, ctrl),
+        (replaced(vec![ids::FREE_BALL]), Some(Some(ids::FREE_BALL)))
+    );
+}
+
+#[test]
+fn a_right_click_waits_out_drags_and_paths() {
+    use backstage_core::Vec2;
+    use backstage_protocol::{Modifiers, PenAction, Tool};
+    let plain = Modifiers::default();
+    let mut stage = ready_to_click();
+    let (ground, ball) = (centre_of(ids::GROUND), centre_of(ids::FREE_BALL));
+    press_and_move(&mut stage, ball, ball + Vec2::new(20.0, 0.0));
+    assert_eq!(picks(&mut stage).len(), 1);
+    assert_eq!(right_click(&mut stage, ground, plain), (vec![], None), "during a drag");
+    stage.send(&ToStage::CancelGesture);
+    release(&mut stage, ball);
+
+    stage.send(&ToStage::Tool(Tool::Pen));
+    click(&mut stage, Vec2::splat(20.0), plain);
+    assert_eq!(right_click(&mut stage, ground, plain), (vec![], None), "a path is being drawn");
+    stage.send(&ToStage::Pen(PenAction::RemoveLast));
+    assert_eq!(right_click(&mut stage, ground, plain).1, Some(None));
+}
+
 #[test]
 fn a_double_click_enters_what_the_second_press_was_on() {
     use backstage_core::Vec2;

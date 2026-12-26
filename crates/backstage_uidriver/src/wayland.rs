@@ -24,8 +24,9 @@ use wayland_protocols_wlr::virtual_pointer::v1::client::{
     zwlr_virtual_pointer_v1::ZwlrVirtualPointerV1,
 };
 
-/// `BTN_LEFT` from `linux/input-event-codes.h`.
+/// `BTN_LEFT` and `BTN_RIGHT` from `linux/input-event-codes.h`.
 const BTN_LEFT: u32 = 0x110;
+const BTN_RIGHT: u32 = 0x111;
 /// `wl_keyboard.keymap_format.xkb_v1`.
 const KEYMAP_XKB_V1: u32 = 1;
 /// The standard evdev US layout, as includes the compositor resolves with
@@ -136,10 +137,11 @@ impl Driver {
         self.sync()
     }
 
-    pub fn button(&mut self, pressed: bool) -> Result<()> {
+    /// Presses or releases the primary button, or the secondary (`right`).
+    pub fn button(&mut self, pressed: bool, right: bool) -> Result<()> {
         let state =
             if pressed { wl_pointer::ButtonState::Pressed } else { wl_pointer::ButtonState::Released };
-        self.pointer.button(self.time(), BTN_LEFT, state);
+        self.pointer.button(self.time(), if right { BTN_RIGHT } else { BTN_LEFT }, state);
         self.pointer.frame();
         self.sync()
     }

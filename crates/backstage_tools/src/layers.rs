@@ -4,9 +4,10 @@
 //! editor-only hide/lock/outline toggles. Rows are
 //! [`crate::tree::visible_rows`], the same ones the timeline's keys follow.
 
+use crate::context_menu;
 use crate::delete_key::DeleteKey;
 use crate::tree::TreeRow;
-use backstage_core::{CompId, NodeId, Project, editor};
+use backstage_core::{CompId, NodeFlags, NodeId, Project, editor};
 use backstage_edit::{Command, Entry};
 use gtk::{gdk, glib, prelude::*};
 use relm4::prelude::*;
@@ -24,16 +25,26 @@ pub enum Flag {
     Outline,
 }
 
-/// A `SetNodeFlags` turning `flag` on or off for `node`, or `None` if the
-/// node doesn't exist.
-pub fn flags_edit(project: &Project, comp: CompId, node: NodeId, flag: Flag) -> Option<Entry> {
-    let mut flags = project.compositions.get(&comp)?.nodes.get(&node)?.editor;
+/// `flag` among `flags`.
+fn flag_in(flags: &mut NodeFlags, flag: Flag) -> &mut bool {
     match flag {
-        Flag::Hidden => flags.hidden = !flags.hidden,
-        Flag::Locked => flags.locked = !flags.locked,
-        Flag::Outline => flags.outline = !flags.outline,
+        Flag::Hidden => &mut flags.hidden,
+        Flag::Locked => &mut flags.locked,
+        Flag::Outline => &mut flags.outline,
     }
-    Some(Entry::Do(Command::SetNodeFlags { comp, node, flags }))
+}
+
+/// Turns `flag` on or off for the last of `nodes`, the primary, and makes the
+/// others the same, as one entry. `None` if the primary doesn't exist.
+pub fn flags_edit(project: &Project, comp: CompId, nodes: &[NodeId], flag: Flag) -> Option<Entry> {
+    let of = |node: &NodeId| Some(project.compositions.get(&comp)?.nodes.get(node)?.editor);
+    let on = !*flag_in(&mut of(nodes.last()?)?, flag);
+    let set = nodes.iter().filter_map(|&node| {
+        let mut flags = of(&node)?;
+        let was = std::mem::replace(flag_in(&mut flags, flag), on);
+        (was != on).then_some(Command::SetNodeFlags { comp, node, flags })
+    });
+    Some(Entry::Do(Command::batch(set.collect())))
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -75,6 +86,8 @@ pub enum LayersMsg {
         repeat: bool,
         cut: bool,
     },
+    /// A right-click on a row, or below them all, at this point of the window.
+    Menu(Option<usize>, (f32, f32)),
 }
 
 #[derive(Debug)]
@@ -93,6 +106,12 @@ pub enum LayersOutput {
     Delete {
         repeat: bool,
         cut: bool,
+    },
+    /// Open the right-click menu for the selection, at this point of the
+    /// window. `enters`: the composition of the instance clicked.
+    Menu {
+        enters: Option<CompId>,
+        at: (f32, f32),
     },
 }
 
@@ -162,6 +181,15 @@ impl SimpleComponent for Layers {
             }
         });
         list.add_controller(below);
+        let (s, l) = (sender.clone(), list.clone());
+        context_menu::on_right_click(&list, move |x, y| {
+            let row = l.row_at_y(y as i32);
+            // A name or a field being edited commits.
+            if let Some(row) = &row {
+                row.grab_focus();
+            }
+            s.input(LayersMsg::Menu(row.map(|r| r.index() as usize), context_menu::in_window(&l, x, y)));
+        });
 
         ComponentParts { model, widgets: LayersWidgets { list, built: None } }
     }
@@ -206,6 +234,14 @@ impl SimpleComponent for Layers {
             LayersMsg::Delete { repeat, cut } => {
                 let _ = sender.output(LayersOutput::Delete { repeat, cut });
             }
+            LayersMsg::Menu(i, at) => {
+                let row = i.and_then(|i| self.model.rows.get(i));
+                let node = row.map(|r| r.node);
+                if menu_picks(&self.model.selected, node) {
+                    let _ = sender.output(LayersOutput::Select(node));
+                }
+                let _ = sender.output(LayersOutput::Menu { enters: row.and_then(|r| r.enters), at });
+            }
         }
     }
 
@@ -237,6 +273,12 @@ impl SimpleComponent for Layers {
 /// what's picked here is what Delete deletes.
 fn picks(selected: &[NodeId], node: Option<NodeId>) -> bool {
     selected != node.as_slice()
+}
+
+/// Whether a right-click on `node`'s row picks it first: not if it's selected
+/// already, so the menu can be for several.
+fn menu_picks(selected: &[NodeId], node: Option<NodeId>) -> bool {
+    node.map_or(!selected.is_empty(), |n| !selected.contains(&n))
 }
 
 /// One row: indentation, an expander (if it has children), and the name,
@@ -398,7 +440,7 @@ mod tests {
     fn flag_edits_toggle_one_flag_and_undo_exactly() {
         let project = sample::bounce();
         for flag in [Flag::Hidden, Flag::Locked, Flag::Outline] {
-            let Some(Entry::Do(cmd)) = flags_edit(&project, STAGE, GROUND, flag) else { panic!() };
+            let Some(Entry::Do(cmd)) = flags_edit(&project, STAGE, &[GROUND], flag) else { panic!() };
             let mut edited = project.clone();
             let inverse = cmd.apply(&mut edited).unwrap();
             let flags = edited.compositions[&STAGE].nodes[&GROUND].editor;
@@ -407,13 +449,43 @@ mod tests {
                 1,
                 "{flag:?}"
             );
-            let Some(Entry::Do(back)) = flags_edit(&edited, STAGE, GROUND, flag) else { panic!() };
+            let Some(Entry::Do(back)) = flags_edit(&edited, STAGE, &[GROUND], flag) else { panic!() };
             let mut again = edited.clone();
             back.apply(&mut again).unwrap();
             assert_eq!(again, project, "toggling twice turns it off again");
             inverse.apply(&mut edited).unwrap();
             assert_eq!(edited, project);
         }
-        assert_eq!(flags_edit(&project, STAGE, NodeId::from_raw(1), Flag::Hidden), None);
+        assert_eq!(flags_edit(&project, STAGE, &[NodeId::from_raw(1)], Flag::Hidden), None);
+        assert_eq!(flags_edit(&project, STAGE, &[], Flag::Hidden), None);
+    }
+
+    #[test]
+    fn several_nodes_follow_the_primary_ones_flag_as_one_entry() {
+        let project = sample::bounce();
+        let hidden =
+            |p: &Project| [GROUND, FREE_BALL].map(|n| p.compositions[&STAGE].nodes[&n].editor.hidden);
+        let toggle = |p: &Project, nodes: &[NodeId]| {
+            let Some(Entry::Do(command)) = flags_edit(p, STAGE, nodes, Flag::Hidden) else { panic!() };
+            let mut edited = p.clone();
+            let inverse = command.apply(&mut edited).unwrap();
+            let mut undone = edited.clone();
+            inverse.apply(&mut undone).unwrap();
+            assert_eq!(&undone, p);
+            edited
+        };
+        let one = toggle(&project, &[GROUND]);
+        assert_eq!(hidden(&one), [true, false]);
+        assert_eq!(hidden(&toggle(&one, &[GROUND, FREE_BALL])), [true, true]);
+        assert_eq!(hidden(&toggle(&one, &[FREE_BALL, GROUND])), [false, false]);
+    }
+
+    #[test]
+    fn a_right_click_keeps_a_selection_its_row_is_in() {
+        let both = [GROUND, FREE_BALL];
+        assert!(!menu_picks(&both, Some(GROUND)));
+        assert!(menu_picks(&both, Some(EYES)));
+        assert!(menu_picks(&both, None), "below the rows");
+        assert!(!menu_picks(&[], None));
     }
 }

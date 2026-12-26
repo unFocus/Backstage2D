@@ -83,6 +83,13 @@ pub enum StageEvent {
         comp: CompId,
         node: NodeId,
     },
+    /// The right-click menu is to open: see `ToTools::Menu`.
+    Menu {
+        comp: CompId,
+        x: f32,
+        y: f32,
+        instance: Option<NodeId>,
+    },
     Exited(String),
 }
 
@@ -301,6 +308,7 @@ fn run_session(
             ToTools::Points(points) => emit(StageEvent::Points(points)),
             ToTools::Pen(pen) => emit(StageEvent::Pen(pen)),
             ToTools::Enter { comp, node } => emit(StageEvent::Enter { comp, node }),
+            ToTools::Menu { comp, x, y, instance } => emit(StageEvent::Menu { comp, x, y, instance }),
         }
     }
 }

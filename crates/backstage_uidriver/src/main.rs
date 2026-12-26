@@ -16,6 +16,7 @@
 //!   scrolls down).
 //! - `click X Y [shift] [ctrl] [alt]`: move, press, and release, holding the
 //!   modifiers.
+//! - `rightclick X Y [shift] [ctrl] [alt]`: the same with the secondary button.
 //! - `key NAME down|up`: shift, ctrl, alt, escape, enter, delete, up, down,
 //!   left, right, tab, backspace, space, apostrophe, equal, minus,
 //!   bracketleft, bracketright, f12, a letter, or a digit.
@@ -180,9 +181,9 @@ fn run_script(driver: &mut wayland::Driver, path: &std::path::Path, child: &mut 
 fn execute(driver: &mut wayland::Driver, command: Command) -> Result<()> {
     match command {
         Command::Move { x, y } => driver.move_to(x, y),
-        Command::Button { pressed } => driver.button(pressed),
+        Command::Button { pressed } => driver.button(pressed, false),
         Command::Scroll(notches) => driver.scroll(notches),
-        Command::Click { x, y, mods } => {
+        Command::Click { x, y, mods, right } => {
             let held: Vec<Key> = [(mods.shift, Key::Shift), (mods.ctrl, Key::Ctrl), (mods.alt, Key::Alt)]
                 .into_iter()
                 .filter_map(|(on, key)| on.then_some(key))
@@ -191,8 +192,8 @@ fn execute(driver: &mut wayland::Driver, command: Command) -> Result<()> {
                 driver.key(key, true)?;
             }
             driver.move_to(x, y)?;
-            driver.button(true)?;
-            driver.button(false)?;
+            driver.button(true, right)?;
+            driver.button(false, right)?;
             for &key in held.iter().rev() {
                 driver.key(key, false)?;
             }
