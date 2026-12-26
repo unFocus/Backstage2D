@@ -12,10 +12,11 @@
 use crate::context_menu;
 use crate::delete_key::DeleteKey;
 use crate::layers::{Layers, LayersModel, LayersMsg, LayersOutput};
+use crate::properties::commit_typing;
 use crate::tree::{subtree, visible_rows};
 use backstage_core::eval::clock::local_time;
 use backstage_core::{
-    AnimId, Animation, CompId, EditorPrefs, LoopMode, NodeId, Project, Repeat, Time, TimeGrid,
+    AnimId, Animation, CompId, EditorPrefs, LoopMode, NodeId, Project, Property, Repeat, Time, TimeGrid,
 };
 use backstage_edit::{KeyAt, limited_move, locked_nodes};
 use backstage_protocol::ToStage;
@@ -45,11 +46,13 @@ const KEY_REACH: f64 = 6.0;
 /// How far the pointer goes before a pressed key moves.
 const DRAG_START: f64 = 3.0;
 
-/// A node's row: its keys in the shown animation. Rows match the
-/// outliner's one for one.
+/// A node's row, or one of its properties': its keys in the shown animation.
+/// Rows match the outliner's one for one.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
     pub node: NodeId,
+    /// Only this property's keys.
+    pub property: Option<Property>,
     /// Times with a key on any of the node's tracks, ascending, no
     /// duplicates. A collapsed row has its whole subtree's keys.
     pub keys: Vec<Time>,
@@ -126,23 +129,22 @@ impl TimelineModel {
             model.looping = anim.looping;
         }
 
-        for row in visible_rows(comp, expanded) {
+        // Property rows go with the key area.
+        let keyed = anim.map(|(_, a)| a).filter(|_| !prefs.hide_keys);
+        for row in visible_rows(comp, keyed, expanded) {
+            let summary = row.has_children && !row.expanded;
             // A collapsed row stands for its whole subtree.
-            let nodes = if row.has_children && !row.expanded {
-                subtree(comp, row.node)
-            } else {
-                BTreeSet::from([row.node])
-            };
+            let nodes = if summary { subtree(comp, row.node) } else { BTreeSet::from([row.node]) };
             let each: Vec<KeyAt> = anim
                 .iter()
                 .flat_map(|(_, a)| &a.tracks)
-                .filter(|t| nodes.contains(&t.node))
+                .filter(|t| nodes.contains(&t.node) && row.property.is_none_or(|p| p == t.property))
                 .flat_map(|t| t.keys.iter().map(|k| KeyAt::of(t, k.at)))
                 .collect();
             let mut keys: Vec<Time> = each.iter().map(|k| k.at).collect();
             keys.sort();
             keys.dedup();
-            model.rows.push(Row { node: row.node, keys, each, summary: row.has_children && !row.expanded });
+            model.rows.push(Row { node: row.node, property: row.property, keys, each, summary });
         }
         model
     }
@@ -512,7 +514,13 @@ pub struct TimelineWidgets {
 fn scrub_on(area: &gtk::DrawingArea, sender: &ComponentSender<Timeline>) {
     let drag = gtk::GestureDrag::new();
     let s = sender.clone();
-    drag.connect_drag_begin(move |_, x, _| s.input(TimelineMsg::ScrubAt(x)));
+    drag.connect_drag_begin(move |g, x, _| {
+        // A number being typed commits, at the time it was typed for.
+        if let Some(ruler) = g.widget() {
+            commit_typing(&ruler);
+        }
+        s.input(TimelineMsg::ScrubAt(x));
+    });
     let s = sender.clone();
     drag.connect_drag_update(move |g, dx, _| {
         if let Some((x, _)) = g.start_point() {
@@ -527,6 +535,10 @@ fn drag_on(area: &gtk::DrawingArea, sender: &ComponentSender<Timeline>) {
     let drag = gtk::GestureDrag::new();
     let s = sender.clone();
     drag.connect_drag_begin(move |g, x, y| {
+        // As the ruler does.
+        if let Some(area) = g.widget() {
+            commit_typing(&area);
+        }
         let shift = g.current_event_state().contains(gtk::gdk::ModifierType::SHIFT_MASK);
         s.input(TimelineMsg::Press { x, y, shift });
     });
@@ -1118,7 +1130,7 @@ fn draw_keys(
     }
 
     for (row, &(y, h)) in model.rows.iter().zip(spans) {
-        if model.selected.contains(&row.node) {
+        if row.property.is_none() && model.selected.contains(&row.node) {
             cr.set_source_rgba(0.25, 0.45, 0.8, 0.45);
             cr.rectangle(0.0, y, width, h);
             cr.fill()?;
@@ -1303,7 +1315,7 @@ mod tests {
             Some(STAGE_MAIN),
             &BTreeSet::from([GROUP]),
         );
-        let rows = visible_rows(comp, &BTreeSet::from([GROUP]));
+        let rows = visible_rows(comp, comp.animations.get(&STAGE_MAIN), &BTreeSet::from([GROUP]));
         assert_eq!(
             open.rows.iter().map(|r| (r.node, r.summary)).collect::<Vec<_>>(),
             rows.iter().map(|r| (r.node, r.has_children && !r.expanded)).collect::<Vec<_>>(),
@@ -1333,6 +1345,29 @@ mod tests {
         assert_eq!(closed.rows.len(), 3);
         assert_eq!((closed.rows[0].node, closed.rows[0].summary), (GROUP, true));
         assert_eq!(closed.rows[0].keys, [secs(1, 2)]);
+    }
+
+    #[test]
+    fn a_propertys_row_has_only_its_keys_and_goes_with_the_key_area() {
+        use backstage_core::{Key, Property, Track, Value};
+        let mut project = sample::bounce();
+        let stage = project.compositions.get_mut(&STAGE).unwrap();
+        let animation = stage.animations.get_mut(&STAGE_MAIN).unwrap();
+        let key = Key::new(secs(1, 1), Value::Number(0.5), Default::default());
+        animation.tracks.push(Track { node: SYNCED_BALL, property: Property::Opacity, keys: vec![key] });
+        let x = animation.track(SYNCED_BALL, Property::X).unwrap().keys.len();
+        let build = |hide_keys| {
+            let prefs = EditorPrefs { hide_keys, ..EditorPrefs::default() };
+            TimelineModel::build(&project, &prefs, STAGE, Some(STAGE_MAIN), &BTreeSet::from([SYNCED_BALL]))
+        };
+        let rows: Vec<_> = build(false)
+            .rows
+            .into_iter()
+            .filter(|r| r.node == SYNCED_BALL)
+            .map(|r| (r.property, r.each.len()))
+            .collect();
+        assert_eq!(rows, [(None, x + 1), (Some(Property::X), x), (Some(Property::Opacity), 1)]);
+        assert!(build(true).rows.iter().all(|r| r.property.is_none()));
     }
 
     #[test]
@@ -1439,6 +1474,7 @@ mod tests {
         let key = |node, property, at| KeyAt { node, property, at: Time::from_secs(at) };
         let row = |node, each: &[KeyAt]| Row {
             node,
+            property: None,
             keys: each.iter().map(|k| k.at).collect::<BTreeSet<_>>().into_iter().collect(),
             each: each.to_vec(),
             summary: false,

@@ -13,7 +13,7 @@ changing anything architectural.
   stage mirrors it.
 - ADR 0006: on-stage drags are stage gestures. They preview on a copy, and
   the stage commits one command. Animated properties get keys at the
-  playhead. The Points tool's drags work the same way; the points selected
+  playhead, and so do edits in Properties. The Points tool's drags work the same way; the points selected
   are stage state (its 2026-12-22 addendum).
 - ADR 0007: published movies (`.bs2m`) are deflated RON in a versioned
   container, without editor-only data. Revisit before shipping output.
@@ -254,7 +254,7 @@ What the runtime does is in the specs: [game runtime](docs/specs/game-runtime.md
   selection change, or document swap.
 - Panel edits go through pure helpers that return `Option<Entry>`, with
   `None` when nothing would change, so refreshing widgets never submits an
-  edit (`properties::rest_edit`, `layers::flags_edit`, …).
+  edit (`properties::settings_edit`, `layers::flags_edit`, …).
 - Panels work on the **edited composition** (the end of the breadcrumb,
   `App::edited()`), never on `project.home()` directly.
 

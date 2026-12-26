@@ -278,3 +278,18 @@ selection it isn't told of them, and the protocol doesn't change.
   command is for what was picked when it was asked for. The timeline shows a
   pick at once, and scrubbing doesn't wait. If a commit takes a key that's
   being dragged, the drag ends and the others go back.
+
+## Addendum (2026-12-26): an edit in Properties carries its playhead
+Properties shows keyed values at the playhead (EP-11), and the playhead can
+move between an edit being made and being carried out: its edits wait for the
+stage like the others, but scrubbing and playback don't.
+- **Each edit names the playhead its field showed,** and the key goes there.
+  Pressing the timeline takes the focus from a field first, so a number
+  typed before a scrub is for the time it was typed at.
+- **Editing stops playback.** A keyed field that takes the focus, or a ◆
+  that's pressed, stops it at the moment shown. Otherwise the field would
+  change under the user.
+- **◆ asks for what its button showed,** a key added or removed, rather than
+  the other of whatever is there by then. A number typed and then ◆ pressed
+  makes one key with that number: the edit makes it, and adding it again does
+  nothing.

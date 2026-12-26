@@ -227,7 +227,10 @@ impl SimpleComponent for Layers {
                     let _ = sender.output(LayersOutput::Enter(comp));
                 }
             }
-            LayersMsg::StartRename(i) => self.renaming = i.filter(|i| *i < self.model.rows.len()),
+            LayersMsg::StartRename(i) => {
+                let names_node = |i: &usize| self.model.rows.get(*i).is_some_and(|r| r.property.is_none());
+                self.renaming = i.filter(names_node);
+            }
             LayersMsg::CommitRename(name) => {
                 // Enter, then the focus leaving, both commit: only the first counts.
                 if let Some(row) = self.renaming.take().and_then(|i| self.model.rows.get(i)) {
@@ -255,12 +258,19 @@ impl SimpleComponent for Layers {
             }
             for (i, row) in self.model.rows.iter().enumerate() {
                 w.list.append(&row_widget(i, row, self.renaming == Some(i), &sender));
+                // A click on a property's row selects its node instead.
+                if row.property.is_some()
+                    && let Some(line) = w.list.row_at_index(i as i32)
+                {
+                    line.set_selectable(false);
+                }
             }
             w.built = Some(key);
             (self.rebuilt)();
         }
         let primary = self.model.selected.last().copied();
-        let selected = primary.and_then(|n| self.model.rows.iter().position(|r| r.node == n));
+        let selected =
+            primary.and_then(|n| self.model.rows.iter().position(|r| r.node == n && r.property.is_none()));
         match selected.and_then(|i| w.list.row_at_index(i as i32)) {
             Some(row) => w.list.select_row(Some(&row)),
             None => w.list.unselect_all(),
@@ -282,8 +292,8 @@ pub fn menu_picks(selected: &[NodeId], node: Option<NodeId>) -> bool {
     node.map_or(!selected.is_empty(), |n| !selected.contains(&n))
 }
 
-/// One row: indentation, an expander (if it has children), and the name,
-/// or an entry while renaming.
+/// One row: indentation, an expander (if it has something to show), and the
+/// name, or an entry while renaming. A property's row is only its name.
 fn row_widget(i: usize, row: &TreeRow, renaming: bool, sender: &ComponentSender<Layers>) -> gtk::Box {
     let line = gtk::Box::new(gtk::Orientation::Horizontal, 2);
     line.set_margin_start(4 + row.depth as i32 * 14);
@@ -294,7 +304,7 @@ fn row_widget(i: usize, row: &TreeRow, renaming: bool, sender: &ComponentSender<
     // A fixed-width slot, so names line up whether or not there's an expander.
     let slot = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     slot.set_size_request(EXPANDER_W, -1);
-    if row.has_children {
+    if row.expands {
         let icon = if row.expanded { "pan-down-symbolic" } else { "pan-end-symbolic" };
         let expander = gtk::Image::from_icon_name(icon);
         expander.set_halign(gtk::Align::Center);
@@ -349,6 +359,11 @@ fn row_widget(i: usize, row: &TreeRow, renaming: bool, sender: &ComponentSender<
         let enters = row.enters.is_some();
         if enters {
             name.set_tooltip_text(Some("Double-click to edit its composition (F2 to rename)"));
+        }
+        if row.property.is_some() {
+            name.add_css_class("backstage-property-row");
+            line.append(&name);
+            return line;
         }
         let click = gtk::GestureClick::new();
         let s = sender.clone();

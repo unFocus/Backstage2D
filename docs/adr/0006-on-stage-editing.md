@@ -230,8 +230,8 @@ selected.
 - `backstage_edit` (`At`, `set_values`, `move_nodes`) is the shared
   home for direct-manipulation edits. Step 5's handles will add rotate and
   scale there.
-- The editor's Properties panel still edits rest values. Switching it to
-  `set_values`, so it also keys animated properties, is a small follow-up.
+- The editor's Properties panel edits through `set_values` too, so it keys
+  animated properties as a drag does (since 2026-12-26; see the addendum).
 - Projects are cloned once per drag. If documents grow large enough for
   that to matter, the preview can switch to applying and undoing commands
   on the document itself.
@@ -322,3 +322,21 @@ one entry of commands that exist already, so it undoes exactly.
 - **A see-through fill cuts nothing in Merge,** since it hides nothing.
 - **It grows the topmost match,** where Union grows the lowest: the new shape
   was drawn on top, so its place should change as little as possible.
+
+## Addendum (2026-12-26): Properties edits at the playhead too
+Properties showed and edited rest values, even of a keyed property, so an edit
+could change nothing on the stage. It now follows this ADR's rule for where
+values go (EP-11).
+
+- **What's shown is what's edited:** a keyed property's value at the playhead,
+  sampled by the editor (`At::props`), or any other's rest value.
+- **◆ is what starts a track.** `set_values` still never does: an edit of a
+  property without keys is an edit of its rest value. `key_here` adds a key
+  with the value shown, so adding one never moves anything.
+- **A key added by ◆ takes the ease of the key before it,** unlike one made by
+  an edit or a drag, which is linear. It marks a moment of a motion that's
+  there already, which a linear key in a held stretch would change. An eased
+  stretch is still reshaped a little, being two curves then.
+- **A keyed property's rest value has no field.** It shows only when no
+  animation keys the property, so a second field for each would mostly
+  confuse. ◆'s tooltip says it, and its menu sets it from the playhead.

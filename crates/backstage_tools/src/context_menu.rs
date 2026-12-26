@@ -8,7 +8,7 @@ use crate::keys::{self, KeyEdit, PickedKeys};
 use crate::layers::{self, Flag};
 use crate::library;
 use crate::properties;
-use backstage_core::{CompId, MaterialId, NodeId, NodeKind, Project};
+use backstage_core::{CompId, MaterialId, NodeId, NodeKind, Project, Property};
 use backstage_edit::{self as edit, At, Restack};
 use gtk::{gdk, gio, glib, graphene, prelude::*};
 use relm4::gtk;
@@ -28,6 +28,13 @@ pub enum Do {
     Flag(Flag),
     /// To the picked keys.
     Keys(KeyEdit),
+    /// Give a keyed property the value it has at the playhead as its rest
+    /// value.
+    RestFromHere {
+        node: NodeId,
+        property: Property,
+        at: At,
+    },
     ZoomFit,
     NewMaterial,
     RemoveMaterial(MaterialId),
@@ -167,6 +174,19 @@ pub fn keys_menu(project: &Project, comp: CompId, picked: &PickedKeys, ready: bo
     };
     let delete = Item { accel: Some("Delete".into()), ..listed(&keys::DELETE) };
     vec![keys::EASES.iter().map(listed).collect(), vec![delete]]
+}
+
+/// The menu of a keyed property's ◆ in Properties.
+pub fn property_menu(
+    project: &Project,
+    comp: CompId,
+    at: At,
+    node: NodeId,
+    property: Property,
+    ready: bool,
+) -> Vec<Vec<Item>> {
+    let does = edit::rest_from_here(project, comp, &at, node, property).is_ok();
+    vec![vec![item("Use as Rest Value", Do::RestFromHere { node, property, at }, ready && does)]]
 }
 
 /// Calls `f` with where `widget` was pressed with the secondary button.

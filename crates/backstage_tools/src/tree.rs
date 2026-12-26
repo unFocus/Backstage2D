@@ -2,18 +2,22 @@
 //! outliner and its keys so both always show the same rows. Which nodes are
 //! expanded is editor session state, not part of the document.
 
-use backstage_core::{CompId, Composition, NodeFlags, NodeId, NodeKind, editor};
-use std::collections::BTreeSet;
+use backstage_core::{Animation, CompId, Composition, NodeFlags, NodeId, NodeKind, Property, editor};
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TreeRow {
     pub node: NodeId,
+    /// A row for one of the node's keyed properties, under the node's own.
+    pub property: Option<Property>,
     pub name: String,
     /// 0 for the root node's children.
     pub depth: usize,
-    /// Has children of its own, so it gets an expander. (An instance's
-    /// content is another composition; entering it is a separate step.)
+    /// Has children of its own. (An instance's content is another
+    /// composition; entering it is a separate step.)
     pub has_children: bool,
+    /// Has children or keyed properties to show, so it gets an expander.
+    pub expands: bool,
     pub expanded: bool,
     /// The node's own hide/lock/outline flags.
     pub flags: NodeFlags,
@@ -25,8 +29,17 @@ pub struct TreeRow {
 
 /// The rows to show: depth first in child order below the root node,
 /// descending only into expanded nodes. IDs in `expanded` that aren't in
-/// the composition are ignored.
-pub fn visible_rows(comp: &Composition, expanded: &BTreeSet<NodeId>) -> Vec<TreeRow> {
+/// the composition are ignored. An expanded node's properties that `anim`
+/// keys come first, a row each.
+pub fn visible_rows(
+    comp: &Composition,
+    anim: Option<&Animation>,
+    expanded: &BTreeSet<NodeId>,
+) -> Vec<TreeRow> {
+    let mut keyed: BTreeMap<NodeId, BTreeSet<Property>> = BTreeMap::new();
+    for track in anim.iter().flat_map(|a| &a.tracks) {
+        keyed.entry(track.node).or_default().insert(track.property);
+    }
     let effective = editor::effective(comp);
     let mut rows = Vec::new();
     let mut stack: Vec<(NodeId, usize)> = comp
@@ -36,12 +49,15 @@ pub fn visible_rows(comp: &Composition, expanded: &BTreeSet<NodeId>) -> Vec<Tree
     while let Some((id, depth)) = stack.pop() {
         let Some(node) = comp.nodes.get(&id) else { continue };
         let has_children = !node.children.is_empty();
-        let open = has_children && expanded.contains(&id);
-        rows.push(TreeRow {
+        let expands = has_children || keyed.contains_key(&id);
+        let open = expands && expanded.contains(&id);
+        let row = TreeRow {
             node: id,
+            property: None,
             name: node.name.clone(),
             depth,
             has_children,
+            expands,
             expanded: open,
             flags: node.editor,
             effective: effective.get(&id).copied().unwrap_or_default(),
@@ -49,7 +65,20 @@ pub fn visible_rows(comp: &Composition, expanded: &BTreeSet<NodeId>) -> Vec<Tree
                 NodeKind::Instance(i) => Some(i.comp),
                 _ => None,
             },
+        };
+        let properties = keyed.get(&id).filter(|_| open).into_iter().flatten().map(|&property| TreeRow {
+            property: Some(property),
+            name: crate::properties::label_of(property).trim_end_matches(" °").to_owned(),
+            depth: depth + 1,
+            has_children: false,
+            expands: false,
+            expanded: false,
+            enters: None,
+            ..row.clone()
         });
+        let properties: Vec<TreeRow> = properties.collect();
+        rows.push(row);
+        rows.extend(properties);
         if open {
             stack.extend(node.children.iter().rev().map(|&c| (c, depth + 1)));
         }
@@ -57,7 +86,8 @@ pub fn visible_rows(comp: &Composition, expanded: &BTreeSet<NodeId>) -> Vec<Tree
     rows
 }
 
-/// Every node that can be expanded: the starting state for a document.
+/// Every node with children: what a document starts with expanded. The others
+/// start with their keyed properties folded away.
 pub fn expandable(comp: &Composition) -> BTreeSet<NodeId> {
     comp.nodes
         .iter()
@@ -84,7 +114,7 @@ pub fn subtree(comp: &Composition, node: NodeId) -> BTreeSet<NodeId> {
 pub(crate) mod tests {
     use super::*;
     use backstage_core::sample::{self, ids::*};
-    use backstage_core::{Node, NodeKind, Project};
+    use backstage_core::{Node, NodeKind, Project, Track};
 
     pub const GROUP: NodeId = NodeId::from_raw(0x5747_1999);
 
@@ -108,7 +138,7 @@ pub(crate) mod tests {
     fn the_samples_top_level_nodes_have_no_expanders() {
         let project = sample::bounce();
         let comp = &project.compositions[&STAGE];
-        let rows = visible_rows(comp, &expandable(comp));
+        let rows = visible_rows(comp, None, &expandable(comp));
         assert_eq!(
             summary(&rows),
             [
@@ -131,7 +161,7 @@ pub(crate) mod tests {
         let comp = &project.compositions[&STAGE];
         assert_eq!(expandable(comp), BTreeSet::from([GROUP]));
 
-        let open = visible_rows(comp, &BTreeSet::from([GROUP]));
+        let open = visible_rows(comp, None, &BTreeSet::from([GROUP]));
         assert_eq!(
             summary(&open),
             [
@@ -142,13 +172,49 @@ pub(crate) mod tests {
                 (SYNCED_BALL, 0, false, false)
             ]
         );
-        let closed = visible_rows(comp, &BTreeSet::new());
+        let closed = visible_rows(comp, None, &BTreeSet::new());
         assert_eq!(
             summary(&closed),
             [(GROUP, 0, true, false), (FREE_BALL, 0, false, false), (SYNCED_BALL, 0, false, false)]
         );
         let stale = BTreeSet::from([GROUP, NodeId::from_raw(1), GROUND]);
-        assert_eq!(visible_rows(comp, &stale), open, "unknown or childless IDs change nothing");
+        assert_eq!(visible_rows(comp, None, &stale), open, "unknown or childless IDs change nothing");
+    }
+
+    #[test]
+    fn an_expanded_nodes_keyed_properties_have_rows() {
+        let mut project = grouped();
+        let stage = project.compositions.get_mut(&STAGE).unwrap();
+        let animation = stage.animations.get_mut(&STAGE_MAIN).unwrap();
+        animation.tracks.push(Track { node: GROUP, property: Property::Opacity, keys: Vec::new() });
+        animation.tracks.push(Track { node: GROUP, property: Property::Y, keys: Vec::new() });
+        let comp = &project.compositions[&STAGE];
+        let rows = |expanded: &[NodeId]| -> Vec<(NodeId, Option<Property>, usize, bool)> {
+            visible_rows(comp, comp.animations.get(&STAGE_MAIN), &expanded.iter().copied().collect())
+                .iter()
+                .map(|r| (r.node, r.property, r.depth, r.expands))
+                .collect()
+        };
+        assert_eq!(
+            rows(&[GROUP, SYNCED_BALL, FREE_BALL]),
+            [
+                (GROUP, None, 0, true),
+                (GROUP, Some(Property::Y), 1, false),
+                (GROUP, Some(Property::Opacity), 1, false),
+                (GROUND, None, 1, false),
+                (EYES, None, 1, false),
+                (FREE_BALL, None, 0, false),
+                (SYNCED_BALL, None, 0, true),
+                (SYNCED_BALL, Some(Property::X), 1, false),
+            ],
+            "a group's come before its children"
+        );
+        assert_eq!(
+            rows(&[]),
+            [(GROUP, None, 0, true), (FREE_BALL, None, 0, false), (SYNCED_BALL, None, 0, true)],
+            "folded, they can still be opened"
+        );
+        assert!(!expandable(comp).contains(&SYNCED_BALL), "only what has children starts open");
     }
 
     #[test]
@@ -157,7 +223,7 @@ pub(crate) mod tests {
         let stage = project.compositions.get_mut(&STAGE).unwrap();
         stage.nodes.get_mut(&GROUP).unwrap().editor.locked = true;
         let comp = &project.compositions[&STAGE];
-        let rows = visible_rows(comp, &BTreeSet::from([GROUP]));
+        let rows = visible_rows(comp, None, &BTreeSet::from([GROUP]));
         let ground = rows.iter().find(|r| r.node == GROUND).unwrap();
         assert!(!ground.flags.locked && ground.effective.locked, "inherited from the group");
         let ball = rows.iter().find(|r| r.node == FREE_BALL).unwrap();

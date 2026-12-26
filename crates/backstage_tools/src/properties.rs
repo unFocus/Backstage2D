@@ -1,34 +1,37 @@
-//! The properties panel: the selected node's rest values, or the document
+//! The properties panel: the selected node's properties, or the document
 //! settings when nothing is selected. Every change goes out as an entry
-//! (`SetRest`, `RenameNode`, `SetSettings`), so it's undoable and autosaved
-//! like any edit.
+//! (`SetKey`, `SetRest`, `RenameNode`, `SetSettings`), so it's undoable and
+//! autosaved like any edit.
 //!
-//! Rest values are what a node shows when no animation keys the property.
-//! Properties the shown animation keys are marked; editing them here
-//! changes the rest value, not the keys.
+//! A property the shown animation keys shows its value at the playhead, and
+//! editing it sets a key there, as a drag on the stage does
+//! (`backstage_edit::set_values`). The others show and edit the rest value,
+//! which a node has when no animation keys the property. Each property's ◆
+//! adds or removes its key at the playhead.
 //!
 //! The model and the edit helpers are plain data, tested without GTK. The
 //! [`Properties`] component shows them and reports changes to the app.
 
+use crate::context_menu;
 use crate::paint::{
     self, CAPS, END_DIGITS, End, JOINS, OFFSET_DIGITS, PaintEdit, PaintKind, PaintSlot, Part, PathView,
     STROKE_DIGITS,
 };
 use crate::relief::{Measure, ReliefEdit, ReliefKind, ReliefSlot};
 use backstage_core::{
-    AnimId, BlendMode, Bloom, Color, CompId, EditorPrefs, Glass, Light, Lighting, LineJoin, Material,
+    BlendMode, Bloom, Color, CompId, Composition, EditorPrefs, Glass, Light, Lighting, LineJoin, Material,
     MaterialId, NodeId, NodeKind, Project, ProjectSettings, Property, Props, PublishSettings, StateId, Value,
 };
-use backstage_edit::{Command, Entry};
+use backstage_edit::{At, Command, Entry};
 use gtk::{gdk, glib, prelude::*};
 use relm4::prelude::*;
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
-/// The node properties the panel edits, in display order. Color transforms
-/// and time offsets come later.
-pub const FIELDS: [Property; 13] = [
+/// The node properties the panel edits, in display order. Time offsets come
+/// later.
+pub const FIELDS: [Property; 15] = [
     Property::X,
     Property::Y,
     Property::Rotation,
@@ -39,6 +42,8 @@ pub const FIELDS: [Property; 13] = [
     Property::PivotX,
     Property::PivotY,
     Property::Opacity,
+    Property::ColorMultiply,
+    Property::ColorAdd,
     Property::Visible,
     Property::Blend,
     Property::Drawing,
@@ -74,7 +79,7 @@ pub fn blend_index(mode: BlendMode) -> usize {
 #[derive(Debug, Clone, PartialEq)]
 pub enum PropertiesModel {
     Document(DocumentView),
-    Node(NodeView),
+    Node(Box<NodeView>),
     /// A material picked in the Library.
     Material(MaterialView),
 }
@@ -364,18 +369,60 @@ pub fn scene_lighting_edit(project: &Project, scene: StateId, own: bool) -> Opti
     (current.is_some() != own).then_some(Entry::Do(Command::SetSceneLighting { scene, lighting }))
 }
 
+/// What the fields show at a playhead: a keyed property's value there, and
+/// any other's rest value.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Values {
+    pub at: At,
+    pub props: Props,
+    /// The properties the shown animation keys, and whether each has a key
+    /// at the playhead.
+    pub keyed: BTreeMap<Property, bool>,
+}
+
+impl Values {
+    pub fn build(comp: &Composition, at: At, node: NodeId) -> Option<Self> {
+        let props = at.props(comp, node)?;
+        let keyed = at.animation(comp).map_or_else(BTreeMap::new, |(_, animation)| {
+            let local = at.local(animation);
+            let tracks = animation.tracks.iter().filter(|t| t.node == node);
+            tracks.map(|t| (t.property, t.keys.iter().any(|k| k.at == local))).collect()
+        });
+        Some(Self { at, props, keyed })
+    }
+
+    /// What `property`'s ◆ button shows.
+    fn key(&self, property: Property) -> KeyMark {
+        match self.keyed.get(&property) {
+            None => KeyMark::None,
+            Some(false) => KeyMark::Elsewhere,
+            Some(true) => KeyMark::Here,
+        }
+    }
+}
+
+/// Where a property has keys in the shown animation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KeyMark {
+    None,
+    /// Not at the playhead.
+    Elsewhere,
+    Here,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct NodeView {
     pub id: NodeId,
     pub name: String,
     /// "Shape", "Instance of Ball", …
     pub kind: String,
-    pub props: Props,
+    /// Its rest values.
+    pub rest: Props,
+    pub values: Values,
     /// Which of [`FIELDS`] apply to this node.
     pub fields: Vec<Property>,
-    /// Properties the shown animation keys on this node.
-    pub animated: BTreeSet<Property>,
-    /// The shown animation's name, for the "keyed in" note.
+    /// The shown animation's name, for the ◆ buttons. `None`: there's nothing
+    /// to key.
     pub animation: Option<String>,
     /// Number of drawings, for flipbooks.
     pub drawings: u32,
@@ -457,15 +504,14 @@ impl PropertiesModel {
     /// The material picked in the Library (`inspected`), else the selected
     /// node of `comp`, else the document settings if nothing (or a node
     /// that no longer exists) is selected. `name` is the document's display
-    /// name and `prefs` the editor's; `anim` is the animation the timeline
-    /// shows.
+    /// name and `prefs` the editor's; `at` is the playhead.
     pub fn build(
         project: &Project,
         name: &str,
         prefs: &EditorPrefs,
         comp: CompId,
         selection: Option<NodeId>,
-        anim: Option<AnimId>,
+        at: At,
         inspected: Option<MaterialId>,
     ) -> Self {
         if let Some(view) = inspected.and_then(|id| MaterialView::build(project, id)) {
@@ -498,20 +544,15 @@ impl PropertiesModel {
             NodeKind::Mask => "Mask".to_owned(),
             NodeKind::Light(_) => "Light".to_owned(),
         };
-        let anim = anim.and_then(|a| comp.animations.get(&a));
-        PropertiesModel::Node(NodeView {
+        let Some(values) = Values::build(comp, at, id) else { return document() };
+        PropertiesModel::Node(Box::new(NodeView {
             id,
             name: node.name.clone(),
             kind,
-            props: node.rest,
+            rest: node.rest,
+            values,
             fields: FIELDS.into_iter().filter(|p| p.applies_to(&node.kind)).collect(),
-            animated: anim
-                .iter()
-                .flat_map(|a| &a.tracks)
-                .filter(|t| t.node == id)
-                .map(|t| t.property)
-                .collect(),
-            animation: anim.map(|a| a.name.clone()),
+            animation: at.animation(comp).map(|(_, a)| a.name.clone()),
             drawings: match &node.kind {
                 NodeKind::Flipbook(drawings) => drawings.len() as u32,
                 _ => 0,
@@ -521,23 +562,35 @@ impl PropertiesModel {
             paint: PaintSlot::build(&node.kind),
             relief: ReliefSlot::build(project, comp_id, &node.kind),
             light: LightSlot::build(project, comp_id, &node.kind),
-        })
+        }))
     }
 }
 
-/// A `SetRest` changing one property of `node`, or `None` if it already
-/// has that value (or the node doesn't exist).
-pub fn rest_edit(
-    project: &Project,
-    comp: CompId,
-    node: NodeId,
-    property: Property,
-    value: Value,
-) -> Option<Entry> {
-    let current = project.compositions.get(&comp)?.nodes.get(&node)?.rest;
-    let mut rest = current;
-    rest.set(property, value);
-    (rest != current).then_some(Entry::Do(Command::SetRest { comp, node, rest }))
+/// A colour transform's channels as the panel shows them: a colour, and how
+/// many times brighter it is, for what a colour alone can't show.
+fn split_color(value: [f32; 4]) -> (Color, f32) {
+    let [r, g, b, _] = value;
+    let strength = r.max(g).max(b).max(1.0);
+    let part = |v: f32| (v / strength).clamp(0.0, 1.0);
+    (Color { r: part(r), g: part(g), b: part(b), a: 1.0 }, strength)
+}
+
+/// `value` with this colour, as bright as it was. Its alpha stays.
+fn with_color(value: [f32; 4], color: Color) -> [f32; 4] {
+    let (_, strength) = split_color(value);
+    [color.r * strength, color.g * strength, color.b * strength, value[3]]
+}
+
+/// `value` with its brightest channel at `strength`. Black has nothing to
+/// brighten.
+fn with_strength(value: [f32; 4], strength: f32) -> [f32; 4] {
+    let [r, g, b, a] = value;
+    let brightest = r.max(g).max(b);
+    if brightest <= 0.0 {
+        return value;
+    }
+    let by = strength / brightest;
+    [r * by, g * by, b * by, a]
 }
 
 /// A `RenameNode`, or `None` if the name is empty or unchanged.
@@ -587,12 +640,15 @@ struct NumberSpec {
     digits: u32,
 }
 
-fn label_of(p: Property) -> &'static str {
+pub(crate) fn label_of(p: Property) -> &'static str {
     match number_spec(p) {
         Some(spec) => spec.label,
         None => match p {
             Property::Visible => "Visible",
             Property::Blend => "Blend",
+            Property::ColorMultiply => "Multiply",
+            Property::ColorAdd => "Add",
+            Property::TimeOffset => "Time offset",
             _ => "?",
         },
     }
@@ -620,13 +676,31 @@ enum Field {
     Number(gtk::SpinButton),
     Switch(gtk::Switch),
     Blend(gtk::DropDown),
+    /// A colour and its strength, side by side in `row`.
+    Color {
+        row: gtk::Box,
+        color: gtk::ColorDialogButton,
+        strength: gtk::SpinButton,
+    },
+}
+
+impl Field {
+    fn widget(&self) -> &gtk::Widget {
+        match self {
+            Field::Number(w) => w.upcast_ref(),
+            Field::Switch(w) => w.upcast_ref(),
+            Field::Blend(w) => w.upcast_ref(),
+            Field::Color { row, .. } => row.upcast_ref(),
+        }
+    }
 }
 
 /// One row of the node page.
 struct FieldRow {
     label: gtk::Label,
     field: Field,
-    keyed: gtk::Label,
+    /// Adds or removes the property's key at the playhead.
+    key: gtk::Button,
 }
 
 pub struct Properties {
@@ -640,14 +714,33 @@ pub struct Properties {
     /// Set while the widgets are being set from the model, so lists that
     /// change their entries aren't taken for picks.
     quiet: Rc<Cell<bool>>,
+    /// Only the values changed, as they do on every frame of playback: the
+    /// view leaves the rest of the page alone.
+    values_only: bool,
+}
+
+/// A colour field's half that changed.
+#[derive(Debug, Clone, Copy)]
+pub enum ColorPart {
+    Color(Color),
+    Strength(f64),
 }
 
 #[derive(Debug)]
 pub enum PropertiesMsg {
     /// Boxed: a model is far larger than any other message.
     SetModel(Box<PropertiesModel>),
+    /// The playhead moved, showing this node.
+    SetValues(NodeId, Values),
     /// A field's widget changed.
     Edited(Property, Value),
+    ColorEdited(Property, ColorPart),
+    /// A field took the focus.
+    Focused(Property),
+    /// A property's ◆ was pressed.
+    KeyClicked(Property),
+    /// The same with the secondary button, at this point of the window.
+    KeyMenu(Property, (f32, f32)),
     Renamed(String),
     SettingsEdited(ProjectSettings),
     GridEdited(GridEdit),
@@ -760,19 +853,73 @@ pub fn grid_edit(prefs: &EditorPrefs, edit: GridEdit) -> Option<EditorPrefs> {
 
 #[derive(Debug)]
 pub enum PropertiesOutput {
-    EditRest { node: NodeId, property: Property, value: Value },
-    Rename { node: NodeId, name: String },
+    /// Set the property's key at the playhead, or its rest value if it has
+    /// no keys. These three carry the playhead they were made at: it may have
+    /// moved on since.
+    EditValue {
+        node: NodeId,
+        property: Property,
+        value: Value,
+        at: At,
+    },
+    /// Add its key at the playhead (`on`), or remove the one there.
+    SetKeyed {
+        node: NodeId,
+        property: Property,
+        on: bool,
+        at: At,
+    },
+    KeyMenu {
+        node: NodeId,
+        property: Property,
+        at: At,
+        place: (f32, f32),
+    },
+    /// A keyed value is about to be edited as it was at this playhead: stop
+    /// playing there.
+    Hold(At),
+    Rename {
+        node: NodeId,
+        name: String,
+    },
     EditSettings(ProjectSettings),
     EditGrid(GridEdit),
-    EditPublish { title: Option<String>, output: Option<String> },
-    EditLighting { owner: LightingOwner, lighting: Option<Lighting> },
-    OwnLighting { scene: StateId, own: bool },
-    AssignMaterial { node: NodeId, material: Option<MaterialId> },
-    NewMaterialFor { node: NodeId },
-    EditMaterial { id: MaterialId, material: Material },
-    EditPaint { node: NodeId, path: usize, edit: PaintEdit },
-    EditRelief { node: NodeId, edit: ReliefEdit },
-    EditLight { node: NodeId, light: Light },
+    EditPublish {
+        title: Option<String>,
+        output: Option<String>,
+    },
+    EditLighting {
+        owner: LightingOwner,
+        lighting: Option<Lighting>,
+    },
+    OwnLighting {
+        scene: StateId,
+        own: bool,
+    },
+    AssignMaterial {
+        node: NodeId,
+        material: Option<MaterialId>,
+    },
+    NewMaterialFor {
+        node: NodeId,
+    },
+    EditMaterial {
+        id: MaterialId,
+        material: Material,
+    },
+    EditPaint {
+        node: NodeId,
+        path: usize,
+        edit: PaintEdit,
+    },
+    EditRelief {
+        node: NodeId,
+        edit: ReliefEdit,
+    },
+    EditLight {
+        node: NodeId,
+        light: Light,
+    },
 }
 
 pub struct PropertiesWidgets {
@@ -1872,6 +2019,142 @@ pub(crate) fn escape_leaves_fields() -> gtk::EventControllerKey {
     keys
 }
 
+/// Commits a number or name being typed before what `widget` is pressed for:
+/// it was typed for the playhead and the node as they were.
+pub(crate) fn commit_typing(widget: &impl IsA<gtk::Widget>) {
+    if widget.root().and_then(|r| r.focus()).is_some_and(|focus| focus.is::<gtk::Text>()) {
+        leave_field(widget);
+    }
+}
+
+/// Decimals a colour's strength shows.
+const STRENGTH_DIGITS: u32 = 2;
+
+/// A colour transform's field: Multiply or Add.
+fn color_field(p: Property, sender: &ComponentSender<Properties>, quiet: &Rc<Cell<bool>>) -> Field {
+    let color = gtk::ColorDialogButton::new(Some(gtk::ColorDialog::builder().with_alpha(false).build()));
+    color.set_tooltip_text(Some(if p == Property::ColorAdd {
+        "Added to the art's colours"
+    } else {
+        "Multiplies the art's colours: white leaves them as they are"
+    }));
+    let (s, q) = (sender.clone(), quiet.clone());
+    color.connect_rgba_notify(move |b| {
+        if !q.get() {
+            s.input(PropertiesMsg::ColorEdited(p, ColorPart::Color(from_rgba(b.rgba()))));
+        }
+    });
+    let strength = spin(1.0, 100.0, 0.05, STRENGTH_DIGITS);
+    strength.set_tooltip_text(Some("Strength: over 1 is brighter than a colour can be"));
+    let (s, q) = (sender.clone(), quiet.clone());
+    strength.connect_value_changed(move |w| {
+        if !q.get() {
+            s.input(PropertiesMsg::ColorEdited(p, ColorPart::Strength(w.value())));
+        }
+    });
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    row.append(&color);
+    row.append(&strength);
+    Field::Color { row, color, strength }
+}
+
+/// A property's ◆ button.
+fn key_button(p: Property, sender: &ComponentSender<Properties>) -> gtk::Button {
+    let key = gtk::Button::with_label("◇");
+    key.add_css_class("flat");
+    key.add_css_class("backstage-key");
+    key.set_valign(gtk::Align::Center);
+    // Enter still plays after a click.
+    key.set_focus_on_click(false);
+    let s = sender.clone();
+    key.connect_clicked(move |b| {
+        commit_typing(b);
+        s.input(PropertiesMsg::KeyClicked(p));
+    });
+    let (s, b) = (sender.clone(), key.clone());
+    context_menu::on_right_click(&key, move |x, y| {
+        commit_typing(&b);
+        s.input(PropertiesMsg::KeyMenu(p, context_menu::in_window(&b, x, y)));
+    });
+    key
+}
+
+/// What `p`'s ◆ says it's for.
+fn key_tooltip(p: Property, view: &NodeView) -> String {
+    let Some(anim) = &view.animation else {
+        return "Nothing to key: this composition has no animation".to_owned();
+    };
+    let press = match view.values.key(p) {
+        KeyMark::None => return format!("Key it here in “{anim}”"),
+        KeyMark::Elsewhere => "press to add a key here",
+        KeyMark::Here => "press to remove the key here",
+    };
+    let rest = value_text(p, view.rest.get(p));
+    format!("Keyed in “{anim}”: {press}.\nRest value, when no animation keys it: {rest}")
+}
+
+/// A value as the fields show it.
+fn value_text(p: Property, value: Value) -> String {
+    match value {
+        Value::Number(v) => {
+            let digits = number_spec(p).map_or(2, |s| s.digits) as usize;
+            format!("{v:.digits$}")
+        }
+        Value::Bool(on) => if on { "on" } else { "off" }.to_owned(),
+        Value::Blend(b) => format!("{b:?}"),
+        Value::Index(i) => i.to_string(),
+        Value::Rgba(v) => {
+            let (color, strength) = split_color(v);
+            let [r, g, b, _] = color.to_rgba8();
+            format!("#{r:02x}{g:02x}{b:02x} × {strength:.2}")
+        }
+        Value::Time(t) => format!("{:.2} s", t.as_secs_f64()),
+    }
+}
+
+/// Shows a node's properties and their keys.
+fn show_fields(rows: &BTreeMap<Property, FieldRow>, view: &NodeView) {
+    for (&p, row) in rows {
+        let shown = view.fields.contains(&p);
+        row.label.set_visible(shown);
+        let widget = row.field.widget();
+        widget.set_visible(shown);
+        widget.set_sensitive(!view.locked);
+        row.key.set_visible(shown);
+        if !shown {
+            continue;
+        }
+        row.key.set_sensitive(!view.locked && view.animation.is_some());
+        let mark = view.values.key(p);
+        row.key.set_label(if mark == KeyMark::Here { "◆" } else { "◇" });
+        // Always there to press, but only a keyed property's stands out.
+        row.key.set_opacity(if mark == KeyMark::None { 0.35 } else { 1.0 });
+        row.key.set_tooltip_text(Some(&key_tooltip(p, view)));
+        match (&row.field, view.values.props.get(p)) {
+            (Field::Number(spin), value) => {
+                if p == Property::Drawing {
+                    spin.set_range(0.0, view.drawings.saturating_sub(1) as f64);
+                }
+                let v = match value {
+                    Value::Number(v) => v as f64,
+                    Value::Index(i) => i as f64,
+                    _ => 0.0,
+                };
+                show_number(spin, v);
+            }
+            (Field::Switch(switch), Value::Bool(on)) => switch.set_active(on),
+            (Field::Blend(drop), Value::Blend(b)) => drop.set_selected(blend_index(b) as u32),
+            (Field::Color { color, strength, .. }, Value::Rgba(v)) => {
+                let (shown, by) = split_color(v);
+                show_color(color, shown);
+                show_number(strength, by as f64);
+                strength.set_sensitive(v[..3].iter().any(|&c| c > 0.0));
+            }
+            _ => {}
+        }
+    }
+}
+
 impl Properties {
     /// What the paint fields show for `node`: what was chosen for it,
     /// within what it has, else its first path and stops.
@@ -1930,6 +2213,7 @@ impl SimpleComponent for Properties {
             relief_layer: (None, 0),
             chosen_paint: Default::default(),
             quiet: Rc::default(),
+            values_only: false,
         };
 
         let heading = gtk::Label::new(Some("Properties"));
@@ -1978,6 +2262,7 @@ impl SimpleComponent for Properties {
                     });
                     Field::Blend(drop)
                 }
+                Property::ColorMultiply | Property::ColorAdd => color_field(p, &sender, &model.quiet),
                 _ => {
                     let spec = number_spec(p).expect("every other field is a number");
                     let spin = spin(spec.min, spec.max, spec.step, spec.digits);
@@ -1999,18 +2284,16 @@ impl SimpleComponent for Properties {
                 }
             };
             let label = key_label(label_of(p));
-            let keyed = gtk::Label::new(Some("◆"));
-            keyed.add_css_class("backstage-keyed");
-            let widget: &gtk::Widget = match &field {
-                Field::Number(w) => w.upcast_ref(),
-                Field::Switch(w) => w.upcast_ref(),
-                Field::Blend(w) => w.upcast_ref(),
-            };
+            let key = key_button(p, &sender);
+            let focus = gtk::EventControllerFocus::new();
+            let s = sender.clone();
+            focus.connect_enter(move |_| s.input(PropertiesMsg::Focused(p)));
+            field.widget().add_controller(focus);
             let row = i as i32 + 2;
             node_grid.attach(&label, 0, row, 1, 1);
-            node_grid.attach(widget, 1, row, 1, 1);
-            node_grid.attach(&keyed, 2, row, 1, 1);
-            rows.insert(p, FieldRow { label, field, keyed });
+            node_grid.attach(field.widget(), 1, row, 1, 1);
+            node_grid.attach(&key, 2, row, 1, 1);
+            rows.insert(p, FieldRow { label, field, key });
         }
 
         // The node's material: a dropdown of the palette, then its fields.
@@ -2200,24 +2483,73 @@ impl SimpleComponent for Properties {
     }
 
     fn update(&mut self, msg: PropertiesMsg, sender: ComponentSender<Self>) {
+        self.values_only = matches!(msg, PropertiesMsg::SetValues(..));
         let model = self.model.borrow();
         match msg {
             PropertiesMsg::SetModel(new) => {
                 drop(model);
                 *self.model.borrow_mut() = *new;
             }
+            PropertiesMsg::SetValues(node, values) => {
+                drop(model);
+                if let PropertiesModel::Node(view) = &mut *self.model.borrow_mut()
+                    && view.id == node
+                {
+                    view.values = values;
+                }
+            }
+            PropertiesMsg::ColorEdited(property, part) => {
+                let Some(view) = shown_node(&model) else { return };
+                let Value::Rgba(old) = view.values.props.get(property) else { return };
+                let new = match part {
+                    ColorPart::Color(color) => with_color(old, color),
+                    ColorPart::Strength(s) if moved(split_color(old).1, s, STRENGTH_DIGITS) => {
+                        with_strength(old, s as f32)
+                    }
+                    ColorPart::Strength(_) => old,
+                };
+                if new != old {
+                    let (node, value, at) = (view.id, Value::Rgba(new), view.values.at);
+                    let _ = sender.output(PropertiesOutput::EditValue { node, property, value, at });
+                }
+            }
+            PropertiesMsg::Focused(property) => {
+                if let Some(view) = shown_node(&model)
+                    && view.values.keyed.contains_key(&property)
+                {
+                    let _ = sender.output(PropertiesOutput::Hold(view.values.at));
+                }
+            }
+            PropertiesMsg::KeyClicked(property) => {
+                let Some(view) = shown_node(&model) else { return };
+                let (node, at) = (view.id, view.values.at);
+                // What the button showed when it was pressed, so an edit
+                // that keys the property first can't turn it round.
+                let on = view.values.key(property) != KeyMark::Here;
+                let _ = sender.output(PropertiesOutput::Hold(at));
+                let _ = sender.output(PropertiesOutput::SetKeyed { node, property, on, at });
+            }
+            PropertiesMsg::KeyMenu(property, place) => {
+                let Some(view) = shown_node(&model) else { return };
+                if view.values.keyed.contains_key(&property) {
+                    let (node, at) = (view.id, view.values.at);
+                    let _ = sender.output(PropertiesOutput::Hold(at));
+                    let _ = sender.output(PropertiesOutput::KeyMenu { node, property, at, place });
+                }
+            }
             PropertiesMsg::Edited(property, value) => {
                 let Some(view) = shown_node(&model) else { return };
                 // Spin buttons round to what they show; only a visible change
                 // counts, so focusing a field never edits it.
-                let changed = match (view.props.get(property), value, number_spec(property)) {
+                let changed = match (view.values.props.get(property), value, number_spec(property)) {
                     (Value::Number(old), Value::Number(new), Some(spec)) => {
                         moved(old, new as f64, spec.digits)
                     }
                     (old, new, _) => old != new,
                 };
                 if changed {
-                    let _ = sender.output(PropertiesOutput::EditRest { node: view.id, property, value });
+                    let (node, at) = (view.id, view.values.at);
+                    let _ = sender.output(PropertiesOutput::EditValue { node, property, value, at });
                 }
             }
             PropertiesMsg::Renamed(name) => {
@@ -2386,6 +2718,14 @@ impl SimpleComponent for Properties {
     }
 
     fn update_view(&self, w: &mut Self::Widgets, _sender: ComponentSender<Self>) {
+        if self.values_only {
+            if let Some(view) = shown_node(&self.model.borrow()) {
+                self.quiet.set(true);
+                show_fields(&w.rows, view);
+                self.quiet.set(false);
+            }
+            return;
+        }
         // Setting a widget to the model's value fires its change signal;
         // `update` sees no change and sends nothing.
         let model = self.model.borrow().clone();
@@ -2425,45 +2765,7 @@ impl SimpleComponent for Properties {
                 } else {
                     view.kind.clone()
                 });
-                for (p, row) in &w.rows {
-                    let shown = view.fields.contains(p);
-                    row.label.set_visible(shown);
-                    let widget: &gtk::Widget = match &row.field {
-                        Field::Number(w) => w.upcast_ref(),
-                        Field::Switch(w) => w.upcast_ref(),
-                        Field::Blend(w) => w.upcast_ref(),
-                    };
-                    widget.set_sensitive(!view.locked);
-                    row.keyed.set_visible(shown && view.animated.contains(p));
-                    if let Some(anim) = &view.animation {
-                        row.keyed.set_tooltip_text(Some(&format!(
-                            "Keyed in “{anim}”: this edits the rest value, which shows when no animation keys it."
-                        )));
-                    }
-                    match (&row.field, view.props.get(*p)) {
-                        (Field::Number(spin), value) => {
-                            spin.set_visible(shown);
-                            if *p == Property::Drawing {
-                                spin.set_range(0.0, view.drawings.saturating_sub(1) as f64);
-                            }
-                            let v = match value {
-                                Value::Number(v) => v as f64,
-                                Value::Index(i) => i as f64,
-                                _ => 0.0,
-                            };
-                            show_number(spin, v);
-                        }
-                        (Field::Switch(switch), Value::Bool(on)) => {
-                            switch.set_visible(shown);
-                            switch.set_active(on);
-                        }
-                        (Field::Blend(drop), Value::Blend(b)) => {
-                            drop.set_visible(shown);
-                            drop.set_selected(blend_index(b) as u32);
-                        }
-                        _ => {}
-                    }
-                }
+                show_fields(&w.rows, view);
                 let slot = view.material.as_ref();
                 w.material_row.set_visible(slot.is_some());
                 w.material.set_sensitive(!view.locked);
@@ -2501,10 +2803,18 @@ impl SimpleComponent for Properties {
 mod tests {
     use super::*;
     use backstage_core::sample::{self, ids::*};
+    use backstage_core::{AnimId, Time};
+
+    /// The composition's default animation, at its start.
+    const START: At = At { anim: None, clock: Time::ZERO };
+
+    fn playhead(anim: AnimId, tenths: i64) -> At {
+        At { anim: Some(anim), clock: Time::from_ratio(tenths, 10) }
+    }
 
     fn node(model: PropertiesModel) -> NodeView {
         match model {
-            PropertiesModel::Node(view) => view,
+            PropertiesModel::Node(view) => *view,
             other => panic!("expected a node, got {other:?}"),
         }
     }
@@ -2512,7 +2822,7 @@ mod tests {
     /// The lit sample's lamp, inside the ball.
     fn lamp(project: &Project) -> NodeView {
         let prefs = EditorPrefs::default();
-        node(PropertiesModel::build(project, "lit", &prefs, BALL, Some(LIT_LAMP), None, None))
+        node(PropertiesModel::build(project, "lit", &prefs, BALL, Some(LIT_LAMP), START, None))
     }
 
     #[test]
@@ -2526,7 +2836,7 @@ mod tests {
         assert_eq!(view.material, None);
         assert_eq!(view.relief, None);
         let prefs = EditorPrefs::default();
-        let body = node(PropertiesModel::build(&project, "lit", &prefs, BALL, Some(BALL_BODY), None, None));
+        let body = node(PropertiesModel::build(&project, "lit", &prefs, BALL, Some(BALL_BODY), START, None));
         assert_eq!(body.light, None, "a shape");
 
         let mut unlit = project.clone();
@@ -2621,7 +2931,7 @@ mod tests {
                 &EditorPrefs::default(),
                 STAGE,
                 None,
-                Some(STAGE_MAIN),
+                playhead(STAGE_MAIN, 0),
                 None
             ),
             PropertiesModel::Document(DocumentView {
@@ -2640,7 +2950,7 @@ mod tests {
                 &EditorPrefs::default(),
                 STAGE,
                 Some(gone),
-                None,
+                START,
                 None
             ),
             PropertiesModel::Document(_)
@@ -2656,14 +2966,14 @@ mod tests {
             &EditorPrefs::default(),
             STAGE,
             Some(GROUND),
-            Some(STAGE_MAIN),
+            playhead(STAGE_MAIN, 0),
             None,
         ));
         assert_eq!((ground.name.as_str(), ground.kind.as_str()), ("ground", "Shape"));
-        assert_eq!(ground.props, project.compositions[&STAGE].nodes[&GROUND].rest);
+        assert_eq!(ground.values.props, project.compositions[&STAGE].nodes[&GROUND].rest);
         assert!(!ground.fields.contains(&Property::Drawing), "not a flipbook");
         assert_eq!(ground.fields.len(), FIELDS.len() - 1);
-        assert!(ground.animated.is_empty());
+        assert!(ground.values.keyed.is_empty());
 
         let synced = node(PropertiesModel::build(
             &project,
@@ -2671,22 +2981,25 @@ mod tests {
             &EditorPrefs::default(),
             STAGE,
             Some(SYNCED_BALL),
-            Some(STAGE_MAIN),
+            playhead(STAGE_MAIN, 0),
             None,
         ));
-        assert_eq!(synced.animated, BTreeSet::from([Property::X]));
+        assert_eq!(synced.values.keyed.keys().collect::<Vec<_>>(), [&Property::X]);
         assert_eq!(synced.animation.as_deref(), Some("main"));
         assert_eq!(synced.kind, "Instance of Ball");
+        let mut still = project.clone();
+        still.compositions.get_mut(&STAGE).unwrap().animations.clear();
         let unanimated = node(PropertiesModel::build(
-            &project,
+            &still,
             "",
             &EditorPrefs::default(),
             STAGE,
             Some(SYNCED_BALL),
-            None,
+            START,
             None,
         ));
-        assert!(unanimated.animated.is_empty());
+        assert!(unanimated.values.keyed.is_empty());
+        assert_eq!(unanimated.animation, None);
 
         let eye = node(PropertiesModel::build(
             &project,
@@ -2694,7 +3007,7 @@ mod tests {
             &EditorPrefs::default(),
             BLINKER,
             Some(BLINKER_EYE),
-            None,
+            START,
             None,
         ));
         assert_eq!(eye.kind, "Flipbook");
@@ -2711,7 +3024,7 @@ mod tests {
             &EditorPrefs::default(),
             STAGE,
             Some(GROUND),
-            None,
+            START,
             None,
         ));
         assert!(!open.locked);
@@ -2723,37 +3036,41 @@ mod tests {
             &EditorPrefs::default(),
             STAGE,
             Some(GROUND),
-            None,
+            START,
             None,
         ));
         assert!(inherited.locked, "locked through the root group");
     }
 
     #[test]
-    fn rest_edits_change_one_property_and_undo_exactly() {
+    fn a_keyed_field_shows_its_value_at_the_playhead() {
         let project = sample::bounce();
-        let Some(Entry::Do(cmd)) =
-            rest_edit(&project, STAGE, GROUND, Property::Rotation, Value::Number(30.0))
-        else {
-            panic!("expected an edit")
-        };
-        let mut edited = project.clone();
-        let inverse = cmd.apply(&mut edited).unwrap();
-        let (before, after) = (
-            project.compositions[&STAGE].nodes[&GROUND].rest,
-            edited.compositions[&STAGE].nodes[&GROUND].rest,
-        );
-        assert_eq!(after.transform.rotation, 30.0);
-        for p in Property::ALL.into_iter().filter(|&p| p != Property::Rotation) {
-            assert_eq!(after.get(p), before.get(p), "{p:?} changed");
+        let comp = &project.compositions[&STAGE];
+        let rest = comp.nodes[&SYNCED_BALL].rest;
+        let values = |tenths| Values::build(comp, playhead(STAGE_MAIN, tenths), SYNCED_BALL).unwrap();
+        let track = comp.animations[&STAGE_MAIN].track(SYNCED_BALL, Property::X).unwrap();
+        let (start, between) = (values(0), values(15));
+        assert_eq!(start.props.get(Property::X), track.keys[0].value);
+        assert_ne!(between.props.get(Property::X), start.props.get(Property::X));
+        for p in FIELDS.into_iter().filter(|&p| p != Property::X) {
+            assert_eq!(between.props.get(p), rest.get(p), "{p:?} isn't keyed");
+            assert_eq!(between.key(p), KeyMark::None);
         }
-        inverse.apply(&mut edited).unwrap();
-        assert_eq!(edited, project);
+        assert_eq!((start.key(Property::X), between.key(Property::X)), (KeyMark::Here, KeyMark::Elsewhere));
+    }
 
-        let current = before.get(Property::X);
-        assert_eq!(rest_edit(&project, STAGE, GROUND, Property::X, current), None, "unchanged");
-        let gone = backstage_core::NodeId::from_raw(1);
-        assert_eq!(rest_edit(&project, STAGE, gone, Property::X, Value::Number(1.0)), None);
+    #[test]
+    fn a_colour_and_its_strength_make_up_the_value() {
+        for value in [[1.0; 4], [0.0; 4], [2.4, 1.2, 0.0, 1.0], [0.25, 0.5, 0.5, 0.75]] {
+            let (color, strength) = split_color(value);
+            assert_eq!(with_color(value, color), value, "showing it changes nothing");
+            assert!(strength >= 1.0);
+        }
+        assert_eq!(split_color([2.4, 1.2, 0.0, 1.0]).1, 2.4);
+        let red = Color { r: 1.0, g: 0.0, b: 0.0, a: 1.0 };
+        assert_eq!(with_color([2.0, 2.0, 2.0, 0.5], red), [2.0, 0.0, 0.0, 0.5], "as bright; alpha stays");
+        assert_eq!(with_strength([0.5, 0.25, 0.0, 1.0], 2.0), [2.0, 1.0, 0.0, 1.0], "it shows what's typed");
+        assert_eq!(with_strength([0.0, 0.0, 0.0, 1.0], 2.0), [0.0, 0.0, 0.0, 1.0], "black stays");
     }
 
     #[test]
@@ -2880,7 +3197,7 @@ mod tests {
             &EditorPrefs::default(),
             STAGE,
             Some(GROUND),
-            None,
+            START,
             None,
         ));
         let slot = ground.material.expect("a shape has a material slot");
@@ -2901,7 +3218,7 @@ mod tests {
             &EditorPrefs::default(),
             STAGE,
             Some(SYNCED_BALL),
-            None,
+            START,
             None,
         ));
         assert_eq!(ball.material, None, "an instance's material is its art's, inside it");
@@ -2913,7 +3230,7 @@ mod tests {
             &EditorPrefs::default(),
             STAGE,
             Some(LIT_STRIPES),
-            None,
+            START,
             None,
         ));
         let slot = stripes.material.unwrap();
@@ -2933,7 +3250,7 @@ mod tests {
             &EditorPrefs::default(),
             STAGE,
             Some(LIT_STRIPES),
-            None,
+            START,
             None,
         ))
         .material
@@ -2948,7 +3265,7 @@ mod tests {
             &EditorPrefs::default(),
             STAGE,
             Some(LIT_STRIPES),
-            None,
+            START,
             None,
         ))
         .material
@@ -2967,7 +3284,7 @@ mod tests {
             &EditorPrefs::default(),
             STAGE,
             Some(GROUND),
-            None,
+            START,
             Some(GLASS),
         ) else {
             panic!("expected the material")
@@ -2981,7 +3298,7 @@ mod tests {
                 &EditorPrefs::default(),
                 STAGE,
                 Some(GROUND),
-                None,
+                START,
                 Some(gone)
             ),
             PropertiesModel::Node(_)
@@ -3025,7 +3342,7 @@ mod tests {
             &EditorPrefs::default(),
             STAGE,
             Some(GROUND),
-            None,
+            START,
             None,
         ))
         .material
@@ -3049,7 +3366,7 @@ mod tests {
             &EditorPrefs::default(),
             STAGE,
             Some(GROUND),
-            None,
+            START,
             None,
         ));
         assert_eq!(view.material, None, "nothing to paint");

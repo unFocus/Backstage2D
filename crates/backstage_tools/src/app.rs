@@ -1389,6 +1389,29 @@ impl App {
         let local = self.playhead.local(self.shown_animation(), Instant::now());
         self.timeline.emit(TimelineMsg::SetPlayhead(local));
         self.timeline.emit(TimelineMsg::SetPlaying(self.playhead.is_playing()));
+        // Keyed properties follow it.
+        let (Some(copy), Some(comp), Some(&node)) = (&self.copy, self.edited(), self.selection.last()) else {
+            return;
+        };
+        let comp = copy.document().project().compositions.get(&comp);
+        if let Some(values) = comp.and_then(|c| properties::Values::build(c, self.at(), node)) {
+            self.properties.emit(PropertiesMsg::SetValues(node, values));
+        }
+    }
+
+    /// The playhead now, for an edit made there.
+    fn at(&self) -> At {
+        At { anim: self.playhead.animation, clock: self.playhead.clock(Instant::now()) }
+    }
+
+    /// Stops playing at `at`, a moment just shown, so that an edit goes there.
+    fn hold(&mut self, at: At) {
+        let local = self.shown_animation().map(|a| at.local(a));
+        if let Some(local) =
+            local.filter(|_| self.playhead.is_playing() && at.anim == self.playhead.animation)
+        {
+            self.seek(local);
+        }
     }
 
     /// Rebuilds the timeline and properties from the document, after it
@@ -1423,6 +1446,10 @@ impl App {
         let inspected = self.inspected;
         self.expanded.retain(exists);
         let anim = pick_animation(project, comp, self.playhead.animation);
+        let repicked = anim != self.playhead.animation;
+        if repicked {
+            self.playhead.pick(anim);
+        }
         if copy.prefs().hide_keys {
             self.picked_keys.clear();
         }
@@ -1435,7 +1462,11 @@ impl App {
         let rows = project
             .compositions
             .get(&comp)
-            .map(|c| tree::visible_rows(c, &self.expanded))
+            .map(|c| {
+                // As the timeline's rows are.
+                let keyed = anim.and_then(|a| c.animations.get(&a)).filter(|_| !copy.prefs().hide_keys);
+                tree::visible_rows(c, keyed, &self.expanded)
+            })
             .unwrap_or_default();
         let layers = LayersModel { rows, selected: selection.clone() };
         let properties = PropertiesModel::build(
@@ -1444,14 +1475,13 @@ impl App {
             copy.prefs(),
             comp,
             primary,
-            anim,
+            self.at(),
             inspected,
         );
         if let Some(msg) = self.selection_sync.update(comp, &selection) {
             self.supervisor.send(&msg);
         }
-        if anim != self.playhead.animation {
-            self.playhead.pick(anim);
+        if repicked {
             self.send_transport();
         }
         self.timeline.emit(TimelineMsg::SetModel(timeline));
@@ -1555,7 +1585,7 @@ impl App {
         Some(context_menu::Target {
             project: self.copy.as_ref()?.document().project(),
             comp: self.edited()?,
-            at: At { anim: self.playhead.animation, clock: self.playhead.clock(Instant::now()) },
+            at: self.at(),
             selection: &self.selection,
             clipboard: &self.clipboard,
             ready: self.stage_ready,
@@ -1598,6 +1628,13 @@ impl App {
                 let entry = self.menu_target().and_then(|t| context_menu::flag_entry(&t, flag));
                 if let Some(entry) = entry {
                     self.submit(entry);
+                }
+            }
+            Do::RestFromHere { node, property, at } => {
+                let (Some(copy), Some(comp)) = (&self.copy, self.edited()) else { return };
+                match edit::rest_from_here(copy.document().project(), comp, &at, node, property) {
+                    Ok(command) => self.submit(Entry::Do(command)),
+                    Err(why) => self.say_keys(why),
                 }
             }
             Do::ZoomFit => self.zoom_fit(),
@@ -1712,7 +1749,7 @@ impl App {
             return;
         }
         let project = copy.document().project();
-        let at = At { anim: self.playhead.animation, clock: self.playhead.clock(Instant::now()) };
+        let at = self.at();
         let selection = &self.selection;
         let done = match what {
             Arrange::SelectAll => {
@@ -1824,7 +1861,7 @@ impl App {
             return;
         }
         let (Some(copy), Some(comp)) = (&self.copy, self.edited()) else { return };
-        let at = At { anim: self.playhead.animation, clock: self.playhead.clock(Instant::now()) };
+        let at = self.at();
         match edit::carve_lines(copy.document().project(), comp, &at, &self.selection) {
             Ok(carved) => {
                 self.submit(Entry::Do(carved.command));
@@ -1843,7 +1880,7 @@ impl App {
             return;
         }
         let (Some(copy), Some(comp)) = (&self.copy, self.edited()) else { return };
-        let at = At { anim: self.playhead.animation, clock: self.playhead.clock(Instant::now()) };
+        let at = self.at();
         match edit::combine_shapes(copy.document().project(), comp, &at, &self.selection, how) {
             Ok(combined) => {
                 self.submit(Entry::Do(combined.command));
@@ -1870,13 +1907,27 @@ impl App {
             // showed them.
             return self.set_prefs(|p| *p = properties::grid_edit(p, edit).unwrap_or(*p));
         }
+        if let PropertiesOutput::Hold(at) = out {
+            return self.hold(at);
+        }
         let Some(copy) = &self.copy else { return };
         let project = copy.document().project();
         let comp = self.path.last().copied().unwrap_or(project.home());
         let entry = match out {
-            PropertiesOutput::EditRest { node, property, value } => {
-                properties::rest_edit(project, comp, node, property, value)
+            PropertiesOutput::EditValue { node, property, value, at } => {
+                edit::set_values(project, comp, &at, node, &[(property, value)]).map(Entry::Do)
             }
+            PropertiesOutput::SetKeyed { node, property, on, at } => {
+                match edit::key_here(project, comp, &at, node, property, on) {
+                    Ok(command) => Some(Entry::Do(command)),
+                    Err(why) => return self.say_keys(why),
+                }
+            }
+            PropertiesOutput::KeyMenu { node, property, at, place } => {
+                let menu = context_menu::property_menu(project, comp, at, node, property, self.stage_ready);
+                return self.show_menu(place, &menu);
+            }
+            PropertiesOutput::Hold(_) => unreachable!("handled above: it's no edit"),
             PropertiesOutput::Rename { node, name } => properties::rename(project, comp, node, &name),
             PropertiesOutput::EditSettings(settings) => properties::settings_edit(project, settings),
             PropertiesOutput::EditGrid(_) => unreachable!("handled above: prefs aren't entries"),
@@ -2840,7 +2891,7 @@ impl App {
             return;
         }
         let (Some(copy), Some(comp)) = (&self.copy, self.edited()) else { return };
-        let at = At { anim: self.playhead.animation, clock: self.playhead.clock(Instant::now()) };
+        let at = self.at();
         let project = copy.document().project();
         if let Some(command) = edit::move_nodes(project, comp, &at, &self.selection, Vec2::new(dx, dy)) {
             self.submit(Entry::Do(command));
@@ -3241,6 +3292,8 @@ fn waits(msg: &AppMsg, held: bool) -> bool {
             | TimelineOutput::DeleteKeys
             | TimelineOutput::KeysMenu { .. },
         ) => true,
+        // Neither the grid nor stopping playback changes the document.
+        AppMsg::Properties(out) => !matches!(out, PropertiesOutput::EditGrid(_) | PropertiesOutput::Hold(_)),
         _ => false,
     }
 }
@@ -3251,13 +3304,17 @@ fn waits(msg: &AppMsg, held: bool) -> bool {
 fn asks_for_menu(msg: &AppMsg) -> Option<bool> {
     match msg {
         AppMsg::RightClick(_)
+        | AppMsg::Properties(PropertiesOutput::KeyMenu { .. })
         | AppMsg::Library(LibraryOutput::Menu(..))
         | AppMsg::Timeline(
             TimelineOutput::Layers(LayersOutput::Menu { .. }) | TimelineOutput::KeysMenu { .. },
         ) => Some(true),
         AppMsg::Menu(_) => None,
         AppMsg::Press(PointerEvent::Down(_), _) => Some(false),
-        // A click elsewhere ends a rename, and what it asked for came first.
+        AppMsg::Properties(PropertiesOutput::SetKeyed { .. }) => Some(false),
+        // A click elsewhere ends a rename, or commits a field, and what it
+        // asked for came first.
+        AppMsg::Properties(_) => None,
         AppMsg::Timeline(TimelineOutput::Layers(LayersOutput::Rename { .. })) => None,
         // What the user does to the document or the selection.
         msg => waits(msg, false).then_some(false),
@@ -3661,6 +3718,15 @@ const CSS: &str = "
     min-width: 0;
     padding: 1px 3px;
 }
+.backstage-key {
+    min-height: 0;
+    min-width: 0;
+    padding: 1px 5px;
+}
+.backstage-property-row {
+    font-size: 0.9em;
+    opacity: 0.75;
+}
 .backstage-panel-title {
     font-weight: bold;
     padding: 6px 8px;
@@ -3701,9 +3767,9 @@ paned.backstage-timeline-split > separator {
 #[cfg(test)]
 mod tests {
     use super::{
-        AppMsg, Arrange, COMBINE_ITEMS, Do, LayersOutput, PointerAt, PointerEvent, TimelineOutput,
-        asks_for_menu, cursor_name, file_menu, file_menu_sections, frame_rate, menubar, primary_accel,
-        primary_accel_for, primary_shortcut_for, uses_native_menubar, view_status, waits,
+        AppMsg, Arrange, At, COMBINE_ITEMS, Do, LayersOutput, PointerAt, PointerEvent, PropertiesOutput,
+        TimelineOutput, asks_for_menu, cursor_name, file_menu, file_menu_sections, frame_rate, menubar,
+        primary_accel, primary_accel_for, primary_shortcut_for, uses_native_menubar, view_status, waits,
     };
     use backstage_core::{EditorPrefs, ViewMode};
     use backstage_protocol::CursorKind;
@@ -3738,6 +3804,18 @@ mod tests {
         assert_eq!(cursor_name(CursorKind::Move), "move");
     }
 
+    const START: At = At { anim: None, clock: backstage_core::Time::ZERO };
+
+    fn edited() -> PropertiesOutput {
+        let (node, property) = (backstage_core::NodeId::from_raw(1), backstage_core::Property::X);
+        PropertiesOutput::EditValue { node, property, value: backstage_core::Value::Number(1.0), at: START }
+    }
+
+    fn keyed() -> PropertiesOutput {
+        let (node, property) = (backstage_core::NodeId::from_raw(1), backstage_core::Property::X);
+        PropertiesOutput::SetKeyed { node, property, on: true, at: START }
+    }
+
     #[test]
     fn what_acts_on_the_selection_waits_for_the_stage() {
         let delete = AppMsg::Delete { repeat: false, cut: false };
@@ -3758,6 +3836,10 @@ mod tests {
             assert!(waits(&AppMsg::Timeline(out), false), "in the order they were asked for");
         }
         assert!(!waits(&AppMsg::Timeline(TimelineOutput::KeysHeld(true)), false), "Escape needs it");
+        for out in [edited(), keyed()] {
+            assert!(waits(&AppMsg::Properties(out), false), "each is for the document the last one left");
+        }
+        assert!(!waits(&AppMsg::Properties(PropertiesOutput::Hold(START)), false), "playback stops at once");
         assert!(!waits(&AppMsg::RestartStage, false), "a stage that never answers can be restarted");
         assert!(!waits(&AppMsg::CloseRequested, false));
     }
@@ -3770,7 +3852,8 @@ mod tests {
             assert_eq!(asks_for_menu(&msg), Some(true), "{msg:?}");
         }
         let click = AppMsg::Timeline(TimelineOutput::Layers(LayersOutput::Select(None)));
-        for msg in [AppMsg::Press(PointerEvent::Down(at), false), click, AppMsg::Undo] {
+        let key = AppMsg::Properties(keyed());
+        for msg in [AppMsg::Press(PointerEvent::Down(at), false), click, key, AppMsg::Undo] {
             assert_eq!(asks_for_menu(&msg), Some(false), "{msg:?}");
         }
         // The pointer moving on, the clock, and what the menu itself does.
@@ -3784,6 +3867,8 @@ mod tests {
                 node: backstage_core::NodeId::from_raw(1),
                 name: "n".into(),
             })),
+            // So did the one that committed a number being typed.
+            AppMsg::Properties(edited()),
         ] {
             assert_eq!(asks_for_menu(&msg), None, "{msg:?}");
         }

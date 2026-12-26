@@ -209,6 +209,9 @@ starts, the files of any owner whose lock is free (a process that died).
 - **Ctrl+Z / Ctrl+Shift+Z** (`⌘Z` / `⇧⌘Z` on macOS): undo and redo (or the header buttons).
 - **Enter:** play or pause the timeline. Dragging on the timeline scrubs,
   or moves a key if that's what was pressed; Shift+click picks several keys.
+- **◆ beside a property** in Properties adds its key at the playhead, or
+  removes the one there. Right-click it to make the value there the rest
+  value. Editing a property that has keys sets one at the playhead.
 - **Escape:** cancel a drag on the stage or of keys, or else clear the selection.
 - **F2** or a double-click renames a row in the timeline's outliner.
 - **Double-click** a composition in the Library, or an instance on the stage (with the

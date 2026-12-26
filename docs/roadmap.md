@@ -400,6 +400,21 @@ its milestone or "Later".
   2026-12-25, `context_menu.rs` and the stage's gestures in `app.rs`).
   Done: the Menu key and Shift+F10 open it for the selection, a long press
   opens it on a touchscreen, and so does Ctrl+click on macOS.
+- **The playhead can't sit at the end of a looping animation** (noted
+  2026-12-26; `Playhead::local` in `backstage_tools/src/timeline.rs`): it
+  wraps to 0 there, as playback does, so ◆, the fields in Properties, and
+  drags on the stage can't reach a key at the very end. The timeline can
+  still move, ease, and delete it. Done: scrubbing to the end shows and
+  edits the end, in the editor and on the stage alike.
+- **Nothing takes the playhead to a key** (noted 2026-12-26, `timeline.rs`
+  in `backstage_tools`): it lands on a key off the time grid only by chance,
+  and ◆ then adds one beside it. Done: commands for the previous and next
+  key.
+- **A synced instance's time offset has no field** (noted 2026-12-26;
+  `FIELDS` in `backstage_tools/src/properties.rs`, and `key_here` in
+  `backstage_edit`, which refuses it since its rest value is on the instance
+  and not in `Props`). Keyed, it has a timeline row. Done: Properties shows,
+  edits, and keys it.
 - **Custom ease curves can't be made in the editor** (noted 2026-12-26,
   `keys.rs` in `backstage_tools`): the menus set hold, linear, and the three
   presets; a cubic Bézier in the file is kept and played. Done: a curve
@@ -708,10 +723,10 @@ on its own:
   - [x] **Pick, move, ease, and remove keys** (EP-28), on the timeline, by
     right-click, and from Edit → Keys. Decisions in
     [ADR 0005's addendum](adr/0005-edit-state.md).
-  - [ ] **Key any property:** each property's ◆ in Properties adds or
-    removes its key at the playhead, and editing a keyed one sets a key
-    there, as stage drags do. A node's row expands to one row per keyed
-    property, so one property's keys can be moved and eased alone.
+  - [x] **Key any property** (EP-11, EP-29): each property's ◆ in
+    Properties adds or removes its key at the playhead, and editing a keyed
+    one sets a key there, as stage drags do. A node's row expands to one row
+    per keyed property, so one property's keys can be moved and eased alone.
   - [ ] **Animations:** add, rename, delete, and time them, and choose the
     default. One can't be made shorter than its last key or marker.
 - [ ] **Holes and the shape builder** (DE-5): click a hole to select,
