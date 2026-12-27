@@ -522,6 +522,7 @@ impl Checked {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::cases;
     use backstage_core::shape::{ellipse_path, rect_path};
     use proptest::prelude::*;
 
@@ -663,7 +664,7 @@ mod tests {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(64))]
+        #![proptest_config(ProptestConfig::with_cases(cases(64)))]
 
         /// Cut and joined again and again, each on what the last one made.
         #[test]

@@ -12,7 +12,7 @@
 
 use backstage_core::sample::{self, ids::*};
 use backstage_core::{Asset, AssetFiles, AssetId, AssetKind, Project};
-use backstage_edit::test_util::{Seed, pick, seed};
+use backstage_edit::test_util::{Seed, cases, pick, seed};
 use backstage_edit::{Command, Document, Entry};
 use backstage_protocol::{DocumentHost, ToStage, ToTools, read_message, write_message};
 use backstage_tools::open_document::{Handover, OpenDocument};
@@ -652,7 +652,7 @@ impl<'a> Editor<'a> {
 
 #[test]
 fn no_order_of_crashes_and_restarts_loses_an_edit() {
-    let cases = std::env::var("PROPTEST_CASES").ok().and_then(|n| n.parse().ok()).unwrap_or(CASES);
+    let cases = cases(CASES);
     let mut runner = TestRunner::new(ProptestConfig {
         cases,
         failure_persistence: Some(Box::new(FileFailurePersistence::WithSource("proptest-regressions"))),

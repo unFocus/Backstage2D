@@ -9,6 +9,12 @@ use backstage_core::project::{Asset, AssetKind, Composition, Project};
 use backstage_core::time::Time;
 use proptest::prelude::*;
 
+/// How many cases a slow random test runs: `usual`, unless `PROPTEST_CASES`
+/// says. `ProptestConfig::with_cases` alone would ignore that variable.
+pub fn cases(usual: u32) -> u32 {
+    std::env::var("PROPTEST_CASES").ok().and_then(|n| n.parse().ok()).unwrap_or(usual)
+}
+
 /// Random numbers that [`pick`] turns into a command.
 #[derive(Debug, Clone, Copy)]
 pub struct Seed {

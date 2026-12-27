@@ -150,7 +150,7 @@ impl Document {
 mod tests {
     use super::{Document, Entry, EntryError, ReplayError};
     use crate::command::{Command, CommandError};
-    use crate::test_util::{pick, seed};
+    use crate::test_util::{cases, pick, seed};
     use backstage_core::node::Props;
     use backstage_core::sample::{self, ids::*};
     use proptest::prelude::*;
@@ -251,7 +251,7 @@ mod tests {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(64))]
+        #![proptest_config(ProptestConfig::with_cases(cases(64)))]
 
         /// Replaying the accepted entries onto the base project gives an
         /// identical document, and every entry survives the log's text form.

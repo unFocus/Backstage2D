@@ -6,7 +6,8 @@ name: Linux
 # (dependency_boundaries.rs checks their crate list and version pins). Later
 # patterns override earlier ones. A weekly Monday run refreshes the prebuilt
 # Fedora container image (newest stable Rust and Fedora packages) and runs the
-# full check suite against it.
+# full check suite against it, then the random tests with many more cases
+# (also on a manual run).
 on:
   push:
     branches: [main]
@@ -155,7 +156,8 @@ jobs:
     # registry login if `image` fell back to Docker Hub `fedora:<N>`.
     container:
       image: ${{ needs.image.outputs.image }}
-    timeout-minutes: 30
+    # Longer when it also runs the random tests (below).
+    timeout-minutes: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 75 || 30 }}
     env:
       CARGO_TERM_COLOR: always
       XDG_RUNTIME_DIR: /tmp/xdg-runtime
@@ -215,6 +217,12 @@ jobs:
           # by `scripts/check.sh test` above without recompiling core/audio.
           OPUS_TESTVECTORS_DIR="$PWD/opus-testvectors" \
             cargo test --workspace --lib --locked rfc8251 -- --ignored --nocapture
+
+      # Too slow for every pull request (docs/testing.md#random-tests).
+      - name: Random tests, many cases (weekly)
+        if: matrix.part == 'test' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        timeout-minutes: 40
+        run: scripts/check.sh random
 
       - name: Upload golden-image failures
         if: failure() && matrix.part == 'test'

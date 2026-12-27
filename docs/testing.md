@@ -38,7 +38,7 @@ checks.
 |---|---|---|
 | Unit | `#[cfg(test)]` in each crate | Pure logic, without processes or a display. **Core:** time, IDs, validation (one test per error), project and movie I/O and every refusal, easing, blending and the mixer, the world, clocks and rates (exact over long runs), `step` and the director, `Game`/`Cx`, script overrides and interpolation, collision (with proptests against tunnelling), input, lighting data, sounds and songs, and the checked-in samples. **Edit:** commands (each undo and redo; a proptest of random edit sequences that must stay valid, undo exactly, and publish), the document log, on-stage edits, path points. **Render:** tessellation, paints, hit testing, relief bakes, text layout. **Protocol:** round trips (proptest), garbage never panicking, the stage link's token, platform folders, runtime-file cleanup, the frame ring's seqlock, the stage's document (`DocumentHost`: loads, commits, rejections, asset bytes). **Stage:** handles, the Points tool, the pen, the editor's view of a scene, the transport's clock. **Tools:** each panel's pure model and edit helpers (`None` for no-op edits), the `WorkingCopy` and recovery, `OpenDocument` (which stage messages count and when edits may be sent, also run in memory against a real `DocumentHost`, through a stage crash), picking and marquees, Play and Publish for Web, argument parsing, menu layout on each platform. **Player:** `--record`/`--replay`, window-to-stage mapping, touch, web key filtering |
 | Integration | `crates/backstage_stage/tests/`, `crates/backstage_tools/tests/supervisor.rs`, `crates/backstage_tools/tests/player.rs` | The real stage binary over the real protocol: handshake and tokens, frames, pointer, picking, handles, snapping, cursors, marquees, drags committed by the stage, the light tool placing a light, the drawing tools and modes, the pen's path from its first press to its one entry, the Points tool's drags, clicks, and buttons, the document (`Load`, replay and its hash, `PutAssets`), and the transport. The real `Supervisor` spawning, killing, restarting, and cleaning up stages, and M2's acceptance test: edits survive a stage kill, replay into an identical document, and keep their undo history. Play's `Player` with stand-in player scripts |
-| Crashes | `crates/backstage_tools/tests/crash.rs` | A proptest of the editor's and the stage's real documents, in memory: edits, imports, saves, opening, and closing, with stage and editor crashes between any two messages. No accepted edit or asset is lost, both ends agree once all is delivered, and nothing from an old stage or document gets through. `PROPTEST_CASES=3000` runs more cases (about 2.5 minutes) |
+| Crashes | `crates/backstage_tools/tests/crash.rs` | A proptest of the editor's and the stage's real documents, in memory: edits, imports, saves, opening, and closing, with stage and editor crashes between any two messages. No accepted edit or asset is lost, both ends agree once all is delivered, and nothing from an old stage or document gets through. See [Random tests](#random-tests) for running more cases |
 | Game | `games/brick_breaker/tests/`, `src/project.rs` | The brick breaker through `step` with scripted input: serving, the paddle, bounces, brick kinds, hit-stops, levels, Over, sounds on the right ticks, the backdrop and brick art (seeded the same every time; shards inside each brick's footprint), and the project matching `samples/brick_breaker.bs2d/`. `tests/subset.rs` runs the subset lint (`backstage_script`) over `src/` |
 | Audio | `crates/backstage_audio/` (unit tests and `tests/`) | Decoding WAV, Opus (exact frame counts, pre-skip trimmed), and Vorbis, and damaged files never panicking; RFC 8251's Opus conformance vectors (ignored; CI fetches them into `OPUS_TESTVECTORS_DIR`); synths and songs against their formulas; the mixer offline (`tests/mixer.rs`: clocks changing speed and pitch, songs keeping pitch); the feed from `step`; the device adapter's resampling; and `tests/no_alloc.rs`, a counting allocator proving the mixer never allocates |
 | Regression: golden audio | `crates/backstage_audio/tests/golden.rs`, `tests/golden/scene.wav`, `song.wav` | Scripted games rendered offline through `step`, the feed, and the mixer; each sample within 2/1000 |
@@ -47,7 +47,7 @@ checks.
 | Regression: project format | `samples/bounce.bs2d/` + `sample_matches_checked_in_files` in `backstage_core`; `samples/compat/` | The on-disk project format, byte for byte. `samples/compat/bounce-v1.bs2d` and `.bs2m` are the sample in format 1 (before the director): both must keep loading as today's sample |
 | Regression: movie format | `crates/backstage_core/src/snapshots/` (insta) + `samples/bounce.bs2m` + `samples/compat/bounce-movie-v1.bs2m` | The movie header, payload text, and asset section (ADR 0007), and the checked-in sample movie, which every build must read (compared by decoded payload, not bytes). The version 1 container (before asset files) must keep loading |
 | Regression: wire format | `crates/backstage_protocol/src/snapshots/` (insta) | Byte encoding of every protocol message |
-| Regression: architecture | `crates/backstage_tools/tests/dependency_boundaries.rs` | The crate rules in AGENTS.md: runtime crates never link GTK/Relm4; the tools crate never links wgpu, lyon, the renderer, or the VM; core stays free of GPU/GUI crates; only the player links audio; nothing ships the UI test driver; nothing depends on a game, and a game ships neither the editor, the driver, nor the subset lint |
+| Regression: architecture | `crates/backstage_tools/tests/dependency_boundaries.rs` | The crate rules in AGENTS.md: runtime crates never link GTK/Relm4; the tools crate never links wgpu, lyon, the renderer, or the VM; core stays free of GPU/GUI crates; only the player links audio; nothing ships the UI test driver; nothing depends on a game, and a game ships neither the editor, the driver, nor the subset lint. Also that the weekly run covers every random test |
 | Regression: docs | `crates/backstage_core/tests/spec_references.rs` | Spec requirement rows use a known status, and every name in backticks in a Verifies cell still exists in the repo |
 | Regression: replays | `games/brick_breaker/tests/replay.rs`, `tests/replays/*.ron` and `*.expect.ron`, `tests/golden/*.png` | Recorded input logs played through `step` from the game's start, each matching its expectation: the tick count, every scene change with its tick, the score, lives, outcome, and `state_hash` of the world and game at the end. `clear` (the autopilot clearing all three levels, about 22,000 ticks) and `lose` (every ball lost). Each checked-in log has a test, and a log played twice gives the same hash every tick. Golden frames on lavapipe along the way |
 | Game smoke | `games/brick_breaker/tests/smoke.rs` (ignored by default) | The brick breaker binary runs 30 frames in headless cage |
@@ -179,6 +179,31 @@ env -u WAYLAND_DISPLAY WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO
   `BACKSTAGE_AUDIO=off`, so nothing plays through the speakers. The mixer is
   tested offline.
 
+## Random tests
+The proptests make new random inputs every run. An ordinary run is short: 256
+cases each, or fewer for slow ones. On Mondays CI runs many more, 20,000 of
+each and 5,000 of the crash test. The same by hand:
+
+```sh
+scripts/check.sh random                                             # about 10 minutes
+RANDOM_CASES=2000 RANDOM_CRASH_CASES=500 scripts/check.sh random    # a shorter one
+PROPTEST_CASES=5000 cargo test -p backstage_edit --lib areas_add_up # one test
+```
+
+- **To repeat a failure from CI:** the log has a line starting `cc`, under
+  "proptest: If this test was run on a CI system", and the smallest input that
+  still fails, under "minimal failing input". Add the `cc` line to the file the
+  log names (make it if need be), and run that test: the cases in the file go
+  first. Commit the line with the fix.
+- **A new random test** that needs its own number of cases takes it as
+  `ProptestConfig::with_cases(cases(64))`, with `cases` from
+  `backstage_edit::test_util`: a bare number ignores `PROPTEST_CASES`. One in a
+  crate's `tests/` folder also goes in `check.sh`'s `random` part.
+  `dependency_boundaries.rs` checks both.
+- A test that discards inputs (`prop_assume!`) fails with "Too many global
+  rejects" when it runs very many cases. `check.sh random` raises that limit;
+  by hand, set `PROPTEST_MAX_GLOBAL_REJECTS`.
+
 ## CI
 Three workflows:
 - **`ci.yml`, `scripts/check.sh` (`fedora:45` container, `.github/ci-container/`):**
@@ -198,7 +223,9 @@ Three workflows:
   from `Dockerfile` automatically, and `dependency_boundaries.rs` checks that
   all three match). The workflow is named Linux, and `check.sh`'s three parts
   run as parallel jobs (`Linux: lint`, `Linux: test`, `Linux: smoke`), each with
-  its own build cache, and the Opus conformance vectors run in the `test` job.
+  its own build cache, and the Opus conformance vectors run in the `test` job. The weekly run and
+  manual ones also run `scripts/check.sh random` there (see
+  [Random tests](#random-tests)).
   Changes to Markdown or `docs/` alone skip it, except `docs/specs/`
   (`spec_references.rs` checks it against the code) and `AGENTS.md`,
   `docs/dev-setup.md`, and `docs/testing.md` (`dependency_boundaries.rs` checks

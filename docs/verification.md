@@ -64,12 +64,30 @@ which would drift from the code.
     counting what happened showed.
   - Not covered: "Two ways to lose an asset's bytes" in the loose ends.
 
-- [ ] **4. More random edits, weekly.** The proptests in
-  `backstage_edit/src/` (`document.rs`, `command.rs`, `region.rs`) set their
-  case counts with `ProptestConfig::with_cases`, which overrides
-  `PROPTEST_CASES`. Done: the weekly CI run does many more cases than a pull
-  request does, step 3's test included, and a failure there prints what's
-  needed to repeat it.
+- [x] **4. More random edits, weekly** (2026-12-26). The proptests in
+  `backstage_edit/src/` follow `PROPTEST_CASES`, which `with_cases` alone
+  ignores. Monday's Linux run (and any manual one) runs
+  `scripts/check.sh random`: 20,000 cases of every proptest in the workspace,
+  and 5,000 of step 3's. What a failure prints and how to repeat it is in
+  [testing.md](testing.md#random-tests).
+  - Its first runs failed four ways:
+    - **Undo:** a batch that broke a reference partway and mended it was
+      accepted, and couldn't be undone. No such batch was found in the editor.
+      Undo and redo no longer refuse the states on the way (ADR 0004).
+    - **Combining shapes:** a few in 100,000 were refused as wrong at every
+      angle the art is turned to. Four more angles fixed the first one found
+      and not the next; cutting the curves where they change their bend fixed
+      both.
+    - **SVG gradients:** the test asked for more than `f32` ends can hold when
+      a matrix nearly flattens the art (about 1 case in 100,000). It now
+      allows for their rounding.
+    - **Collisions:** the tests discard enough inputs to reach proptest's limit
+      at about 12,000 cases, so the long run raises it.
+  - Learned: the check on combined shapes works, since the wrong ones were
+    refused rather than used. A rarer shape may still be refused. The test
+    counts that as a failure, so the weekly run would show it. And find out
+    why a random case fails before fixing it: the first fix, more angles, only
+    made the failure rarer.
 
 - [ ] **5. The frame ring is sound on ARM.**
   `backstage_protocol/src/frame_ring.rs`, a seqlock over shared memory.

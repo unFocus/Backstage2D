@@ -248,6 +248,12 @@ proptest! {
         let want = (back - start).dot(d) / d.length_squared();
         let axis = to - from;
         let got = (u - from).dot(axis) / axis.length_squared();
-        prop_assert!((want - got).abs() < 1e-3 * (1.0 + want.abs()), "{want} vs {got}");
+        // The ends are stored as `f32`s, so each is a little off. A matrix that
+        // nearly flattens the art leaves them close together, and being off
+        // counts for more the shorter the axis is and the farther away `u` is.
+        let off = 8.0 * f32::EPSILON * (from.abs().max_element() + axis.length() + 200.0);
+        let rounding = off * (1.0 + (u - from).length() / axis.length()) / axis.length();
+        let allowed = 1e-3 * (1.0 + want.abs()) + rounding;
+        prop_assert!((want - got).abs() < allowed, "{want} vs {got}, {allowed} allowed");
     }
 }

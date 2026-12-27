@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 89e80794d7dc730969647a07a9901e885a4810b2b5547d41d67f51f5d83e0c3d # shrinks to m = Transform { sx: 0.0, kx: -1.405737, ky: -3.8479679, sy: 0.0, tx: 0.0, ty: 0.0 }, s = (0.0, 0.0), d = (2.8655505, 46.26901), u = (0.0, 148.71034)
+cc e62441cc9303bceaa42a8fdf9d881f9107e10681724a1db20650b402f1d24730 # shrinks to m = Transform { sx: -3.5403469, kx: -1.0304316, ky: 2.7838032, sy: 0.8341753, tx: -98.5149, ty: -35.832523 }, s = (42.35128, 37.641663), d = (0.0, -13.636237), u = (57.95307, -150.98453)

@@ -612,3 +612,50 @@ fn windows_and_macos_ci_cover_every_non_lavapipe_integration_test() {
         "macos.yml `--test` list drifted from `tests/*.rs` (update macos.yml or the classification constants above)"
     );
 }
+
+/// `PROPTEST_CASES` has to reach every random test, and the weekly run has to
+/// include it (`docs/testing.md`, "Random tests").
+#[test]
+fn the_weekly_run_covers_every_random_test() {
+    fn sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                sources(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+    let root = repo_root();
+    let check = std::fs::read_to_string(root.join("scripts/check.sh")).unwrap();
+    let mut files = Vec::new();
+    sources(&root.join("crates"), &mut files);
+    sources(&root.join("games"), &mut files);
+    let mut random = 0;
+    for path in files.iter().filter(|p| !p.ends_with("dependency_boundaries.rs")) {
+        let text = std::fs::read_to_string(path).unwrap();
+        for (at, call) in text.match_indices("with_cases(") {
+            let count = &text[at + call.len()..];
+            assert!(
+                count.starts_with("cases("),
+                "{}: use `with_cases(cases(n))` (backstage_edit::test_util), so PROPTEST_CASES can raise it",
+                path.display()
+            );
+        }
+        if !text.contains("proptest!") && !text.contains("TestRunner::new") {
+            continue;
+        }
+        random += 1;
+        // The libraries' own tests all run.
+        if !path.components().any(|c| c.as_os_str() == "src") {
+            let target = format!("--test {}", path.file_stem().unwrap().to_str().unwrap());
+            assert!(
+                check.contains(&target),
+                "scripts/check.sh random must run {} (`{target}`)",
+                path.display()
+            );
+        }
+    }
+    assert!(random > 5, "found only {random} files with random tests");
+}

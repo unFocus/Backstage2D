@@ -1505,13 +1505,13 @@ mod tests {
 
     mod random_edits {
         use super::*;
-        use crate::test_util::{pick, seed};
+        use crate::test_util::{cases, pick, seed};
         use backstage_core::AssetFiles;
         use backstage_core::movie::{publish, read_movie, strip_for_publishing};
         use proptest::prelude::*;
 
         proptest! {
-            #![proptest_config(ProptestConfig::with_cases(128))]
+            #![proptest_config(ProptestConfig::with_cases(cases(128)))]
 
             /// Any sequence of edits keeps the project valid, failed edits
             /// change nothing, and applying the inverses in reverse gets the
@@ -1553,7 +1553,7 @@ mod tests {
         }
 
         proptest! {
-            #![proptest_config(ProptestConfig::with_cases(32))]
+            #![proptest_config(ProptestConfig::with_cases(cases(32)))]
 
             /// Whatever editing leads to, it publishes and reads back.
             #[test]
