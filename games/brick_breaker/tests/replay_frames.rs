@@ -51,7 +51,7 @@ fn frame_at(r: &Replay, zoom: u32) -> RgbaImage {
 }
 
 /// The autopilot clears every level: its frames show the title, the first
-/// level ten bricks in, the backdrop flaring at the first surge, the first
+/// level ten bricks in, the backdrop flaring at the first surge, the
 /// first drop falling, the paddle widened by catching it, and the ball
 /// split into three by a multi drop (all before the first surge), the first
 /// bomb going off (the screen shaken, its blast

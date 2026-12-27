@@ -6,7 +6,17 @@
 // target has no output), but the stack names the test.
 import { readFileSync } from "node:fs";
 
-const file = process.argv[2];
+// A panic's own frames use up Node's usual 10 before reaching the test's name.
+Error.stackTraceLimit = 100;
+
+const [file, ...rest] = process.argv.slice(2);
+// Cargo adds --quiet itself when it's set to be quiet.
+const args = rest.filter((arg) => arg !== "--quiet");
+if (args.length > 0) {
+  // There's no way to pass them on, and running everything would mislead.
+  console.error(`this runner always runs every test: it can't take ${args.join(" ")}`);
+  process.exit(1);
+}
 const module = new WebAssembly.Module(readFileSync(file));
 const imports = {};
 for (const { module: from, name } of WebAssembly.Module.imports(module)) {

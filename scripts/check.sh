@@ -75,6 +75,7 @@ if rustup target list --installed | grep -qx wasm32-unknown-unknown; then
     cargo clippy --target wasm32-unknown-unknown --locked \
         -p backstage_core -p backstage_render -p backstage_audio -p backstage_player -p backstage_web -p brick_breaker \
         --bins --lib -- -D warnings
+    cargo clippy --target wasm32-unknown-unknown --locked -p brick_breaker --test replay -- -D warnings
 elif [[ -n "${CI:-}" ]]; then
     echo "error: wasm32-unknown-unknown target must be installed in CI" >&2
     exit 1
@@ -89,7 +90,8 @@ BACKSTAGE_PREBUILT_COMPANIONS=1 cargo test --workspace --locked
 
 if rustup target list --installed | grep -qx wasm32-unknown-unknown && command -v node >/dev/null; then
     step "replays (wasm32-unknown-unknown, in Node)"
-    CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node $PWD/scripts/wasm-test-runner.mjs" \
+    # Cargo splits this at spaces, so no $PWD, and runs it in the package's folder.
+    CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node ../../scripts/wasm-test-runner.mjs" \
         cargo test --target wasm32-unknown-unknown --locked -p brick_breaker --test replay
 elif [[ -n "${CI:-}" ]]; then
     echo "error: the wasm32-unknown-unknown target and Node must be installed in CI" >&2
