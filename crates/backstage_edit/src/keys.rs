@@ -3,7 +3,8 @@
 
 use crate::command::Command;
 use crate::edit::{At, batch};
-use backstage_core::animation::{Animation, Ease, Key, Property, Track};
+use crate::instances::set_rest_offset;
+use backstage_core::animation::{Animation, Ease, Key, Property, Track, Value};
 use backstage_core::editor;
 use backstage_core::id::{AnimId, CompId, NodeId};
 use backstage_core::project::{Composition, Project};
@@ -153,9 +154,8 @@ pub fn key_here(
 ) -> Result<Command, KeysError> {
     let composition = project.compositions.get(&comp).ok_or(KeysError::Unchanged)?;
     let (anim, animation) = at.animation(composition).ok_or(KeysError::Unchanged)?;
-    let props = at.props(composition, node).ok_or(KeysError::Unchanged)?;
-    // A time offset's rest value isn't among the node's properties.
-    if property == Property::TimeOffset || !property.applies_to(&composition.nodes[&node].kind) {
+    let value = at.value(composition, node, property).ok_or(KeysError::Unchanged)?;
+    if !property.applies_to(&composition.nodes[&node].kind) {
         return Err(KeysError::Unchanged);
     }
     let local = at.local(animation);
@@ -170,7 +170,7 @@ pub fn key_here(
         return Ok(Command::RemoveKey { comp, anim, node, property, at: local });
     }
     let ease = keys.iter().rfind(|k| k.at < local).map(|k| k.ease).unwrap_or_default();
-    let key = Key::new(local, props.get(property), ease);
+    let key = Key::new(local, value, ease);
     Ok(Command::SetKey { comp, anim, node, property, key })
 }
 
@@ -184,17 +184,20 @@ pub fn rest_from_here(
     property: Property,
 ) -> Result<Command, KeysError> {
     let composition = project.compositions.get(&comp).ok_or(KeysError::Unchanged)?;
-    let shown = at.props(composition, node).ok_or(KeysError::Unchanged)?;
-    let current = composition.nodes[&node].rest;
-    let mut rest = current;
-    rest.set(property, shown.get(property));
-    if rest == current {
-        return Err(KeysError::Unchanged);
-    }
+    let shown = at.value(composition, node, property).ok_or(KeysError::Unchanged)?;
+    let current = &composition.nodes[&node];
+    let command = if let Value::Time(offset) = shown {
+        set_rest_offset(comp, node, current, offset)
+    } else {
+        let mut rest = current.rest;
+        rest.set(property, shown);
+        (rest != current.rest).then_some(Command::SetRest { comp, node, rest })
+    };
+    let command = command.ok_or(KeysError::Unchanged)?;
     if locked_nodes(composition).contains(&node) {
         return Err(KeysError::Locked);
     }
-    Ok(Command::SetRest { comp, node, rest })
+    Ok(command)
 }
 
 /// The nodes of `comp` whose keys can't be changed.

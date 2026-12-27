@@ -2243,6 +2243,9 @@ impl App {
             PropertiesOutput::EditPaint { node, path, edit } => {
                 crate::paint::paint_edit(project, comp, node, path, edit)
             }
+            PropertiesOutput::EditPlay { node, edit } => {
+                edit::play_edit(project, comp, node, edit).map(Entry::Do)
+            }
             PropertiesOutput::EditLight { node, light } => properties::light_edit(project, comp, node, light),
         };
         if let Some(entry) = entry {

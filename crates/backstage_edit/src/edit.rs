@@ -7,6 +7,7 @@
 //! node's rest value.
 
 use crate::command::Command;
+use crate::instances::{rest_offset, set_rest_offset};
 use crate::outline::{self, PointEdit};
 use backstage_core::animation::{Animation, Key, Property, Value};
 use backstage_core::editor;
@@ -60,6 +61,20 @@ impl At {
         Some(props)
     }
 
+    /// `property` of `node` at the playhead: as [`At::props`] has it, or a
+    /// synced instance's time offset, which isn't among those. `None` if the
+    /// node doesn't have it.
+    pub fn value(&self, comp: &Composition, node: NodeId, property: Property) -> Option<Value> {
+        if property != Property::TimeOffset {
+            return Some(self.props(comp, node)?.get(property));
+        }
+        let rest = rest_offset(comp.nodes.get(&node)?)?;
+        let keyed = self
+            .animation(comp)
+            .and_then(|(_, animation)| sample_track(animation.track(node, property)?, self.local(animation)));
+        Some(keyed.unwrap_or(Value::Time(rest)))
+    }
+
     /// What `evaluate_from` needs to show this playhead on `comp`: a root
     /// at the playhead, playing the chosen animation from time zero, or
     /// (with none) its default. Everything inside plays its defaults.
@@ -95,6 +110,11 @@ pub fn set_values(
                 let ease = existing.map(|k| k.ease).unwrap_or_default();
                 let key = Key::new(local, value, ease);
                 commands.push(Command::SetKey { comp, anim: anim_id, node, property, key });
+            }
+            None if property == Property::TimeOffset => {
+                if let Value::Time(offset) = value {
+                    commands.extend(set_rest_offset(comp, node, current, offset));
+                }
             }
             None => rest.set(property, value),
         }
