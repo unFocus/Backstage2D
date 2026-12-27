@@ -40,8 +40,13 @@ Not a target: a Radeon HD 4850 (512 MB). It predates Vulkan, so it's below
 the Vulkan 1.3 floor above.
 
 ### Checking a pen
-To see whether a pen reports pressure and tilt to the system, run
-`scripts/pen-check.sh` on the laptop. It reads the kernel's list of input
+Off-screen tablets (Wacom, etc.) and on-screen pen digitizers use the same OS
+tablet APIs GTK 4 reads (`zwp_tablet_v2` on Wayland, Cocoa on macOS, and
+Windows Ink on Windows 11 — Windows testers need Windows Ink enabled in their
+tablet driver).
+
+To see whether a pen reports pressure and tilt on Linux, run
+`scripts/pen-check.sh` on the machine. It reads the kernel's list of input
 devices and needs no root.
 
 The pen is usually the line naming a pen, a stylus, Wacom, or ELAN. The
