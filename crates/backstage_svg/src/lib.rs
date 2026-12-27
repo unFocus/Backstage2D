@@ -19,7 +19,17 @@ use backstage_core::{
 };
 use std::collections::BTreeMap;
 use std::fmt;
+use usvg::roxmltree::Document;
 use usvg::tiny_skia_path::PathSegment;
+
+/// Larger numbers in a path or a radius are refused. usvg cuts an arc into more
+/// curves the larger it is: about 150 at this size, and without end at infinity,
+/// which is what it makes of a number past an `f32`'s range.
+const MAX_NUMBER: f64 = 1e12;
+/// A path closed more times than this in a row is refused. Once is all that
+/// draws anything, and usvg goes a call deeper for each: a thousand
+/// overflow a small stack in a debug build, and tens of thousands any.
+const MAX_CLOSES: usize = 100;
 
 /// An SVG read into nodes, without IDs yet.
 #[derive(Debug, Clone, PartialEq)]
@@ -104,6 +114,10 @@ impl fmt::Display for Warning {
 pub enum ImportError {
     #[error("not a readable SVG file: {0}")]
     Parse(#[from] usvg::Error),
+    #[error("a path or radius in the file has a number too large to draw")]
+    HugeNumber,
+    #[error("a path in the file is closed over {MAX_CLOSES} times in a row")]
+    ManyCloses,
     #[error("the file draws nothing")]
     Empty,
 }
@@ -119,11 +133,27 @@ pub fn import(bytes: &[u8], name: &str) -> Result<Imported, ImportError> {
             resolve_string: Box::new(|_, _, _| None),
         },
     };
-    let tree = usvg::Tree::from_data(bytes, &usvg::Options::default(), &resolvers)?;
+    let unzipped;
+    let bytes = if bytes.starts_with(&[0x1f, 0x8b]) {
+        unzipped = usvg::decompress_svgz(bytes)?;
+        &unzipped[..]
+    } else {
+        bytes
+    };
+    let text = std::str::from_utf8(bytes).map_err(|_| usvg::Error::NotAnUtf8Str)?;
+    let options = usvg::roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
+    let doc = Document::parse_with_options(text, options).map_err(usvg::Error::ParsingFailed)?;
+    if has_a_huge_number(&doc) {
+        return Err(ImportError::HugeNumber);
+    }
+    if doc.descendants().filter_map(|n| n.attribute("d")).any(|d| closes_in_a_row(d) > MAX_CLOSES) {
+        return Err(ImportError::ManyCloses);
+    }
+    let tree = usvg::Tree::from_xmltree(&doc, &usvg::Options::default(), &resolvers)?;
     let mut cx = Cx::default();
     // usvg drops text without its `text` feature, and images without a
     // resolver: count them in the document itself.
-    count_dropped_elements(bytes, &mut cx);
+    count_dropped_elements(&doc, &mut cx);
     let mut root = cx.group(tree.root(), name.to_owned());
     let Some(root_item) = root.take() else { return Err(ImportError::Empty) };
     if root_item.children.is_empty() {
@@ -382,22 +412,7 @@ pub fn radial_in_user_space(m: usvg::Transform, center: Vec2, radius: f32) -> (V
 
 /// Counts the `<text>` and `<image>` elements in the document, which usvg
 /// drops without telling.
-fn count_dropped_elements(bytes: &[u8], cx: &mut Cx) {
-    let unzipped;
-    let bytes = if bytes.starts_with(&[0x1f, 0x8b]) {
-        match usvg::decompress_svgz(bytes) {
-            Ok(data) => {
-                unzipped = data;
-                &unzipped[..]
-            }
-            Err(_) => return,
-        }
-    } else {
-        bytes
-    };
-    let Ok(text) = std::str::from_utf8(bytes) else { return };
-    let options = usvg::roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
-    let Ok(doc) = usvg::roxmltree::Document::parse_with_options(text, options) else { return };
+fn count_dropped_elements(doc: &Document, cx: &mut Cx) {
     const SVG: &str = "http://www.w3.org/2000/svg";
     for node in doc.descendants().filter(|n| n.tag_name().namespace() == Some(SVG)) {
         match node.tag_name().name() {
@@ -407,4 +422,59 @@ fn count_dropped_elements(bytes: &[u8], cx: &mut Cx) {
             _ => {}
         }
     }
+}
+
+/// Whether a path or a radius has a number past [`MAX_NUMBER`].
+fn has_a_huge_number(doc: &Document) -> bool {
+    doc.descendants()
+        .flat_map(|node| node.attributes())
+        .filter(|a| matches!(a.name(), "d" | "r" | "rx" | "ry"))
+        .any(|a| largest_number(a.value()) > MAX_NUMBER)
+}
+
+/// The most close commands in a row in a path.
+fn closes_in_a_row(path: &str) -> usize {
+    let (mut run, mut most) = (0, 0);
+    for b in path.bytes() {
+        match b {
+            b'z' | b'Z' => run += 1,
+            b' ' | b'\t' | b'\n' | b'\r' | b',' => {}
+            _ => run = 0,
+        }
+        most = most.max(run);
+    }
+    most
+}
+
+/// The largest number in a list as SVG writes them, where separators may be
+/// left out (`1-2.5.5e3`), whatever its sign.
+fn largest_number(list: &str) -> f64 {
+    let bytes = list.as_bytes();
+    let digits = |mut at: usize| {
+        while bytes.get(at).is_some_and(u8::is_ascii_digit) {
+            at += 1;
+        }
+        at
+    };
+    let (mut at, mut largest) = (0, 0f64);
+    while at < bytes.len() {
+        let start = at;
+        at = digits(at);
+        if bytes.get(at) == Some(&b'.') {
+            at = digits(at + 1);
+        }
+        if at > start && matches!(bytes.get(at), Some(b'e' | b'E')) {
+            let sign = matches!(bytes.get(at + 1), Some(b'+' | b'-')) as usize;
+            let end = digits(at + 1 + sign);
+            if end > at + 1 + sign {
+                at = end;
+            }
+        }
+        // `None` inside a character that isn't ASCII.
+        largest = largest.max(list.get(start..at).and_then(|n| n.parse().ok()).unwrap_or(0.0));
+        if at == start {
+            at += 1;
+        }
+    }
+    largest
 }

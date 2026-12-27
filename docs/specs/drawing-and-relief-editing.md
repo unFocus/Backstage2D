@@ -201,6 +201,9 @@ publishing leaves it out.
 - **Group opacity** is applied to each item in the group, not to the group
   as one layer, so overlapping items inside a faded group show through
   each other where a browser wouldn't.
+- **Refused:** a file where a path or a radius has a number over 10^12
+  (`numbers_too_large_to_draw_are_refused`), or a path is closed over 100
+  times in a row (`a_path_closed_over_and_over_is_refused`).
 
 ## Authoring today
 Rectangles, ellipses, and lines are drawn on the stage (DE-2), and the Points

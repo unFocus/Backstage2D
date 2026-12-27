@@ -71,6 +71,51 @@ fn group_transforms_land_on_their_nodes() {
     assert!(find(&svg.root, "red").node.rest.transform.position == Vec2::ZERO);
 }
 
+/// Found by fuzzing (docs/testing.md#fuzzing): an arc this large took all the
+/// memory there was.
+#[test]
+fn numbers_too_large_to_draw_are_refused() {
+    let svg = |body: &str| {
+        let file = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9">{body}</svg>"#);
+        import(file.as_bytes(), "x")
+    };
+    let long = format!("1{}", "0".repeat(110));
+    for number in [long.as_str(), "1e13", "1E+38", ".1e14", "10000000000000.5"] {
+        for body in [
+            format!(r#"<path d="M1,1a{number},1 30 1 1 -2,0z"/>"#),
+            format!(r#"<path d="M1-1a1-{number} 30 1 1-2,0z"/>"#),
+            format!(r#"<ellipse cx="1" cy="1" rx="{number}" ry="1"/>"#),
+            format!(r#"<circle r="{number}"/>"#),
+        ] {
+            assert!(matches!(svg(&body), Err(backstage_svg::ImportError::HugeNumber)), "{body}");
+        }
+    }
+    // As large as is let through, and numbers that only look large.
+    for d in
+        ["M1 1L5 5Б", "M1,1a1e12,1 30 1 1 -2,0z", "M1,1a1e-13,1 30 1 1 -2,0L5,5", "M1.5.5.5 1L99999-99999z"]
+    {
+        assert!(svg(&format!(r#"<path d="{d}"/>"#)).is_ok(), "{d}");
+    }
+}
+
+/// Found by fuzzing: it overflowed the stack.
+#[test]
+fn a_path_closed_over_and_over_is_refused() {
+    let svg = |close: &str, times: usize| {
+        let d = format!("M0 0L5 5{}", close.repeat(times));
+        import(
+            format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><path d="{d}"/></svg>"#)
+                .as_bytes(),
+            "x",
+        )
+    };
+    for close in ["z", " Z", "\n z"] {
+        assert!(matches!(svg(close, 100_000), Err(backstage_svg::ImportError::ManyCloses)), "{close:?}");
+        assert!(svg(close, 100).is_ok(), "{close:?}");
+    }
+    assert!(svg("zM0 0L5 5", 5000).is_ok(), "many parts, each closed once");
+}
+
 #[test]
 fn styles_from_css_and_attributes() {
     let svg = imported("styles.svg");
