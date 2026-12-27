@@ -1,11 +1,15 @@
-//! Edits to compositions themselves, made in the Library: adding, naming, and
-//! removing them. Their nodes are edited in [`crate::edit`] and
+//! Edits to compositions themselves, made in the Library: adding, naming,
+//! placing, and removing them. Their nodes are edited in [`crate::edit`] and
 //! [`crate::arrange`], and their animations in [`crate::animations`].
 
-use crate::arrange::copy_name;
+use crate::arrange::{copy_name, shows};
 use crate::command::{Command, CompositionUser, composition_user};
+use crate::edit::{At, add_on_top};
+use backstage_core::eval::local_matrix;
 use backstage_core::id::{CompId, NodeId};
 use backstage_core::project::{Composition, Project};
+use backstage_core::{Instance, NodeKind, TimeMode};
+use glam::Vec2;
 use std::collections::HashSet;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -21,6 +25,10 @@ pub enum CompositionError {
     InScene { name: String, scene: String },
     #[error("{name} can't be deleted: {node} in {comp} shows it")]
     Placed { name: String, node: String, comp: String },
+    #[error("{0} can't go inside itself")]
+    InsideItself(String),
+    #[error("Everything here has no size at the playhead")]
+    Flat,
 }
 
 /// Adds an empty composition `id`, whose root is `root`. It's named
@@ -63,6 +71,40 @@ pub fn remove_composition(project: &Project, comp: CompId) -> Result<Command, Co
     }
 }
 
+/// Where the editor's stage shows `comp`'s origin, if it moves it: any
+/// composition but the home one is shown with it at the stage's centre.
+pub fn shown_origin(project: &Project, comp: CompId) -> Option<Vec2> {
+    let s = &project.settings;
+    (comp != project.home()).then(|| Vec2::new(s.stage_width as f32, s.stage_height as f32) / 2.0)
+}
+
+/// Places an instance of `placed` on top of composition `comp`, as new node
+/// `id`, named after it and playing its default animation. `to` is where its
+/// origin goes, in `comp`'s space as playhead `at` shows it.
+pub fn place_composition(
+    project: &Project,
+    comp: CompId,
+    at: &At,
+    placed: CompId,
+    id: NodeId,
+    to: Vec2,
+) -> Result<Command, CompositionError> {
+    use CompositionError::{Flat, InsideItself, Unchanged};
+    let name = &project.compositions.get(&placed).ok_or(Unchanged)?.name;
+    let into = project.compositions.get(&comp).ok_or(Unchanged)?;
+    if shows(project, placed, comp) {
+        return Err(InsideItself(name.clone()));
+    }
+    // The root can have a transform of its own.
+    let root = local_matrix(&at.props(into, into.root).ok_or(Unchanged)?.transform);
+    let to = root.inverse().transform_point2(to);
+    if !to.is_finite() {
+        return Err(Flat);
+    }
+    let kind = NodeKind::Instance(Instance::new(placed, TimeMode::Free { animation: None }));
+    add_on_top(project, comp, id, name, to, kind).ok_or(Unchanged)
+}
+
 /// The compositions' names, but for `except`'s.
 fn names(project: &Project, except: Option<CompId>) -> HashSet<String> {
     project.compositions.values().filter(|c| Some(c.id) != except).map(|c| c.name.clone()).collect()
@@ -71,6 +113,7 @@ fn names(project: &Project, except: Option<CompId>) -> HashSet<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use backstage_core::Time;
     use backstage_core::sample::{self, ids::*};
 
     const NEW: CompId = CompId::from_raw(0xc1);
@@ -106,6 +149,41 @@ mod tests {
         assert_eq!(refused(NEW, "Orb"), CompositionError::Unchanged, "gone");
         assert_eq!(refused(BALL, "  "), CompositionError::NoName);
         assert_eq!(refused(BALL, "Stage "), CompositionError::NameTaken("Stage".into()));
+    }
+
+    #[test]
+    fn a_placed_composition_goes_on_top_where_it_was_put() {
+        const HERE: Vec2 = Vec2::new(120.0, 80.0);
+        let at = At { anim: None, clock: Time::ZERO };
+        let p = sample::bounce();
+        let placed = done(&p, place_composition(&p, STAGE, &at, BALL, ROOT, HERE).unwrap());
+        let stage = &placed.compositions[&STAGE];
+        assert_eq!(stage.nodes[&STAGE_ROOT].children.last(), Some(&ROOT));
+        let node = &stage.nodes[&ROOT];
+        assert_eq!((node.name.as_str(), node.rest.transform.position), ("Ball", HERE));
+        let ball = Instance::new(BALL, TimeMode::Free { animation: None });
+        assert_eq!(node.kind, NodeKind::Instance(ball));
+
+        // In a scaled root, it still lands where it was put.
+        let mut scaled = p.clone();
+        let root = scaled.compositions.get_mut(&STAGE).unwrap().nodes.get_mut(&STAGE_ROOT).unwrap();
+        root.rest.transform.scale = Vec2::splat(2.0);
+        let placed = done(&scaled, place_composition(&scaled, STAGE, &at, BALL, ROOT, HERE).unwrap());
+        assert_eq!(placed.compositions[&STAGE].nodes[&ROOT].rest.transform.position, HERE / 2.0);
+        let root = scaled.compositions.get_mut(&STAGE).unwrap().nodes.get_mut(&STAGE_ROOT).unwrap();
+        root.rest.transform.scale = Vec2::ZERO;
+        let flat = place_composition(&scaled, STAGE, &at, BALL, ROOT, HERE);
+        assert_eq!(flat, Err(CompositionError::Flat));
+    }
+
+    #[test]
+    fn a_composition_is_never_placed_inside_itself() {
+        let p = sample::bounce();
+        let at = At { anim: None, clock: Time::ZERO };
+        let into = |comp, placed| place_composition(&p, comp, &at, placed, ROOT, Vec2::ZERO);
+        assert_eq!(into(BALL, BALL), Err(CompositionError::InsideItself("Ball".into())));
+        assert_eq!(into(BALL, STAGE), Err(CompositionError::InsideItself("Stage".into())), "it shows Ball");
+        assert!(into(BALL, BLINKER).is_ok());
     }
 
     #[test]

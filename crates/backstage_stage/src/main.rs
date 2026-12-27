@@ -1758,10 +1758,7 @@ impl<'p> Shown<'p> {
         let comp = comp.unwrap_or(project.home());
         let now = Instant::now();
         let scene = evaluate_from(project, &transport.state(comp, now), comp, transport.now(now));
-        let origin = (comp != project.home()).then(|| {
-            let s = &project.settings;
-            Vec2::new(s.stage_width as f32, s.stage_height as f32) / 2.0
-        });
+        let origin = edit::shown_origin(project, comp);
         // Hide and outline: editor-only, so applied here, never in evaluate.
         let (scene, outlines) = view::editor_view(project, comp, scene, origin.unwrap_or(Vec2::ZERO));
         Self { comp, scene, outlines, origin }

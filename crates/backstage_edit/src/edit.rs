@@ -375,7 +375,7 @@ pub fn place_light(project: &Project, comp: CompId, id: NodeId, at: Vec2, light:
 
 /// Adds a node of `kind` on top of the root's children, at `at` in the
 /// root's own space, named after `what`.
-fn add_on_top(
+pub(crate) fn add_on_top(
     project: &Project,
     comp: CompId,
     id: NodeId,
