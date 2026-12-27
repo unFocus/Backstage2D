@@ -973,7 +973,7 @@ impl SimpleComponent for App {
                 p.set_position((p.height() - TIMELINE_H).clamp(p.min_position(), p.max_position()));
             }
         });
-        root.add_controller(shortcuts(&sender));
+        root.add_controller(shortcuts(&root, &sender));
         space_pans(&root, &sender, &model.stage_view);
         register_file_actions(&root, &sender);
         let focus_stage = gio::SimpleAction::new(FOCUS_STAGE.trim_start_matches("win."), None);
@@ -1967,7 +1967,9 @@ impl App {
             Arrange::Cut | Arrange::Duplicate | Arrange::Restack(_) => {
                 self.document.is_ready() && !self.selection.is_empty()
             }
-            Arrange::Group => self.document.is_ready() && !self.selection.is_empty(),
+            Arrange::Group | Arrange::MakeComposition => {
+                self.document.is_ready() && !self.selection.is_empty()
+            }
             Arrange::Ungroup => self.document.is_ready() && self.group_selected(),
         }
     }
@@ -2043,6 +2045,10 @@ impl App {
             }),
             Arrange::Group => edit::group_nodes(project, comp, &at, selection, NodeId::new())
                 .map(|made| self.submit_regrouped("Grouped", comp, made)),
+            Arrange::MakeComposition => {
+                edit::make_composition(project, comp, &at, selection, arrange::made_ids())
+                    .map(|made| self.submit_regrouped("Made a composition", comp, made))
+            }
             Arrange::Ungroup => edit::ungroup_nodes(project, comp, &at, selection)
                 .map(|made| self.submit_regrouped("Ungrouped", comp, made)),
         };
@@ -3576,7 +3582,7 @@ impl App {
 /// phase, so focused buttons don't swallow the arrows; but a text field or
 /// spin button being typed in, or an open popover (a dropdown's list),
 /// keeps its keys.
-fn shortcuts(sender: &ComponentSender<App>) -> gtk::ShortcutController {
+fn shortcuts(window: &gtk::ApplicationWindow, sender: &ComponentSender<App>) -> gtk::ShortcutController {
     #[derive(Clone, Copy)]
     enum Action {
         Undo,
@@ -3616,7 +3622,7 @@ fn shortcuts(sender: &ComponentSender<App>) -> gtk::ShortcutController {
     }
     for item in arrange::items() {
         for key in [Some(item.key), item.shifted].into_iter().flatten() {
-            bindings.push((primary_accel(item.shift, key), Action::Arrange(item.what)));
+            bindings.push((item.accel(key), Action::Arrange(item.what)));
         }
     }
     for info in tools::strip() {
@@ -3627,13 +3633,32 @@ fn shortcuts(sender: &ComponentSender<App>) -> gtk::ShortcutController {
         bindings.push((format!("<Shift>{key}"), Action::Nudge(dx * 10.0, dy * 10.0)));
     }
 
+    // Held down, Group and Make Composition would wrap what they just made.
+    // GTK doesn't say which presses are repeats: they're the ones with no
+    // release since the last.
+    let held = Rc::new(Cell::new(false));
+    let released = gtk::EventControllerKey::new();
+    released.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let up = held.clone();
+    released.connect_key_released(move |_, _, _, _| up.set(false));
+    window.add_controller(released);
+    // A window left while the key was down never hears it go up.
+    let up = held.clone();
+    window.connect_is_active_notify(move |_| up.set(false));
+
     let controller = gtk::ShortcutController::new();
     controller.set_propagation_phase(gtk::PropagationPhase::Capture);
     for (trigger, action) in bindings {
         let s = sender.clone();
+        let held = held.clone();
         let callback = gtk::CallbackAction::new(move |widget, _| {
             if keys_belong_to_focus(widget) {
                 return glib::Propagation::Proceed;
+            }
+            if matches!(action, Action::Arrange(Arrange::Group | Arrange::MakeComposition))
+                && held.replace(true)
+            {
+                return glib::Propagation::Stop;
             }
             s.input(match action {
                 Action::Undo => AppMsg::Undo,
@@ -4141,9 +4166,7 @@ fn menu_from_sections(sections: Vec<Vec<(&'static str, &'static str)>>) -> gio::
                 "win.zoom-out" => Some(primary_accel(false, "minus")),
                 "win.zoom-actual" => Some(primary_accel(false, "1")),
                 "win.zoom-fit" => Some(primary_accel(false, "0")),
-                _ => arrange::items()
-                    .find(|item| item.action == action)
-                    .map(|item| primary_accel(item.shift, item.key)),
+                _ => arrange::items().find(|item| item.action == action).map(|item| item.accel(item.key)),
             };
             if let Some(accel) = shown {
                 item.set_attribute_value("accel", Some(&accel.to_variant()));
@@ -4685,7 +4708,11 @@ mod tests {
                     ("Send Backward".into(), "win.send-backward".into()),
                     ("Send to Back".into(), "win.send-to-back".into()),
                 ],
-                vec![("Group".into(), "win.group".into()), ("Ungroup".into(), "win.ungroup".into())],
+                vec![
+                    ("Group".into(), "win.group".into()),
+                    ("Ungroup".into(), "win.ungroup".into()),
+                    ("Make Composition".into(), "win.make-composition".into()),
+                ],
                 COMBINE_ITEMS.map(|(l, a)| (l.into(), a.into())).to_vec(),
                 vec![("Keys".into(), String::new())],
                 vec![("Delete".into(), "selection.delete".into())],

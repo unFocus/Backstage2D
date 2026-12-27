@@ -782,7 +782,7 @@ to run game code. In order, each planned on its own:
     decisions in
     [ADR 0004](adr/0004-commands-and-document-authority.md), section 10.
   - [x] **Place one from the Library,** by dragging it or from its menu (EP-3).
-  - [ ] **Make one from the selection,** with an instance in its place.
+  - [x] **Make one from the selection,** with an instance in its place (EP-31).
   - [ ] **Choose what an instance plays,** in Properties.
 - [ ] **Play with game code** (PB-14). Play and Publish leave game code out
   today. Early, because it's the least proven part;

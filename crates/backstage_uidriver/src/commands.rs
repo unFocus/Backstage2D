@@ -29,6 +29,9 @@ pub enum Key {
     /// A letter, digit, or unshifted punctuation key, by what it types.
     /// With ctrl, the editor's shortcuts.
     Char(char),
+    F2,
+    /// Edit → Make Composition.
+    F8,
     /// Menu bar focus.
     F10,
     /// With shift: File → Publish.
@@ -56,6 +59,8 @@ impl Key {
             "minus" => Key::Char('-'),
             "bracketleft" => Key::Char('['),
             "bracketright" => Key::Char(']'),
+            "f2" => Key::F2,
+            "f8" => Key::F8,
             "f10" => Key::F10,
             "f12" => Key::F12,
             _ => match name.as_bytes() {
@@ -82,6 +87,8 @@ impl Key {
             Key::Backspace => 14,
             Key::Tab => 15,
             Key::Char(c) => char_code(c).expect("parsing only makes keys in the layout"),
+            Key::F2 => 60,
+            Key::F8 => 66,
             Key::F10 => 68,
             Key::F12 => 88,
         }

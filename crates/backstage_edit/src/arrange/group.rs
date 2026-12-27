@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, HashSet};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Cost {
     /// The look of nodes that joined a group with an opacity, tint, or flags
-    /// of its own.
+    /// of its own, or whose own flags don't count inside a composition.
     Look,
     /// Keys that moved, turned, or scaled nodes in a group they left, or
     /// animated that group.
@@ -339,7 +339,7 @@ fn bounds(poses: &Poses, node: NodeId, transform: &Transform, parent: Affine2) -
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::tests::*;
     use super::*;
     use backstage_core::Time;
@@ -351,7 +351,7 @@ mod tests {
 
     /// Draws the same nodes at `at`, in the same places, opacities, and tints.
     #[track_caller]
-    fn assert_looks_the_same(a: &Project, b: &Project, at: &At) {
+    pub(in super::super) fn assert_looks_the_same(a: &Project, b: &Project, at: &At) {
         let (sa, sb) = (at.state(STAGE), at.state(STAGE));
         let (a, b) = (evaluate_from(a, &sa, STAGE, at.clock), evaluate_from(b, &sb, STAGE, at.clock));
         assert_eq!(a.items.len(), b.items.len());
@@ -366,7 +366,7 @@ mod tests {
         }
     }
 
-    fn add_track(p: &mut Project, node: NodeId, property: Property, values: [Value; 2]) {
+    pub(in super::super) fn add_track(p: &mut Project, node: NodeId, property: Property, values: [Value; 2]) {
         let [a, b] = values;
         let keys = vec![Key::new(Time::ZERO, a, Ease::Linear), Key::new(Time::from_secs(2), b, Ease::Linear)];
         let c = p.compositions.get_mut(&STAGE).unwrap();

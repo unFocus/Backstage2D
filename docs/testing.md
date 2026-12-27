@@ -149,7 +149,7 @@ env -u WAYLAND_DISPLAY WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO
 - **Commands:** `move X Y`, `down`, `up`, `scroll N` (wheel notches,
   positive down), `click X Y [shift] [ctrl] [alt]`, `rightclick` (the same, secondary button),
   `key NAME down|up` (shift, ctrl, alt, escape, enter, delete, the arrows,
-  tab, backspace, space, apostrophe, equal, minus, bracketleft, bracketright, f10, f12, a letter, or a digit), `type TEXT` (the
+  tab, backspace, space, apostrophe, equal, minus, bracketleft, bracketright, f2, f8, f10, f12, a letter, or a digit), `type TEXT` (the
   rest of the line, into whatever has the focus), `shot PATH`, and
   `wait MS`. A drag and drop (the Library onto the stage) needs a `wait 100`
   between its moves: GTK starts one a moment after the pointer has moved.

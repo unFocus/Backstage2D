@@ -1,9 +1,10 @@
 //! The Edit menu's Cut, Copy, Paste, Duplicate, Select All, stacking,
-//! Group, and Ungroup commands (EP-26, EP-27): their names and keys, and the editor's clipboard. What
+//! Group, Ungroup, and Make Composition commands (EP-26, EP-27, EP-31): their names and keys, and the editor's clipboard. What
 //! they do to the document is in `backstage_edit`.
 
-use backstage_core::Vec2;
-use backstage_edit::{Clip, Cost, Restack};
+use crate::app::primary_accel;
+use backstage_core::{AnimId, CompId, NodeId, Vec2};
+use backstage_edit::{Clip, Cost, MadeIds, Restack};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Arrange {
@@ -15,6 +16,7 @@ pub enum Arrange {
     Restack(Restack),
     Group,
     Ungroup,
+    MakeComposition,
 }
 
 /// A command as the Edit menu lists it.
@@ -23,8 +25,10 @@ pub struct Item {
     pub label: &'static str,
     /// Its window action, with the `win.` prefix.
     pub action: &'static str,
-    /// Its key, held with Ctrl (⌘ on macOS), and with Shift too if `shift`.
+    /// Its key, held with Ctrl (⌘ on macOS) unless `plain`, and with Shift
+    /// too if `shift`.
     pub key: &'static str,
+    pub plain: bool,
     pub shift: bool,
     /// What the key is called with Shift held, where Shift changes it.
     pub shifted: Option<&'static str>,
@@ -33,10 +37,19 @@ pub struct Item {
 }
 
 const fn item(what: Arrange, label: &'static str, action: &'static str, key: &'static str) -> Item {
-    Item { what, label, action, key, shift: false, shifted: None, in_text: None }
+    Item { what, label, action, key, plain: false, shift: false, shifted: None, in_text: None }
 }
 
 impl Item {
+    /// `key`, one of its own, with what's held.
+    pub fn accel(&self, key: &str) -> String {
+        if self.plain { key.to_owned() } else { primary_accel(self.shift, key) }
+    }
+
+    const fn plain(self) -> Self {
+        Self { plain: true, ..self }
+    }
+
     const fn in_text(self, action: &'static str) -> Self {
         Self { in_text: Some(action), ..self }
     }
@@ -63,13 +76,18 @@ pub const STACKING: [Item; 4] = [
         .with_shift("braceleft"),
 ];
 
-pub const GROUPING: [Item; 2] = [
+pub const GROUPING: [Item; 3] = [
     item(Arrange::Group, "Group", "win.group", "g"),
     item(Arrange::Ungroup, "Ungroup", "win.ungroup", "g").with_shift("G"),
+    item(Arrange::MakeComposition, "Make Composition", "win.make-composition", "F8").plain(),
 ];
 
 pub fn items() -> impl Iterator<Item = &'static Item> {
     CLIPBOARD.iter().chain(&STACKING).chain(&GROUPING)
+}
+
+pub fn made_ids() -> MadeIds {
+    MadeIds { comp: CompId::new(), root: NodeId::new(), animation: AnimId::new(), instance: NodeId::new() }
 }
 
 /// How far each copy is from the last, in stage units along both axes.
@@ -145,8 +163,8 @@ pub fn said(verb: &str, count: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use backstage_core::Time;
     use backstage_core::sample::{self, ids::*};
-    use backstage_core::{NodeId, Time};
     use backstage_edit::{At, copy_nodes};
     use std::collections::BTreeSet;
 
@@ -181,7 +199,7 @@ mod tests {
     fn every_command_has_its_own_action_and_key() {
         let actions: BTreeSet<_> = items().map(|i| i.action).collect();
         let keys: BTreeSet<_> = items().map(|i| (i.key, i.shift)).collect();
-        assert_eq!((actions.len(), keys.len()), (11, 11));
+        assert_eq!((actions.len(), keys.len()), (12, 12));
         assert!(actions.iter().all(|a| a.starts_with("win.")));
     }
 }
