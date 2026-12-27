@@ -403,6 +403,12 @@ its milestone or "Later".
   2026-12-25, `context_menu.rs` and the stage's gestures in `app.rs`).
   Done: the Menu key and Shift+F10 open it for the selection, a long press
   opens it on a touchscreen, and so does Ctrl+click on macOS.
+- **A save cut off after adding a composition can leave a folder that
+  doesn't open** (noted 2026-12-27; `save_with_prefs` in
+  `backstage_core/src/io.rs`): compositions are written before
+  `project.ron`, one file at a time, so one may already place a new
+  composition that the old `project.ron` doesn't list. Done: a save that
+  fails anywhere leaves the folder opening as it was, or as it's become.
 - **The playhead can't sit at the end of a looping animation** (noted
   2026-12-26; `Playhead::local` in `backstage_tools/src/timeline.rs`): it
   wraps to 0 there, as playback does, so ◆, the fields in Properties, and

@@ -174,9 +174,10 @@ pub fn save_with_prefs(project: &Project, prefs: &EditorPrefs, dir: &Path) -> Re
     for (path, text) in comp_files {
         write_atomic(&dir.join(path), text)?;
     }
-    let entries =
-        fs::read_dir(&comps_dir).map_err(|source| SaveError::Io { path: comps_dir.clone(), source })?;
-    for entry in entries.flatten() {
+    write_atomic(&dir.join(&project_file.0), &project_file.1)?;
+    // Only now, when no `project.ron` lists them. The project is saved, and
+    // one left behind is never read: the next save tries again.
+    for entry in fs::read_dir(&comps_dir).into_iter().flatten().flatten() {
         let path = entry.path();
         let stale = path.extension().is_some_and(|e| e == "ron")
             && path
@@ -185,10 +186,10 @@ pub fn save_with_prefs(project: &Project, prefs: &EditorPrefs, dir: &Path) -> Re
                 .and_then(|s| s.parse::<CompId>().ok())
                 .is_some_and(|id| !project.compositions.contains_key(&id));
         if stale {
-            fs::remove_file(&path).map_err(|source| SaveError::Io { path, source })?;
+            let _ = fs::remove_file(&path);
         }
     }
-    write_atomic(&dir.join(&project_file.0), &project_file.1)
+    Ok(())
 }
 
 /// One value as a single line of RON, in the same dialect as project files
@@ -567,6 +568,29 @@ mod tests {
         stage.nodes.get_mut(&ids::STAGE_ROOT).unwrap().children.retain(|&n| n != ids::EYES);
         save(&project, &dir).unwrap();
         assert!(!composition_file(&dir, ids::BLINKER).exists());
+        assert_eq!(load(&dir).unwrap(), project);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_save_cut_off_after_a_removal_leaves_a_project_that_opens() {
+        let dir = tempdir("cut-off");
+        let mut project = sample::bounce();
+        let unused = CompId::from_raw(0xc1);
+        let root = crate::id::NodeId::from_raw(0xc10);
+        project.compositions.insert(unused, Composition::new(unused, "Unused", root));
+        save(&project, &dir).unwrap();
+        let before = project.clone();
+        project.compositions.remove(&unused);
+        // `project.ron` can't be written: a folder is in its way.
+        let in_the_way = dir.join(PROJECT_FILE).with_extension("ron.tmp");
+        fs::create_dir(&in_the_way).unwrap();
+        assert!(save(&project, &dir).is_err());
+        assert_eq!(load(&dir).unwrap(), before);
+
+        fs::remove_dir(&in_the_way).unwrap();
+        save(&project, &dir).unwrap();
+        assert!(!composition_file(&dir, unused).exists());
         assert_eq!(load(&dir).unwrap(), project);
         fs::remove_dir_all(dir).unwrap();
     }
