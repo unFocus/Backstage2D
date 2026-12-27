@@ -89,6 +89,8 @@ wayland-client = "0.31.15"
 wayland-protocols-misc = { version = "0.3.12", features = ["client"] }
 wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
 insta = "1.48.0"
+# Tries every interleaving of the frame ring's seqlock (MIT).
+loom = "0.7.3"
 proptest = "1.11.0"
 serde_json = "1.0.151"
 
@@ -108,4 +110,10 @@ relm4 = "0.11.0"
 [profile.dev.package.symphonia-opus]
 opt-level = 2
 [profile.test.package.symphonia-opus]
+opt-level = 2
+
+# The frame ring copies pixels as atomic words, which only optimized builds do
+# fast: without this a 4K frame costs over 100 ms to write and read in a dev
+# build (docs/verification.md, step 5). Tests inherit it.
+[profile.dev.package.backstage_protocol]
 opt-level = 2

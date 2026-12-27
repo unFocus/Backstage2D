@@ -16,6 +16,14 @@ mod frame_ring;
 mod host;
 pub mod link;
 pub mod runtime;
+mod seqlock;
+#[cfg(test)]
+mod seqlock_loom;
+
+/// What `seqlock.rs` runs on. Its Loom test gives it Loom's instead.
+mod atomic {
+    pub use std::sync::atomic::{AtomicU64, Ordering, fence};
+}
 
 pub use frame_ring::{FRAME_SLOTS, FrameRing};
 pub use host::DocumentHost;
