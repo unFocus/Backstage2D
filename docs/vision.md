@@ -35,9 +35,9 @@ point-and-click template follows when convenient.
 - **Independent playback speed.** Named clocks let anything run faster, slower,
   or pause on its own: hit-stops, slow motion, and watching slow plants move.
 - **Game code is a value-semantics subset of Rust**
-  ([ADR 0009](adr/0009-game-code.md)): no references to keep alive, an
-  interpreter with hot reload while developing, rustc for release. Designed
-  to be easy to check, since LLMs will write much of it.
+  ([ADR 0009](adr/0009-game-code.md)): no references to keep alive,
+  compiled by rustc, perhaps with an interpreter for hot reload while
+  developing (undecided). Designed to be easy to check, since LLMs will write much of it.
 - **Flexible rendering** ([ADR 0010](adr/0010-render-policies.md)): live GPU
   vectors, vectors cached or baked into atlases, plain bitmaps, and render
   layers that mix a pixel-art world with crisp vector UI. Named channels

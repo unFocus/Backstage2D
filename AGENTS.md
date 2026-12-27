@@ -22,8 +22,8 @@ changing anything architectural.
   `evaluate` pure; a director of scenes; controllers; code parity; named
   clocks; four genre templates.
 - ADR 0009: game code is valid Rust restricted to value semantics (borrows
-  only as parameters, no lifetimes, handles for sharing), interpreted in
-  development and compiled by rustc for release.
+  only as parameters, no lifetimes, handles for sharing), compiled by
+  rustc. Whether to interpret it in development is undecided.
 - ADR 0010 (proposed): render policies (live vector, cached, baked, bitmap),
   render layers, named channels and channel layers, materials, lighting and a
   final remapping pass, and text.

@@ -14,12 +14,13 @@ open questions.
   handles and asks the world.
 - **Two backends:** a tree-walking interpreter in the player during
   development (instant hot reload, serializable state), and rustc for
-  release. One parser and checker feed both.
+  release. One parser and checker feed both. *Whether to build the
+  interpreter is undecided (2026-12-27); until then rustc does both.*
 - **The engine API** is described once and covers everything the editor can
   author (code parity). Both bindings are generated from that description.
 - **First step (M6):** the brick breaker's game code is a plain Rust crate
-  in this style, run natively. The interpreter follows on the language
-  track (see the roadmap).
+  in this style, run natively. The interpreter, if it's built, is on the
+  language track (see the roadmap).
 
 ## Open questions
 - **References bound by loops and iterators.** `for b in &bricks` binds a

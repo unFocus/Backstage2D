@@ -755,6 +755,48 @@ on its own:
     One can't be made shorter than its last key or marker. Protocol v26;
     decisions in [ADR 0004](adr/0004-commands-and-document-authority.md),
     section 8.
+
+**What the first release needs** (order agreed 2026-12-27). The claim: a
+game's art, levels, and data are made in the editor, and its logic is Rust
+that a coding agent can write from what's staged there. People install Rust
+to run game code. In order, each planned on its own:
+- [ ] **Making and placing compositions.** Today the only way to get one is
+  importing an SVG, and the only way to place another is copying an instance.
+  Done: compositions are added empty, made from the selection, renamed,
+  removed, and placed from the Library, and Properties chooses which
+  animation an instance plays.
+- [ ] **Play with game code** (PB-14). Play and Publish leave game code out
+  today. Early, because it's the least proven part;
+  `samples/brick_breaker.bs2d` can try it before the steps below. What it
+  needs from a downloaded editor is under "Game code from a downloaded
+  editor" below. Web publishing with game code can wait. Done:
+  - a project has a place for its code, and a starter game pinned to the
+    editor's engine version;
+  - a coding agent working in the project folder has a guide to the engine
+    API and its rules, and a generated list of the names code can use
+    (scenes, instances, clips, clocks, sounds, actions). It flags names used
+    twice in a composition, since `Cx::find` sees only the first;
+  - Play builds the code, runs it with the project as edited, and shows build
+    errors in a form that can be handed to the agent. Publish makes a game
+    that runs.
+- [ ] **Text and fonts:** import a font, place text, and edit its words,
+  font, size, weight, colour, and alignment.
+- [ ] **The rest of the game's data:** new scenes and their transitions,
+  input actions, clocks, and synths and songs.
+- [ ] **Level layouts:** a grid painter that places and names instances,
+  brought forward from M9's tile painter for the brick breaker's levels. Game
+  code can read a brick's kind from the composition it's an instance of; how
+  a brick is marked as carrying a drop is still to decide.
+- [ ] **The proof:** the brick breaker staged in the editor from an empty
+  project, or something better in its place, then its logic written by a
+  coding agent that hasn't seen `games/brick_breaker`.
+
+Then the downloadable builds, below.
+
+### After the first release: more ways to draw
+Moved here 2026-12-27: the game's art looks makeable without these, by
+hand and more slowly. The proof above will tell; one that turns out to be
+needed moves back.
 - [ ] **Holes and the shape builder** (DE-5): click a hole to select,
   move, or delete it whole; drag across regions to join or remove them.
 - [ ] **The pressure brush** (DE-10): pen pressure in the protocol, tried on
@@ -767,13 +809,6 @@ on its own:
   and bronze looks become authored.
 - [ ] **Features and expand** (DE-70, DE-71): repeat, scatter, shatter;
   the backdrop and the break clips.
-- [ ] **Level layouts:** a grid painter that places instances, brought
-  forward from M9's tile painter for the brick breaker's levels.
-- [ ] **The rest of the game's data:** what `project.rs` sets that no panel
-  edits. New scenes and their transitions, input actions, clocks, synths
-  and songs, and placing text. Each is planned on its own. Done when
-  everything in `samples/brick_breaker.bs2d` could have been made in the
-  editor, or something better in its place; its game code stays Rust.
 - [ ] **Bitmap and pixel drawings** with raster channel layers, map import
   with the green flip, and PNG export (DE-27, DE-80, DE-81), when pixel art
   is needed, and by M8 at the latest.
@@ -791,7 +826,7 @@ on its own:
   player or a test tool.
 
 ### Then: downloadable builds
-Once the brick breaker can be made start to finish in the editor, the
+Once the brick breaker can be made as above, the
 editor ships as downloads built on tags (planned 2026-12-17; revised
 2026-12-18 after review). Each bullet is planned on its own; the decisions
 taken so far are in it.
@@ -918,12 +953,9 @@ taken so far are in it.
   the Flatpak (Flathub updates it). An AppImage could later carry update
   information for in-place updates (`gh-releases-zsync`), which would
   replace the check there.
-- [ ] **Game code from a downloaded editor** (later than the rest, and
-  decided with PB-14): until then, downloads author projects and publish
-  movies (File → Publish, Publish for Web…), which needs no Rust. Game code
-  isn't run in the editor today: it's compiled Rust, the interpreter (run
-  in the player) comes with the language track after M7, and Play for a
-  project with game code (PB-14) is still planned. Once a download builds
+- [ ] **Game code from a downloaded editor:** part of the first release
+  (decided 2026-12-27), planned with "Play with game code" above. Making a
+  project and publishing a movie without code still need no Rust. To build
   game code:
   - users install Rust through **rustup** (on Windows its installer offers
     the Visual Studio Build Tools; on macOS it needs the Xcode command-line
@@ -934,7 +966,9 @@ taken so far are in it.
   - a game crate outside our repo needs the engine crates. Today they're
     `publish = false` and found by workspace paths, so a release publishes
     them, or points Cargo at its git tag, or vendors their sources in the
-    bundle (decided then).
+    bundle (decided then). Tried 2026-12-26: a crate outside the repo builds
+    against the engine as a Cargo git dependency. On Linux it needs the ALSA
+    headers.
   - web builds also need the `wasm32-unknown-unknown` target and
     `wasm-bindgen-cli` at exactly `Cargo.lock`'s `wasm-bindgen` version
     (`scripts/build-web.sh` checks it).
@@ -1020,7 +1054,11 @@ To decide in the ADR:
 - [ ] Perception modes (ADR 0008's addendum), as a candidate mechanic.
 - [ ] The template.
 
-### Language track (in parallel, after M7)
+### Language track (undecided, after M7)
+**Whether to build the interpreter at all is open** (2026-12-27). Game code
+is compiled Rust until that's decided, and nothing before it depends on it.
+The steps below are what it would take.
+
 The game-code language of [ADR 0009](adr/0009-game-code.md). It waits for
 M7 so `Cx` settles (spawning, timers, and random numbers are still to come)
 before its interpreter bindings are generated. When it starts, weigh
