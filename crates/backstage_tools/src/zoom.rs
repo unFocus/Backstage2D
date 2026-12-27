@@ -107,6 +107,13 @@ impl ZoomState {
         }
     }
 
+    /// The stage point shown at `at` of a section of `size`, once the stage
+    /// has said where a fit put it.
+    pub fn stage_point(&self, at: Vec2, size: Vec2) -> Option<Vec2> {
+        let (center, scale) = self.view(size)?;
+        Some(center + (at - size / 2.0) / scale)
+    }
+
     /// Changes the zoom: the message for the stage, or `None` if nothing
     /// changes, or the stage hasn't said where a fit put it yet.
     pub fn change(&mut self, by: ZoomBy, size: Vec2) -> Option<ToStage> {
@@ -328,8 +335,7 @@ mod tests {
 
     /// The stage point shown at `at`.
     fn under(state: &ZoomState, at: Vec2) -> Vec2 {
-        let (center, scale) = state.view(SIZE).unwrap();
-        center + (at - SIZE / 2.0) / scale
+        state.stage_point(at, SIZE).unwrap()
     }
 
     #[test]

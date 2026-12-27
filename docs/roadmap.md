@@ -415,6 +415,9 @@ its milestone or "Later".
   faults cost 1 to 2 ms a frame on x86 (ADR 0002, "Faster frame copies").
   Done: buffers are reused once GTK lets go of them, or zero-copy frames
   have replaced the ring.
+- **No key opens a composition from the Library** (noted 2026-12-27,
+  `library.rs`): only a double-click or the right-click menu does, since
+  Enter plays the timeline. Done: a key opens the selected one.
 - **The playhead can't sit at the end of a looping animation** (noted
   2026-12-26; `Playhead::local` in `backstage_tools/src/timeline.rs`): it
   wraps to 0 there, as playback does, so ◆, the fields in Properties, and
@@ -784,7 +787,7 @@ to run game code. In order, each planned on its own:
   - [x] **Add, rename, and remove** them in the Library (EP-3). Protocol v27;
     decisions in
     [ADR 0004](adr/0004-commands-and-document-authority.md), section 10.
-  - [ ] **Place one from the Library,** by dragging it or from its menu.
+  - [x] **Place one from the Library,** by dragging it or from its menu (EP-3).
   - [ ] **Make one from the selection,** with an instance in its place.
   - [ ] **Choose what an instance plays,** in Properties.
 - [ ] **Play with game code** (PB-14). Play and Publish leave game code out

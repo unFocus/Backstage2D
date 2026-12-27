@@ -9,7 +9,7 @@ use crate::import;
 use crate::imports::{Imports, ImportsModel, ImportsMsg};
 use crate::keys::{self, KeyEdit, PickedKeys};
 use crate::layers::{self, LayersModel, LayersOutput};
-use crate::library::{self, Library, LibraryModel, LibraryMsg, LibraryOutput};
+use crate::library::{self, Dragged, Library, LibraryModel, LibraryMsg, LibraryOutput};
 use crate::open_document::{Handover, OpenDocument};
 use crate::path;
 use crate::pen;
@@ -360,6 +360,15 @@ pub enum AppMsg {
     FocusMoved,
     Undo,
     Redo,
+    /// A composition was dropped at this point of the stage section.
+    Drop(CompId, Vec2),
+    /// Put an instance of `placed` in composition `into`, at `to` in its
+    /// space.
+    Place {
+        placed: CompId,
+        into: CompId,
+        to: Vec2,
+    },
     /// Ctrl+': snap to the spatial grid (and show it), or stop.
     ToggleGridSnap,
     /// Ctrl+L: the stage's next view of a lit project (DE-51).
@@ -703,6 +712,19 @@ impl SimpleComponent for App {
                                             let Some((x, y)) = g.start_point() else { return };
                                             let at = pointer_at(g.current_event_state(), x + dx, y + dy);
                                             sender.input(AppMsg::Press(PointerEvent::Up(at), false));
+                                        },
+                                    },
+                                    // A composition dragged from the Library.
+                                    add_controller = gtk::DropTarget {
+                                        set_actions: gdk::DragAction::COPY,
+                                        set_types: &[Dragged::static_type()],
+                                        connect_drop[sender] => move |target, value, x, y| {
+                                            let Ok(Dragged(comp)) = value.get() else { return false };
+                                            if let Some(stage) = target.widget() {
+                                                stage.grab_focus();
+                                            }
+                                            sender.input(AppMsg::Drop(comp, Vec2::new(x as f32, y as f32)));
+                                            true
                                         },
                                     },
                                     // The middle button pans.
@@ -1105,6 +1127,15 @@ impl SimpleComponent for App {
                 }
             }
             AppMsg::Menu(what) => self.on_menu(what),
+            // What's under it is settled now: the view can move while the
+            // edit waits for the stage.
+            AppMsg::Drop(placed, at) => match self.place_at(at) {
+                Some((into, to)) => {
+                    SimpleComponent::update(self, AppMsg::Place { placed, into, to }, sender);
+                }
+                None => self.status = NOT_READY.into(),
+            },
+            AppMsg::Place { placed, into, to } => self.place(placed, into, to),
             AppMsg::Nudge(dx, dy) => self.update_nudge(dx, dy),
             AppMsg::Timeline(out) => self.on_timeline(out),
             AppMsg::TogglePlay if self.pen_key(pen::Key::Enter) => {}
@@ -1324,7 +1355,7 @@ impl App {
     }
 
     fn zoom_by(&mut self, by: ZoomBy) {
-        let size = Vec2::new(self.stage_view.width() as f32, self.stage_view.height() as f32);
+        let size = self.stage_size();
         if self.document.is_open()
             && let Some(msg) = self.zoom.change(by, size)
         {
@@ -1817,6 +1848,10 @@ impl App {
             Do::ZoomFit => self.zoom_fit(),
             Do::NewComposition => self.on_library(LibraryOutput::NewComposition),
             Do::RenameComposition(comp) => self.library.emit(LibraryMsg::StartRename(comp)),
+            Do::PlaceComposition(comp) => match self.place_at(self.stage_size() / 2.0) {
+                Some((into, to)) => self.place(comp, into, to),
+                None => self.status = NOT_READY.into(),
+            },
             Do::RemoveComposition(comp) => self.on_library(LibraryOutput::RemoveComposition(comp)),
             Do::NewMaterial => self.on_library(LibraryOutput::NewMaterial),
             Do::RemoveMaterial(id) => self.on_library(LibraryOutput::RemoveMaterial(id)),
@@ -1875,7 +1910,14 @@ impl App {
                 Err(why) => self.status = why,
             },
             LibraryOutput::Menu(item, at) => {
-                let menu = context_menu::library_menu(project, self.edited(), item, self.document.is_ready());
+                let menu = context_menu::library_menu(
+                    project,
+                    self.edited(),
+                    self.at(),
+                    item,
+                    self.document.is_ready(),
+                    self.pen.points > 0,
+                );
                 self.show_menu(at, &menu);
             }
         }
@@ -2009,6 +2051,41 @@ impl App {
         if let Err(why) = done {
             self.status = why.to_string();
         }
+    }
+
+    /// The edited composition, and the point of its space shown at `at` of
+    /// the stage section, on the grid with snapping on.
+    fn place_at(&self, at: Vec2) -> Option<(CompId, Vec2)> {
+        let (copy, comp) = (self.document.copy()?, self.edited()?);
+        let shown = self.zoom.stage_point(at, self.stage_size())?;
+        let prefs = copy.prefs();
+        let grid = prefs.spatial_snap.then_some(prefs.spatial_grid);
+        Some((comp, point_in(copy.document().project(), comp, shown, grid)))
+    }
+
+    /// Puts an instance of `placed` on composition `comp`, at `to` in its
+    /// space, and selects it, or says why it can't.
+    fn place(&mut self, placed: CompId, comp: CompId, to: Vec2) {
+        let shown = self.edited() == Some(comp);
+        let ready = self.document.is_ready();
+        if let Some(why) = cant_place(ready, self.pen.points > 0, self.stage_held, shown) {
+            self.status = why.into();
+            return;
+        }
+        let Some(copy) = self.document.copy() else { return };
+        let (project, id) = (copy.document().project(), NodeId::new());
+        match edit::place_composition(project, comp, &self.at(), placed, id, to) {
+            Ok(command) => {
+                self.status = format!("Placed {}", project.compositions[&placed].name);
+                self.submit_and_select(comp, command, vec![id]);
+            }
+            Err(why) => self.status = why.to_string(),
+        }
+    }
+
+    /// The stage section's size, in logical pixels.
+    fn stage_size(&self) -> Vec2 {
+        Vec2::new(self.stage_view.width() as f32, self.stage_view.height() as f32)
     }
 
     /// Submits new nodes, to be selected once they're there.
@@ -3635,6 +3712,27 @@ fn space_pans(window: &gtk::ApplicationWindow, sender: &ComponentSender<App>, st
     window.add_controller(controller);
 }
 
+const NOT_READY: &str = "The stage isn't ready yet";
+
+/// Why nothing can be placed now, for the status line: the stage isn't
+/// `ready`, a path is being drawn, the stage is `held`, or the composition
+/// it was for isn't `shown` any more.
+fn cant_place(ready: bool, drawing: bool, held: bool, shown: bool) -> Option<&'static str> {
+    match (ready, drawing, held, shown) {
+        (false, ..) => Some(NOT_READY),
+        (_, true, ..) => Some("Finish the path first"),
+        (_, _, true, _) => Some("Not placed: the stage was being used"),
+        (.., false) => Some("Not placed: another composition was opened"),
+        _ => None,
+    }
+}
+
+/// The point of `comp`'s space the stage shows at `shown`, snapped to `grid`.
+fn point_in(project: &Project, comp: CompId, shown: Vec2, grid: Option<f32>) -> Vec2 {
+    let to = shown - edit::shown_origin(project, comp).unwrap_or_default();
+    grid.map_or(to, |grid| edit::snap(to, grid))
+}
+
 /// Whether `msg` acts on the document or the selection as they are, so that
 /// it must wait while the stage may still change them. Escape during a drag
 /// (`held`, on the stage or of keys) is for the drag.
@@ -3653,6 +3751,7 @@ fn waits(msg: &AppMsg, held: bool) -> bool {
         | AppMsg::Pen(_)
         | AppMsg::RightClick(_)
         | AppMsg::Menu(_)
+        | AppMsg::Place { .. }
         | AppMsg::Enter(_)
         | AppMsg::GoTo(_)
         | AppMsg::Timeline(
@@ -4342,11 +4441,11 @@ paned.backstage-timeline-split > separator {
 mod tests {
     use super::{
         AppMsg, Arrange, At, COMBINE_ITEMS, Do, LayersOutput, PointerAt, PointerEvent, PropertiesOutput,
-        TimelineOutput, asks_for_menu, cursor_name, file_menu, file_menu_sections, frame_rate, menubar,
-        primary_accel, primary_accel_for, primary_shortcut_for, top_menubar, uses_native_menubar,
-        view_status, waits,
+        TimelineOutput, asks_for_menu, cant_place, cursor_name, file_menu, file_menu_sections, frame_rate,
+        menubar, point_in, primary_accel, primary_accel_for, primary_shortcut_for, top_menubar,
+        uses_native_menubar, view_status, waits,
     };
-    use backstage_core::{EditorPrefs, ViewMode};
+    use backstage_core::{EditorPrefs, Vec2, ViewMode};
     use backstage_protocol::CursorKind;
     use gtk::gio::prelude::MenuModelExt;
 
@@ -4392,11 +4491,39 @@ mod tests {
     }
 
     #[test]
+    fn placing_nothing_says_why() {
+        assert_eq!(cant_place(true, false, false, true), None);
+        assert_eq!(cant_place(true, true, false, true), Some("Finish the path first"));
+        let others = [(false, false, false, true), (true, false, true, true), (true, false, false, false)];
+        for (ready, drawing, held, shown) in others {
+            assert!(cant_place(ready, drawing, held, shown).is_some(), "{ready} {drawing} {held} {shown}");
+        }
+    }
+
+    #[test]
+    fn a_drop_lands_where_the_composition_is_shown() {
+        use backstage_core::sample::{self, ids::*};
+        let p = sample::bounce(); // 550 x 400
+        let shown = Vec2::new(278.0, 203.0);
+        assert_eq!(point_in(&p, STAGE, shown, None), shown);
+        assert_eq!(point_in(&p, BALL, shown, None), Vec2::new(3.0, 3.0), "its origin is at the centre");
+        assert_eq!(point_in(&p, BALL, shown, Some(10.0)), Vec2::ZERO, "on its own grid");
+    }
+
+    #[test]
     fn what_acts_on_the_selection_waits_for_the_stage() {
         let delete = AppMsg::Delete { repeat: false, cut: false };
-        for msg in
-            [AppMsg::Arrange(Arrange::Cut), AppMsg::Undo, AppMsg::Redo, AppMsg::Nudge(1.0, 0.0), delete]
-        {
+        let dropped = backstage_core::CompId::from_raw(1);
+        let place = AppMsg::Place { placed: dropped, into: dropped, to: Vec2::ZERO };
+        assert!(!waits(&AppMsg::Drop(dropped, Vec2::ZERO), false), "the view can move meanwhile");
+        for msg in [
+            AppMsg::Arrange(Arrange::Cut),
+            AppMsg::Undo,
+            AppMsg::Redo,
+            AppMsg::Nudge(1.0, 0.0),
+            delete,
+            place,
+        ] {
             assert!(waits(&msg, false), "{msg:?}");
         }
         assert!(waits(&AppMsg::Escape, false));

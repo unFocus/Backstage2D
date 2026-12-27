@@ -477,7 +477,7 @@ pub(crate) fn copy_name(taken: &HashSet<String>, name: &str) -> String {
 }
 
 /// Whether composition `shown` is `comp`, or has it somewhere inside.
-fn shows(project: &Project, shown: CompId, comp: CompId) -> bool {
+pub(crate) fn shows(project: &Project, shown: CompId, comp: CompId) -> bool {
     let mut seen = BTreeSet::new();
     let mut stack = vec![shown];
     while let Some(id) = stack.pop() {

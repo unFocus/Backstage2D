@@ -151,7 +151,8 @@ env -u WAYLAND_DISPLAY WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO
   `key NAME down|up` (shift, ctrl, alt, escape, enter, delete, the arrows,
   tab, backspace, space, apostrophe, equal, minus, bracketleft, bracketright, f10, f12, a letter, or a digit), `type TEXT` (the
   rest of the line, into whatever has the focus), `shot PATH`, and
-  `wait MS`.
+  `wait MS`. A drag and drop (the Library onto the stage) needs a `wait 100`
+  between its moves: GTK starts one a moment after the pointer has moved.
 - **From the app:** without `--script`, the app gets a socket in
   `BACKSTAGE_UI_DRIVER` and sends the same commands itself. The smoke test
   does this. It finds its targets from `ToTools::Framing`, which tells the
