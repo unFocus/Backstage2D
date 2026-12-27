@@ -1,65 +1,79 @@
 //! Shared-memory ring of RGBA8 frames, written by the stage and read by tools.
 //!
 //! Layout: `FRAME_SLOTS` slots, each a 64-byte header (an atomic sequence
-//! number) followed by `stride * height` bytes of pixels. The writer zeroes
-//! the sequence number while writing and publishes the real one afterwards;
-//! the reader checks it before and after copying, so a slot overwritten
-//! mid-read is detected and dropped instead of shown torn.
+//! number) followed by `stride * height` bytes of pixels, a multiple of 8.
+//! The writer zeroes the sequence number while writing and publishes the real
+//! one afterwards; the reader checks it before and after copying, so a slot
+//! overwritten mid-read is detected and dropped instead of shown torn
+//! (`seqlock.rs`).
 
-use memmap2::MmapMut;
+use crate::seqlock::{self, WORD};
+use memmap2::MmapRaw;
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::AtomicU64;
 
 pub const FRAME_SLOTS: u32 = 3;
 const SLOT_HEADER: usize = 64;
 
 pub struct FrameRing {
-    map: MmapMut,
+    /// Raw, so that no `&[u8]` is ever made over memory the other process may
+    /// be writing.
+    map: MmapRaw,
     stride: usize,
     height: usize,
 }
 
 impl FrameRing {
     /// Creates (or truncates) the backing file and maps it. Stage side.
+    /// Refuses a frame that isn't a whole number of 8-byte words.
     pub fn create(path: &Path, stride: u32, height: u32) -> io::Result<Self> {
+        let len = Self::file_len(stride, height)?;
         let file = OpenOptions::new().read(true).write(true).create(true).truncate(true).open(path)?;
-        let len = Self::file_len(stride, height);
         file.set_len(len as u64)?;
         Self::map(&file, stride, height)
     }
 
-    /// Maps an existing ring. Tools side.
+    /// Maps an existing ring. Tools side. Refuses the sizes [`Self::create`]
+    /// does.
     pub fn open(path: &Path, stride: u32, height: u32) -> io::Result<Self> {
+        let len = Self::file_len(stride, height)?;
         let file = OpenOptions::new().read(true).write(true).open(path)?;
-        if file.metadata()?.len() < Self::file_len(stride, height) as u64 {
+        if file.metadata()?.len() < len as u64 {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "frame ring too small"));
         }
         Self::map(&file, stride, height)
     }
 
+    /// `file` must be at least [`Self::file_len`] long.
     fn map(file: &File, stride: u32, height: u32) -> io::Result<Self> {
-        // SAFETY: the file is private to the two cooperating processes, and
-        // all concurrent access to shared bytes goes through the seqlock.
-        let map = unsafe { MmapMut::map_mut(file)? };
-        Ok(Self { map, stride: stride as usize, height: height as usize })
+        Ok(Self { map: MmapRaw::map_raw(file)?, stride: stride as usize, height: height as usize })
     }
 
-    fn file_len(stride: u32, height: u32) -> usize {
-        FRAME_SLOTS as usize * (SLOT_HEADER + stride as usize * height as usize)
+    fn file_len(stride: u32, height: u32) -> io::Result<usize> {
+        let frame = stride as usize * height as usize;
+        if !frame.is_multiple_of(WORD) {
+            let message = format!("a frame of {stride} x {height} bytes isn't a multiple of {WORD}");
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, message));
+        }
+        Ok(FRAME_SLOTS as usize * (SLOT_HEADER + frame))
     }
 
-    fn slot_offset(&self, slot: u32) -> usize {
+    /// The sequence number and the pixels of `slot`.
+    fn slot(&self, slot: u32) -> (&AtomicU64, &[AtomicU64]) {
         assert!(slot < FRAME_SLOTS, "slot {slot} out of range");
-        slot as usize * (SLOT_HEADER + self.stride * self.height)
-    }
-
-    fn seq(&self, slot: u32) -> &AtomicU64 {
-        let ptr = self.map[self.slot_offset(slot)..].as_ptr() as *mut u64;
-        // SAFETY: slot offsets are 64-byte aligned within a page-aligned
-        // mapping, and the header bytes are only accessed atomically.
-        unsafe { AtomicU64::from_ptr(ptr) }
+        let offset = slot as usize * (SLOT_HEADER + self.frame_len());
+        // SAFETY: `create` and `open` made the file long enough for every
+        // slot, and the mapping lives as long as `self`. Mappings are
+        // page-aligned, and the header and `frame_len` are multiples of 8
+        // (`file_len` checks), so every word is aligned. Both processes only
+        // access these bytes atomically, through these references.
+        unsafe {
+            let header = self.map.as_mut_ptr().add(offset);
+            let pixels = header.add(SLOT_HEADER).cast::<AtomicU64>();
+            (AtomicU64::from_ptr(header.cast()), std::slice::from_raw_parts(pixels, self.frame_len() / WORD))
+        }
     }
 
     pub fn frame_len(&self) -> usize {
@@ -71,21 +85,14 @@ impl FrameRing {
     pub fn write(&mut self, slot: u32, seq: u64, pixels: &[u8]) {
         assert_ne!(seq, 0, "seq 0 means 'being written'");
         assert_eq!(pixels.len(), self.frame_len());
-        self.seq(slot).store(0, Ordering::Release);
-        let start = self.slot_offset(slot) + SLOT_HEADER;
-        let len = self.frame_len();
-        self.map[start..start + len].copy_from_slice(pixels);
-        self.seq(slot).store(seq, Ordering::Release);
+        let (header, words) = self.slot(slot);
+        seqlock::write(header, words, seq, pixels);
     }
 
     /// Copies the frame in `slot` if it is still the one published as `seq`.
     pub fn read(&self, slot: u32, seq: u64) -> Option<Vec<u8>> {
-        if self.seq(slot).load(Ordering::Acquire) != seq {
-            return None;
-        }
-        let start = self.slot_offset(slot) + SLOT_HEADER;
-        let pixels = self.map[start..start + self.frame_len()].to_vec();
-        (self.seq(slot).load(Ordering::Acquire) == seq).then_some(pixels)
+        let (header, words) = self.slot(slot);
+        seqlock::read(header, words, seq)
     }
 }
 
@@ -94,7 +101,7 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
     use std::sync::Arc;
-    use std::sync::atomic::AtomicBool;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
 
     /// A ring file removed when the test ends.
@@ -145,20 +152,33 @@ mod tests {
         assert!(FrameRing::open(&tmp.0, 8, 3).is_err());
     }
 
+    /// Words, and the later slots' sequence numbers, would be misaligned.
+    #[test]
+    fn a_frame_that_is_not_whole_words_is_refused() {
+        let tmp = TempRing::new("words");
+        let refused = |ring: io::Result<FrameRing>| ring.err().map(|e| e.kind());
+        assert_eq!(refused(FrameRing::create(&tmp.0, 4, 1)), Some(io::ErrorKind::InvalidInput));
+        assert!(!tmp.0.exists(), "refused before touching the file");
+        // Rows needn't be whole words, only the frame.
+        FrameRing::create(&tmp.0, 4, 2).unwrap();
+        assert_eq!(refused(FrameRing::open(&tmp.0, 4, 1)), Some(io::ErrorKind::InvalidInput));
+        FrameRing::open(&tmp.0, 4, 2).unwrap();
+    }
+
     #[test]
     #[should_panic(expected = "out of range")]
     fn slot_out_of_range_panics() {
         let tmp = TempRing::new("range");
-        let mut ring = FrameRing::create(&tmp.0, 4, 1).unwrap();
-        ring.write(FRAME_SLOTS, 1, &[0; 4]);
+        let mut ring = FrameRing::create(&tmp.0, 8, 1).unwrap();
+        ring.write(FRAME_SLOTS, 1, &[0; 8]);
     }
 
     #[test]
     #[should_panic(expected = "seq 0")]
     fn seq_zero_panics() {
         let tmp = TempRing::new("seq0");
-        let mut ring = FrameRing::create(&tmp.0, 4, 1).unwrap();
-        ring.write(0, 0, &[0; 4]);
+        let mut ring = FrameRing::create(&tmp.0, 8, 1).unwrap();
+        ring.write(0, 0, &[0; 8]);
     }
 
     /// The writer laps the reader constantly. Every frame the reader accepts

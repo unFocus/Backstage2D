@@ -89,23 +89,26 @@ which would drift from the code.
     why a random case fails before fixing it: the first fix, more angles, only
     made the failure rarer.
 
-- [ ] **5. The frame ring is sound on ARM.**
-  `backstage_protocol/src/frame_ring.rs`, a seqlock over shared memory.
-  - `write` needs a release fence after it stores 0, and `read` an acquire
-    fence before it loads the sequence again. Without them ARM may show a
-    torn frame. At worst one preview frame is wrong; the document can't be.
-  - Copying pixels another process may be writing is formally a data race, so
-    they need relaxed atomic loads and stores. Copy whole words
-    (`AtomicU64`, then any bytes left over), not bytes: LLVM generally
-    doesn't vectorize atomics, so the word size is most of the speed. Measure
-    4K frames before and after, and stop to discuss it if the cost shows.
-  - Words must be aligned, and so must each slot's sequence number. That
-    holds only while `stride * height` is a multiple of 8, which `FrameRing`
-    never checks (wgpu's padded strides make it so today). Check it in
-    `create` and `open`; one test uses a 4-byte frame.
-  - Done: both fixes, the measurement in the pull request, and a small Loom
-    test of the algorithm over an in-memory buffer. The existing stress test
-    stays, but on x86 it can't be relied on to catch this.
+- [x] **5. The frame ring is sound on ARM** (2026-12-26). The algorithm is now
+  `backstage_protocol/src/seqlock.rs`, and `frame_ring.rs` keeps the mapping.
+  - `write` has a release fence after it stores 0, and `read` an acquire fence
+    before it loads the sequence again. Without them ARM could show a torn
+    preview frame.
+  - Pixels are copied as `AtomicU64` words, since a plain copy of memory
+    another process is writing is a data race. The mapping is a `MmapRaw`, so
+    no `&[u8]` is made over it.
+  - `create` and `open` refuse a frame that isn't a multiple of 8 bytes, which
+    would misalign the words and the later slots' sequence numbers.
+  - `seqlock_loom.rs` runs the same source file with Loom's atomics, in about
+    0.2 s. It fails if either fence is removed.
+  - Cost of one 4K frame on an Apple M5 Max (median of 60, the same in dev and
+    release builds): writing went from 0.46 to 0.62 ms, reading from 0.46 to
+    0.74 ms. That needs `backstage_protocol` at `opt-level = 2` in dev builds
+    (root `Cargo.toml`): unoptimized word copies took over 50 ms each way.
+  - Learned: the stress test passed on the M5 with either fence missing, so only
+    Loom catches this. And how the copy loop is written matters: copying each
+    word through a slice (`copy_from_slice`) made optimized dev reads 5.6 ms;
+    whole arrays (`as_chunks_mut`) don't.
 
 - [ ] **6. No `unsafe` where there's none.** Only `backstage_protocol` and
   `backstage_uidriver` have any outside tests. Done: `#![forbid(unsafe_code)]`
