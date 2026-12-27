@@ -922,7 +922,10 @@ taken so far are in it.
   the bundled libraries (`LD_LIBRARY_PATH`, `GSETTINGS_SCHEMA_DIR`,
   `GIO_MODULE_DIR`, …) must not leak into host programs the editor starts
   (`cargo`, a browser): links go through the portal, and spawned host
-  commands get the original environment back.
+  commands get the original environment back. Also plan an **`aarch64`
+  Linux** build alongside `x86_64` (using GitHub's free `ubuntu-24.04-arm`
+  runners and a multi-arch Fedora CI container) for ARM laptops, Snapdragon
+  Googlebooks (Apps Lab), and Android's Linux Terminal.
 - [ ] **Linux: a Flatpak** on the GNOME runtime (GTK 4 included), for
   Flathub. Check that the editor, stage, and player work together in one
   sandbox (runtime files, shared memory, the loopback listener, which needs

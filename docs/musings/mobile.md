@@ -14,11 +14,14 @@ games) and the editor to Android, iOS, and iPadOS?
 - **Editor on iOS/iPadOS: not as built.** No GTK backend, no child
   processes, and a GPL/App Store conflict. An iPad pen app (drawing and
   relief) sharing the stage would be a new product needing its own ADR.
-- **Editor on Android: plausible later.** GTK has had an Android backend in
-  tree since the 4.17/4.18 cycle (early 2025), still maintained in 2026.
-  Mouse-and-keyboard Android (Googlebook laptops, phones on a monitor)
-  suits the editor as it is. Unknowns: gtk4-rs and Relm4 on Android, and
-  desktop/free-form window behaviour.
+- **Editor on Android / Googlebook OS:** on **Googlebook OS** (laptops, not
+  phones, though built on Android), **Apps Lab** runs a Debian 13 userspace
+  on the host kernel with native Wayland and hardware GPU acceleration, so
+  the Linux editor can run unported (`x86_64` or `aarch64`). On phones,
+  Android's built-in Linux Terminal (Debian on AVF) is gaining graphical
+  Wayland support, and GTK's native Android backend (in tree since 4.17/4.18)
+  remains a separate option later, with `gtk4-rs` and Relm4 on Android still
+  untested.
 - **GPUs:** high-end Android GPUs are comfortably strong enough for the
   full lit path. The risks are thermals, resolution, drivers, and the long
   tail of slower devices.
@@ -117,10 +120,20 @@ The process split matters less here than on iOS: Android apps can run
 helper executables shipped in their native library folder, and loopback
 TCP works. Whether Googlebook OS allows the same is unknown.
 
-Another route: recent Pixels have a "Linux Terminal" app running a Debian
-VM. If Googlebooks offer something like it (or ChromeOS's Linux
-environment) with fast enough graphics for wgpu, the Linux editor might
-run unported. Unknown.
+Another route (updated 2026-12-27):
+- **Googlebook OS's Apps Lab** (under Googlebook Labs): runs a Debian 13
+  userspace directly on the host kernel (no VM/hypervisor), with native
+  Wayland, hardware GPU acceleration, shared clipboard, and `.deb` / `apt`
+  support matching the host CPU (`x86_64` on Intel models, `aarch64` on
+  Snapdragon models). Googlebooks are laptops rather than mobile devices,
+  but because they run Android underneath, Apps Lab means the Linux editor
+  can target them unported—including ARM64 models—without needing GTK's
+  experimental Android backend.
+- **Phones (Linux Terminal / AVF):** Android's built-in Linux Terminal
+  (Debian in an AVF virtual machine) has gained graphical Wayland and
+  virtio-GPU support on devices that allow unprotected VMs (including
+  Exynos phones such as the Galaxy Z Flip 7, docked in DeX / desktop mode),
+  giving a way to test `aarch64` Linux builds on a phone.
 
 **Experiment that would settle the Rust question** (a day or two): a
 one-window gtk4-rs + Relm4 app built with pixiewood, run in Android
