@@ -1261,13 +1261,11 @@ impl App {
             return;
         }
         let s = sender.clone();
-        let shortcut = primary_shortcut(false, ",");
         let dialog = PreferencesDialog::new(
             &self.window,
             &self.prefs,
             self.desktop,
             self.started_native_titlebar,
-            &shortcut,
             move |next| s.input(AppMsg::PreferencesChanged(next)),
         );
         dialog.present();

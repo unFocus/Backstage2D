@@ -175,11 +175,12 @@ GNOME) first, then macOS and Windows 11. The criteria are now:
      on non-macOS avoids GTK registering menu `"accel"` attributes as global
      accelerators that would steal shortcuts from focused text fields, while
      macOS keeps `GtkApplication::set_menubar` untouched.
-  2. **Show hamburger menu button** (applies when the top menu bar is off;
-     default: off on macOS since the OS menu bar already carries every menu,
-     and on elsewhere). Lets macOS users show the header bar's hamburger menu
-     alongside the native macOS menu bar, or lets header-bar users hide the
-     hamburger button completely.
+  2. **Show hamburger menu button** (macOS only; applies when the top menu bar
+     is off; default: off since the native OS menu bar already carries every
+     menu). Lets macOS users show the header bar's hamburger menu alongside the
+     native macOS menu bar. On Linux and Windows the option is hidden and the
+     hamburger button is always shown whenever the top menu bar is off, so
+     menus and Preferences stay reachable.
 - **Windows 11 editor enabled (2026-12-12 addendum):** Built with MSVC against
   GTK 4.24 compiled from source via `gvsbuild` (`gtk4`, `librsvg`,
   `adwaita-icon-theme`, `pkgconf`), talking to `backstage_stage` over loopback

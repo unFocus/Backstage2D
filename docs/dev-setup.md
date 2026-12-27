@@ -179,9 +179,10 @@ Editor preferences (`preferences.ron`) live in `$XDG_CONFIG_HOME/backstage2d/`
 `~/Library/Application Support/Backstage2D/` on macOS, or
 `%APPDATA%\Backstage2D\` on Windows). **Show top menu bar** switches between
 a Windows/KDE-style top menu bar (default on Windows and KDE) and the header
-bar layout (default on GNOME and macOS); in header bar mode, **Show hamburger
-menu button** toggles the header bar's menu button (off by default on macOS,
-where the native OS menu bar already holds every menu, and on elsewhere).
+bar layout (default on GNOME and macOS). On Linux and Windows the header bar's
+hamburger button is always shown when the top menu bar is off; on macOS, where
+the native OS menu bar already holds every menu, **Show hamburger menu
+button** lets you optionally show it in header bar mode (off by default).
 
 `File → Publish for Web…` writes a self-contained static folder (`index.html`,
 `backstage_player.js`, `backstage_player_bg.wasm`, and `movie.bs2m`) using a
