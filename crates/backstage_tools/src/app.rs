@@ -9,7 +9,7 @@ use crate::import;
 use crate::imports::{Imports, ImportsModel, ImportsMsg};
 use crate::keys::{self, KeyEdit, PickedKeys};
 use crate::layers::{self, LayersModel, LayersOutput};
-use crate::library::{self, Library, LibraryModel, LibraryMsg, LibraryOutput};
+use crate::library::{self, Dragged, Library, LibraryModel, LibraryMsg, LibraryOutput};
 use crate::open_document::{Handover, OpenDocument};
 use crate::path;
 use crate::pen;
@@ -360,6 +360,9 @@ pub enum AppMsg {
     FocusMoved,
     Undo,
     Redo,
+    /// Put an instance of this composition at this point of the stage
+    /// section, or in its middle.
+    Place(CompId, Option<Vec2>),
     /// Ctrl+': snap to the spatial grid (and show it), or stop.
     ToggleGridSnap,
     /// Ctrl+L: the stage's next view of a lit project (DE-51).
@@ -703,6 +706,19 @@ impl SimpleComponent for App {
                                             let Some((x, y)) = g.start_point() else { return };
                                             let at = pointer_at(g.current_event_state(), x + dx, y + dy);
                                             sender.input(AppMsg::Press(PointerEvent::Up(at), false));
+                                        },
+                                    },
+                                    // A composition dragged from the Library.
+                                    add_controller = gtk::DropTarget {
+                                        set_actions: gdk::DragAction::COPY,
+                                        set_types: &[Dragged::static_type()],
+                                        connect_drop[sender] => move |target, value, x, y| {
+                                            let Ok(Dragged(comp)) = value.get() else { return false };
+                                            if let Some(stage) = target.widget() {
+                                                stage.grab_focus();
+                                            }
+                                            sender.input(AppMsg::Place(comp, Some(Vec2::new(x as f32, y as f32))));
+                                            true
                                         },
                                     },
                                     // The middle button pans.
@@ -1105,6 +1121,7 @@ impl SimpleComponent for App {
                 }
             }
             AppMsg::Menu(what) => self.on_menu(what),
+            AppMsg::Place(comp, to) => self.place(comp, to),
             AppMsg::Nudge(dx, dy) => self.update_nudge(dx, dy),
             AppMsg::Timeline(out) => self.on_timeline(out),
             AppMsg::TogglePlay if self.pen_key(pen::Key::Enter) => {}
@@ -1324,7 +1341,7 @@ impl App {
     }
 
     fn zoom_by(&mut self, by: ZoomBy) {
-        let size = Vec2::new(self.stage_view.width() as f32, self.stage_view.height() as f32);
+        let size = self.stage_size();
         if self.document.is_open()
             && let Some(msg) = self.zoom.change(by, size)
         {
@@ -1817,6 +1834,7 @@ impl App {
             Do::ZoomFit => self.zoom_fit(),
             Do::NewComposition => self.on_library(LibraryOutput::NewComposition),
             Do::RenameComposition(comp) => self.library.emit(LibraryMsg::StartRename(comp)),
+            Do::PlaceComposition(comp) => self.place(comp, None),
             Do::RemoveComposition(comp) => self.on_library(LibraryOutput::RemoveComposition(comp)),
             Do::NewMaterial => self.on_library(LibraryOutput::NewMaterial),
             Do::RemoveMaterial(id) => self.on_library(LibraryOutput::RemoveMaterial(id)),
@@ -1875,7 +1893,13 @@ impl App {
                 Err(why) => self.status = why,
             },
             LibraryOutput::Menu(item, at) => {
-                let menu = context_menu::library_menu(project, self.edited(), item, self.document.is_ready());
+                let menu = context_menu::library_menu(
+                    project,
+                    self.edited(),
+                    self.at(),
+                    item,
+                    self.document.is_ready(),
+                );
                 self.show_menu(at, &menu);
             }
         }
@@ -2009,6 +2033,34 @@ impl App {
         if let Err(why) = done {
             self.status = why.to_string();
         }
+    }
+
+    /// Puts an instance of `placed` on the edited composition, at `to` in the
+    /// stage section or in its middle, and selects it, or says why it can't.
+    fn place(&mut self, placed: CompId, to: Option<Vec2>) {
+        if !self.document.is_ready() || self.stage_held || self.pen.points > 0 {
+            return;
+        }
+        let (Some(copy), Some(comp)) = (self.document.copy(), self.edited()) else { return };
+        let size = self.stage_size();
+        let Some(mut to) = self.zoom.stage_point(to.unwrap_or(size / 2.0), size) else { return };
+        let prefs = copy.prefs();
+        if prefs.spatial_snap {
+            to = edit::snap(to, prefs.spatial_grid);
+        }
+        let (project, id) = (copy.document().project(), NodeId::new());
+        match edit::place_composition(project, comp, &self.at(), placed, id, to) {
+            Ok(command) => {
+                self.status = format!("Placed {}", project.compositions[&placed].name);
+                self.submit_and_select(comp, command, vec![id]);
+            }
+            Err(why) => self.status = why.to_string(),
+        }
+    }
+
+    /// The stage section's size, in logical pixels.
+    fn stage_size(&self) -> Vec2 {
+        Vec2::new(self.stage_view.width() as f32, self.stage_view.height() as f32)
     }
 
     /// Submits new nodes, to be selected once they're there.
@@ -3653,6 +3705,7 @@ fn waits(msg: &AppMsg, held: bool) -> bool {
         | AppMsg::Pen(_)
         | AppMsg::RightClick(_)
         | AppMsg::Menu(_)
+        | AppMsg::Place(..)
         | AppMsg::Enter(_)
         | AppMsg::GoTo(_)
         | AppMsg::Timeline(
@@ -4394,9 +4447,15 @@ mod tests {
     #[test]
     fn what_acts_on_the_selection_waits_for_the_stage() {
         let delete = AppMsg::Delete { repeat: false, cut: false };
-        for msg in
-            [AppMsg::Arrange(Arrange::Cut), AppMsg::Undo, AppMsg::Redo, AppMsg::Nudge(1.0, 0.0), delete]
-        {
+        let place = AppMsg::Place(backstage_core::CompId::from_raw(1), None);
+        for msg in [
+            AppMsg::Arrange(Arrange::Cut),
+            AppMsg::Undo,
+            AppMsg::Redo,
+            AppMsg::Nudge(1.0, 0.0),
+            delete,
+            place,
+        ] {
             assert!(waits(&msg, false), "{msg:?}");
         }
         assert!(waits(&AppMsg::Escape, false));

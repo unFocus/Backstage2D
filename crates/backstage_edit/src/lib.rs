@@ -29,7 +29,9 @@ pub use arrange::{
 pub use carve::{CarveError, Carved, carve_lines};
 pub use combine::{Combine, CombineError, Combined, combine_shapes};
 pub use command::{Command, CommandError};
-pub use compositions::{CompositionError, add_composition, remove_composition, rename_composition};
+pub use compositions::{
+    CompositionError, add_composition, place_composition, remove_composition, rename_composition,
+};
 pub use document::{Document, Entry, EntryError, ReplayError};
 pub use draw_into::{DrawMode, Drawn, draw_into};
 pub use edit::{

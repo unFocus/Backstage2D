@@ -8,7 +8,7 @@ use crate::keys::{self, KeyEdit, PickedKeys};
 use crate::layers::{self, Flag};
 use crate::library;
 use crate::properties;
-use backstage_core::{CompId, MaterialId, NodeId, NodeKind, Project, Property};
+use backstage_core::{CompId, MaterialId, NodeId, NodeKind, Project, Property, Vec2};
 use backstage_edit::{self as edit, At, Restack};
 use gtk::{gdk, gio, glib, graphene, prelude::*};
 use relm4::gtk;
@@ -40,6 +40,8 @@ pub enum Do {
     /// Edit this composition's name in the Library.
     RenameComposition(CompId),
     RemoveComposition(CompId),
+    /// Put an instance of this composition in the middle of the view.
+    PlaceComposition(CompId),
     NewMaterial,
     RemoveMaterial(MaterialId),
 }
@@ -153,14 +155,19 @@ impl Target<'_> {
 pub fn library_menu(
     project: &Project,
     editing: Option<CompId>,
+    at: At,
     row: Option<library::Item>,
     ready: bool,
 ) -> Vec<Vec<Item>> {
     let own = match row {
         Some(library::Item::Composition(c)) => {
             let unused = edit::remove_composition(project, c).is_ok();
+            let places = editing.is_some_and(|into| {
+                edit::place_composition(project, into, &at, c, NodeId::new(), Vec2::ZERO).is_ok()
+            });
             vec![
                 item("Edit Composition", Do::Edit(c), editing != Some(c)),
+                item("Place on Stage", Do::PlaceComposition(c), ready && places),
                 Item { accel: Some("F2".into()), ..item("Rename", Do::RenameComposition(c), ready) },
                 Item {
                     accel: Some("Delete".into()),
@@ -416,11 +423,17 @@ mod tests {
         let mut project = sample::bounce();
         let material = MaterialId::from_raw(0x3a7);
         project.materials.insert(material, Material::new("Stone"));
-        let menu = |row, ready| library_menu(&project, Some(STAGE), row, ready);
+        let menu = |row, ready| library_menu(&project, Some(STAGE), AT, row, ready);
         let blinker = menu(Some(library::Item::Composition(BLINKER)), true);
         let new = ["New Composition", "New Material"];
-        assert_eq!(labels(&blinker), [vec!["Edit Composition", "Rename", "Delete"], new.to_vec()]);
-        assert_eq!(on(&blinker), ["Edit Composition", "Rename", new[0], new[1]], "the eyes show it");
+        assert_eq!(
+            labels(&blinker),
+            [vec!["Edit Composition", "Place on Stage", "Rename", "Delete"], new.to_vec()]
+        );
+        let on_blinker = ["Edit Composition", "Place on Stage", "Rename", new[0], new[1]];
+        assert_eq!(on(&blinker), on_blinker, "the eyes show it");
+        let in_ball = library_menu(&project, Some(BALL), AT, Some(library::Item::Composition(STAGE)), true);
+        assert!(!on(&in_ball).contains(&"Place on Stage"), "it shows the ball");
         assert_eq!(
             on(&menu(Some(library::Item::Composition(STAGE)), true)),
             ["Rename", new[0], new[1]],
@@ -431,8 +444,8 @@ mod tests {
         let add = edit::add_composition(&project, unused, NodeId::from_raw(0xc10));
         add.apply(&mut with_unused).unwrap();
         let row = Some(library::Item::Composition(unused));
-        assert!(on(&library_menu(&with_unused, None, row, true)).contains(&"Delete"));
-        assert_eq!(on(&library_menu(&with_unused, None, row, false)), ["Edit Composition"]);
+        assert!(on(&library_menu(&with_unused, None, AT, row, true)).contains(&"Delete"));
+        assert_eq!(on(&library_menu(&with_unused, None, AT, row, false)), ["Edit Composition"]);
         assert_eq!(on(&menu(Some(library::Item::Material(material)), true)), ["Delete", new[0], new[1]]);
         assert_eq!(on(&menu(Some(library::Item::Material(material)), false)), [""; 0]);
         assert_eq!(labels(&menu(None, true)), [new]);
@@ -442,7 +455,7 @@ mod tests {
         let ground = used.compositions.get_mut(&STAGE).unwrap().nodes.get_mut(&GROUND).unwrap();
         let NodeKind::Shape(shape) = &mut ground.kind else { panic!() };
         shape.paths[0].material = Some(material);
-        let menu = library_menu(&used, None, Some(library::Item::Material(material)), true);
+        let menu = library_menu(&used, None, AT, Some(library::Item::Material(material)), true);
         assert_eq!(on(&menu), new);
     }
 

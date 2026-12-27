@@ -778,7 +778,7 @@ to run game code. In order, each planned on its own:
   - [x] **Add, rename, and remove** them in the Library (EP-3). Protocol v27;
     decisions in
     [ADR 0004](adr/0004-commands-and-document-authority.md), section 10.
-  - [ ] **Place one from the Library,** by dragging it or from its menu.
+  - [x] **Place one from the Library,** by dragging it or from its menu (EP-3).
   - [ ] **Make one from the selection,** with an instance in its place.
   - [ ] **Choose what an instance plays,** in Properties.
 - [ ] **Play with game code** (PB-14). Play and Publish leave game code out

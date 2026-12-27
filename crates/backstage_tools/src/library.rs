@@ -3,14 +3,15 @@
 //! they come from are the Imports panel's ([`crate::imports`]): an
 //! imported SVG is a composition here and a source file there.
 //! Double-click (or Enter on) a composition to edit it; the one being
-//! edited is highlighted. F2 renames one. Click a material to show it in
+//! edited is highlighted. Drag one onto the stage to place it there. F2
+//! renames one. Click a material to show it in
 //! Properties. + adds either, and Delete removes an unused one. Other items
 //! are listed but can't be opened yet.
 
 use crate::context_menu;
 use crate::layers::rename_entry;
 use backstage_core::{AssetId, AssetKind, CompId, Material, MaterialId, Project, SoundId, SoundSource};
-use gtk::{gdk, prelude::*};
+use gtk::{gdk, glib, prelude::*};
 use relm4::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -284,12 +285,19 @@ pub enum LibraryOutput {
     Menu(Option<Item>, (f32, f32)),
 }
 
+/// What a composition's row carries when it's dragged onto the stage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, glib::Boxed)]
+#[boxed_type(name = "BackstageDraggedComposition")]
+pub struct Dragged(pub CompId);
+
 pub struct LibraryWidgets {
     list: gtk::ListBox,
     /// What the list was last built from.
     built: Option<(Vec<LibraryRow>, Option<CompId>)>,
     /// Each row's section, for the list's headers.
     sections: Rc<RefCell<Vec<Section>>>,
+    /// The composition each row can be dragged onto the stage as, if any.
+    drags: Rc<RefCell<Vec<Option<CompId>>>>,
 }
 
 impl SimpleComponent for Library {
@@ -379,6 +387,19 @@ impl SimpleComponent for Library {
             }
             s.input(LibraryMsg::Menu(row.map(|r| r.index() as usize), context_menu::in_window(&l, x, y)));
         });
+        // A composition's row can be dragged onto the stage.
+        let drags: Rc<RefCell<Vec<Option<CompId>>>> = Rc::default();
+        let drag = gtk::DragSource::new();
+        let (l, of) = (list.clone(), drags.clone());
+        drag.connect_prepare(move |drag, x, y| {
+            let row = l.row_at_y(y as i32)?;
+            let comp = (*of.borrow().get(row.index() as usize)?)?;
+            // The row goes with the pointer, held where it was pressed.
+            let top = row.compute_point(&l, &gtk::graphene::Point::zero())?.y();
+            drag.set_icon(Some(&gtk::WidgetPaintable::new(Some(&row))), x as i32, y as i32 - top as i32);
+            Some(gdk::ContentProvider::for_value(&Dragged(comp).to_value()))
+        });
+        list.add_controller(drag);
         // A heading over the first row of each section.
         let sections: Rc<RefCell<Vec<Section>>> = Rc::default();
         let of = sections.clone();
@@ -403,7 +424,7 @@ impl SimpleComponent for Library {
         scroller.set_vexpand(true);
         scroller.set_child(Some(&list));
         root.append(&scroller);
-        ComponentParts { model, widgets: LibraryWidgets { list, built: None, sections } }
+        ComponentParts { model, widgets: LibraryWidgets { list, built: None, sections, drags } }
     }
 
     fn update(&mut self, msg: LibraryMsg, sender: ComponentSender<Self>) {
@@ -477,6 +498,9 @@ impl SimpleComponent for Library {
                 w.list.remove(&child);
             }
             *w.sections.borrow_mut() = self.model.rows.iter().map(|r| r.section).collect();
+            // A name being edited keeps drags for selecting its text.
+            let drags = self.model.rows.iter().map(|r| edit_target(r).filter(|c| self.renaming != Some(*c)));
+            *w.drags.borrow_mut() = drags.collect();
             for row in &self.model.rows {
                 let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
                 line.set_margin_start(8);
@@ -502,7 +526,9 @@ impl SimpleComponent for Library {
                 line.append(&name);
                 line.append(&detail);
                 match row.item {
-                    Item::Composition(_) => line.set_tooltip_text(Some("Double-click to edit, F2 to rename")),
+                    Item::Composition(_) => line.set_tooltip_text(Some(
+                        "Drag onto the stage to place it, double-click to edit, F2 to rename",
+                    )),
                     Item::Material(_) => line.set_tooltip_text(Some(
                         "Click to edit in Properties; Delete removes it if nothing uses it",
                     )),
