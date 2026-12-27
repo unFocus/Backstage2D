@@ -34,8 +34,12 @@ pub enum CompositionError {
 /// Adds an empty composition `id`, whose root is `root`. It's named
 /// "Composition", or "Composition 2", … if that's taken.
 pub fn add_composition(project: &Project, id: CompId, root: NodeId) -> Command {
-    let name = copy_name(&names(project, None), "Composition");
-    Command::AddComposition(Box::new(Composition::new(id, name, root)))
+    Command::AddComposition(Box::new(new_composition(project, id, root)))
+}
+
+/// An empty composition with the first free name.
+pub(crate) fn new_composition(project: &Project, id: CompId, root: NodeId) -> Composition {
+    Composition::new(id, copy_name(&names(project, None), "Composition"), root)
 }
 
 /// Names `comp`. Game code may tell instances apart by their composition's

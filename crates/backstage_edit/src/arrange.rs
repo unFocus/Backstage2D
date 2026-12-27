@@ -17,8 +17,10 @@ use glam::{Affine2, Mat2};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 mod group;
+mod make;
 
 pub use group::{Cost, Regrouped, group_nodes, ungroup_nodes};
+pub use make::{MadeIds, make_composition};
 
 /// Why nodes can't be copied, pasted, grouped, or moved in the order, as the status
 /// line says it (which has room for about 40 letters).
@@ -38,6 +40,10 @@ pub enum ArrangeError {
     Flat,
     #[error("No group is selected")]
     NoGroup,
+    #[error("More than one animation plays here")]
+    SeveralAnimations,
+    #[error("Make this animation the default first")]
+    NotDefault,
     #[error("Something it uses is gone: copy it again")]
     Gone,
 }

@@ -97,13 +97,16 @@ impl Target<'_> {
             }
             Arrange::Restack(how) => edit::restack(project, comp, selection, how).is_ok(),
             Arrange::Group => edit::group_nodes(project, comp, at, selection, NodeId::new()).is_ok(),
+            Arrange::MakeComposition => {
+                edit::make_composition(project, comp, at, selection, arrange::made_ids()).is_ok()
+            }
             Arrange::Ungroup => edit::ungroup_nodes(project, comp, at, selection).is_ok(),
         }
     }
 
     fn arrange(&self, what: Arrange) -> Item {
         let listed = arrange::items().find(|i| i.what == what).expect("every command is listed");
-        let accel = Some(primary_accel(listed.shift, listed.key));
+        let accel = Some(listed.accel(listed.key));
         Item { accel, ..item(listed.label, Do::Arrange(what), self.does(what)) }
     }
 
@@ -124,6 +127,7 @@ impl Target<'_> {
         if self.selection.iter().filter_map(node).any(|n| matches!(n.kind, NodeKind::Group)) {
             grouping.push(self.arrange(Arrange::Ungroup));
         }
+        grouping.push(self.arrange(Arrange::MakeComposition));
         let flags = primary.editor;
         let flag = |label, flag| item(label, Do::Flag(flag), self.ready);
         let mut menu = vec![
@@ -354,7 +358,7 @@ mod tests {
             [
                 vec!["Cut", "Copy", "Paste", "Duplicate", "Delete"],
                 vec!["Bring Forward", "Send Backward"],
-                vec!["Group"],
+                vec!["Group", "Make Composition"],
                 vec!["Hide", "Lock"],
             ]
         );
@@ -415,7 +419,7 @@ mod tests {
         let made = edit::group_nodes(&project, STAGE, &AT, &[GROUND, FREE_BALL], group).unwrap();
         made.command.apply(&mut project).unwrap();
         let menu = target(&project, &[group], &clipboard).menu(None);
-        assert_eq!(labels(&menu)[2], ["Group", "Ungroup"]);
+        assert_eq!(labels(&menu)[2], ["Group", "Ungroup", "Make Composition"]);
         assert!(on(&menu).contains(&"Ungroup"));
     }
 

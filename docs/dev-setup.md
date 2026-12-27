@@ -262,6 +262,7 @@ starts, the files of any owner whose lock is free (a process that died).
   back one place; with **Shift**, all the way to the front or back.
 - **Ctrl+G** (⌘ on macOS): groups the selection. **Ctrl+Shift+G** takes the
   selected groups apart. The status line says if that cost any keys.
+- **F8** makes a composition of the selection, with an instance in its place.
 - **Right-click** a node on the stage or in the timeline's outliner, empty
   stage, a key, or the Library: a menu of what can be done there. It selects what's
   under the pointer first, unless that's selected already.
