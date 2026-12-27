@@ -40,6 +40,8 @@ PACKAGES=(
     # Headless Wayland compositor for `ui_smoke`, `player_smoke`, and game smoke.
     cage
     xorg-x11-server-Xwayland
+    # Runs the replays on wasm32 (`scripts/wasm-test-runner.mjs`).
+    nodejs
     # Archive tools for `Swatinem/rust-cache` and `actions/cache` (`.tzst`).
     tar
     gzip

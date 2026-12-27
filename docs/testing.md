@@ -9,7 +9,8 @@ scripts/check.sh
 It runs `cargo fmt --check`, clippy with `-D warnings` (native, plus
 `--target wasm32-unknown-unknown` over the runtime crates, `backstage_web`, and
 `brick_breaker` whenever the target is installed — required in CI), `cargo test
---workspace`, and the headless smoke tests (the editor, the player, and
+--workspace`, the replays on `wasm32` (when that target and Node are
+installed; also required in CI), and the headless smoke tests (the editor, the player, and
 `brick_breaker`).
 It takes about 1.5 minutes on the dev host with a warm build cache. On Linux, tests need **no GPU and no display**:
 - Rendering uses wgpu's software fallback adapter (Mesa **lavapipe**):
@@ -50,7 +51,8 @@ checks.
 | Concurrency | `crates/backstage_protocol/src/seqlock_loom.rs` | The frame ring's seqlock, the real source file run under [Loom](https://docs.rs/loom) with its atomics in place of std's: a frame overwritten while it's read is never accepted torn, in the thread orders and stale reads Loom explores. Needs no `--cfg loom`. The stress test in `frame_ring.rs` runs the real ring, but still passed on an Apple M5 Max with either fence missing |
 | Regression: architecture | `crates/backstage_tools/tests/dependency_boundaries.rs` | The crate rules in AGENTS.md: runtime crates never link GTK/Relm4; the tools crate never links wgpu, lyon, the renderer, or the VM; core stays free of GPU/GUI crates; only the player links audio; nothing ships the UI test driver; nothing depends on a game, and a game ships neither the editor, the driver, nor the subset lint; every crate but two forbids `unsafe`. Also that the weekly run covers every random test |
 | Regression: docs | `crates/backstage_core/tests/spec_references.rs` | Spec requirement rows use a known status, and every name in backticks in a Verifies cell still exists in the repo |
-| Regression: replays | `games/brick_breaker/tests/replay.rs`, `tests/replays/*.ron` and `*.expect.ron`, `tests/golden/*.png` | Recorded input logs played through `step` from the game's start, each matching its expectation: the tick count, every scene change with its tick, the score, lives, outcome, and `state_hash` of the world and game at the end. `clear` (the autopilot clearing all three levels, about 22,000 ticks) and `lose` (every ball lost). Each checked-in log has a test, and a log played twice gives the same hash every tick. Golden frames on lavapipe along the way |
+| Regression: replays | `games/brick_breaker/tests/replay.rs`, `tests/replays/*.ron` and `*.expect.ron` | Recorded input logs played through `step` from the game's start, each matching its expectation: the tick count, every scene change with its tick, the score, lives, outcome, and `state_hash` of the world and game every 500 ticks and at the end. `clear` (the autopilot clearing all three levels, about 9,400 ticks) and `lose` (every ball lost). Each checked-in log has a test, and a log played twice gives the same hash every tick. Needs no GPU: it runs on Linux, macOS, Windows, and `wasm32` (in Node), which must all agree |
+| Regression: replay frames | `games/brick_breaker/tests/replay_frames.rs`, `tests/golden/*.png` | Golden frames on lavapipe along the way through the same replays, and the bricks up close |
 | Game smoke | `games/brick_breaker/tests/smoke.rs` (ignored by default) | The brick breaker binary runs 30 frames in headless cage |
 | Player smoke | `crates/backstage_player/tests/player_smoke.rs` (ignored by default) | The player opens a Wayland window in headless cage and plays `samples/bounce.bs2m` for 30 frames |
 | UI smoke | `crates/backstage_tools/tests/ui_smoke.rs` (ignored by default) | The real editor in headless cage under `backstage_uidriver`, driven by `src/smoke.rs` through the user's paths: real clicks, a marquee, and a drag on the stage; the timeline, outliner, and Library; a stage kill and replay; Save and Undo. Screenshots go to `target/tmp/ui-*-shots/`. More modes, by `BACKSTAGE_SMOKE`: `restore` (the first run exits like a crash; this one restores its unsaved undo with its history), `files` (Ctrl+N, Ctrl+W, open again), `play` (Ctrl+Enter starts the real player; playing again replaces it), `import` (`brick.svg`, then a stage kill replaying the import with its bytes), and `fields` (the wheel over a Properties number, Enter and Escape leaving a field, and cut and paste inside one). Each session runs isolated from any session D-Bus and with its own `XDG_RUNTIME_DIR`, so the modes run in parallel without handing over to one another or touching the desktop |
@@ -84,12 +86,14 @@ What to add next, and which formal methods we passed over and why, is in the
   `cargo run -p backstage_audio --example bake -- samples/brick_breaker.bs2d <folder>`.
 - **Replays:** when a game change is meant to change how a replay goes,
   look at the frames (`target/golden-failures/` on a mismatch), then
-  re-bless the expectations and frames on Linux (lavapipe) — blessing
-  rewrites golden frames too, so non-Linux platforms refuse
-  `BACKSTAGE_BLESS=1` here:
+  re-bless the expectations (on any platform) and the frames (on Linux only,
+  with lavapipe):
   ```sh
-  BACKSTAGE_BLESS=1 cargo test -p brick_breaker --test replay
+  BACKSTAGE_BLESS=1 cargo test -p brick_breaker --test replay --test replay_frames
   ```
+  If a replay differs on one platform only, never bless it: that's a bug in
+  `step`'s determinism (a platform maths function, `usize`, or the order of
+  a hash map are the first suspects).
   The inputs in `tests/replays/*.ron` stay as recorded. If a replay no
   longer does what its name says, record it again
   (`cargo run -p brick_breaker -- --record <file>`) or rerun the autopilot

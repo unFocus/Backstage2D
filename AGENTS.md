@@ -98,7 +98,7 @@ cargo run -p brick_breaker                                # the M6 template game
 BACKSTAGE_BLESS=1 cargo test -p brick_breaker checked_in  # rewrite samples/brick_breaker.bs2d from its code
 cargo run -p brick_breaker -- --record out.ron             # record play as an input log (also --replay in.ron)
 cargo run -p brick_breaker --example autopilot -- clear games/brick_breaker/tests/replays/clear.ron   # or lose
-BACKSTAGE_BLESS=1 cargo test -p brick_breaker --test replay   # re-bless replay expectations and frames (look first)
+BACKSTAGE_BLESS=1 cargo test -p brick_breaker --test replay --test replay_frames   # re-bless replay expectations and frames (look first)
 cargo run -p backstage_core --example scene_dump -- samples/bounce.bs2d 0.5s [--crossfade squash@1s/0.2s]
 BACKSTAGE_BLESS=1 cargo test -p backstage_render --test golden        # re-bless golden images
 BACKSTAGE_BLESS=1 cargo test -p backstage_svg --test render brick_golden   # re-bless the SVG import golden (BACKSTAGE_SVG_KEEP=1 keeps ours and resvg's images)

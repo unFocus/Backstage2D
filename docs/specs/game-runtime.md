@@ -96,7 +96,7 @@ never references.
 | ID | Requirement | Status | Verifies |
 |---|---|---|---|
 | GR-80 | An **input log** is every tick's `InputFrame`, stored as runs; since `step` is deterministic, it's the whole replay. | Built | `replay` tests |
-| GR-81 | `state_hash` (FNV-1a over the world's and game's RON) identifies a moment; the same log gives the same hash every tick. | Built | `the_state_hash_is_stable_and_changes_with_the_world_or_the_game`; the brick breaker's replay tests |
+| GR-81 | `state_hash` (FNV-1a over the world's and game's RON) identifies a moment; the same log gives the same hash every tick, on Linux, macOS, Windows, and `wasm32`. | Built | `the_state_hash_is_stable_and_changes_with_the_world_or_the_game`; the brick breaker's replay tests, on each of them |
 | GR-82 | The player records (`--record`) and replays (`--replay`) logs; live input takes over when a log ends. | Built | Player tests |
 
 ## Authoring
