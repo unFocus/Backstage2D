@@ -71,6 +71,13 @@ pub fn remove_composition(project: &Project, comp: CompId) -> Result<Command, Co
     }
 }
 
+/// Where the editor's stage shows `comp`'s origin, if it moves it: any
+/// composition but the home one is shown with it at the stage's centre.
+pub fn shown_origin(project: &Project, comp: CompId) -> Option<Vec2> {
+    let s = &project.settings;
+    (comp != project.home()).then(|| Vec2::new(s.stage_width as f32, s.stage_height as f32) / 2.0)
+}
+
 /// Places an instance of `placed` on top of composition `comp`, as new node
 /// `id`, named after it and playing its default animation. `to` is where its
 /// origin goes, in `comp`'s space as playhead `at` shows it.

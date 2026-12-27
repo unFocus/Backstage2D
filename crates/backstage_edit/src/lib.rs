@@ -31,6 +31,7 @@ pub use combine::{Combine, CombineError, Combined, combine_shapes};
 pub use command::{Command, CommandError};
 pub use compositions::{
     CompositionError, add_composition, place_composition, remove_composition, rename_composition,
+    shown_origin,
 };
 pub use document::{Document, Entry, EntryError, ReplayError};
 pub use draw_into::{DrawMode, Drawn, draw_into};
