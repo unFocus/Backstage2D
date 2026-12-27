@@ -53,6 +53,8 @@ const HEADER_LEN_V1: usize = 12;
 const HEADER_LEN: usize = 16;
 /// Larger payloads are refused before inflating anything.
 const MAX_PAYLOAD: u32 = 256 * 1024 * 1024;
+/// Deflate shrinks nothing further than this (258 bytes in 2 bits).
+const MAX_INFLATION: usize = 1032;
 
 #[derive(Debug, thiserror::Error)]
 pub enum PublishError {
@@ -294,7 +296,7 @@ fn open(bytes: &[u8]) -> Result<(String, Option<AssetFiles>), MovieError> {
     // Read one byte past the declared length, to notice a longer payload
     // without inflating all of it.
     let mut decoder = flate2::bufread::ZlibDecoder::new(compressed);
-    let mut payload = Vec::with_capacity(len as usize);
+    let mut payload = Vec::with_capacity(payload_capacity(len, compressed.len()));
     (&mut decoder)
         .take(u64::from(len) + 1)
         .read_to_end(&mut payload)
@@ -311,6 +313,13 @@ fn open(bytes: &[u8]) -> Result<(String, Option<AssetFiles>), MovieError> {
     }
     let text = String::from_utf8(payload).map_err(|e| MovieError::Corrupt(format!("payload: {e}")))?;
     Ok((text, assets.map(read_assets).transpose()?))
+}
+
+/// How much to reserve for a payload the header says is `len` bytes: no more
+/// than its compressed bytes could hold, so a tiny file with a false length
+/// can't take 256 MiB.
+fn payload_capacity(len: u32, compressed: usize) -> usize {
+    (len as usize).min(compressed.saturating_mul(MAX_INFLATION))
 }
 
 /// The asset section. Every length is checked against the bytes that
@@ -566,6 +575,18 @@ mod tests {
         let mut bytes = publish(&sample::bounce(), &none()).unwrap();
         bytes[8..12].copy_from_slice(&(MAX_PAYLOAD + 1).to_le_bytes());
         assert!(matches!(movie_error(&bytes), MovieError::Corrupt(m) if m.contains("limit")));
+    }
+
+    #[test]
+    fn a_false_length_reserves_only_what_the_file_could_hold() {
+        assert_eq!(payload_capacity(MAX_PAYLOAD, 0), 0);
+        assert_eq!(payload_capacity(MAX_PAYLOAD, 10), 10 * MAX_INFLATION);
+        assert_eq!(payload_capacity(5_000, 1_000), 5_000, "a true length is reserved whole");
+        // Nothing real is under-reserved: zeros are what deflates furthest.
+        let zeros = vec![0; 1 << 20];
+        let movie = wrap(&zeros, &[]).unwrap();
+        let compressed = movie.len() - HEADER_LEN - 4;
+        assert_eq!(payload_capacity(zeros.len() as u32, compressed), zeros.len());
     }
 
     #[test]

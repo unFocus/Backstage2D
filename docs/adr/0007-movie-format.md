@@ -45,7 +45,9 @@ files.
   inflating anything. The inflated length must match the header exactly, and
   the zlib stream must end exactly at its compressed length. Every asset
   count and length is checked against the bytes that remain before anything
-  is copied, and nothing may follow the last file.
+  is copied, and nothing may follow the last file. Memory for the payload is
+  reserved by what the compressed bytes could hold, not by the header's word
+  for it (2026-12-27): a 24-byte movie could take 256 MiB.
 
 ### The payload
 One RON document in the project files' dialect (implicit `Some`, unwrapped
