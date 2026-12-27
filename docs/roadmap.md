@@ -409,6 +409,9 @@ its milestone or "Later".
   `project.ron`, one file at a time, so one may already place a new
   composition that the old `project.ron` doesn't list. Done: a save that
   fails anywhere leaves the folder opening as it was, or as it's become.
+- **No key opens a composition from the Library** (noted 2026-12-27,
+  `library.rs`): only a double-click or the right-click menu does, since
+  Enter plays the timeline. Done: a key opens the selected one.
 - **The playhead can't sit at the end of a looping animation** (noted
   2026-12-26; `Playhead::local` in `backstage_tools/src/timeline.rs`): it
   wraps to 0 there, as playback does, so ◆, the fields in Properties, and

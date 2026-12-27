@@ -253,8 +253,8 @@ pub struct Library {
 #[derive(Debug)]
 pub enum LibraryMsg {
     SetModel(LibraryModel),
-    /// A row was double-clicked or activated with Enter.
-    Activated(usize),
+    /// A row was double-clicked.
+    DoubleClicked(usize),
     /// A row was clicked (selected).
     Selected(usize),
     /// Delete was pressed on a row.
@@ -341,12 +341,18 @@ impl SimpleComponent for Library {
 
         let list = gtk::ListBox::new();
         list.set_activate_on_single_click(false);
-        let (s, quiet) = (sender.clone(), model.quiet.clone());
-        list.connect_row_activated(move |_, row| {
-            if !quiet.get() {
-                s.input(LibraryMsg::Activated(row.index() as usize));
+        // On the second release, so a click then a drag is still a drag: GTK
+        // activates a row on the second press. (Enter plays the timeline.)
+        let double_click = gtk::GestureClick::new();
+        let (s, l) = (sender.clone(), list.clone());
+        double_click.connect_released(move |_, clicks, _, y| {
+            if clicks == 2
+                && let Some(row) = l.row_at_y(y as i32)
+            {
+                s.input(LibraryMsg::DoubleClicked(row.index() as usize));
             }
         });
+        list.add_controller(double_click);
         let (s, quiet) = (sender.clone(), model.quiet.clone());
         list.connect_row_selected(move |_, row| {
             if let Some(row) = row
@@ -435,8 +441,10 @@ impl SimpleComponent for Library {
                 }
                 self.model = model;
             }
-            LibraryMsg::Activated(i) => {
-                if let Some(comp) = self.model.rows.get(i).and_then(edit_target) {
+            LibraryMsg::DoubleClicked(i) => {
+                // A double-click in the name being edited selects a word.
+                let comp = self.model.rows.get(i).and_then(edit_target);
+                if let Some(comp) = comp.filter(|c| self.renaming != Some(*c)) {
                     let _ = sender.output(LibraryOutput::Edit(comp));
                 }
             }
