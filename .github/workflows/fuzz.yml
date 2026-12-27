@@ -1,0 +1,55 @@
+name: Fuzz
+
+# Fuzzes our own loaders for about 30 minutes (docs/testing.md#fuzzing), weekly
+# and by hand. Never on pull requests, and nothing depends on it passing.
+on:
+  schedule:
+    - cron: "23 7 * * 1" # Mondays
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    name: "Fuzz: loaders"
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v7
+
+      # Not the Fedora image: the loaders need no GTK or GPU, only cpal's headers.
+      - name: Install the ALSA headers
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config
+
+      - name: Install cargo-fuzz
+        run: cargo install --locked cargo-fuzz@0.13.2
+
+      # Inputs that reached new code in earlier runs. Without them (GitHub drops a
+      # cache unused for a week) it starts from the seeds.
+      - name: Restore what earlier runs found
+        uses: actions/cache/restore@v6
+        with:
+          path: target/fuzz/corpus
+          key: fuzz-corpus-${{ github.run_id }}
+          restore-keys: fuzz-corpus-
+
+      - name: Fuzz each loader
+        run: scripts/fuzz.sh
+
+      - name: Keep what this run found
+        if: always() && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: target/fuzz/corpus
+          key: fuzz-corpus-${{ github.run_id }}
+
+      - name: Upload the inputs that failed
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-failures
+          path: target/fuzz/failures/
+          if-no-files-found: ignore

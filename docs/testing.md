@@ -53,6 +53,7 @@ checks.
 | Regression: architecture | `crates/backstage_tools/tests/dependency_boundaries.rs` | The crate rules in AGENTS.md: runtime crates never link GTK/Relm4; the tools crate never links wgpu, lyon, the renderer, or the VM; core stays free of GPU/GUI crates; only the player links audio; nothing ships the UI test driver; nothing depends on a game, and a game ships neither the editor, the driver, nor the subset lint; every crate but two forbids `unsafe`. Also that the weekly run covers every random test |
 | Regression: docs | `crates/backstage_core/tests/spec_references.rs` | Spec requirement rows use a known status, and every name in backticks in a Verifies cell still exists in the repo |
 | Regression: replays | `games/brick_breaker/tests/replay.rs`, `tests/replays/*.ron` and `*.expect.ron` | Recorded input logs played through `step` from the game's start, each matching its expectation: the tick count, every scene change with its tick, the score, lives, outcome, and `state_hash` of the world and game every 500 ticks and at the end. `clear` (the autopilot clearing all three levels, about 9,400 ticks) and `lose` (every ball lost). Each checked-in log has a test, and a log played twice gives the same hash every tick. Needs no GPU: it runs on Linux, macOS, Windows, and `wasm32` (in Node), which must all agree |
+| Regression: memory | `crates/backstage_core/tests/movie_memory.rs` | A tiny movie with a false length doesn't make the reader reserve 256 MiB (an allocator that records the largest request) |
 | Regression: replay frames | `games/brick_breaker/tests/replay_frames.rs`, `tests/golden/*.png` | Golden frames on lavapipe along the way through the same replays, and the bricks up close |
 | Game smoke | `games/brick_breaker/tests/smoke.rs` (ignored by default) | The brick breaker binary runs 30 frames in headless cage |
 | Player smoke | `crates/backstage_player/tests/player_smoke.rs` (ignored by default) | The player opens a Wayland window in headless cage and plays `samples/bounce.bs2m` for 30 frames |
@@ -231,8 +232,50 @@ scripts/kani.sh --harness products_stop_at_the_ends  # one
   unknown numbers. Leave it to a proptest: each has five minutes, then fails.
 - **To move to a new Kani**, change `version` in `scripts/kani.sh`.
 
+## Fuzzing
+[cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) feeds our loaders changed
+copies of real files, keeping the ones that reach new code. It looks for panics,
+hangs (over 10 s), and memory (over 2 GB) from files of at most 64 KiB. CI runs
+it on Mondays for about 30 minutes; it isn't part of `scripts/check.sh`, and
+nothing depends on it. It runs on stable Rust. By hand:
+
+```sh
+cargo install --locked cargo-fuzz@0.13.2   # once
+scripts/fuzz.sh                            # every target, 5 minutes each
+scripts/fuzz.sh sound 60                   # one target, 60 seconds
+```
+
+| Target | What it loads | What else it checks |
+|---|---|---|
+| `movie` | A `.bs2m` file | |
+| `movie_project` | A movie's text and asset section, in a container that's always right (a changed file rarely has the right checksum) | One that loads can be published again |
+| `sound` | A WAV or Ogg file, then again with its Ogg checksums made right | It stays within the memory it was given |
+| `project` | A project folder's files | One that loads saves and loads the same |
+| `entry` | A document log | Edits keep the project valid, and undo exactly |
+| `svg` | An SVG import | |
+
+The targets are in `fuzz/`, and `svg` in `crates/backstage_svg/fuzz/`, since
+linking the import makes it GPL. Both are outside the workspace. The seeds are
+made from `samples/` and the test fixtures by `fuzz/src/seeds.rs`. Integer
+overflow is a failure in our crates but not in dependencies, where shipped builds
+wrap it.
+
+When it finds something:
+1. The input is in `target/fuzz/failures/<target>/`, or in the CI run's
+   `fuzz-failures` artifact. Repeat it by passing it to the target:
+   `target/fuzz/build/<host>/release/<target> <input>`. (On Bazzite, with
+   `LD_LIBRARY_PATH=/home/linuxbrew/.linuxbrew/opt/llvm/lib`.)
+2. Make it an ordinary test that loads the input, from the crate's
+   `tests/fixtures/fuzz/`. An Ogg file needs its checksums made right first, as
+   `repair` in `fuzz_targets/sound.rs` does.
+3. Fix it. If it's in a dependency and can't be contained, add it to the
+   roadmap's "Loose ends".
+
+Panics in Symphonia's Vorbis code are known and caught, so `sound` lets those
+pass (`CAUGHT` in the target).
+
 ## CI
-Three workflows:
+Four workflows:
 - **`ci.yml`, `scripts/check.sh` (`fedora:45` container, `.github/ci-container/`):**
   runs on every push to `main`, on pull requests, weekly on Mondays, and on
   demand. It matches the primary dev host's GTK 4, `cage`, and Mesa lavapipe, so
@@ -276,7 +319,9 @@ Three workflows:
   parallel with a unified `--workspace` MSVC build and tests (`Windows: test`,
   each with its own build cache), including `stage_protocol` and `supervisor` on
   DX12 WARP.
-- **When they run:** all three run on every push to `main` and every pull
+- **`fuzz.yml` (`ubuntu-latest`):** [fuzzing](#fuzzing), weekly on Mondays and
+  by hand only. Its corpus is cached from week to week when GitHub keeps it.
+- **When the other three run:** on every push to `main` and every pull
   request, except changes to Markdown or `docs/` alone (outside
   `docs/specs/`, plus `AGENTS.md`, `docs/dev-setup.md`, and `docs/testing.md` on
   Linux), and by hand (Actions → the workflow → Run workflow, or

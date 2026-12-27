@@ -1,0 +1,39 @@
+# The SVG import's fuzz target (docs/testing.md#fuzzing). Apart from the other
+# targets, in fuzz/, because linking the editor's import makes this GPL (ADR
+# 0014). A workspace of its own: run it with scripts/fuzz.sh.
+[package]
+name = "backstage_svg_fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+backstage_svg = { path = ".." }
+libc = "0.2"
+libfuzzer-sys = "=0.4.13"
+
+[[bin]]
+name = "svg"
+path = "fuzz_targets/svg.rs"
+test = false
+bench = false
+
+# Overflow is checked in our own code only. A shipped build wraps it, so in a
+# dependency it isn't a crash; what the wrapped value then does wrong still is.
+[profile.release]
+overflow-checks = false
+debug-assertions = false
+
+[profile.release.package.backstage_core]
+overflow-checks = true
+debug-assertions = true
+
+[profile.release.package.backstage_svg]
+overflow-checks = true
+debug-assertions = true

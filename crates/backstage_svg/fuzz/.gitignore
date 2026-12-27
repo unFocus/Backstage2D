@@ -1,0 +1,2 @@
+# Copied from the root by scripts/fuzz.sh.
+/Cargo.lock

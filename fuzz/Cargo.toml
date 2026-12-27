@@ -1,0 +1,79 @@
+# Fuzz targets for our own loaders (docs/testing.md#fuzzing). A workspace of its
+# own, so nothing in the ordinary build or CI depends on it: run it with
+# scripts/fuzz.sh, which copies the root Cargo.lock here so that the dependency
+# versions are the ones we ship.
+[package]
+name = "backstage_fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+backstage_audio = { path = "../crates/backstage_audio" }
+backstage_core = { path = "../crates/backstage_core" }
+backstage_edit = { path = "../crates/backstage_edit", features = ["test-util"] }
+flate2 = { version = "1.1.10", default-features = false, features = ["rust_backend"] }
+libc = "0.2"
+libfuzzer-sys = "=0.4.13"
+# The seeds are random edits from backstage_edit's own tests.
+proptest = "1.11.0"
+
+[[bin]]
+name = "seeds"
+path = "src/seeds.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "movie"
+path = "fuzz_targets/movie.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "movie_project"
+path = "fuzz_targets/movie_project.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "sound"
+path = "fuzz_targets/sound.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "project"
+path = "fuzz_targets/project.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "entry"
+path = "fuzz_targets/entry.rs"
+test = false
+bench = false
+
+# Overflow is checked in our own code only. A shipped build wraps it, so in a
+# dependency it isn't a crash; what the wrapped value then does wrong still is.
+[profile.release]
+overflow-checks = false
+debug-assertions = false
+
+[profile.release.package.backstage_audio]
+overflow-checks = true
+debug-assertions = true
+
+[profile.release.package.backstage_core]
+overflow-checks = true
+debug-assertions = true
+
+[profile.release.package.backstage_edit]
+overflow-checks = true
+debug-assertions = true

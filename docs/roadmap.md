@@ -399,6 +399,17 @@ aren't lost in a conversation. Each says where it is and what done looks
 like; the commit that fixes one deletes it. Bigger deferred work goes under
 its milestone or "Later".
 
+- **A damaged Vorbis file can stop the web player** (noted 2026-12-27; `ogg` in
+  `backstage_audio/src/decode.rs`): Symphonia 0.6.1 panics on some damaged
+  files (`lookup1_values` in both its Ogg and Vorbis crates,
+  `synthesize_codewords`, and `render_line`; the files are in
+  `backstage_audio/tests/fixtures/fuzz/`). `decode_within` catches it, but
+  `wasm32` can't catch a panic. Done: reported upstream, and fixed in a version
+  we use; then `CAUGHT` in `fuzz/fuzz_targets/sound.rs` goes.
+- **Playing a hostile movie isn't fuzzed** (noted 2026-12-27, `fuzz/`): the
+  targets stop once a file has loaded. Bitmaps and fonts, which the renderer
+  decodes, and `step` and `evaluate` over a strange but valid project, aren't
+  covered. Done: a target for each, or a reason here not to.
 - **The right-click menu opens only by the secondary button** (noted
   2026-12-25, `context_menu.rs` and the stage's gestures in `app.rs`).
   Done: the Menu key and Shift+F10 open it for the selection, a long press

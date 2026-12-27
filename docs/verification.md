@@ -126,20 +126,28 @@ which would drift from the code.
     derives write in the renderer don't count: the compiler doesn't report
     this lint in code from another crate's macro.
 
-- [ ] **7. Fuzz our own loaders**, if it stays cheap and steady (agreed
-  2026-12-26). Movies play on the web, so a hostile file is a real case.
-  Targets: movies (`backstage_core::movie`), the sounds they carry
-  (`backstage_audio::decode`: WAV, Opus, and Vorbis), project files,
-  `Entry::from_line`, and SVG import. Start with movies and sounds.
-  - **Cheap:** one weekly Linux job, about 30 minutes for all targets
-    together, and never on a pull request or in `scripts/check.sh`.
-  - **Steady:** `cargo-fuzz` needs nightly Rust, so pin the version, and
-    nothing else may depend on the job passing. Each crash it finds becomes
-    an ordinary test with its input checked in, so the fix is guarded without
-    the fuzzer.
-  - Done: a target each, seeded from `samples/`, with no panic, hang, or
-    memory use out of proportion to the file. If the job needs regular care
-    without finding bugs, drop it and say so here.
+- [x] **7. Fuzz our own loaders** (2026-12-27). `scripts/fuzz.sh`, and
+  `.github/workflows/fuzz.yml` on Mondays: movies, the text inside them, sounds,
+  project files, document logs, and SVG import, 5 minutes each. How to use it is
+  in [testing.md](testing.md#fuzzing).
+  - **Steady:** without a sanitizer (the loaders are safe Rust) it builds on
+    stable Rust, so there's no nightly to pin. Nothing depends on it. If it needs
+    regular care without finding bugs, drop it and say so here.
+  - What it and reading the code for it found:
+    - **Movies:** a 24-byte one could reserve 256 MiB. Fixed.
+    - **Sounds:** 5 KB of Opus could decode to 88 MB, with no limit on more.
+      A project's sounds now share an allowance (ADR 0012).
+    - **Vorbis:** Symphonia panics on damaged files, in at least three places.
+      Caught, except on the web ("Loose ends").
+    - **SVG:** an arc with a radius past an `f32`'s range took all the memory.
+      A path closed tens of thousands of times in a row overflowed the stack.
+      Such files are refused. It also caught a panic in the first version of
+      that check.
+    - Movie text, project files, and document logs: nothing in 20 minutes each.
+  - Learned: a checksum hides what's behind it, so targets for the inside of a
+    movie and an Ogg page have to make it right. Planting a panic behind each
+    showed that they get there. Both memory problems of our own were found by
+    reading, while planning what a target should check.
 
 - [x] **8. Replays agree on every platform** (2026-12-27). What happens in
   the brick breaker's replays (`tests/replay.rs`) no longer needs a GPU, so

@@ -356,6 +356,10 @@ parts to run only those: `scripts/check.sh lint` (formatting and clippy),
 and is optional. `scripts/kani.sh --install` installs the version it needs, with
 a Rust toolchain of its own (about 460 MB).
 
+`scripts/fuzz.sh` fuzzes the loaders ([testing.md](testing.md#fuzzing)), and is
+optional. It needs `cargo install --locked cargo-fuzz@0.13.2` and a C++ compiler;
+on Bazzite that's `brew install llvm`, which the script finds.
+
 ## Manual crash-recovery checks
 - **Kill Stage** button, or `pkill -9 -x backstage_stage`: the restart
   banner appears, then the stage comes back with a new pid.
