@@ -141,15 +141,22 @@ which would drift from the code.
     memory use out of proportion to the file. If the job needs regular care
     without finding bugs, drop it and say so here.
 
-- [ ] **8. Replays agree on every platform** (moved here from the roadmap's
-  loose ends). `games/brick_breaker/tests/replay.rs` compares each replay's
-  `state_hash`, but it also draws golden frames on lavapipe, so macOS and
-  Windows CI skip all of it. Done: the `step` and `state_hash` expectations
-  run without a GPU on every platform, macOS and Windows CI run them
-  (`macos.yml`, `windows.yml`), and the frames are still drawn on lavapipe
-  and local Metal. On `wasm32` too, if it can be done cheaply. A difference
-  is a bug in the determinism rule; platform maths functions are the first
-  suspects.
+- [x] **8. Replays agree on every platform** (2026-12-27). What happens in
+  the brick breaker's replays (`tests/replay.rs`) no longer needs a GPU, so
+  macOS and Windows CI run it, and `scripts/check.sh test` runs it on
+  `wasm32` too. The golden frames are in `tests/replay_frames.rs`, still for
+  lavapipe and local Metal.
+  - Each expectation also has the hash every 500 ticks, so a platform that
+    can't be debugged here says where it first went differently.
+  - On `wasm32` it's the ordinary test binary, run in Node by
+    `scripts/wasm-test-runner.mjs` without the `wasm-bindgen` CLI: about a
+    minute to build from nothing and seconds to run. A panic's message is
+    lost there; the stack names the test.
+  - One clock tick made a flick longer, on one target only, failed there and
+    nowhere else.
+  - Learned: `wasm32` agreed with Linux the first time. `step` calls no
+    platform maths function: every `sin`, `tan`, and `powf` is in drawing,
+    art, or sound.
 
 - [ ] **9. Try Kani on the integer maths.** `time.rs`, `rate.rs`, and
   `Accumulator` in `backstage_core`, and only those. Done: a decision, kept

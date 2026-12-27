@@ -531,11 +531,10 @@ fn wasm_clippy_covers_every_web_capable_workspace_crate() {
 
 /// Integration test targets (`(crate, stem)` for `tests/<stem>.rs`) that render
 /// against Linux/lavapipe reference images (on local Mac hardware they run via
-/// `scripts/check.sh`). `brick_breaker`'s `replay` also checks `state_hash`
-/// determinism alongside its golden frames (tracked under Loose ends in
-/// `docs/roadmap.md`).
+/// `scripts/check.sh`). What happens in `brick_breaker`'s replays is its
+/// `replay` test, which every platform runs.
 const LAVAPIPE_GOLDEN_TESTS: &[(&str, &str)] =
-    &[("backstage_render", "golden"), ("backstage_svg", "render"), ("brick_breaker", "replay")];
+    &[("backstage_render", "golden"), ("backstage_svg", "render"), ("brick_breaker", "replay_frames")];
 
 /// `backstage_audio`'s `golden` shares its target stem with
 /// `backstage_render`'s `golden`, so Windows and macOS CI run it via a separate

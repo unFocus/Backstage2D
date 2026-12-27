@@ -86,6 +86,17 @@ fi
 if wants test; then
 step "cargo test"
 BACKSTAGE_PREBUILT_COMPANIONS=1 cargo test --workspace --locked
+
+if rustup target list --installed | grep -qx wasm32-unknown-unknown && command -v node >/dev/null; then
+    step "replays (wasm32-unknown-unknown, in Node)"
+    CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node $PWD/scripts/wasm-test-runner.mjs" \
+        cargo test --target wasm32-unknown-unknown --locked -p brick_breaker --test replay
+elif [[ -n "${CI:-}" ]]; then
+    echo "error: the wasm32-unknown-unknown target and Node must be installed in CI" >&2
+    exit 1
+else
+    step "skipping the wasm32-unknown-unknown replays (they need that Rust target and Node)"
+fi
 fi
 
 if wants random; then

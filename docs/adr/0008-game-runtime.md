@@ -543,6 +543,10 @@ Game code runs in `step` and can move things.
   (behind its `golden` feature) renders a frame on lavapipe and compares it
   with a PNG within the usual tolerance. The renderer's goldens and the
   games' replay goldens use it.
+- **Every platform must agree** (2026-12-27): the expectations moved apart
+  from the golden frames (`replay.rs` and `replay_frames.rs`), so macOS,
+  Windows, and `wasm32` check them too, against the same hashes. They also
+  note the hash every 500 ticks, to say where a platform first differs.
 
 ### A first slice of the camera: a view and a shake (2026-12-08, M6)
 - **Why now:** the brick breaker's heavy hits want a screen shake with

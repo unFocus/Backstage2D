@@ -24,6 +24,8 @@ containers or `rpm-ostree` layering.
   `rustup target add wasm32-unknown-unknown` lets `scripts/check.sh` verify
   the WebGPU/WASM runtime crates (`backstage_core`, `backstage_render`,
   `backstage_audio`, `backstage_player`, `backstage_web`, `brick_breaker`).
+  With Node also on the `PATH`, it runs the brick breaker's replays on
+  `wasm32` too (`scripts/wasm-test-runner.mjs`; no `wasm-bindgen` CLI needed).
   To build static web bundles with `scripts/build-web.sh`, also install
   `wasm-bindgen-cli` matching the `wasm-bindgen` version in `Cargo.lock`
   (e.g. `cargo install --locked wasm-bindgen-cli@0.2.128`).
@@ -345,7 +347,8 @@ See [ADR 0004](adr/0004-commands-and-document-authority.md) §5.
 ## Checks
 `scripts/check.sh` runs formatting, clippy (native, plus `wasm32-unknown-unknown`
 for the runtime crates when that rustup target is installed; always on in CI),
-all tests, and the headless smoke tests for the editor and the player. Name
+all tests, the replays on `wasm32` (with that target and Node; always on in
+CI), and the headless smoke tests for the editor and the player. Name
 parts to run only those: `scripts/check.sh lint` (formatting and clippy),
 `test`, or `smoke`. See [testing.md](testing.md).
 

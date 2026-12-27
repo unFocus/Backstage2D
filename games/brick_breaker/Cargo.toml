@@ -16,6 +16,9 @@ serde.workspace = true
 [dev-dependencies]
 backstage_audio.workspace = true
 backstage_edit.workspace = true
-backstage_render = { workspace = true, features = ["golden"] }
 backstage_script.workspace = true
 ron.workspace = true
+
+# Golden frames; the other tests also build for wasm32 (`tests/replay.rs`).
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+backstage_render = { workspace = true, features = ["golden"] }
