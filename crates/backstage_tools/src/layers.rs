@@ -327,31 +327,12 @@ fn row_widget(i: usize, row: &TreeRow, renaming: bool, sender: &ComponentSender<
     line.append(&slot);
 
     if renaming {
-        let entry = gtk::Entry::new();
-        entry.set_text(&row.name);
-        entry.set_hexpand(true);
-        let s = sender.clone();
-        entry.connect_activate(move |e| s.input(LayersMsg::CommitRename(e.text().to_string())));
-        let focus = gtk::EventControllerFocus::new();
-        let (s, e) = (sender.clone(), entry.clone());
-        focus.connect_leave(move |_| s.input(LayersMsg::CommitRename(e.text().to_string())));
-        entry.add_controller(focus);
-        let keys = gtk::EventControllerKey::new();
-        let s = sender.clone();
-        keys.connect_key_pressed(move |_, key, _, _| {
-            if key == gdk::Key::Escape {
-                s.input(LayersMsg::CancelRename);
-                return glib::Propagation::Stop;
-            }
-            glib::Propagation::Proceed
-        });
-        entry.add_controller(keys);
-        line.append(&entry);
-        let e = entry.clone();
-        glib::idle_add_local_once(move || {
-            e.grab_focus();
-            e.select_region(0, -1);
-        });
+        let (s, cancel) = (sender.clone(), sender.clone());
+        line.append(&rename_entry(
+            &row.name,
+            move |name| s.input(LayersMsg::CommitRename(name)),
+            move || cancel.input(LayersMsg::CancelRename),
+        ));
     } else {
         let name = gtk::Label::new(Some(&row.name));
         name.set_xalign(0.0);
@@ -442,6 +423,39 @@ fn flag_toggle(i: usize, row: &TreeRow, flag: Flag, sender: &ComponentSender<Lay
     let s = sender.clone();
     button.connect_clicked(move |_| s.input(LayersMsg::ToggleFlag(i, flag)));
     button
+}
+
+/// A field over a row's name, focused, to edit it in place. Enter or leaving
+/// it commits, so `commit` may be called twice; Escape cancels.
+pub(crate) fn rename_entry(
+    name: &str,
+    commit: impl Fn(String) + Clone + 'static,
+    cancel: impl Fn() + 'static,
+) -> gtk::Entry {
+    let entry = gtk::Entry::new();
+    entry.set_text(name);
+    entry.set_hexpand(true);
+    let c = commit.clone();
+    entry.connect_activate(move |e| c(e.text().to_string()));
+    let focus = gtk::EventControllerFocus::new();
+    let e = entry.clone();
+    focus.connect_leave(move |_| commit(e.text().to_string()));
+    entry.add_controller(focus);
+    let keys = gtk::EventControllerKey::new();
+    keys.connect_key_pressed(move |_, key, _, _| {
+        if key == gdk::Key::Escape {
+            cancel();
+            return glib::Propagation::Stop;
+        }
+        glib::Propagation::Proceed
+    });
+    entry.add_controller(keys);
+    let e = entry.clone();
+    glib::idle_add_local_once(move || {
+        e.grab_focus();
+        e.select_region(0, -1);
+    });
+    entry
 }
 
 #[cfg(test)]

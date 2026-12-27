@@ -36,6 +36,10 @@ pub enum Do {
         at: At,
     },
     ZoomFit,
+    NewComposition,
+    /// Edit this composition's name in the Library.
+    RenameComposition(CompId),
+    RemoveComposition(CompId),
     NewMaterial,
     RemoveMaterial(MaterialId),
 }
@@ -145,7 +149,7 @@ impl Target<'_> {
     }
 }
 
-/// The Library's menu, on `row` or below them all.
+/// The Library's menu, on `row`, or below them all and from its + button.
 pub fn library_menu(
     project: &Project,
     editing: Option<CompId>,
@@ -154,17 +158,28 @@ pub fn library_menu(
 ) -> Vec<Vec<Item>> {
     let own = match row {
         Some(library::Item::Composition(c)) => {
-            Some(item("Edit Composition", Do::Edit(c), editing != Some(c)))
+            let unused = edit::remove_composition(project, c).is_ok();
+            vec![
+                item("Edit Composition", Do::Edit(c), editing != Some(c)),
+                Item { accel: Some("F2".into()), ..item("Rename", Do::RenameComposition(c), ready) },
+                Item {
+                    accel: Some("Delete".into()),
+                    ..item("Delete", Do::RemoveComposition(c), ready && unused)
+                },
+            ]
         }
         Some(library::Item::Material(m)) => {
             let unused = properties::remove_material(project, m).is_ok();
             let delete = item("Delete", Do::RemoveMaterial(m), ready && unused);
-            Some(Item { accel: Some("Delete".into()), ..delete })
+            vec![Item { accel: Some("Delete".into()), ..delete }]
         }
-        Some(library::Item::Asset(_) | library::Item::Sound(_)) | None => None,
+        Some(library::Item::Asset(_) | library::Item::Sound(_)) | None => vec![],
     };
-    let new = item("New Material", Do::NewMaterial, ready);
-    own.map(|own| vec![own]).into_iter().chain([vec![new]]).collect()
+    let new = vec![
+        item("New Composition", Do::NewComposition, ready),
+        item("New Material", Do::NewMaterial, ready),
+    ];
+    [own, new].into_iter().filter(|section| !section.is_empty()).collect()
 }
 
 /// The picked keys' menu.
@@ -397,22 +412,30 @@ mod tests {
     }
 
     #[test]
-    fn the_library_edits_compositions_and_deletes_unused_materials() {
+    fn the_library_adds_and_changes_compositions_and_materials() {
         let mut project = sample::bounce();
         let material = MaterialId::from_raw(0x3a7);
         project.materials.insert(material, Material::new("Stone"));
         let menu = |row, ready| library_menu(&project, Some(STAGE), row, ready);
         let blinker = menu(Some(library::Item::Composition(BLINKER)), true);
-        assert_eq!(labels(&blinker), [["Edit Composition"], ["New Material"]]);
-        assert_eq!(on(&blinker).len(), 2);
+        let new = ["New Composition", "New Material"];
+        assert_eq!(labels(&blinker), [vec!["Edit Composition", "Rename", "Delete"], new.to_vec()]);
+        assert_eq!(on(&blinker), ["Edit Composition", "Rename", new[0], new[1]], "the eyes show it");
         assert_eq!(
             on(&menu(Some(library::Item::Composition(STAGE)), true)),
-            ["New Material"],
+            ["Rename", new[0], new[1]],
             "open already"
         );
-        assert_eq!(on(&menu(Some(library::Item::Material(material)), true)), ["Delete", "New Material"]);
+        let unused = CompId::from_raw(0xc1);
+        let mut with_unused = project.clone();
+        let add = edit::add_composition(&project, unused, NodeId::from_raw(0xc10));
+        add.apply(&mut with_unused).unwrap();
+        let row = Some(library::Item::Composition(unused));
+        assert!(on(&library_menu(&with_unused, None, row, true)).contains(&"Delete"));
+        assert_eq!(on(&library_menu(&with_unused, None, row, false)), ["Edit Composition"]);
+        assert_eq!(on(&menu(Some(library::Item::Material(material)), true)), ["Delete", new[0], new[1]]);
         assert_eq!(on(&menu(Some(library::Item::Material(material)), false)), [""; 0]);
-        assert_eq!(labels(&menu(None, true)), [["New Material"]]);
+        assert_eq!(labels(&menu(None, true)), [new]);
 
         // Used by the ground, it can't go.
         let mut used = project.clone();
@@ -420,7 +443,7 @@ mod tests {
         let NodeKind::Shape(shape) = &mut ground.kind else { panic!() };
         shape.paths[0].material = Some(material);
         let menu = library_menu(&used, None, Some(library::Item::Material(material)), true);
-        assert_eq!(on(&menu), ["New Material"]);
+        assert_eq!(on(&menu), new);
     }
 
     #[test]

@@ -59,7 +59,7 @@ pub fn pick(p: &Project, seed: &Seed) -> Command {
     };
     let children = c.nodes[&other].children.len();
     let assets: Vec<_> = p.assets.keys().copied().collect();
-    match which % 22 {
+    match which % 23 {
         0 => SetRest { comp, node, rest: Props::at(x, -x) },
         1 => SetKey { comp, anim, node, property, key: Key::new(at, value, Ease::Linear) },
         2 => {
@@ -190,6 +190,7 @@ pub fn pick(p: &Project, seed: &Seed) -> Command {
             AddAnimation { comp, id, animation: Box::new(animation) }
         }
         19 => RemoveAnimation { comp, anim },
+        21 => RenameComposition { comp, name: format!("c{}", n[3]) },
         20 => SetDefaultAnimation { comp, anim: (n[3] % 3 != 0).then_some(anim) },
         _ => SetAnimationTiming {
             comp,

@@ -3,13 +3,14 @@
 //! they come from are the Imports panel's ([`crate::imports`]): an
 //! imported SVG is a composition here and a source file there.
 //! Double-click (or Enter on) a composition to edit it; the one being
-//! edited is highlighted. Click a material to show it in Properties; +
-//! adds one, and Delete removes an unused one. Other items are listed but
-//! can't be opened yet.
+//! edited is highlighted. F2 renames one. Click a material to show it in
+//! Properties. + adds either, and Delete removes an unused one. Other items
+//! are listed but can't be opened yet.
 
 use crate::context_menu;
+use crate::layers::rename_entry;
 use backstage_core::{AssetId, AssetKind, CompId, Material, MaterialId, Project, SoundId, SoundSource};
-use gtk::prelude::*;
+use gtk::{gdk, prelude::*};
 use relm4::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -197,14 +198,55 @@ pub fn edit_target(row: &LibraryRow) -> Option<CompId> {
     }
 }
 
+/// The model's highlight and edited composition, as the list last showed them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct Applied {
+    highlight: Option<Item>,
+    editing: Option<CompId>,
+}
+
+impl Applied {
+    fn of(model: &LibraryModel) -> Self {
+        Self { highlight: model.highlight(), editing: model.editing }
+    }
+
+    /// The row to select for `model`, with `selected` selected until now: a
+    /// new highlight, else what was selected. Nothing once that's gone, so
+    /// that another Delete can't take what the user didn't pick: also not
+    /// where editing goes on when the edited composition is among `removed`,
+    /// what this panel had removed.
+    fn select(self, model: &LibraryModel, selected: Option<Item>, removed: &[Item]) -> Option<Item> {
+        let now = Self::of(model);
+        let listed = |item: &Item| model.rows.iter().any(|r| r.item == *item);
+        let gone = |item: Item| !listed(&item);
+        let edited = self.editing.map(Item::Composition);
+        let changed = if now.editing != self.editing {
+            !edited.is_some_and(|c| gone(c) && removed.contains(&c))
+        } else {
+            now.highlight != self.highlight && !self.highlight.is_some_and(gone)
+        };
+        if changed {
+            return now.highlight;
+        }
+        selected.filter(listed)
+    }
+}
+
 pub struct Library {
     model: LibraryModel,
-    /// The highlight last put on the list. It's put again only when the
-    /// model's changes, so a click or the arrow keys aren't undone.
-    applied: Cell<Option<Item>>,
+    /// The highlight and the edited composition the list last showed. The
+    /// highlight is put on the list again only when the model's changes, so a
+    /// click or the arrow keys aren't undone.
+    applied: Cell<Applied>,
     /// Set while the list is changed from the model, so its selection
     /// signals aren't taken for clicks.
     quiet: Rc<Cell<bool>>,
+    /// The composition whose name is being edited.
+    renaming: Option<CompId>,
+    /// The item to unselect in the next view.
+    unselect: Cell<Option<Item>>,
+    /// Those being removed, until they're gone.
+    removing: RefCell<Vec<Item>>,
 }
 
 #[derive(Debug)]
@@ -216,7 +258,14 @@ pub enum LibraryMsg {
     Selected(usize),
     /// Delete was pressed on a row.
     Delete(usize),
-    NewMaterial,
+    /// This item is being removed: if its row is selected, select none.
+    Removing(Item),
+    /// F2 was pressed on a row.
+    RenameRow(usize),
+    /// Edit this composition's name in its row.
+    StartRename(CompId),
+    CommitRename(String),
+    CancelRename,
     /// A right-click on a row, or below them all, at this point of the window.
     Menu(Option<usize>, (f32, f32)),
 }
@@ -226,6 +275,9 @@ pub enum LibraryOutput {
     Edit(CompId),
     /// Show this material in Properties, or (`None`) stop showing one.
     Inspect(Option<MaterialId>),
+    NewComposition,
+    RenameComposition(CompId, String),
+    RemoveComposition(CompId),
     NewMaterial,
     RemoveMaterial(MaterialId),
     /// Open the right-click menu for this, at this point of the window.
@@ -234,7 +286,8 @@ pub enum LibraryOutput {
 
 pub struct LibraryWidgets {
     list: gtk::ListBox,
-    built: Option<Vec<LibraryRow>>,
+    /// What the list was last built from.
+    built: Option<(Vec<LibraryRow>, Option<CompId>)>,
     /// Each row's section, for the list's headers.
     sections: Rc<RefCell<Vec<Section>>>,
 }
@@ -253,17 +306,26 @@ impl SimpleComponent for Library {
     }
 
     fn init(_: (), root: Self::Root, sender: ComponentSender<Self>) -> ComponentParts<Self> {
-        let model =
-            Library { model: LibraryModel::default(), applied: Cell::default(), quiet: Rc::default() };
+        let model = Library {
+            model: LibraryModel::default(),
+            applied: Cell::default(),
+            quiet: Rc::default(),
+            renaming: None,
+            unselect: Cell::default(),
+            removing: RefCell::default(),
+        };
         let heading = gtk::Label::new(Some("Library"));
         heading.set_xalign(0.0);
         heading.set_hexpand(true);
         heading.add_css_class("backstage-panel-title");
         let add = gtk::Button::from_icon_name("list-add-symbolic");
         add.add_css_class("flat");
-        add.set_tooltip_text(Some("New material"));
+        add.set_tooltip_text(Some("New composition or material"));
         let s = sender.clone();
-        add.connect_clicked(move |_| s.input(LibraryMsg::NewMaterial));
+        add.connect_clicked(move |b| {
+            let below = context_menu::in_window(b, 0.0, b.height().into());
+            s.input(LibraryMsg::Menu(None, below));
+        });
         let bar = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         bar.append(&heading);
         bar.append(&add);
@@ -288,13 +350,21 @@ impl SimpleComponent for Library {
         let keys = gtk::EventControllerKey::new();
         let (s, l) = (sender.clone(), list.clone());
         keys.connect_key_pressed(move |_, key, _, _| {
-            if matches!(key, gtk::gdk::Key::Delete | gtk::gdk::Key::BackSpace)
-                && let Some(row) = l.selected_row()
-            {
-                s.input(LibraryMsg::Delete(row.index() as usize));
-                return gtk::glib::Propagation::Stop;
+            // While renaming, they edit the name.
+            if l.root().and_then(|r| r.focus()).is_some_and(|f| f.is::<gtk::Text>()) {
+                return gtk::glib::Propagation::Proceed;
             }
-            gtk::glib::Propagation::Proceed
+            let msg = match key {
+                gdk::Key::Delete | gdk::Key::BackSpace => LibraryMsg::Delete,
+                gdk::Key::F2 => LibraryMsg::RenameRow,
+                _ => return gtk::glib::Propagation::Proceed,
+            };
+            // Never the window's, whose Delete is for the stage: with nothing
+            // selected (the row was just deleted), they do nothing.
+            if let Some(row) = l.selected_row() {
+                s.input(msg(row.index() as usize));
+            }
+            gtk::glib::Propagation::Stop
         });
         list.add_controller(keys);
         let (s, l) = (sender.clone(), list.clone());
@@ -338,7 +408,12 @@ impl SimpleComponent for Library {
 
     fn update(&mut self, msg: LibraryMsg, sender: ComponentSender<Self>) {
         match msg {
-            LibraryMsg::SetModel(model) => self.model = model,
+            LibraryMsg::SetModel(model) => {
+                if model.rows != self.model.rows {
+                    self.renaming = None;
+                }
+                self.model = model;
+            }
             LibraryMsg::Activated(i) => {
                 if let Some(comp) = self.model.rows.get(i).and_then(edit_target) {
                     let _ = sender.output(LibraryOutput::Edit(comp));
@@ -349,18 +424,30 @@ impl SimpleComponent for Library {
                     // The list already shows this row selected: the app's
                     // answer must not move it.
                     self.model.inspected = inspect;
-                    self.applied.set(self.model.highlight());
+                    self.applied.set(Applied::of(&self.model));
                     let _ = sender.output(LibraryOutput::Inspect(inspect));
                 }
             }
             LibraryMsg::Delete(i) => {
-                if let Some(Item::Material(id)) = self.model.rows.get(i).map(|r| r.item) {
-                    let _ = sender.output(LibraryOutput::RemoveMaterial(id));
+                let _ = match self.model.rows.get(i).map(|r| r.item) {
+                    Some(Item::Material(id)) => sender.output(LibraryOutput::RemoveMaterial(id)),
+                    Some(Item::Composition(id)) => sender.output(LibraryOutput::RemoveComposition(id)),
+                    Some(Item::Asset(_) | Item::Sound(_)) | None => Ok(()),
+                };
+            }
+            LibraryMsg::Removing(item) => {
+                self.unselect.set(Some(item));
+                self.removing.borrow_mut().push(item);
+            }
+            LibraryMsg::RenameRow(i) => self.renaming = self.model.rows.get(i).and_then(edit_target),
+            LibraryMsg::StartRename(comp) => self.renaming = Some(comp),
+            LibraryMsg::CommitRename(name) => {
+                // Enter, then the focus leaving, both commit: only the first counts.
+                if let Some(comp) = self.renaming.take() {
+                    let _ = sender.output(LibraryOutput::RenameComposition(comp, name));
                 }
             }
-            LibraryMsg::NewMaterial => {
-                let _ = sender.output(LibraryOutput::NewMaterial);
-            }
+            LibraryMsg::CancelRename => self.renaming = None,
             LibraryMsg::Menu(i, at) => {
                 let item = i.and_then(|i| self.model.rows.get(i)).map(|r| r.item);
                 let _ = sender.output(LibraryOutput::Menu(item, at));
@@ -368,9 +455,23 @@ impl SimpleComponent for Library {
         }
     }
 
-    fn update_view(&self, w: &mut Self::Widgets, _sender: ComponentSender<Self>) {
+    fn update_view(&self, w: &mut Self::Widgets, sender: ComponentSender<Self>) {
         self.quiet.set(true);
-        let rebuilt = w.built.as_ref() != Some(&self.model.rows);
+        let key = (self.model.rows.clone(), self.renaming);
+        let rebuilt = w.built.as_ref() != Some(&key);
+        let unselect = self.unselect.take();
+        // By item: a rebuild can move its row.
+        let selected_row = w.list.selected_row().map(|r| r.index());
+        let selected = selected_row
+            .and_then(|i| w.built.as_ref()?.0.get(i as usize))
+            .map(|r| r.item)
+            .filter(|item| Some(*item) != unselect);
+        let focus = w.list.root().and_then(|r| r.focus()).filter(|f| f.is_ancestor(&w.list));
+        let focused_row = focus.and_then(|f| {
+            let row = f.clone().downcast().ok();
+            row.or_else(|| f.ancestor(gtk::ListBoxRow::static_type()).and_downcast::<gtk::ListBoxRow>())
+        });
+        let focused_row = focused_row.map(|r| r.index());
         if rebuilt {
             while let Some(child) = w.list.first_child() {
                 w.list.remove(&child);
@@ -382,6 +483,16 @@ impl SimpleComponent for Library {
                 line.set_margin_end(8);
                 line.set_margin_top(4);
                 line.set_margin_bottom(4);
+                if self.renaming.is_some() && edit_target(row) == self.renaming {
+                    let (s, cancel) = (sender.clone(), sender.clone());
+                    line.append(&rename_entry(
+                        &row.name,
+                        move |name| s.input(LibraryMsg::CommitRename(name)),
+                        move || cancel.input(LibraryMsg::CancelRename),
+                    ));
+                    w.list.append(&line);
+                    continue;
+                }
                 let name = gtk::Label::new(Some(&row.name));
                 name.set_hexpand(true);
                 name.set_xalign(0.0);
@@ -391,7 +502,7 @@ impl SimpleComponent for Library {
                 line.append(&name);
                 line.append(&detail);
                 match row.item {
-                    Item::Composition(_) => line.set_tooltip_text(Some("Double-click to edit")),
+                    Item::Composition(_) => line.set_tooltip_text(Some("Double-click to edit, F2 to rename")),
                     Item::Material(_) => line.set_tooltip_text(Some(
                         "Click to edit in Properties; Delete removes it if nothing uses it",
                     )),
@@ -400,16 +511,26 @@ impl SimpleComponent for Library {
                 w.list.append(&line);
             }
             w.list.invalidate_headers();
-            w.built = Some(self.model.rows.clone());
+            w.built = Some(key);
         }
         // The inspected material, else the edited composition: put on the
-        // list when that changes (or the rows were rebuilt), and otherwise
-        // left to the user's clicks and arrow keys.
-        let highlight = self.model.highlight();
-        if rebuilt || highlight != self.applied.get() {
-            self.applied.set(highlight);
-            let at = self.model.rows.iter().position(|r| Some(r.item) == highlight);
-            match at.and_then(|i| w.list.row_at_index(i as i32)) {
+        // list when that changes, and otherwise left to the user's clicks
+        // and arrow keys.
+        let applied = self.applied.replace(Applied::of(&self.model));
+        let mut removing = self.removing.borrow_mut();
+        let select = applied.select(&self.model, selected, &removing);
+        removing.retain(|item| self.model.rows.iter().any(|r| r.item == *item));
+        let at = self.model.rows.iter().position(|r| Some(r.item) == select).map(|i| i as i32);
+        // The keys stay in the list: on the selected row, else about where
+        // they were.
+        if rebuilt && let Some(was) = focused_row {
+            let last = self.model.rows.len() as i32 - 1;
+            if let Some(row) = w.list.row_at_index(at.unwrap_or(was.min(last))) {
+                row.grab_focus();
+            }
+        }
+        if rebuilt || at != selected_row {
+            match at.and_then(|i| w.list.row_at_index(i)) {
                 Some(row) => w.list.select_row(Some(&row)),
                 None => w.list.unselect_all(),
             }
@@ -423,6 +544,58 @@ mod tests {
     use super::*;
     use backstage_core::sample::{self, ids::*};
     use backstage_core::{Asset, AssetId};
+
+    #[test]
+    fn a_rebuilt_list_keeps_the_picked_row_and_a_removed_one_leaves_none() {
+        let mut project = sample::bounce();
+        let glass = MaterialId::from_raw(1);
+        project.materials.insert(glass, Material::new("Glass"));
+        let model = |p: &Project, editing, inspected| LibraryModel::build(p, editing, inspected);
+        let (stage, ball) = (Item::Composition(STAGE), Item::Composition(BALL));
+
+        // The first model, and entering another composition, show the edited one.
+        let first = model(&project, STAGE, None);
+        assert_eq!(Applied::default().select(&first, None, &[]), Some(stage));
+        let editing = Applied::of(&first);
+        assert_eq!(editing.select(&model(&project, BALL, None), Some(stage), &[]), Some(ball));
+
+        // A rename, with another row picked, keeps that row.
+        assert_eq!(editing.select(&first, Some(ball), &[]), Some(ball));
+
+        // A material shown in Properties is picked, and gives the pick back.
+        let shown = model(&project, STAGE, Some(glass));
+        assert_eq!(editing.select(&shown, Some(ball), &[]), Some(Item::Material(glass)));
+        let showing = Applied::of(&shown);
+        assert_eq!(showing.select(&first, Some(Item::Material(glass)), &[]), Some(stage));
+
+        // Removed, it leaves nothing picked: Delete again would take the
+        // edited composition.
+        project.materials.clear();
+        let without = model(&project, STAGE, None);
+        assert_eq!(showing.select(&without, Some(Item::Material(glass)), &[]), None);
+        assert_eq!(showing.select(&without, None, &[]), None);
+        // As does any other row's item.
+        assert_eq!(Applied::of(&without).select(&without, Some(Item::Material(glass)), &[]), None);
+    }
+
+    #[test]
+    fn removing_the_edited_composition_leaves_no_row_picked() {
+        let mut project = sample::bounce();
+        let added = CompId::from_raw(0xc1);
+        let add = backstage_edit::add_composition(&project, added, backstage_core::NodeId::from_raw(0xc10));
+        add.apply(&mut project).unwrap();
+        let editing = Applied::of(&LibraryModel::build(&project, added, None));
+        project.compositions.remove(&added);
+        // Back in the one it was entered from, which a held Delete would take.
+        let back = LibraryModel::build(&project, BALL, None);
+        assert_eq!(editing.select(&back, None, &[Item::Composition(added)]), None);
+        // Gone some other way (an undo, another document), that's shown.
+        let ball = Some(Item::Composition(BALL));
+        assert_eq!(editing.select(&back, None, &[]), ball);
+        // A removal that hasn't happened doesn't stop one being entered.
+        let stage = Applied { highlight: Some(Item::Composition(STAGE)), editing: Some(STAGE) };
+        assert_eq!(stage.select(&back, None, &[Item::Composition(STAGE)]), ball);
+    }
 
     #[test]
     fn production_items_by_section_with_files_left_to_imports() {

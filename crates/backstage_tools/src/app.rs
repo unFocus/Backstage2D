@@ -9,7 +9,7 @@ use crate::import;
 use crate::imports::{Imports, ImportsModel, ImportsMsg};
 use crate::keys::{self, KeyEdit, PickedKeys};
 use crate::layers::{self, LayersModel, LayersOutput};
-use crate::library::{Library, LibraryModel, LibraryMsg, LibraryOutput};
+use crate::library::{self, Library, LibraryModel, LibraryMsg, LibraryOutput};
 use crate::open_document::{Handover, OpenDocument};
 use crate::path;
 use crate::pen;
@@ -34,7 +34,7 @@ use backstage_core::{
     AnimId, Animation, AssetFiles, AssetId, CompId, EditorPrefs, MaterialId, NodeId, NodeKind, Project, Time,
     TimeGrid, Vec2, ViewMode,
 };
-use backstage_edit::{self as edit, At, Combine, DrawMode, Entry};
+use backstage_edit::{self as edit, At, Combine, CompositionError, DrawMode, Entry};
 use backstage_protocol::{
     CursorKind, Modifiers, PenAction, PenState, PointerAt, PointerEvent, PointsAction, PointsState, ToStage,
     Tool,
@@ -277,6 +277,8 @@ pub struct App {
     /// An animation being added to a composition, shown when the stage
     /// commits it.
     pending_animation: Option<(u64, CompId, AnimId)>,
+    /// A new composition to edit once this request commits.
+    pending_enter: Option<(u64, CompId)>,
     /// They're held, to drag: Escape puts them back.
     keys_held: bool,
     clipboard: Clipboard,
@@ -861,6 +863,7 @@ impl SimpleComponent for App {
             picked_keys: PickedKeys::default(),
             pending_keys: None,
             pending_animation: None,
+            pending_enter: None,
             keys_held: false,
             clipboard: Clipboard::default(),
             sync: 0,
@@ -1812,13 +1815,16 @@ impl App {
                 }
             }
             Do::ZoomFit => self.zoom_fit(),
+            Do::NewComposition => self.on_library(LibraryOutput::NewComposition),
+            Do::RenameComposition(comp) => self.library.emit(LibraryMsg::StartRename(comp)),
+            Do::RemoveComposition(comp) => self.on_library(LibraryOutput::RemoveComposition(comp)),
             Do::NewMaterial => self.on_library(LibraryOutput::NewMaterial),
             Do::RemoveMaterial(id) => self.on_library(LibraryOutput::RemoveMaterial(id)),
         }
     }
 
-    /// Editing a composition from the Library (straight from the root),
-    /// or showing, adding, or removing a material.
+    /// Editing a composition from the Library (straight from the root), or
+    /// showing a material; adding, renaming, or removing either.
     fn on_library(&mut self, out: LibraryOutput) {
         let Some(copy) = self.document.copy() else { return };
         let project = copy.document().project();
@@ -1831,6 +1837,27 @@ impl App {
                 self.inspected = id;
                 self.refresh_panels();
             }
+            // Edited once the stage commits it.
+            LibraryOutput::NewComposition => {
+                let id = CompId::new();
+                let command = edit::add_composition(project, id, NodeId::new());
+                self.pending_enter = self.request(Entry::Do(command)).map(|request| (request, id));
+            }
+            LibraryOutput::RenameComposition(comp, name) => {
+                match edit::rename_composition(project, comp, &name) {
+                    Ok(command) => self.submit(Entry::Do(command)),
+                    Err(CompositionError::Unchanged) => {}
+                    Err(why) => self.status = why.to_string(),
+                }
+            }
+            LibraryOutput::RemoveComposition(comp) => match edit::remove_composition(project, comp) {
+                Ok(command) => {
+                    self.submit(Entry::Do(command));
+                    // At once: another Delete before the commit has nothing to do.
+                    self.library.emit(LibraryMsg::Removing(library::Item::Composition(comp)));
+                }
+                Err(why) => self.status = why.to_string(),
+            },
             // Shown once the stage commits it; until the stage is ready,
             // nothing is submitted, so nothing is shown.
             LibraryOutput::NewMaterial if self.document.is_ready() => {
@@ -1841,7 +1868,10 @@ impl App {
             }
             LibraryOutput::NewMaterial => {}
             LibraryOutput::RemoveMaterial(id) => match properties::remove_material(project, id) {
-                Ok(entry) => self.submit(entry),
+                Ok(entry) => {
+                    self.submit(entry);
+                    self.library.emit(LibraryMsg::Removing(library::Item::Material(id)));
+                }
                 Err(why) => self.status = why,
             },
             LibraryOutput::Menu(item, at) => {
@@ -2025,6 +2055,7 @@ impl App {
         self.pending_select = None;
         self.pending_keys = None;
         self.pending_animation = None;
+        self.pending_enter = None;
         // Moved keys would otherwise stay where they were let go.
         self.timeline.emit(TimelineMsg::CancelDrag);
     }
@@ -3350,6 +3381,11 @@ impl App {
                             self.picked_keys.stepped(&before, copy.document().project());
                         }
                         self.refresh_panels();
+                        if let Some((_, comp)) =
+                            self.pending_enter.take_if(|(pending, _)| request == Some(*pending))
+                        {
+                            self.on_library(LibraryOutput::Edit(comp));
+                        }
                         let step = self.smoke.as_mut().and_then(|s| s.committed(seq));
                         self.run_smoke_step(step, sender);
                     }
@@ -3368,6 +3404,7 @@ impl App {
             StageEvent::Rejected { request, reason } => {
                 self.pending_select.take_if(|(pending, ..)| *pending == request);
                 self.pending_animation.take_if(|(pending, ..)| *pending == request);
+                self.pending_enter.take_if(|(pending, _)| *pending == request);
                 if self.pending_keys.take_if(|(pending, _)| *pending == request).is_some() {
                     self.timeline.emit(TimelineMsg::CancelDrag);
                 }
@@ -3618,7 +3655,6 @@ fn waits(msg: &AppMsg, held: bool) -> bool {
         | AppMsg::Menu(_)
         | AppMsg::Enter(_)
         | AppMsg::GoTo(_)
-        | AppMsg::Library(_)
         | AppMsg::Timeline(
             TimelineOutput::Layers(_)
             | TimelineOutput::PickKeys(..)
@@ -3628,6 +3664,9 @@ fn waits(msg: &AppMsg, held: bool) -> bool {
             | TimelineOutput::Animation(_)
             | TimelineOutput::KeysMenu { .. },
         ) => true,
+        // A row was clicked: at once, or an edit committed first would show the
+        // old material again.
+        AppMsg::Library(out) => !matches!(out, LibraryOutput::Inspect(_)),
         // Neither the grid nor stopping playback changes the document.
         AppMsg::Properties(out) => !matches!(out, PropertiesOutput::EditGrid(_) | PropertiesOutput::Hold(_)),
         _ => false,
@@ -3647,13 +3686,15 @@ fn asks_for_menu(msg: &AppMsg) -> Option<bool> {
         ) => Some(true),
         AppMsg::Menu(_) => None,
         AppMsg::Press(PointerEvent::Down(_), _) => Some(false),
-        AppMsg::Properties(PropertiesOutput::SetKeyed { .. }) => Some(false),
+        AppMsg::Properties(PropertiesOutput::SetKeyed { .. })
+        | AppMsg::Library(LibraryOutput::Inspect(_)) => Some(false),
         // A click elsewhere ends a rename, or commits a field, and what it
         // asked for came first.
         AppMsg::Properties(_) => None,
         AppMsg::Timeline(
             TimelineOutput::Layers(LayersOutput::Rename { .. }) | TimelineOutput::Animation(_),
-        ) => None,
+        )
+        | AppMsg::Library(LibraryOutput::RenameComposition(..)) => None,
         // What the user does to the document or the selection.
         msg => waits(msg, false).then_some(false),
     }
@@ -4388,7 +4429,9 @@ mod tests {
         }
         let click = AppMsg::Timeline(TimelineOutput::Layers(LayersOutput::Select(None)));
         let key = AppMsg::Properties(keyed());
-        for msg in [AppMsg::Press(PointerEvent::Down(at), false), click, key, AppMsg::Undo] {
+        let row = AppMsg::Library(crate::library::LibraryOutput::Inspect(None));
+        assert!(!waits(&row, false), "it changes no document");
+        for msg in [AppMsg::Press(PointerEvent::Down(at), false), click, key, row, AppMsg::Undo] {
             assert_eq!(asks_for_menu(&msg), Some(false), "{msg:?}");
         }
         // The pointer moving on, the clock, and what the menu itself does.

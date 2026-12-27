@@ -124,6 +124,11 @@ pub enum Command {
     SetPublishSettings(PublishSettings),
     /// Adds a composition to the library. Its `id` is the key.
     AddComposition(Box<Composition>),
+    /// Names a composition. Its root node and its instances keep theirs.
+    RenameComposition {
+        comp: CompId,
+        name: String,
+    },
     /// Removes a composition that no scene and no other composition's
     /// instance refers to.
     RemoveComposition(CompId),
@@ -498,12 +503,22 @@ impl Command {
                 project.compositions.insert(id, Composition::clone(comp));
                 RemoveComposition(id)
             }
+            RenameComposition { comp, name } => {
+                let c = composition_mut(project, *comp)?;
+                RenameComposition { comp: *comp, name: std::mem::replace(&mut c.name, name.clone()) }
+            }
             RemoveComposition(comp) => {
                 let comp = *comp;
                 if !project.compositions.contains_key(&comp) {
                     return Err(CommandError::MissingComposition(comp));
                 }
                 if let Some(by) = composition_user(project, comp).filter(|_| forward) {
+                    let by = match by {
+                        CompositionUser::Scene(id) => {
+                            format!("scene {:?}", project.director.states[&id].name)
+                        }
+                        CompositionUser::Node(by, node) => format!("node {node} in {by}"),
+                    };
                     return Err(CommandError::CompositionInUse { comp, by });
                 }
                 AddComposition(Box::new(project.compositions.remove(&comp).expect("checked above")))
@@ -626,6 +641,7 @@ impl Touched {
             | AddAnimation { comp, .. }
             | RemoveAnimation { comp, .. }
             | SetDefaultAnimation { comp, .. }
+            | RenameComposition { comp, .. }
             | SetNodeKind { comp, .. } => {
                 self.comps.insert(*comp);
             }
@@ -653,15 +669,22 @@ impl Touched {
     }
 }
 
-/// What refers to `comp`: a scene of the director, or an instance in
-/// another composition. `None` if nothing does.
-fn composition_user(project: &Project, comp: CompId) -> Option<String> {
-    if let Some(scene) = project.director.states.values().find(|s| s.comp == comp) {
-        return Some(format!("scene {:?}", scene.name));
+/// What refers to a composition.
+pub(crate) enum CompositionUser {
+    /// A scene of the director.
+    Scene(StateId),
+    /// An instance, and the composition it's in.
+    Node(CompId, NodeId),
+}
+
+/// What refers to `comp`. `None` if nothing does.
+pub(crate) fn composition_user(project: &Project, comp: CompId) -> Option<CompositionUser> {
+    if let Some((&scene, _)) = project.director.states.iter().find(|(_, s)| s.comp == comp) {
+        return Some(CompositionUser::Scene(scene));
     }
     project.compositions.values().filter(|c| c.id != comp).find_map(|c| {
         c.nodes.iter().find_map(|(&id, n)| match &n.kind {
-            NodeKind::Instance(i) if i.comp == comp => Some(format!("node {id} in {}", c.id)),
+            NodeKind::Instance(i) if i.comp == comp => Some(CompositionUser::Node(c.id, id)),
             _ => None,
         })
     })
@@ -1347,6 +1370,11 @@ mod tests {
         assert_eq!(p.compositions[&NEW_COMP], new_comp());
         assert_eq!(inverse, RemoveComposition(NEW_COMP));
 
+        let (named, inverse) =
+            round_trip_on(p.clone(), RenameComposition { comp: NEW_COMP, name: "Brick".into() });
+        assert_eq!(named.compositions[&NEW_COMP].name, "Brick");
+        assert_eq!(inverse, RenameComposition { comp: NEW_COMP, name: new_comp().name });
+
         let (p, inverse) = round_trip_on(p, RemoveComposition(NEW_COMP));
         assert!(!p.compositions.contains_key(&NEW_COMP));
         assert_eq!(inverse, AddComposition(Box::new(new_comp())));
@@ -1378,6 +1406,8 @@ mod tests {
         assert!(matches!(fails(AddComposition(Box::new(rootless))), E::Invalid(_)));
 
         assert_eq!(fails(RemoveComposition(NEW_COMP)), E::MissingComposition(NEW_COMP));
+        let rename = RenameComposition { comp: NEW_COMP, name: "x".into() };
+        assert_eq!(fails(rename), E::MissingComposition(NEW_COMP));
         let in_use = |e: E| match e {
             E::CompositionInUse { by, .. } => by,
             e => panic!("expected in use, got {e}"),

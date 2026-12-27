@@ -249,6 +249,15 @@ test can run both ends in memory (`docs/verification.md`, steps 2 and 3):
 `backstage_tools/tests/crash.rs` is that test: random edits, saves, and
 crashes over all three.
 
+### 10. Compositions are renamed by a command (added 2026-12-27)
+`RenameComposition` joins `AddComposition` and `RemoveComposition` (protocol
+v27). It changes only the composition's name: its root node and its instances
+keep theirs.
+
+- **The editor keeps names unique in a project,** as it does animations' in a
+  composition: game code can tell a stone brick from a glass one by its
+  composition's name. Files may still repeat them.
+
 ## Consequences
 - **Every future editing feature only produces entries:** timeline and
   property panels (M3), on-stage drags (M4), and Save. Undo, crash

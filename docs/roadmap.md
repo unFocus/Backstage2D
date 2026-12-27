@@ -515,6 +515,10 @@ its milestone or "Later".
   buttons are disabled. Easier to hit now that view toggles aren't
   undoable. Done: the editor sends neither when the document can't
   (`Document::can_undo`, and its redo counterpart), with a test.
+- **An imported file nothing uses can't be removed** (noted 2026-12-27,
+  `backstage_tools/src/imports.rs`): deleting an imported composition leaves
+  its SVG in Imports as "unused". Done: Delete there removes a file nothing
+  uses, as one undoable entry (`RemoveAsset` exists).
 - **Imports can't re-import or replace a file**
   (`backstage_tools/src/imports.rs`): rows are listed only. Done: a
   changed SVG can be re-imported into its composition, and any file
@@ -765,6 +769,12 @@ to run game code. In order, each planned on its own:
   Done: compositions are added empty, made from the selection, renamed,
   removed, and placed from the Library, and Properties chooses which
   animation an instance plays.
+  - [x] **Add, rename, and remove** them in the Library (EP-3). Protocol v27;
+    decisions in
+    [ADR 0004](adr/0004-commands-and-document-authority.md), section 10.
+  - [ ] **Place one from the Library,** by dragging it or from its menu.
+  - [ ] **Make one from the selection,** with an instance in its place.
+  - [ ] **Choose what an instance plays,** in Properties.
 - [ ] **Play with game code** (PB-14). Play and Publish leave game code out
   today. Early, because it's the least proven part;
   `samples/brick_breaker.bs2d` can try it before the steps below. What it
