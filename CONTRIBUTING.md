@@ -74,11 +74,24 @@ judgement: pick what leaves the history most useful to the next reader.
   tidy it into a logical set of commits where that's reasonable: review fixes
   folded into the commits they fix, each commit making sense on its own.
 - **Squash** when the pull request is really one change, and its separate
-  commits only show how it got there.
+  commits only show how it got there. Do it on GitHub, never locally.
 - **Use a merge commit** when you want to be able to revert a larger set of
   commits from a pull request easily, as one.
 
-To fast-forward, once the checks pass on the rebased branch:
+To squash, use GitHub's "Squash and merge", or the same thing from a shell:
+
+```sh
+gh pr merge <number> --squash --match-head-commit <sha> --subject "<title> (#<number>)" --body-file <file>
+```
+
+GitHub signs the commit, so it shows as verified, and the pull request keeps
+its commits and review history. Don't squash locally and force-push first: it
+gains nothing, rewrites the branch under anyone using it, and runs CI again.
+Write the message for the finished change (GitHub's default lists every
+commit's message), and keep any `Co-authored-by` lines. `<sha>` is the commit
+that was reviewed and passed CI; the merge is refused if the branch has moved.
+
+To fast-forward several commits, once the checks pass on the rebased branch:
 
 ```sh
 git fetch && git rebase origin/main && git push --force-with-lease   # on the branch
@@ -89,5 +102,6 @@ git merge --ff-only <branch> && git push
 
 GitHub then marks the pull request merged. Its own "Rebase and merge" button
 recreates the commits without their signatures, so fast-forward locally
-instead. Rebasing a contributor's branch for them also replaces their
-signatures; ask them to do it if that matters.
+instead. (That is only about rebasing: its squash button is the one to use.)
+Rebasing a contributor's branch for them also replaces their signatures; ask
+them to do it if that matters.

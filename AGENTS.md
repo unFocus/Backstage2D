@@ -291,9 +291,10 @@ What the runtime does is in the specs: [game runtime](docs/specs/game-runtime.md
   merges, or tells you to; being asked to build something isn't that.
 - **Choose how to merge by judgement**, for the history someone will want to
   read later. By default, rebase onto `main` into a logical set of commits
-  and fast-forward. Squash when the PR is really one change. Use a merge
-  commit when you'd want to revert the PR's commits as a set. How, and what
-  to watch for: `CONTRIBUTING.md#merging`.
+  and fast-forward. Squash when the PR is really one change, with
+  GitHub's squash and merge (`gh pr merge --squash`), never by squashing
+  locally and force-pushing. Use a merge commit when you'd want to revert the
+  PR's commits as a set. How, and what to watch for: `CONTRIBUTING.md#merging`.
 - **CI must pass before a merge.** Linux (`.github/workflows/ci.yml`, Fedora
   45 container) runs `scripts/check.sh`, and macOS and Windows CI run on the
   same changes; docs-only changes skip all three (`docs/testing.md#ci`).
