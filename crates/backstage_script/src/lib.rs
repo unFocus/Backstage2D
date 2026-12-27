@@ -3,4 +3,6 @@
 //!
 //! So far: [`subset`], an early lint of the rules visible in the syntax.
 
+#![forbid(unsafe_code)]
+
 pub mod subset;

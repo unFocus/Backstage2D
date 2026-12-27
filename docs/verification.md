@@ -113,12 +113,18 @@ which would drift from the code.
     Ryzen 5700X and slower on a Core i7-8550U. Why, and what was tried:
     ADR 0002, "Faster frame copies".
 
-- [ ] **6. No `unsafe` where there's none.** Only `backstage_protocol` and
-  `backstage_uidriver` have any outside tests. Done: `#![forbid(unsafe_code)]`
-  in every other crate, libraries and binaries, and the games. Put it in each
-  `lib.rs` and `main.rs`, not under `[lints]` in `Cargo.toml`: that would
-  cover the integration tests too, and `no_alloc.rs`, `supervisor.rs`, and
-  `tests/common/mod.rs` in `backstage_tools` need `unsafe`.
+- [x] **6. No `unsafe` where there's none** (2026-12-27). Every library and
+  binary has `#![forbid(unsafe_code)]`, the games included, except
+  `backstage_protocol` and `backstage_uidriver`, which map shared memory.
+  - It's in each `lib.rs` and `main.rs`, not under `[lints]` in `Cargo.toml`:
+    that would cover the integration tests too, and `no_alloc.rs`,
+    `supervisor.rs`, and `tests/common/mod.rs` in `backstage_tools` need
+    `unsafe`.
+  - `dependency_boundaries.rs` fails if a crate leaves it out, so a new crate
+    or game can't forget it.
+  - Learned: no code had to change. The `unsafe impl`s that `bytemuck`'s
+    derives write in the renderer don't count: the compiler doesn't report
+    this lint in code from another crate's macro.
 
 - [ ] **7. Fuzz our own loaders**, if it stays cheap and steady (agreed
   2026-12-26). Movies play on the web, so a hostile file is a real case.

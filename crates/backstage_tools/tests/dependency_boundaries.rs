@@ -12,6 +12,9 @@ struct Graph {
     licenses: HashMap<String, Option<String>>,
     workspace: BTreeSet<String>,
     deps: HashMap<String, Vec<String>>,
+    /// The root file of each library and binary in the workspace, with its
+    /// crate's name.
+    roots: Vec<(String, std::path::PathBuf)>,
 }
 
 impl Graph {
@@ -32,8 +35,19 @@ impl Graph {
             .collect();
         let mut names = HashMap::new();
         let mut licenses = HashMap::new();
+        let mut roots = Vec::new();
         for p in meta["packages"].as_array().unwrap() {
             let id = p["id"].as_str().unwrap().to_owned();
+            if meta["workspace_members"].as_array().unwrap().contains(&p["id"]) {
+                for target in p["targets"].as_array().unwrap() {
+                    let other = ["test", "example", "bench", "custom-build"];
+                    let kinds = target["kind"].as_array().unwrap();
+                    if !kinds.iter().any(|k| other.contains(&k.as_str().unwrap())) {
+                        let name = p["name"].as_str().unwrap().to_owned();
+                        roots.push((name, target["src_path"].as_str().unwrap().into()));
+                    }
+                }
+            }
             names.insert(id.clone(), p["name"].as_str().unwrap().to_owned());
             licenses.insert(id, p["license"].as_str().map(str::to_owned));
         }
@@ -50,7 +64,7 @@ impl Graph {
                 .collect();
             deps.insert(node["id"].as_str().unwrap().to_owned(), shipped);
         }
-        Self { names, licenses, workspace, deps }
+        Self { names, licenses, workspace, deps, roots }
     }
 
     /// Package IDs of all packages `root` depends on, transitively.
@@ -223,6 +237,30 @@ fn nothing_depends_on_a_game() {
         "backstage_audio",
     ] {
         assert_excludes(graph, root, &["brick_breaker"]);
+    }
+}
+
+/// The crates whose own code uses `unsafe`, both to map shared memory.
+const UNSAFE_CRATES: &[&str] = &["backstage_protocol", "backstage_uidriver"];
+
+/// Every other library and binary has the compiler refuse `unsafe`. The
+/// attribute is in the source, not under `[lints]`, which would cover the
+/// integration tests that need `unsafe` too.
+#[test]
+fn only_two_crates_may_use_unsafe() {
+    let roots = &graph().roots;
+    for name in UNSAFE_CRATES {
+        assert!(roots.iter().any(|(n, _)| n == name), "no crate {name}");
+    }
+    for (name, path) in roots {
+        let text = std::fs::read_to_string(path).unwrap();
+        let forbids = text.lines().any(|line| line == "#![forbid(unsafe_code)]");
+        let path = path.display();
+        if UNSAFE_CRATES.contains(&name.as_str()) {
+            assert!(!forbids, "{path} forbids `unsafe`, so take {name} out of UNSAFE_CRATES");
+        } else {
+            assert!(forbids, "{path} needs `#![forbid(unsafe_code)]`");
+        }
     }
 }
 

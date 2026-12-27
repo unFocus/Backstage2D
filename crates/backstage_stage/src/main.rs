@@ -7,6 +7,8 @@
 //! document arrives with `Load`; the stage is its only writer (see
 //! [`DocumentHost`]). See `docs/adr/0002-stage-process-isolation.md`.
 
+#![forbid(unsafe_code)]
+
 mod draw;
 mod handles;
 mod pen;
