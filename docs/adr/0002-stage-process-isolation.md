@@ -147,6 +147,49 @@ lavapipe. The GTK upload and the
 compositor are still not included, and they are now most of the delay,
 which makes zero-copy (C) the next improvement.
 
+### Faster frame copies (2026-12-27)
+Copying pixels as atomic words ([verification](../verification.md), step 5)
+made 4K frames slower than the old `memcpy` on one x86 machine, so we looked
+for a faster copy that stays sound. **Decision: keep the word copy.** Nothing
+in safe Rust gets the difference back, and zero-copy frames (C) remove both
+copies.
+
+One 3840x2160 frame (33 MB) in ms: the middle of the medians measured, which
+varied by up to about 0.3 ms either way on the i7.
+
+| | Ryzen 5700X | Core i7-8550U | M5 Max |
+|---|---|---|---|
+| Write: old `memcpy` | 9.7 | 2.7 | 0.46 |
+| Write: words (now) | 3.7 | 4.3 | 0.58 |
+| Write: words, 2 threads | 3.5 | 4.1 | 0.33 |
+| Write: assembly that bypasses the cache | 2.4 | 2.7 | – |
+| Read: words (now) | 5.7 | 5.4 | 0.67 |
+| Read: words, into a buffer kept between frames | 3.6 | 4.2 | 0.63 |
+
+- **Memory is the limit, not the loop.** An ordinary store first reads the
+  line it's about to replace, so a copy moves the frame over the memory bus
+  three times instead of two. Wider registers (SSE2, AVX) and unrolling
+  gain almost nothing on x86. Only stores that bypass the cache do, and
+  those need inline assembly.
+- **Why the two x86 chips disagreed:** glibc's `memcpy` bypasses the cache
+  above a size it picks per chip (4 MB on the i7, 24 MB on the Ryzen), so it
+  did for these frames on both. That is fast on the i7, and slow on the
+  Ryzen, where forcing `rep movsb` instead took 2.7 ms. We didn't find out
+  why glibc's version is slow there.
+- **Threads** gain 10% at most on the two x86 machines, whose memory is
+  already busy. They help where there's bandwidth to spare (M5 Max, servers).
+- **Keeping the reader's buffer** is the one safe gain on x86. `read`
+  allocates 33 MB for each 4K frame, and the page faults cost 1 to 2 ms. It
+  would take a small pool, since GTK holds a frame's bytes while showing it.
+- **At 1280x720** a copy takes 0.1 to 0.5 ms on all three, and bypassing the
+  cache makes reads slower.
+
+**Rejected:** inline assembly for x86. It would save 1 to 2 ms a copy at 4K,
+for more `unsafe`, code for one architecture that Loom can't check, and a
+size limit to choose for each chip.
+
+The benchmark is `scratch/ringcopy` in commit a232aee.
+
 ### Transport (2026-12-11)
 The link started as a Unix domain socket in the runtime directory. That
 kept the editor off Windows (`std::os::unix`), and cost us socket files,
