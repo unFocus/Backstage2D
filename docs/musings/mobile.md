@@ -17,7 +17,9 @@ games) and the editor to Android, iOS, and iPadOS?
 - **Editor on Android / Googlebook OS:** on **Googlebook OS** (laptops, not
   phones, though built on Android), **Apps Lab** runs a Debian 13 userspace
   on the host kernel with native Wayland and hardware GPU acceleration, so
-  the Linux editor can run unported (`x86_64` or `aarch64`). On phones,
+  the Linux editor should run unported (`x86_64` or `aarch64`), if it's
+  packaged for Debian 13's older glibc (see the roadmap's Flatpak step).
+  Nobody has tried it yet. Googlebooks are a target; phones aren't. On phones,
   Android's built-in Linux Terminal (Debian on AVF) is gaining graphical
   Wayland support, and GTK's native Android backend (in tree since 4.17/4.18)
   remains a separate option later, with `gtk4-rs` and Relm4 on Android still
@@ -128,12 +130,16 @@ Another route (updated 2026-12-27):
   Snapdragon models). Googlebooks are laptops rather than mobile devices,
   but because they run Android underneath, Apps Lab means the Linux editor
   can target them unported—including ARM64 models—without needing GTK's
-  experimental Android backend.
+  experimental Android backend. Debian 13 has glibc 2.41, so a build from
+  our Fedora 45 container won't start there: the plan is the Flatpak
+  ([roadmap](../roadmap.md)).
 - **Phones (Linux Terminal / AVF):** Android's built-in Linux Terminal
   (Debian in an AVF virtual machine) has gained graphical Wayland and
   virtio-GPU support on devices that allow unprotected VMs (including
   Exynos phones such as the Galaxy Z Flip 7, docked in DeX / desktop mode),
-  giving a way to test `aarch64` Linux builds on a phone.
+  giving a way to test `aarch64` Linux builds on a phone. Not a target, but
+  it would be fun to see the editor run on a Z Flip 7 in desktop mode. It's
+  Debian too, so the same glibc limit applies.
 
 **Experiment that would settle the Rust question** (a day or two): a
 one-window gtk4-rs + Relm4 app built with pixiewood, run in Android

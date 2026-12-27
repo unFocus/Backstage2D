@@ -924,8 +924,10 @@ taken so far are in it.
   (`cargo`, a browser): links go through the portal, and spawned host
   commands get the original environment back. Also plan an **`aarch64`
   Linux** build alongside `x86_64` (using GitHub's free `ubuntu-24.04-arm`
-  runners and a multi-arch Fedora CI container) for ARM laptops, Snapdragon
-  Googlebooks (Apps Lab), and Android's Linux Terminal.
+  runners and a multi-arch Fedora CI container) for ARM laptops.
+  This AppImage won't start on Googlebooks: Apps Lab is Debian 13, with
+  glibc 2.41, and what the Fedora 45 container builds needs 2.44 (its GTK
+  needs 2.43). They get the Flatpak instead.
 - [ ] **Linux: a Flatpak** on the GNOME runtime (GTK 4 included), for
   Flathub. Check that the editor, stage, and player work together in one
   sandbox (runtime files, shared memory, the loopback listener, which needs
@@ -935,6 +937,11 @@ taken so far are in it.
   File → Publish (PB-11), which writes the movie beside the project, asks
   where when it can't; and check that saving (a temporary file, then a
   rename) works through the document portal.
+  It's also how we plan to reach **Googlebooks** (a target, decided
+  2026-12-27), since it brings its own glibc: build it for `x86_64` and
+  `aarch64` (Intel and Snapdragon models), and check on a real one that
+  Flatpak runs in Apps Lab and that the stage gets the GPU. If it doesn't
+  run there, build a package in a Debian 13 container instead.
 - [ ] **macOS: an `.app` in a DMG**, arm64 only: the three binaries,
   Homebrew's GTK relocated into `Contents/Frameworks` with rewritten install
   names, and an `Info.plist`. Like the other packages, it bundles GTK's
