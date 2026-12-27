@@ -217,12 +217,34 @@ pub enum CommandError {
     InBatch { index: usize, source: Box<CommandError> },
 }
 
+/// Whether a command makes a new change or takes one back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Going {
+    /// It's refused if it breaks a reference: removing what's in use, say.
+    Forward,
+    /// Every state on the way was there before. Partway through a batch, those
+    /// may have broken references (a node added before the asset it shows), so
+    /// that's no reason to refuse.
+    Back,
+}
+
 impl Command {
     /// Applies the command and returns its inverse. On error the project is
     /// unchanged. Assumes the project was valid, and keeps it valid.
     pub fn apply(&self, project: &mut Project) -> Result<Command, CommandError> {
+        self.apply_going(project, Going::Forward)
+    }
+
+    /// Applies an inverse to the state the command it came from left, and
+    /// returns the inverse of that, for the redo. Unlike [`Command::apply`],
+    /// it always works there, whatever order a batch did things in.
+    pub fn revert(&self, project: &mut Project) -> Result<Command, CommandError> {
+        self.apply_going(project, Going::Back)
+    }
+
+    fn apply_going(&self, project: &mut Project, going: Going) -> Result<Command, CommandError> {
         let mut touched = Touched::default();
-        let inverse = self.apply_touching(project, &mut touched)?;
+        let inverse = self.apply_touching(project, &mut touched, going)?;
         if let Err(errors) = touched.validate(project) {
             undo(project, &inverse);
             return Err(CommandError::Invalid(errors));
@@ -232,15 +254,20 @@ impl Command {
 
     /// Applies the command, leaving what's to validate in `touched`: once
     /// for a whole batch, or a big one would take the square of its size.
-    fn apply_touching(&self, project: &mut Project, touched: &mut Touched) -> Result<Command, CommandError> {
+    fn apply_touching(
+        &self,
+        project: &mut Project,
+        touched: &mut Touched,
+        going: Going,
+    ) -> Result<Command, CommandError> {
         let Command::Batch(commands) = self else {
-            let inverse = self.apply_unchecked(project)?;
+            let inverse = self.apply_unchecked(project, going)?;
             touched.add(self);
             return Ok(inverse);
         };
         let mut inverses = Vec::with_capacity(commands.len());
         for (index, command) in commands.iter().enumerate() {
-            match command.apply_touching(project, touched) {
+            match command.apply_touching(project, touched, going) {
                 Ok(inverse) => inverses.push(inverse),
                 Err(e) => {
                     inverses.iter().rev().for_each(|inverse| undo(project, inverse));
@@ -255,8 +282,9 @@ impl Command {
     /// Makes the change without validating the result. Checks everything it
     /// needs to look up *before* changing anything, so errors leave the
     /// project untouched.
-    fn apply_unchecked(&self, project: &mut Project) -> Result<Command, CommandError> {
+    fn apply_unchecked(&self, project: &mut Project, going: Going) -> Result<Command, CommandError> {
         use Command::*;
+        let forward = going == Going::Forward;
         Ok(match self {
             SetRest { comp, node, rest } => {
                 let n = node_mut(composition_mut(project, *comp)?, *node)?;
@@ -310,7 +338,11 @@ impl Command {
             }
             InsertTrack { comp, anim, index, track } => {
                 let (comp, anim, node, property) = (*comp, *anim, track.node, track.property);
-                let a = animation_mut(composition_mut(project, comp)?, anim)?;
+                let c = composition_mut(project, comp)?;
+                if forward && !c.nodes.contains_key(&node) {
+                    return Err(CommandError::MissingNode { comp, node });
+                }
+                let a = animation_mut(c, anim)?;
                 if track_index(a, node, property).is_some() {
                     return Err(CommandError::TrackExists { comp, anim, node, property });
                 }
@@ -424,6 +456,11 @@ impl Command {
                 if c.animations.contains_key(&id) {
                     return Err(CommandError::AnimationExists { comp, anim: id });
                 }
+                if let Some(track) = animation.tracks.iter().find(|t| !c.nodes.contains_key(&t.node))
+                    && forward
+                {
+                    return Err(CommandError::MissingNode { comp, node: track.node });
+                }
                 c.animations.insert(id, Animation::clone(animation));
                 RemoveAnimation { comp, anim: id }
             }
@@ -436,7 +473,7 @@ impl Command {
                 } else {
                     animation_user(project, comp, anim).map(|(c, node)| format!("node {node} in {c}"))
                 };
-                if let Some(by) = by {
+                if let Some(by) = by.filter(|_| forward) {
                     return Err(CommandError::AnimationInUse { comp, anim, by });
                 }
                 let removed = composition_mut(project, comp)?.animations.remove(&anim);
@@ -444,7 +481,7 @@ impl Command {
             }
             SetDefaultAnimation { comp, anim } => {
                 let c = composition_mut(project, *comp)?;
-                if let Some(anim) = *anim {
+                if let Some(anim) = anim.filter(|_| forward) {
                     animation_mut(c, anim)?;
                 }
                 SetDefaultAnimation { comp: *comp, anim: std::mem::replace(&mut c.default_animation, *anim) }
@@ -466,7 +503,7 @@ impl Command {
                 if !project.compositions.contains_key(&comp) {
                     return Err(CommandError::MissingComposition(comp));
                 }
-                if let Some(by) = composition_user(project, comp) {
+                if let Some(by) = composition_user(project, comp).filter(|_| forward) {
                     return Err(CommandError::CompositionInUse { comp, by });
                 }
                 AddComposition(Box::new(project.compositions.remove(&comp).expect("checked above")))
@@ -490,7 +527,7 @@ impl Command {
                 if !project.assets.contains_key(&id) {
                     return Err(CommandError::MissingAsset(id));
                 }
-                if let Some(by) = asset_user(project, id) {
+                if let Some(by) = asset_user(project, id).filter(|_| forward) {
                     return Err(CommandError::AssetInUse { asset: id, by });
                 }
                 AddAsset { id, asset: project.assets.remove(&id).expect("checked above") }
@@ -515,7 +552,7 @@ impl Command {
                         if !project.materials.contains_key(&id) {
                             return Err(CommandError::MissingMaterial(id));
                         }
-                        if let Some(by) = material_user(project, id) {
+                        if let Some(by) = material_user(project, id).filter(|_| forward) {
                             return Err(CommandError::MaterialInUse { material: id, by });
                         }
                         project.materials.remove(&id)
@@ -530,7 +567,7 @@ impl Command {
             Batch(commands) => {
                 let mut inverses = Vec::with_capacity(commands.len());
                 for (index, command) in commands.iter().enumerate() {
-                    match command.apply_unchecked(project) {
+                    match command.apply_unchecked(project, going) {
                         Ok(inverse) => inverses.push(inverse),
                         Err(e) => {
                             inverses.iter().rev().for_each(|inverse| undo(project, inverse));
@@ -700,7 +737,9 @@ pub fn node_uses_material(kind: &NodeKind, material: MaterialId) -> bool {
 /// Applies an inverse to restore a state that was valid before, so it needs
 /// no validation and can't fail.
 fn undo(project: &mut Project, inverse: &Command) {
-    inverse.apply_unchecked(project).expect("an inverse always applies to the state it came from");
+    inverse
+        .apply_unchecked(project, Going::Back)
+        .expect("an inverse always applies to the state it came from");
 }
 
 fn composition_mut(project: &mut Project, comp: CompId) -> Result<&mut Composition, CommandError> {
@@ -1413,6 +1452,49 @@ mod tests {
         assert_eq!(in_use(p, CLIP), format!("sound {sound}"));
     }
 
+    /// Partway through, the batch shows an asset that isn't there.
+    #[test]
+    fn a_batch_that_breaks_a_reference_on_the_way_is_undone() {
+        let id = AssetId::from_raw(0xf0_0003);
+        let picture = asset("assets/a.png", AssetKind::Bitmap);
+        let node = Box::new(Node::new("pic", NodeKind::Bitmap(id)));
+        let add_node = AddNode { comp: BALL, parent: BALL_ROOT, index: 0, id: NEW, node };
+        let mut original = with_assets();
+        original.assets.insert(id, picture.clone());
+        original.validate().unwrap();
+
+        let replaced = Batch(vec![RemoveAsset(id), add_node.clone(), AddAsset { id, asset: picture }]);
+        let mut p = original.clone();
+        let inverse = replaced.apply(&mut p).unwrap();
+        let after = p.clone();
+        let redo = inverse.revert(&mut p).unwrap();
+        assert_eq!(p, original);
+        redo.revert(&mut p).unwrap();
+        assert_eq!(p, after);
+
+        // One that fails at the end is taken back too.
+        let Batch(mut commands) = replaced else { unreachable!() };
+        commands.push(RenameNode { comp: BALL, node: NodeId::from_raw(0xdead), name: "x".into() });
+        let mut p = original.clone();
+        assert!(matches!(Batch(commands).apply(&mut p), Err(E::InBatch { index: 3, .. })));
+        assert_eq!(p, original);
+
+        // New edits still can't remove what's in use.
+        assert!(matches!(fails_on(after, RemoveAsset(id)), E::AssetInUse { .. }));
+    }
+
+    #[test]
+    fn tracks_need_their_node() {
+        let track = Track { node: NEW, property: Property::X, keys: vec![key((0, 1), 1.0)] };
+        let missing = E::MissingNode { comp: BALL, node: NEW };
+        let insert = InsertTrack { comp: BALL, anim: BALL_BOUNCE, index: 0, track: track.clone() };
+        assert_eq!(fails(insert), missing);
+        let mut animation = Animation::new("a", Time::from_secs(1), LoopMode::Once);
+        animation.tracks = vec![track];
+        let id = AnimId::from_raw(0xa1);
+        assert_eq!(fails(AddAnimation { comp: BALL, id, animation: Box::new(animation) }), missing);
+    }
+
     #[test]
     fn added_assets_look_inside_batches() {
         let a = |raw| AddAsset { id: AssetId::from_raw(raw), asset: asset("a", AssetKind::Font) };
@@ -1456,10 +1538,17 @@ mod tests {
                     }
                     prop_assert!(p.validate().is_ok(), "{:?}", p.validate());
                 }
+                // And their inverses in turn redo it all.
+                let edited = p.clone();
+                let mut redos = Vec::new();
                 for inverse in inverses.iter().rev() {
-                    inverse.apply(&mut p).unwrap();
+                    redos.push(inverse.revert(&mut p).unwrap());
                 }
-                prop_assert_eq!(p, original);
+                prop_assert_eq!(&p, &original);
+                for redo in redos.iter().rev() {
+                    redo.revert(&mut p).unwrap();
+                }
+                prop_assert_eq!(p, edited);
             }
         }
 

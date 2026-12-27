@@ -34,6 +34,11 @@ Everything is addressed by ID.
 - **`apply` returns the inverse,** built from the state it replaced. Undo is
   applying the inverse, and the inverse's inverse is the redo. No command
   has to know how to undo itself ahead of time.
+- **Undo and redo use `revert`, which doesn't refuse a broken reference**
+  (2026-12-26). Partway through a batch a reference may be broken: one that
+  removes an asset, adds a node showing it, and adds the asset back ends up
+  valid. Taking it back passes the same states, where `apply` would refuse to
+  remove an asset in use.
 - **A failed command changes nothing.** Lookups happen before any change.
   After the change, only the composition it touched is revalidated
   (`Project::validate_composition`, plus the recursion check). If that fails,

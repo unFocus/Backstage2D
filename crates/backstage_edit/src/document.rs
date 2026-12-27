@@ -107,13 +107,13 @@ impl Document {
             }
             Entry::Undo => {
                 let inverse = self.undo.last().ok_or(EntryError::NothingToUndo)?;
-                let redo = inverse.apply(&mut self.project)?;
+                let redo = inverse.revert(&mut self.project)?;
                 self.undo.pop();
                 self.redo.push(redo);
             }
             Entry::Redo => {
                 let redo = self.redo.last().ok_or(EntryError::NothingToRedo)?;
-                let inverse = redo.apply(&mut self.project)?;
+                let inverse = redo.revert(&mut self.project)?;
                 self.redo.pop();
                 self.undo.push(inverse);
             }
