@@ -812,9 +812,13 @@ hand and more slowly. The proof above will tell; one that turns out to be
 needed moves back.
 - [ ] **Holes and the shape builder** (DE-5): click a hole to select,
   move, or delete it whole; drag across regions to join or remove them.
-- [ ] **The pressure brush** (DE-10): pen pressure in the protocol, tried on
-  a pen laptop. Two-finger pan and zoom on a touchscreen came with EP-18;
-  rotating the canvas and pen-button modifiers (the rest of DE-9) go here.
+- [ ] **The pressure brush** (DE-10): stylus input (pressure, hover cursor
+  preview, barrel buttons, eraser) in the protocol, tried on both a pen
+  laptop and off-screen tablets (with a diagnostic input-log mode for remote
+  testers across Wayland, macOS, and Windows). Two-finger pan and zoom on a
+  touchscreen came with EP-18; rotating the canvas (with a non-touch binding
+  as well as two-finger touch) and pen-button modifiers (the rest of DE-9)
+  go here.
 - [ ] **Vector relief brushes** (DE-22, DE-22a): raise, lower, smooth, and
   pinch, with strokes kept as an editable stack and replayed at bake. Builds
   on the pressure brush.
