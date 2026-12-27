@@ -63,23 +63,45 @@ pub enum DecodeError {
     Vorbis(String),
     #[error("{0} channels; only mono and stereo play")]
     Channels(u16),
+    #[error("too much sound for the size of the file")]
+    TooLong,
     #[error("no audio in the file")]
     Empty,
     #[error("the file is missing")]
     Missing,
 }
 
-/// Decodes a WAV, Ogg Opus, or Ogg Vorbis file.
+/// The most memory sound files of `file_bytes` together may decode to: 256 MiB
+/// (11 minutes of stereo at 48 kHz) and 500 times their size (Opus at about
+/// 6 kbps, its lowest rate). Real files stay under it at any length. Without it
+/// a small hostile one could fill the memory: one byte of Opus can stand for
+/// 120 ms of sound.
+pub fn allowance(file_bytes: usize) -> usize {
+    file_bytes.saturating_mul(500).saturating_add(256 * 1024 * 1024)
+}
+
+/// Decodes a WAV, Ogg Opus, or Ogg Vorbis file, within its [`allowance`].
 pub fn decode(bytes: &[u8]) -> Result<Clip, DecodeError> {
+    decode_within(bytes, allowance(bytes.len()))
+}
+
+/// [`decode`], refusing a file as soon as its samples take more than
+/// `max_bytes`.
+pub fn decode_within(bytes: &[u8], max_bytes: usize) -> Result<Clip, DecodeError> {
+    let max_samples = max_bytes / size_of::<f32>();
     match bytes.get(..4) {
-        Some(b"RIFF") => wav(bytes),
-        Some(b"OggS") => ogg(bytes),
+        Some(b"RIFF") => wav(bytes, max_samples),
+        // Symphonia's Vorbis code panics on some damaged files (found by
+        // fuzzing), which would take the player down with it. Nothing it was
+        // using outlives the call. `wasm32` can't catch a panic.
+        Some(b"OggS") => std::panic::catch_unwind(|| ogg(bytes, max_samples))
+            .unwrap_or_else(|_| Err(DecodeError::Ogg("the file is damaged".into()))),
         _ => Err(DecodeError::UnknownFormat),
     }
 }
 
 /// WAV: 8-, 16-, 24-, or 32-bit integer PCM, or 32-bit float.
-pub fn wav(bytes: &[u8]) -> Result<Clip, DecodeError> {
+fn wav(bytes: &[u8], max_samples: usize) -> Result<Clip, DecodeError> {
     let err = |e: hound::Error| DecodeError::Wav(e.to_string());
     let reader = hound::WavReader::new(Cursor::new(bytes)).map_err(err)?;
     let spec = reader.spec();
@@ -88,6 +110,10 @@ pub fn wav(bytes: &[u8]) -> Result<Clip, DecodeError> {
     }
     if spec.sample_rate == 0 {
         return Err(DecodeError::Wav("a sample rate of 0".into()));
+    }
+    // Checked first: WAV isn't compressed, so the header says how many.
+    if reader.len() as usize > max_samples {
+        return Err(DecodeError::TooLong);
     }
     let samples: Vec<f32> = match spec.sample_format {
         hound::SampleFormat::Float => reader.into_samples::<f32>().collect::<Result<_, _>>().map_err(err)?,
@@ -116,7 +142,7 @@ const OPUS_RATE: u32 = 48_000;
 /// the clip is exactly as long as what was encoded and loops are gapless. An
 /// Opus header's output gain is applied by the decoder, which the reader
 /// hands the header.
-pub fn ogg(bytes: &[u8]) -> Result<Clip, DecodeError> {
+fn ogg(bytes: &[u8], max_samples: usize) -> Result<Clip, DecodeError> {
     let ogg = |e: symphonia_core::errors::Error| DecodeError::Ogg(e.to_string());
     let source = MediaSourceStream::new(Box::new(Cursor::new(bytes)), Default::default());
     let mut reader = OggReader::try_new(source, FormatOptions::default()).map_err(ogg)?;
@@ -178,6 +204,9 @@ pub fn ogg(bytes: &[u8]) -> Result<Clip, DecodeError> {
             (0, frames)
         };
         samples.extend_from_slice(&frame[start * channels..end * channels]);
+        if samples.len() > max_samples {
+            return Err(DecodeError::TooLong);
+        }
     }
     if samples.len() <= delay * channels {
         return Err(DecodeError::Empty);
@@ -206,6 +235,7 @@ fn opus_decoder(channels: usize) -> Result<symphonia_opus::OpusDecoder, DecodeEr
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::ogg_crc;
     use proptest::prelude::*;
     use symphonia_core::packet::PacketRef;
     use symphonia_core::units::{Duration, Timestamp};
@@ -375,20 +405,6 @@ mod tests {
         assert_eq!(got, expected);
     }
 
-    /// The CRC an Ogg page carries (polynomial 0x04c11db7, unreflected),
-    /// computed with its own field zeroed.
-    fn ogg_crc(page: &[u8]) -> u32 {
-        let mut crc = 0u32;
-        for (i, &b) in page.iter().enumerate() {
-            let b = if (22..26).contains(&i) { 0 } else { b };
-            crc ^= (b as u32) << 24;
-            for _ in 0..8 {
-                crc = if crc & 0x8000_0000 != 0 { (crc << 1) ^ 0x04c1_1db7 } else { crc << 1 };
-            }
-        }
-        crc
-    }
-
     /// A copy of an Ogg Opus file with its `OpusHead` changed by `edit`
     /// (the header's bytes, from the magic on), its first page's CRC
     /// recomputed.
@@ -492,6 +508,45 @@ mod tests {
         assert_eq!(decode(THREE_VORBIS), Err(DecodeError::Channels(3)));
         assert_eq!(decode(FLAC_OGG), Err(DecodeError::UnknownFormat));
         assert!(matches!(decode(b"OggS"), Err(DecodeError::Ogg(_))));
+    }
+
+    #[test]
+    fn a_small_file_cant_decode_to_gigabytes() {
+        // 230 s of sound at 120 ms a byte.
+        let bomb = crate::tests::opus_bomb(1_920);
+        assert!(bomb.len() < 6_000, "{} bytes", bomb.len());
+        let sound = decode(&bomb).unwrap();
+        assert!(sound.frames() > 200 * 48_000, "{} frames", sound.frames());
+        let size = sound.samples.len() * size_of::<f32>();
+        assert!(size > 1_000 * bomb.len(), "{size} bytes from {}", bomb.len());
+        assert_eq!(decode_within(&bomb, size / 2), Err(DecodeError::TooLong));
+
+        // Past the 256 MiB any file may use, its size decides.
+        let bomb = crate::tests::opus_bomb(6_500);
+        assert_eq!(decode(&bomb), Err(DecodeError::TooLong));
+    }
+
+    /// Found by fuzzing (docs/testing.md#fuzzing): each panics in Symphonia.
+    #[test]
+    fn files_that_panic_in_the_decoder_are_errors() {
+        for (name, file) in [
+            ("codebook-dimensions", &include_bytes!("../tests/fixtures/fuzz/codebook-dimensions.ogg")[..]),
+            ("codebook-lengths", include_bytes!("../tests/fixtures/fuzz/codebook-lengths.ogg")),
+            ("floor-points", include_bytes!("../tests/fixtures/fuzz/floor-points.ogg")),
+        ] {
+            let result =
+                std::panic::catch_unwind(|| decode(file)).unwrap_or_else(|_| panic!("{name} panicked"));
+            assert!(matches!(result, Err(DecodeError::Ogg(_))), "{name}: {result:?}");
+        }
+    }
+
+    #[test]
+    fn a_file_exactly_at_the_limit_decodes() {
+        for file in [&crate::tests::tone_wav()[..], TONE_VORBIS] {
+            let size = decode(file).unwrap().samples.len() * size_of::<f32>();
+            assert!(decode_within(file, size).is_ok());
+            assert_eq!(decode_within(file, size - 4), Err(DecodeError::TooLong));
+        }
     }
 
     /// RFC 8251's conformance vectors through the Opus decoder `ogg` builds,

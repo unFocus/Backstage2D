@@ -16,7 +16,7 @@
 //! enough that a frame's last tick would land in the past, or more than
 //! twice the latency ahead, it is placed afresh.
 
-use crate::decode::{Clip, DecodeError, decode};
+use crate::decode::{Clip, DecodeError, allowance, decode_within};
 use crate::song::{BankSong, bake_song};
 use crate::synth::bake;
 use backstage_core::{
@@ -76,9 +76,13 @@ pub enum LoadProblem {
 
 impl Bank {
     /// Decodes every file the project's sounds play (each once) and bakes
-    /// their synths. Sources that fail are reported, and play nothing.
+    /// their synths. Sources that fail are reported, and play nothing. The
+    /// files share one [`allowance`], so many small ones can't fill the memory
+    /// either.
     pub fn load(project: &Project, files: &AssetFiles) -> (Bank, Vec<LoadProblem>) {
         let mut decoded: BTreeMap<AssetId, Option<Clip>> = BTreeMap::new();
+        let audio = project.assets.iter().filter(|(_, a)| a.kind == AssetKind::Audio);
+        let mut left = allowance(audio.filter_map(|(&id, _)| files.get(id)).map(<[u8]>::len).sum());
         let mut problems = Vec::new();
         let mut sounds = BTreeMap::new();
         for (&id, sound) in &project.sounds {
@@ -106,10 +110,13 @@ impl Bank {
                     let path =
                         project.assets.get(&asset).map(|a| a.path.display().to_string()).unwrap_or_default();
                     let result = match (files.get(asset), project.assets.get(&asset)) {
-                        (Some(bytes), Some(a)) if a.kind == AssetKind::Audio => decode(bytes),
+                        (Some(bytes), Some(a)) if a.kind == AssetKind::Audio => decode_within(bytes, left),
                         (Some(_), _) => Err(DecodeError::UnknownFormat),
                         (None, _) => Err(DecodeError::Missing),
                     };
+                    if let Ok(clip) = &result {
+                        left -= size_of_val(&*clip.samples);
+                    }
                     result.map_err(|error| problems.push(LoadProblem::File { asset, path, error })).ok()
                 });
                 clips.extend(clip.clone());
@@ -554,4 +561,39 @@ fn sample(clip: &Clip, pos: f64, looping: bool) -> (f32, f32) {
         b + 0.5 * t * (c - a + t * (2.0 * a - 5.0 * b + 4.0 * c - d + t * (3.0 * (b - c) + d - a)))
     };
     (cubic(p0.0, p1.0, p2.0, p3.0), cubic(p0.1, p1.1, p2.1, p3.1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use backstage_core::{Asset, Sound};
+
+    /// Any one of these fits; together they don't.
+    #[test]
+    fn a_projects_files_share_one_allowance() {
+        let mut project = backstage_core::sample::bounce();
+        let mut files = AssetFiles::new();
+        let sounds = [
+            crate::tests::opus_bomb(3_500),
+            crate::tests::opus_bomb(3_500),
+            crate::tests::TONE_OPUS.to_vec(),
+        ];
+        for (i, bytes) in (1..).zip(sounds) {
+            let (asset, name) = (AssetId::from_raw(i), format!("{i}.opus"));
+            let path = format!("assets/{name}").into();
+            assert!(decode_within(&bytes, allowance(0)).is_ok());
+            project.assets.insert(asset, Asset { name: name.clone(), path, kind: AssetKind::Audio });
+            project.sounds.insert(SoundId::from_raw(i), Sound::file(&name, asset));
+            files.insert(asset, bytes);
+        }
+        let (bank, problems) = Bank::load(&project, &files);
+        let refused = LoadProblem::File {
+            asset: AssetId::from_raw(2),
+            path: "assets/2.opus".into(),
+            error: DecodeError::TooLong,
+        };
+        assert_eq!(problems, [refused]);
+        let clips = |i| bank.sound(SoundId::from_raw(i)).unwrap().clips.len();
+        assert_eq!([clips(1), clips(2), clips(3)], [1, 0, 1], "the rest still play");
+    }
 }

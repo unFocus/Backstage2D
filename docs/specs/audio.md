@@ -37,7 +37,8 @@ what's heard, never what happens, so it stays out of `step`'s determinism.
 | AU-20 | **WAV** (8 to 32-bit integer or 32-bit float, mono or stereo, any rate). | Built | Decoding tests |
 | AU-21 | **Ogg Opus**, decoded by safe Rust (`symphonia-opus`) to exactly the frames encoded (encoder delay and padding trimmed), so loops are gapless; conformant to RFC 8251. | Built | Exact frame-count tests; `rfc8251_vectors_decode_conformantly` (CI) |
 | AU-22 | **Ogg Vorbis** at its own rate, decoded by Symphonia (safe Rust). | Built | Decoding tests; a 44.1 kHz file playing at its pitch and length |
-| AU-23 | Damaged or unplayable files never panic; they're reported and play nothing. | Built | Proptest across all fixtures |
+| AU-23 | Damaged or unplayable files never stop the player; they're reported and play nothing. (On the web a damaged Vorbis file still can: "Loose ends" in the roadmap.) | Built | Proptest across all fixtures; `files_that_panic_in_the_decoder_are_errors`; weekly fuzzing |
+| AU-26 | A project's sound files decode to at most 256 MiB and 500 times their size together, so a small file can't fill the memory. One past that is reported and plays nothing. | Built | `a_small_file_cant_decode_to_gigabytes`; `a_projects_files_share_one_allowance` |
 | AU-24 | **Format features:** each decoder sits behind a Cargo feature, so a game compiles out what it doesn't use; publishing refuses a project whose sounds its build can't play; the generic web player keeps every format. | Planned (before M8) | — |
 | AU-25 | FLAC and MP3 (as optional features), and loop points from `LOOPSTART`/`LOOPLENGTH` tags. | Proposed | — |
 

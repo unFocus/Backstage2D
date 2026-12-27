@@ -312,6 +312,15 @@ the dated record of how it was built, and why.
   - **Everything decodes at load**, music included (`Bank::load`). Streaming
     music on a worker thread waits for a game with long recorded music;
     stage 3's music is sequences.
+  - **A limit on decoded sound** (2026-12-27): a project's sound files together
+    decode to at most 256 MiB and 500 times their size (`decode::allowance`),
+    and one that would pass that is refused like any damaged file. One byte of
+    Opus can stand for 120 ms of sound, so a small hostile movie could fill the
+    memory. 256 MiB is 11 minutes of stereo, and 500 times is Opus at about
+    6 kbps, its lowest rate, so real files of any length pass.
+  - **Symphonia's Vorbis code panics on some damaged files** (found by
+    fuzzing, 2026-12-27). The decoder catches it and reports the file; on
+    `wasm32`, which can't catch a panic, the player stops. Opus had none.
   - **The mixer** is 48 kHz stereo `f32`: 64 voices (a new one-shot replaces
     the oldest one-shot, never music), Catmull-Rom interpolation, two buses,
     linear fades, a xorshift generator for the random choices. `send` and
