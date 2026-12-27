@@ -109,6 +109,9 @@ which would drift from the code.
     Loom catches this. And how the copy loop is written matters: copying each
     word through a slice (`copy_from_slice`) made optimized dev reads 5.6 ms;
     whole arrays (`as_chunks_mut`) don't.
+  - Later (2026-12-27): on x86 the word copy is faster than the old one on a
+    Ryzen 5700X and slower on a Core i7-8550U. Why, and what was tried:
+    ADR 0002, "Faster frame copies".
 
 - [ ] **6. No `unsafe` where there's none.** Only `backstage_protocol` and
   `backstage_uidriver` have any outside tests. Done: `#![forbid(unsafe_code)]`
