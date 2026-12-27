@@ -4,7 +4,8 @@
 //! Unlike per-project `backstage_core::EditorPrefs` (grid snap, view mode,
 //! hidden timeline keys), these belong to the user's editor installation:
 //! whether to show a Windows/KDE-style top menu bar (and plain title bar)
-//! instead of the header-bar layout, and whether to show the header bar's
+//! instead of the header-bar layout, and (on macOS only, where the native OS
+//! menu bar always exposes every menu) whether to also show the header bar's
 //! hamburger menu button when the top menu bar is off.
 
 use backstage_protocol::dirs::{self, Platform};
@@ -29,9 +30,10 @@ pub struct Preferences {
     /// it) instead of the header-bar layout.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub show_menu_bar: Option<bool>,
-    /// Show the hamburger menu button in the header bar when `show_menu_bar`
-    /// is off. Defaults to `false` on macOS (which uses the OS menu bar) and
-    /// `true` elsewhere.
+    /// macOS-only: show the hamburger menu button in the header bar when
+    /// `show_menu_bar` is off. Defaults to `false` on macOS (which uses the
+    /// native OS menu bar). Ignored on Linux and Windows, where the hamburger
+    /// button is always shown whenever `show_menu_bar` is off.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub show_hamburger_menu: Option<bool>,
 }
@@ -111,11 +113,21 @@ pub fn default_show_menu_bar(env: DesktopEnv) -> bool {
     }
 }
 
+/// Whether `env` exposes the "Show hamburger menu button" preference.
+///
+/// Only macOS has an always-present native OS menu bar; on Linux and Windows
+/// the header bar's hamburger button is the only menu entry point (including
+/// Preferences) when the top menu bar is off, so it is always shown there and
+/// not configurable.
+pub fn has_hamburger_option(env: DesktopEnv) -> bool {
+    matches!(env.platform, Platform::Macos)
+}
+
 /// Default value for [`Preferences::show_hamburger_menu`] in header-bar mode:
-/// off on macOS (where the OS menu bar already exposes every menu) and on
-/// elsewhere.
+/// off on macOS (where the OS menu bar already exposes every menu) and always
+/// on elsewhere.
 pub fn default_show_hamburger_menu(env: DesktopEnv) -> bool {
-    !matches!(env.platform, Platform::Macos)
+    !has_hamburger_option(env)
 }
 
 impl Preferences {
@@ -179,11 +191,19 @@ impl Preferences {
     }
 
     /// Resolves unset fields against `env`'s platform and desktop defaults.
+    ///
+    /// On platforms without the hamburger option (Linux and Windows),
+    /// `show_hamburger_menu` always resolves to `true` even if a saved file
+    /// contains `Some(false)`, so disabling the top menu bar can never leave
+    /// the user without a way to reach Preferences or the menus.
     pub fn resolved(&self, env: DesktopEnv) -> ResolvedMenuPrefs {
-        ResolvedMenuPrefs {
-            show_menu_bar: self.show_menu_bar.unwrap_or_else(|| default_show_menu_bar(env)),
-            show_hamburger_menu: self.show_hamburger_menu.unwrap_or_else(|| default_show_hamburger_menu(env)),
-        }
+        let show_menu_bar = self.show_menu_bar.unwrap_or_else(|| default_show_menu_bar(env));
+        let show_hamburger_menu = if has_hamburger_option(env) {
+            self.show_hamburger_menu.unwrap_or_else(|| default_show_hamburger_menu(env))
+        } else {
+            true
+        };
+        ResolvedMenuPrefs { show_menu_bar, show_hamburger_menu }
     }
 
     /// Returns a copy with `show_menu_bar` set, or `None` if it already
@@ -198,10 +218,10 @@ impl Preferences {
         Some(next)
     }
 
-    /// Returns a copy with `show_hamburger_menu` set, or `None` if it already
-    /// resolves to `on`.
+    /// Returns a copy with `show_hamburger_menu` set, or `None` if `env` does
+    /// not expose the option (non-macOS) or it already resolves to `on`.
     pub fn with_hamburger_menu(&self, env: DesktopEnv, on: bool) -> Option<Self> {
-        if self.resolved(env).show_hamburger_menu == on {
+        if !has_hamburger_option(env) || self.resolved(env).show_hamburger_menu == on {
             return None;
         }
         let mut next = self.clone();
@@ -221,8 +241,7 @@ impl Preferences {
 pub struct PreferencesDialog {
     window: gtk::Window,
     menu_bar_switch: gtk::Switch,
-    hamburger_row: gtk::Box,
-    hamburger_switch: gtk::Switch,
+    hamburger: Option<(gtk::Box, gtk::Switch)>,
     restart_note: gtk::Label,
     reset_button: gtk::Button,
     env: DesktopEnv,
@@ -237,7 +256,6 @@ impl PreferencesDialog {
         initial: &Preferences,
         env: DesktopEnv,
         started_native_titlebar: bool,
-        prefs_shortcut: &str,
         on_change: impl Fn(Preferences) + 'static,
     ) -> Self {
         let window = gtk::Window::builder()
@@ -278,11 +296,14 @@ impl PreferencesDialog {
         );
         root.append(&menu_bar_row);
 
-        let hamburger_sub = format!(
-            "When the top menu bar is off, show the menu button in the header bar. Press {prefs_shortcut} anytime to open Preferences."
-        );
-        let (hamburger_row, hamburger_switch) = toggle_row("Show hamburger menu button", &hamburger_sub);
-        root.append(&hamburger_row);
+        let hamburger = has_hamburger_option(env).then(|| {
+            let (hamburger_row, hamburger_switch) = toggle_row(
+                "Show hamburger menu button",
+                "When the top menu bar is off, show the menu button in the header bar alongside the macOS menu bar.",
+            );
+            root.append(&hamburger_row);
+            (hamburger_row, hamburger_switch)
+        });
 
         let restart_note = gtk::Label::new(Some(
             "Restart Backstage2D to switch between the native title bar and the header bar.",
@@ -326,7 +347,7 @@ impl PreferencesDialog {
                 glib::Propagation::Proceed
             });
         }
-        {
+        if let Some((_, hamburger_switch)) = &hamburger {
             let current = current.clone();
             let syncing = syncing.clone();
             let on_change = on_change.clone();
@@ -357,8 +378,7 @@ impl PreferencesDialog {
         let dialog = Self {
             window,
             menu_bar_switch,
-            hamburger_row,
-            hamburger_switch,
+            hamburger,
             restart_note,
             reset_button,
             env,
@@ -385,10 +405,14 @@ impl PreferencesDialog {
         self.syncing.set(true);
         self.menu_bar_switch.set_active(resolved.show_menu_bar);
         self.menu_bar_switch.set_state(resolved.show_menu_bar);
-        self.hamburger_switch.set_active(resolved.show_hamburger_menu);
-        self.hamburger_switch.set_state(resolved.show_hamburger_menu);
+        if let Some((_, switch)) = &self.hamburger {
+            switch.set_active(resolved.show_hamburger_menu);
+            switch.set_state(resolved.show_hamburger_menu);
+        }
         self.syncing.set(false);
-        self.hamburger_row.set_sensitive(!resolved.show_menu_bar);
+        if let Some((row, _)) = &self.hamburger {
+            row.set_sensitive(!resolved.show_menu_bar);
+        }
         self.restart_note.set_visible(
             resolved.needs_restart_for_titlebar(self.env.platform, self.started_native_titlebar),
         );
@@ -473,6 +497,34 @@ mod tests {
     }
 
     #[test]
+    fn hamburger_option_is_macos_only_and_forced_on_elsewhere() {
+        assert!(has_hamburger_option(MACOS));
+        assert!(!has_hamburger_option(LINUX_KDE));
+        assert!(!has_hamburger_option(LINUX_GNOME));
+        assert!(!has_hamburger_option(WINDOWS));
+
+        // Even if preferences.ron has show_hamburger_menu: Some(false),
+        // Linux and Windows always show the hamburger button when the top
+        // menu bar is off so menus and Preferences remain reachable.
+        let saved = Preferences { show_menu_bar: Some(false), show_hamburger_menu: Some(false) };
+        for env in [LINUX_KDE, LINUX_GNOME, WINDOWS] {
+            let resolved = saved.resolved(env);
+            assert!(!resolved.show_menu_bar);
+            assert!(resolved.show_hamburger_menu);
+            assert!(resolved.hamburger_visible());
+            assert_eq!(saved.with_hamburger_menu(env, false), None);
+            assert_eq!(saved.with_hamburger_menu(env, true), None);
+        }
+
+        // Disabling the top menu bar on KDE/Windows from defaults shows the
+        // hamburger button immediately.
+        for env in [LINUX_KDE, WINDOWS] {
+            let off = Preferences::default().with_menu_bar(env, false).unwrap();
+            assert!(off.resolved(env).hamburger_visible());
+        }
+    }
+
+    #[test]
     fn macos_can_enable_hamburger_in_header_bar_mode() {
         let prefs = Preferences::default().with_hamburger_menu(MACOS, true).unwrap();
         let resolved = prefs.resolved(MACOS);
@@ -482,14 +534,14 @@ mod tests {
     }
 
     #[test]
-    fn toggling_menu_bar_preserves_hamburger_preference() {
-        let prefs = Preferences { show_menu_bar: Some(false), show_hamburger_menu: Some(false) };
-        let with_bar = prefs.with_menu_bar(LINUX_GNOME, true).unwrap();
-        assert_eq!(with_bar.show_hamburger_menu, Some(false));
-        assert!(!with_bar.resolved(LINUX_GNOME).hamburger_visible());
+    fn toggling_menu_bar_preserves_hamburger_preference_on_macos() {
+        let prefs = Preferences { show_menu_bar: Some(false), show_hamburger_menu: Some(true) };
+        let with_bar = prefs.with_menu_bar(MACOS, true).unwrap();
+        assert_eq!(with_bar.show_hamburger_menu, Some(true));
+        assert!(!with_bar.resolved(MACOS).hamburger_visible());
 
-        let back = with_bar.with_menu_bar(LINUX_GNOME, false).unwrap();
-        assert!(!back.resolved(LINUX_GNOME).hamburger_visible(), "kept off");
+        let back = with_bar.with_menu_bar(MACOS, false).unwrap();
+        assert!(back.resolved(MACOS).hamburger_visible(), "kept on");
     }
 
     #[test]
