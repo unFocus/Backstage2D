@@ -106,7 +106,9 @@ first**. It is implemented in the M0.5 mockup:
 - The stage renders offscreen and reads back into a 3-slot ring in
   `$XDG_RUNTIME_DIR/backstage2d/`.
 - Each slot is protected by a seqlock, so the tools process drops a frame
-  the stage has already overwritten instead of showing it torn.
+  the stage has already overwritten instead of showing it torn. Pixels are
+  copied as atomic words between fences, so this holds on ARM too, and a
+  frame must be a multiple of 8 bytes (2026-12-26).
 - The tools process only ever keeps the newest frame and shows it as a
   `GdkMemoryTexture`.
 

@@ -15,4 +15,5 @@ serde.workspace = true
 
 [dev-dependencies]
 insta.workspace = true
+loom.workspace = true
 proptest.workspace = true
