@@ -14,6 +14,7 @@ mod compositions;
 mod document;
 mod draw_into;
 mod edit;
+mod instances;
 mod keys;
 pub mod outline;
 mod region;
@@ -40,6 +41,7 @@ pub use edit::{
     new_name, pen_path, place_light, remove_nodes, rotate_node, scale_node, set_values, snap, snapped_move,
     transform_nodes,
 };
+pub use instances::{PlayEdit, play_edit, rest_offset};
 pub use keys::{
     KeyAt, KeysError, ease_keys, key_here, limited_move, locked_nodes, move_keys, remove_keys, rest_from_here,
 };

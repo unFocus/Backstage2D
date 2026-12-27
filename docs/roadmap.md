@@ -422,22 +422,12 @@ its milestone or "Later".
   in `backstage_tools`): it lands on a key off the time grid only by chance,
   and ◆ then adds one beside it. Done: commands for the previous and next
   key.
-- **A synced instance's time offset has no field** (noted 2026-12-26;
-  `FIELDS` in `backstage_tools/src/properties.rs`, and `key_here` in
-  `backstage_edit`, which refuses it since its rest value is on the instance
-  and not in `Props`). Keyed, it has a timeline row. Done: Properties shows,
-  edits, and keys it.
 - **Quick presses of a number's + and − don't all count** (noted 2026-12-26,
   the fields in `backstage_tools/src/properties.rs`): in a headless session,
   14 presses 250 ms apart changed Scale X by 3 to 5 steps, before and after
   Properties learned to key; at 600 ms all count. The cause isn't known; the
   field being shown again when each edit is committed is a suspect. Done:
   every press counts.
-- **An instance's animation can't be chosen** (noted 2026-12-26;
-  `Instance.time` in `backstage_core`, no field in
-  `backstage_tools/src/properties.rs`): which animation it plays, and whether
-  synced or on its own clock, stays as imported or written in code. Done:
-  Properties shows and edits them.
 - **Markers can't be edited** (noted 2026-12-26, `timeline.rs` in
   `backstage_tools`): the timeline doesn't show an animation's markers, though
   one can stop it being made shorter. Done: markers are shown, added, named,
@@ -773,9 +763,7 @@ on its own:
 game's art, levels, and data are made in the editor, and its logic is Rust
 that a coding agent can write from what's staged there. People install Rust
 to run game code. In order, each planned on its own:
-- [ ] **Making and placing compositions.** Today the only way to get one is
-  importing an SVG, and the only way to place another is copying an instance.
-  Done: compositions are added empty, made from the selection, renamed,
+- [x] **Making and placing compositions.** Compositions are added empty, made from the selection, renamed,
   removed, and placed from the Library, and Properties chooses which
   animation an instance plays.
   - [x] **Add, rename, and remove** them in the Library (EP-3). Protocol v27;
@@ -783,7 +771,7 @@ to run game code. In order, each planned on its own:
     [ADR 0004](adr/0004-commands-and-document-authority.md), section 10.
   - [x] **Place one from the Library,** by dragging it or from its menu (EP-3).
   - [x] **Make one from the selection,** with an instance in its place (EP-31).
-  - [ ] **Choose what an instance plays,** in Properties.
+  - [x] **Choose what an instance plays,** in Properties (EP-32).
 - [ ] **Play with game code** (PB-14). Play and Publish leave game code out
   today. Early, because it's the least proven part;
   `samples/brick_breaker.bs2d` can try it before the steps below. What it

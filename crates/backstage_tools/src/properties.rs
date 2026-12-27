@@ -19,19 +19,21 @@ use crate::paint::{
 };
 use crate::relief::{Measure, ReliefEdit, ReliefKind, ReliefSlot};
 use backstage_core::{
-    BlendMode, Bloom, Color, CompId, Composition, EditorPrefs, Glass, Light, Lighting, LineJoin, Material,
-    MaterialId, NodeId, NodeKind, Project, ProjectSettings, Property, Props, PublishSettings, StateId, Value,
+    AnimId, BlendMode, Bloom, Color, CompId, Composition, EditorPrefs, Glass, Light, Lighting, LineJoin,
+    Material, MaterialId, Node, NodeId, NodeKind, Project, ProjectSettings, Property, Props, PublishSettings,
+    StateId, Time, TimeMode, Value,
 };
-use backstage_edit::{At, Command, Entry};
+use backstage_edit::{self as edit, At, Command, Entry, PlayEdit};
 use gtk::{gdk, glib, prelude::*};
 use relm4::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-/// The node properties the panel edits, in display order. Time offsets come
-/// later.
-pub const FIELDS: [Property; 15] = [
+/// The node properties the panel edits, in display order.
+pub const FIELDS: [Property; 16] = [
+    // Under what an instance plays.
+    Property::TimeOffset,
     Property::X,
     Property::Y,
     Property::Rotation,
@@ -375,6 +377,8 @@ pub fn scene_lighting_edit(project: &Project, scene: StateId, own: bool) -> Opti
 pub struct Values {
     pub at: At,
     pub props: Props,
+    /// A synced instance's time offset.
+    pub offset: Option<Time>,
     /// The properties the shown animation keys, and whether each has a key
     /// at the playhead.
     pub keyed: BTreeMap<Property, bool>,
@@ -383,12 +387,23 @@ pub struct Values {
 impl Values {
     pub fn build(comp: &Composition, at: At, node: NodeId) -> Option<Self> {
         let props = at.props(comp, node)?;
+        let offset = match at.value(comp, node, Property::TimeOffset) {
+            Some(Value::Time(t)) => Some(t),
+            _ => None,
+        };
         let keyed = at.animation(comp).map_or_else(BTreeMap::new, |(_, animation)| {
             let local = at.local(animation);
             let tracks = animation.tracks.iter().filter(|t| t.node == node);
             tracks.map(|t| (t.property, t.keys.iter().any(|k| k.at == local))).collect()
         });
-        Some(Self { at, props, keyed })
+        Some(Self { at, props, offset, keyed })
+    }
+
+    fn get(&self, property: Property) -> Value {
+        match (property, self.offset) {
+            (Property::TimeOffset, Some(offset)) => Value::Time(offset),
+            _ => self.props.get(property),
+        }
     }
 
     /// The properties whose fields may show something else than with `old`:
@@ -444,6 +459,72 @@ pub struct NodeView {
     pub relief: Option<ReliefSlot>,
     /// A light's own fields; `None` for other kinds.
     pub light: Option<LightSlot>,
+    /// What an instance plays; `None` for other kinds.
+    pub plays: Option<PlaySlot>,
+}
+
+impl NodeView {
+    /// `property`'s rest value.
+    fn rest(&self, property: Property) -> Value {
+        match (property, &self.plays) {
+            (Property::TimeOffset, Some(PlaySlot { offset: Some(offset), .. })) => Value::Time(*offset),
+            _ => self.rest.get(property),
+        }
+    }
+}
+
+/// What an instance plays: the two dropdowns above its fields.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlaySlot {
+    /// Its composition's animations, by name.
+    pub animations: Vec<(AnimId, String)>,
+    /// The default's name, if it has one.
+    pub default: Option<String>,
+    /// The animation it names. `None`: the default.
+    pub animation: Option<AnimId>,
+    /// In step with its parent, with this offset when nothing keys it.
+    pub offset: Option<Time>,
+}
+
+impl PlaySlot {
+    pub fn build(project: &Project, node: &Node) -> Option<Self> {
+        let NodeKind::Instance(instance) = &node.kind else { return None };
+        let comp = project.compositions.get(&instance.comp)?;
+        let mut animations: Vec<_> = comp.animations.iter().map(|(&id, a)| (id, a.name.clone())).collect();
+        animations.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()).then(a.0.cmp(&b.0)));
+        let default = comp.default_animation.and_then(|id| Some(comp.animations.get(&id)?.name.clone()));
+        let animation = match instance.time {
+            TimeMode::Free { animation } => animation,
+            TimeMode::Synced { animation, .. } => Some(animation),
+        };
+        Some(Self { animations, default, animation, offset: edit::rest_offset(node) })
+    }
+
+    /// The animation each entry of the dropdown is for. In step, an instance
+    /// names one: there's no entry for the default.
+    fn entries(&self) -> impl Iterator<Item = Option<AnimId>> {
+        let default = self.offset.is_none().then_some(None);
+        default.into_iter().chain(self.animations.iter().map(|(id, _)| Some(*id)))
+    }
+
+    pub fn choices(&self) -> Vec<String> {
+        let name = |id| self.animations.iter().find(|(a, _)| *a == id).map(|(_, name)| name.clone());
+        let default = || format!("Default ({})", self.default.as_deref().unwrap_or("none"));
+        self.entries().map(|entry| entry.and_then(name).unwrap_or_else(default)).collect()
+    }
+
+    pub fn choice(&self) -> Option<u32> {
+        self.entries().position(|entry| entry == self.animation).map(|i| i as u32)
+    }
+
+    pub fn chosen(&self, index: u32) -> Option<PlayEdit> {
+        self.entries().nth(index as usize).map(PlayEdit::Animation)
+    }
+
+    /// Whether it can go in step: it needs an animation to play.
+    pub fn can_sync(&self) -> bool {
+        self.offset.is_some() || self.animation.is_some() || self.default.is_some()
+    }
 }
 
 /// One of a light's fields, as its widget shows it.
@@ -569,6 +650,7 @@ impl PropertiesModel {
             paint: PaintSlot::build(&node.kind),
             relief: ReliefSlot::build(project, comp_id, &node.kind),
             light: LightSlot::build(project, comp_id, &node.kind),
+            plays: PlaySlot::build(project, node),
         }))
     }
 }
@@ -652,7 +734,6 @@ pub(crate) fn label_of(p: Property) -> &'static str {
             Property::Blend => "Blend",
             Property::ColorMultiply => "Multiply",
             Property::ColorAdd => "Add",
-            Property::TimeOffset => "Time offset",
             _ => "?",
         },
     }
@@ -671,6 +752,7 @@ fn number_spec(p: Property) -> Option<NumberSpec> {
         Property::PivotY => ("Pivot Y", -1e5, 1e5, 1.0, 2),
         Property::Opacity => ("Opacity", 0.0, 1.0, 0.05, 2),
         Property::Drawing => ("Drawing", 0.0, 1e6, 1.0, 0),
+        Property::TimeOffset => ("Offset s", -3600.0, 3600.0, 0.1, 3),
         _ => return None,
     };
     Some(NumberSpec { label, min, max, step, digits })
@@ -770,6 +852,10 @@ pub enum PropertiesMsg {
     Relief(ReliefAsk),
     /// One of a light's fields changed.
     LightEdited(LightField),
+    /// The animation dropdown picked this entry.
+    AnimationPicked(u32),
+    /// The timing dropdown: in step with the parent (`true`), or on its own.
+    InStep(bool),
 }
 
 /// What the paint section's fields edit: a path, and a stop of each of its
@@ -924,6 +1010,10 @@ pub enum PropertiesOutput {
         node: NodeId,
         light: Light,
     },
+    EditPlay {
+        node: NodeId,
+        edit: PlayEdit,
+    },
 }
 
 pub struct PropertiesWidgets {
@@ -942,6 +1032,7 @@ pub struct PropertiesWidgets {
     publish_title: gtk::Entry,
     movie_file: gtk::Entry,
     lighting: LightingWidgets,
+    plays: PlayWidgets,
     material_row: KeyRow,
     material_choices: gtk::StringList,
     material: gtk::DropDown,
@@ -1152,8 +1243,17 @@ struct LightingWidgets {
 /// Compared as the text each shows (Rust rounds as GTK's printf does), so
 /// leaving a field showing 11.2 for 11.25 doesn't count as a change.
 pub(crate) fn moved(old: f32, new: f64, digits: u32) -> bool {
-    let digits = digits as usize;
-    format!("{:.digits$}", old as f64) != format!("{new:.digits$}")
+    decimals(old as f64, digits) != decimals(new, digits)
+}
+
+/// `value` with `digits` decimals, and no sign if that leaves zero: a field
+/// showing -0.0 reads it back as 0.
+fn decimals(value: f64, digits: u32) -> String {
+    let text = format!("{value:.*}", digits as usize);
+    match text.strip_prefix('-') {
+        Some(zero) if zero.bytes().all(|b| matches!(b, b'0' | b'.')) => zero.to_owned(),
+        _ => text,
+    }
 }
 
 /// Shows `value` in `spin`, widening its range first if it lies outside:
@@ -1444,6 +1544,70 @@ impl LightWidgets {
         show_number(&self.intensity, l.intensity as f64);
         show_number(&self.radius, l.radius as f64);
         show_number(&self.height, l.height as f64);
+    }
+}
+
+/// An instance's animation and timing.
+struct PlayWidgets {
+    animation_row: KeyRow,
+    choices: gtk::StringList,
+    animation: gtk::DropDown,
+    timing_row: KeyRow,
+    timing: gtk::DropDown,
+}
+
+/// Builds an instance's two dropdowns into `grid` at `row` and the next.
+fn play_section(
+    grid: &gtk::Grid,
+    row: i32,
+    sender: &ComponentSender<Properties>,
+    quiet: &Rc<Cell<bool>>,
+) -> PlayWidgets {
+    let attach = |name: &str, row: i32, drop: &gtk::DropDown, picked: fn(u32) -> PropertiesMsg| {
+        let key = key_label(name);
+        grid.attach(&key, 0, row, 1, 1);
+        grid.attach(drop, 1, row, 1, 1);
+        let (s, q) = (sender.clone(), quiet.clone());
+        drop.connect_selected_notify(move |d| {
+            if !q.get() && d.selected() != gtk::INVALID_LIST_POSITION {
+                s.input(picked(d.selected()));
+            }
+        });
+        KeyRow { key, widget: drop.clone().upcast() }
+    };
+    let choices = gtk::StringList::new(&[]);
+    let animation = gtk::DropDown::new(Some(choices.clone()), None::<gtk::Expression>);
+    animation.set_hexpand(true);
+    animation.set_tooltip_text(Some("Which of its composition's animations it plays"));
+    let animation_row = attach("Plays", row, &animation, PropertiesMsg::AnimationPicked);
+    let timing = gtk::DropDown::from_strings(&["On its own", "In step"]);
+    timing.set_tooltip_text(Some(
+        "On its own: from when it appears, whatever the animation around it does.\n\
+         In step: at the time of the animation around it, plus the offset",
+    ));
+    let timing_row = attach("Timing", row + 1, &timing, |i| PropertiesMsg::InStep(i == 1));
+    PlayWidgets { animation_row, choices, animation, timing_row, timing }
+}
+
+impl PlayWidgets {
+    fn show(&self, slot: Option<&PlaySlot>, editable: bool) {
+        self.animation_row.set_visible(slot.is_some());
+        self.timing_row.set_visible(slot.is_some());
+        let Some(slot) = slot else { return };
+        show_choices(&self.choices, &slot.choices());
+        self.animation.set_selected(slot.choice().unwrap_or(gtk::INVALID_LIST_POSITION));
+        self.animation.set_sensitive(editable && !slot.animations.is_empty());
+        self.timing.set_selected(slot.offset.is_some() as u32);
+        self.timing.set_sensitive(editable && slot.can_sync());
+    }
+}
+
+/// Lists `choices` in a dropdown, if it doesn't already.
+fn show_choices(list: &gtk::StringList, choices: &[String]) {
+    let current: Vec<String> = (0..list.n_items()).filter_map(|i| list.string(i).map(Into::into)).collect();
+    if current != choices {
+        let refs: Vec<&str> = choices.iter().map(String::as_str).collect();
+        list.splice(0, list.n_items(), &refs);
     }
 }
 
@@ -2127,7 +2291,7 @@ fn key_tooltip(p: Property, view: &NodeView) -> String {
         KeyMark::Elsewhere => "press to add a key here",
         KeyMark::Here => "press to remove the key here",
     };
-    let rest = value_text(p, view.rest.get(p));
+    let rest = value_text(p, view.rest(p));
     format!("Keyed in “{anim}”: {press}.\nRest value, when no animation keys it: {rest}")
 }
 
@@ -2146,7 +2310,7 @@ fn value_text(p: Property, value: Value) -> String {
             let [r, g, b, _] = color.to_rgba8();
             format!("#{r:02x}{g:02x}{b:02x} × {strength:.2}")
         }
-        Value::Time(t) => format!("{:.2} s", t.as_secs_f64()),
+        Value::Time(t) => format!("{} s", decimals(t.as_secs_f64(), 3)),
     }
 }
 
@@ -2168,7 +2332,7 @@ fn show_fields(rows: &BTreeMap<Property, FieldRow>, view: &NodeView, which: impl
         // Always there to press, but only a keyed property's stands out.
         row.key.set_opacity(if mark == KeyMark::None { 0.35 } else { 1.0 });
         row.key.set_tooltip_text(Some(&key_tooltip(p, view)));
-        match (&row.field, view.values.props.get(p)) {
+        match (&row.field, view.values.get(p)) {
             (Field::Number(spin), value) => {
                 if p == Property::Drawing {
                     spin.set_range(0.0, view.drawings.saturating_sub(1) as f64);
@@ -2176,6 +2340,7 @@ fn show_fields(rows: &BTreeMap<Property, FieldRow>, view: &NodeView, which: impl
                 let v = match value {
                     Value::Number(v) => v as f64,
                     Value::Index(i) => i as f64,
+                    Value::Time(t) => t.as_secs_f64(),
                     _ => 0.0,
                 };
                 show_number(spin, v);
@@ -2272,6 +2437,7 @@ impl SimpleComponent for Properties {
         node_grid.attach(&key_label("Kind"), 0, 1, 1, 1);
         node_grid.attach(&kind, 1, 1, 1, 1);
 
+        let plays = play_section(&node_grid, 2, &sender, &model.quiet);
         let mut rows = BTreeMap::new();
         for (i, p) in FIELDS.into_iter().enumerate() {
             let field = match p {
@@ -2311,10 +2477,13 @@ impl SimpleComponent for Properties {
                         if q.get() {
                             return;
                         }
-                        let value = if p == Property::Drawing {
-                            Value::Index(w.value().round().max(0.0) as u32)
-                        } else {
-                            Value::Number(w.value() as f32)
+                        let value = match p {
+                            Property::Drawing => Value::Index(w.value().round().max(0.0) as u32),
+                            // Exactly what it shows, in milliseconds.
+                            Property::TimeOffset => {
+                                Value::Time(Time::from_ratio((w.value() * 1000.0).round() as i64, 1000))
+                            }
+                            _ => Value::Number(w.value() as f32),
                         };
                         s.input(PropertiesMsg::Edited(p, value));
                     });
@@ -2330,7 +2499,7 @@ impl SimpleComponent for Properties {
             // It may have the focus already, and a switch doesn't take it.
             let s = sender.clone();
             on_press(field.widget(), move |_| s.input(PropertiesMsg::Focused(p)));
-            let row = i as i32 + 2;
+            let row = i as i32 + 4;
             node_grid.attach(&label, 0, row, 1, 1);
             node_grid.attach(field.widget(), 1, row, 1, 1);
             node_grid.attach(&key, 2, row, 1, 1);
@@ -2338,7 +2507,7 @@ impl SimpleComponent for Properties {
         }
 
         // The node's material: a dropdown of the palette, then its fields.
-        let row = FIELDS.len() as i32 + 2;
+        let row = FIELDS.len() as i32 + 4;
         let material_choices = gtk::StringList::new(&[]);
         let material = gtk::DropDown::new(Some(material_choices.clone()), None::<gtk::Expression>);
         material.set_hexpand(true);
@@ -2512,6 +2681,7 @@ impl SimpleComponent for Properties {
             movie_file,
             lighting,
             material_row,
+            plays,
             material_choices,
             material,
             shared,
@@ -2587,7 +2757,10 @@ impl SimpleComponent for Properties {
                 let Some(view) = shown_node(&model) else { return };
                 // Spin buttons round to what they show; only a visible change
                 // counts, so focusing a field never edits it.
-                let changed = match (view.values.props.get(property), value, number_spec(property)) {
+                let changed = match (view.values.get(property), value, number_spec(property)) {
+                    (Value::Time(old), Value::Time(new), _) => {
+                        value_text(property, Value::Time(old)) != value_text(property, Value::Time(new))
+                    }
                     (Value::Number(old), Value::Number(new), Some(spec)) => {
                         moved(old, new as f64, spec.digits)
                     }
@@ -2755,6 +2928,19 @@ impl SimpleComponent for Properties {
                     let _ = sender.output(PropertiesOutput::EditLight { node: view.id, light });
                 }
             }
+            PropertiesMsg::AnimationPicked(i) => {
+                if let Some(view) = shown_node(&model)
+                    && let Some(edit) = view.plays.as_ref().and_then(|slot| slot.chosen(i))
+                {
+                    let _ = sender.output(PropertiesOutput::EditPlay { node: view.id, edit });
+                }
+            }
+            PropertiesMsg::InStep(on) => {
+                if let Some(view) = shown_node(&model) {
+                    let edit = PlayEdit::InStep(on);
+                    let _ = sender.output(PropertiesOutput::EditPlay { node: view.id, edit });
+                }
+            }
             PropertiesMsg::OwnLighting(own) => {
                 if let PropertiesModel::Document(doc) = &*model
                     && let Some((scene, _)) = doc.lighting.scene
@@ -2814,19 +3000,14 @@ impl SimpleComponent for Properties {
                 } else {
                     view.kind.clone()
                 });
+                w.plays.show(view.plays.as_ref(), !view.locked);
                 show_fields(&w.rows, view, |_| true);
                 let slot = view.material.as_ref();
                 w.material_row.set_visible(slot.is_some());
                 w.material.set_sensitive(!view.locked);
                 if let Some(slot) = slot {
                     let choices = slot.choices();
-                    let current: Vec<String> = (0..w.material_choices.n_items())
-                        .filter_map(|i| w.material_choices.string(i).map(Into::into))
-                        .collect();
-                    if current != choices {
-                        let refs: Vec<&str> = choices.iter().map(String::as_str).collect();
-                        w.material_choices.splice(0, w.material_choices.n_items(), &refs);
-                    }
+                    show_choices(&w.material_choices, &choices);
                     w.material.set_selected(slot.choice().unwrap_or(gtk::INVALID_LIST_POSITION));
                 }
                 w.shared.show(slot.and_then(|s| s.shared.as_ref()), !view.locked);
@@ -2852,7 +3033,6 @@ impl SimpleComponent for Properties {
 mod tests {
     use super::*;
     use backstage_core::sample::{self, ids::*};
-    use backstage_core::{AnimId, Time};
 
     /// The composition's default animation, at its start.
     const START: At = At { anim: None, clock: Time::ZERO };
@@ -2944,6 +3124,41 @@ mod tests {
     }
 
     #[test]
+    fn an_instance_shows_what_it_plays_and_when() {
+        let project = sample::bounce();
+        let prefs = EditorPrefs::default();
+        let view =
+            |p: &Project, id| node(PropertiesModel::build(p, "b", &prefs, STAGE, Some(id), START, None));
+        let synced = view(&project, SYNCED_BALL);
+        let slot = synced.plays.as_ref().unwrap();
+        assert_eq!(slot.choices(), ["bounce", "squash"], "in step it names one");
+        let picked = slot.choices()[slot.choice().unwrap() as usize].clone();
+        assert_eq!(project.compositions[&BALL].animations[&slot.animation.unwrap()].name, picked);
+        assert_eq!(slot.chosen(1), Some(PlayEdit::Animation(Some(BALL_SQUASH))));
+        assert!(synced.fields.contains(&Property::TimeOffset));
+        let offset = Value::Time(slot.offset.unwrap());
+        assert_eq!(
+            (synced.values.get(Property::TimeOffset), synced.rest(Property::TimeOffset)),
+            (offset, offset)
+        );
+
+        let free = view(&project, FREE_BALL);
+        assert!(!free.fields.contains(&Property::TimeOffset));
+        let slot = free.plays.unwrap();
+        assert_eq!(slot.choices(), ["Default (bounce)", "bounce", "squash"]);
+        assert_eq!(slot.chosen(0), Some(PlayEdit::Animation(None)));
+        assert!(slot.can_sync());
+        assert_eq!(view(&project, GROUND).plays, None);
+
+        // With nothing to play, there's nothing to keep in step.
+        let mut still = project.clone();
+        let ball = still.compositions.get_mut(&BALL).unwrap();
+        ball.default_animation = None;
+        let slot = PlaySlot { animation: None, ..view(&still, FREE_BALL).plays.unwrap() };
+        assert_eq!((slot.choices()[0].as_str(), slot.can_sync()), ("Default (none)", false));
+    }
+
+    #[test]
     fn publish_edits_trim_default_and_skip_no_ops() {
         let mut project = sample::bounce();
         let set = |title: &str, output: Option<&str>| {
@@ -3021,7 +3236,7 @@ mod tests {
         assert_eq!((ground.name.as_str(), ground.kind.as_str()), ("ground", "Shape"));
         assert_eq!(ground.values.props, project.compositions[&STAGE].nodes[&GROUND].rest);
         assert!(!ground.fields.contains(&Property::Drawing), "not a flipbook");
-        assert_eq!(ground.fields.len(), FIELDS.len() - 1);
+        assert_eq!(ground.fields.len(), FIELDS.len() - 2);
         assert!(ground.values.keyed.is_empty());
 
         let synced = node(PropertiesModel::build(
@@ -3190,6 +3405,12 @@ mod tests {
         assert!(moved(11.25, 11.3, 1));
         assert!(moved(14.0, 14.1, 1));
         assert!(!moved(48.4, 48.0, 0), "whole numbers");
+        // A little under zero shows as -0.0, which the field reads back as 0.
+        assert!(!moved(-0.04, 0.0, 1));
+        assert!(moved(-0.06, 0.0, 1));
+        let offset = |flicks| value_text(Property::TimeOffset, Value::Time(Time::from_flicks(flicks)));
+        assert_eq!(offset(-100_000), offset(0));
+        assert_eq!(offset(-705_600), "-0.001 s");
         assert!(moved(48.6, 48.0, 0));
     }
 
