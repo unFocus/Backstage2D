@@ -6,8 +6,8 @@ name: Linux
 # (dependency_boundaries.rs checks their crate list and version pins). Later
 # patterns override earlier ones. A weekly Monday run refreshes the prebuilt
 # Fedora container image (newest stable Rust and Fedora packages) and runs the
-# full check suite against it, then the random tests with many more cases
-# (also on a manual run).
+# full check suite against it, then the random tests with many more cases, and
+# proves the time and rate maths (both also on a manual run).
 on:
   push:
     branches: [main]
@@ -137,6 +137,23 @@ jobs:
             echo "Falling back to base image fedora:${fedora} (+ install.sh --ensure)"
             echo "image=fedora:${fedora}" >> "$GITHUB_OUTPUT"
           fi
+
+  proofs:
+    # The time and rate maths, for every input (docs/testing.md#proofs). Kani
+    # brings its own Rust and needs none of the Fedora image.
+    name: "Linux: proofs"
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Kani and run the proofs
+        run: scripts/kani.sh --install
 
   check:
     # scripts/check.sh's parts run as parallel jobs, each with its own cache.

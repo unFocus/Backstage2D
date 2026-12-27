@@ -158,10 +158,21 @@ which would drift from the code.
     platform maths function: every `sin`, `tan`, and `powf` is in drawing,
     art, or sound.
 
-- [ ] **9. Try Kani on the integer maths.** `time.rs`, `rate.rs`, and
-  `Accumulator` in `backstage_core`, and only those. Done: a decision, kept
-  here. It stays, in the weekly run, only if it finds or proves something the
-  proptests don't.
+- [x] **9. Try Kani on the integer maths** (2026-12-27). It stays, in the
+  weekly run: `scripts/kani.sh`, seven proofs in `time.rs` and `rate.rs`, about
+  a minute. What they cover, and what to do when one fails, is in
+  [testing.md](testing.md#proofs).
+  - **It found a bug:** a project file with a time grid of 0 loaded, and
+    snapping to it divided by zero. The proptest started at 1. A grid of 0 now
+    leaves times alone.
+  - **It proved** for every input what the proptests sample: `Time` stops at the
+    ends of its range, and `Accumulator::scale` never panics, even on a damaged
+    accumulator, never carries a whole flick, and never runs time backwards.
+  - **Too much for it:** `Rate::new` (the loop in `gcd`), that snapping lands
+    within half a tick, and that `scale` is exact (not done in 10 minutes with
+    either of two solvers). Those stay with the proptests.
+  - Learned: asking for every input makes you write down which ones you leave
+    out. The bug was in the one the proptest had left out without saying why.
 
 ## Not planned
 - **Miri across the workspace:** the crates it could run have no `unsafe`.

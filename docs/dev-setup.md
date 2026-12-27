@@ -352,6 +352,10 @@ CI), and the headless smoke tests for the editor and the player. Name
 parts to run only those: `scripts/check.sh lint` (formatting and clippy),
 `test`, or `smoke`. See [testing.md](testing.md).
 
+`scripts/kani.sh` proves the time and rate maths ([testing.md](testing.md#proofs)),
+and is optional. `scripts/kani.sh --install` installs the version it needs, with
+a Rust toolchain of its own (about 460 MB).
+
 ## Manual crash-recovery checks
 - **Kill Stage** button, or `pkill -9 -x backstage_stage`: the restart
   banner appears, then the stage comes back with a new pid.

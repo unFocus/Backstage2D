@@ -48,6 +48,7 @@ checks.
 | Regression: project format | `samples/bounce.bs2d/` + `sample_matches_checked_in_files` in `backstage_core`; `samples/compat/` | The on-disk project format, byte for byte. `samples/compat/bounce-v1.bs2d` and `.bs2m` are the sample in format 1 (before the director): both must keep loading as today's sample |
 | Regression: movie format | `crates/backstage_core/src/snapshots/` (insta) + `samples/bounce.bs2m` + `samples/compat/bounce-movie-v1.bs2m` | The movie header, payload text, and asset section (ADR 0007), and the checked-in sample movie, which every build must read (compared by decoded payload, not bytes). The version 1 container (before asset files) must keep loading |
 | Regression: wire format | `crates/backstage_protocol/src/snapshots/` (insta) | Byte encoding of every protocol message |
+| Proofs | `mod proofs` in `backstage_core`'s `time.rs` and `rate.rs` | The time and rate maths for every input, by Kani, weekly. See [Proofs](#proofs) |
 | Concurrency | `crates/backstage_protocol/src/seqlock_loom.rs` | The frame ring's seqlock, the real source file run under [Loom](https://docs.rs/loom) with its atomics in place of std's: a frame overwritten while it's read is never accepted torn, in the thread orders and stale reads Loom explores. Needs no `--cfg loom`. The stress test in `frame_ring.rs` runs the real ring, but still passed on an Apple M5 Max with either fence missing |
 | Regression: architecture | `crates/backstage_tools/tests/dependency_boundaries.rs` | The crate rules in AGENTS.md: runtime crates never link GTK/Relm4; the tools crate never links wgpu, lyon, the renderer, or the VM; core stays free of GPU/GUI crates; only the player links audio; nothing ships the UI test driver; nothing depends on a game, and a game ships neither the editor, the driver, nor the subset lint; every crate but two forbids `unsafe`. Also that the weekly run covers every random test |
 | Regression: docs | `crates/backstage_core/tests/spec_references.rs` | Spec requirement rows use a known status, and every name in backticks in a Verifies cell still exists in the repo |
@@ -210,6 +211,26 @@ PROPTEST_CASES=5000 cargo test -p backstage_edit --lib areas_add_up # one test
   rejects" when it runs very many cases. `check.sh random` raises that limit;
   by hand, set `PROPTEST_MAX_GLOBAL_REJECTS`.
 
+## Proofs
+[Kani](https://model-checking.github.io/kani/) checks a function for every
+input at once, where a proptest samples them. It covers the integer maths in
+`time.rs` and `rate.rs`: sums and products stop at the ends of the range, no
+ratio, grid, or saved accumulator makes it panic, what a clock carries stays
+under a flick, and forward time never runs backwards. CI runs it on Mondays; it
+isn't part of `scripts/check.sh`. By hand, about a minute:
+
+```sh
+scripts/kani.sh --install                            # once: installs Kani, then proves
+scripts/kani.sh                                      # every proof
+scripts/kani.sh --harness products_stop_at_the_ends  # one
+```
+
+- **When one fails**, the log names the check and its line. Add
+  `-Z concrete-playback --concrete-playback=print` to get the input as a test.
+- **A proof that takes minutes** is usually dividing by, or multiplying, two
+  unknown numbers. Leave it to a proptest: each has five minutes, then fails.
+- **To move to a new Kani**, change `version` in `scripts/kani.sh`.
+
 ## CI
 Three workflows:
 - **`ci.yml`, `scripts/check.sh` (`fedora:45` container, `.github/ci-container/`):**
@@ -231,7 +252,8 @@ Three workflows:
   run as parallel jobs (`Linux: lint`, `Linux: test`, `Linux: smoke`), each with
   its own build cache, and the Opus conformance vectors run in the `test` job. The weekly run and
   manual ones also run `scripts/check.sh random` there (see
-  [Random tests](#random-tests)).
+  [Random tests](#random-tests)), and prove the time and rate maths in a job of
+  their own on `ubuntu-latest` (`Linux: proofs`; see [Proofs](#proofs)).
   Changes to Markdown or `docs/` alone skip it, except `docs/specs/`
   (`spec_references.rs` checks it against the code) and `AGENTS.md`,
   `docs/dev-setup.md`, and `docs/testing.md` (`dependency_boundaries.rs` checks

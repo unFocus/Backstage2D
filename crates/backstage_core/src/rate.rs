@@ -348,3 +348,45 @@ mod tests {
         assert_eq!(run(Rate::ZERO, 600), Time::ZERO);
     }
 }
+
+/// Proved by Kani for every input (docs/testing.md, "Proofs"). `Rate::new`
+/// isn't here: its `gcd` loop is too much for Kani, so [`any_rate`] assumes
+/// what the proptests above check.
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    fn any_rate() -> Rate {
+        let (num, den): (i64, i64) = (kani::any(), kani::any());
+        kani::assume(num >= 0 && den > 0 && num as i128 <= den as i128 * Rate::MAX.num as i128);
+        Rate { num, den }
+    }
+
+    /// An accumulator as `scale` leaves it.
+    fn any_accumulator() -> Accumulator {
+        let (remainder, den): (i64, i64) = (kani::any(), kani::any());
+        kani::assume(den >= 0 && remainder >= 0 && remainder < den.max(1));
+        Accumulator { remainder, den }
+    }
+
+    /// Even one from a damaged file.
+    #[kani::proof]
+    fn scaling_never_panics() {
+        let mut acc = Accumulator { remainder: kani::any(), den: kani::any() };
+        acc.scale(Time::from_flicks(kani::any()), any_rate());
+    }
+
+    #[kani::proof]
+    fn the_carried_part_stays_under_a_flick() {
+        let mut acc = any_accumulator();
+        acc.scale(Time::from_flicks(kani::any()), any_rate());
+        assert!(acc.den >= 0 && acc.remainder >= 0 && acc.remainder < acc.den.max(1));
+    }
+
+    #[kani::proof]
+    fn forward_time_never_runs_backwards() {
+        let delta: i64 = kani::any();
+        kani::assume(delta >= 0);
+        assert!(any_accumulator().scale(Time::from_flicks(delta), any_rate()) >= Time::ZERO);
+    }
+}
