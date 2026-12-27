@@ -159,7 +159,7 @@ fn solve(a: &BezPath, b: &BezPath, rule: linesweeper::FillRule, op: Op) -> Resul
     let b = &snapped(b, a);
     let a = &snapped(a, b);
     let corners: Vec<Point> = a.segments().chain(b.segments()).map(|s| s.start()).collect();
-    let attempt = |&degrees: &f64| {
+    let attempt = |a: &BezPath, b: &BezPath, degrees: f64| {
         let turn = Affine::rotate(degrees.to_radians());
         let (a_turned, b_turned) = (turned(a, turn), turned(b, turn));
         let contours = linesweeper::binary_op(&a_turned, &b_turned, rule, binary).ok()?;
@@ -189,7 +189,38 @@ fn solve(a: &BezPath, b: &BezPath, rule: linesweeper::FillRule, op: Op) -> Resul
         }
         checked.allows(op, &path).then(|| Region { path: turned(&path, Affine::scale(1.0 / enlarge)) })
     };
-    TURNS.iter().find_map(attempt).ok_or(Failed)
+    let at_any_angle = |a: &BezPath, b: &BezPath| TURNS.iter().find_map(|&degrees| attempt(a, b, degrees));
+    // Cut curves come back with more points, so whole ones go first.
+    at_any_angle(a, b).or_else(|| at_any_angle(&bending_one_way(a), &bending_one_way(b))).ok_or(Failed)
+}
+
+/// `path` with its curves cut where they change which way they bend: the same
+/// line, with more points on it. Beside a tight S that nearly doubles back,
+/// the solver can misplace a crossing whichever way the art is turned, but
+/// hardly ever on the pieces.
+fn bending_one_way(path: &BezPath) -> BezPath {
+    let mut out = BezPath::new();
+    for contour in path.elements().split_inclusive(|e| matches!(e, PathEl::ClosePath)) {
+        for (i, seg) in kurbo::segments(contour.iter().copied()).enumerate() {
+            if i == 0 {
+                out.move_to(seg.start());
+            }
+            let mut cuts = match seg {
+                PathSeg::Cubic(c) => c.inflections().to_vec(),
+                PathSeg::Line(_) | PathSeg::Quad(_) => Vec::new(),
+            };
+            // One right at an end would only leave a speck.
+            cuts.retain(|t| (0.01..=0.99).contains(t));
+            cuts.sort_by(f64::total_cmp);
+            let (mut t, mut last) = (0.0, seg.start());
+            for (next, p) in cuts.into_iter().map(|t| (t, seg.eval(t))).chain([(1.0, seg.end())]) {
+                out.push(to(from(seg.subsegment(t..next), last), p).as_path_el());
+                (t, last) = (next, p);
+            }
+        }
+        out.close_path();
+    }
+    out
 }
 
 /// `path` with its points put onto the edges of `to` that they touch, and
@@ -648,6 +679,19 @@ mod tests {
                 now = region(&if area(&less) > area(&shared) { less } else { union }.path());
             }
         }
+    }
+
+    #[test]
+    fn curves_are_cut_where_they_change_their_bend() {
+        let s = PathCmd::CubicTo(v(100.0, 0.0), v(0.0, 100.0), v(100.0, 100.0));
+        let arc = PathCmd::CubicTo(v(80.0, 140.0), v(20.0, 140.0), v(0.0, 100.0));
+        let whole = region(&[PathCmd::MoveTo(Vec2::ZERO), s, arc, PathCmd::Close]).path;
+        let cut = bending_one_way(&whole);
+        assert_eq!((whole.segments().count(), cut.segments().count()), (3, 4), "only the S is cut");
+        let middle = Point::new(50.0, 50.0);
+        assert!(cut.segments().any(|s| s.start().distance(middle) < 1e-6), "in its middle: {cut:?}");
+        assert!((cut.area() - whole.area()).abs() < 1e-6, "the same shape");
+        assert_eq!(bending_one_way(&cut), cut, "nothing left to cut");
     }
 
     /// The same art drawn small and scaled up combines as well.
