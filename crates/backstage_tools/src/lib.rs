@@ -22,6 +22,7 @@ pub mod paint;
 pub mod path;
 pub mod pen;
 pub mod play;
+pub mod preferences;
 pub mod properties;
 pub mod recovery;
 pub mod relief;
