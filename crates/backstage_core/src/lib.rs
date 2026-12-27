@@ -4,6 +4,8 @@
 //! This crate must not depend on any renderer or GUI framework. See
 //! `docs/architecture.md`.
 
+#![forbid(unsafe_code)]
+
 pub mod animation;
 pub mod assets;
 pub mod collide;

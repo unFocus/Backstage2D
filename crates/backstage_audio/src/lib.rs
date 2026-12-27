@@ -6,6 +6,8 @@
 //! into any buffer, so tests run it offline with no device; [`Output`]
 //! plays it on the device.
 
+#![forbid(unsafe_code)]
+
 pub mod decode;
 pub mod feed;
 pub mod mixer;

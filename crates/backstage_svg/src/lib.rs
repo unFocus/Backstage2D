@@ -11,6 +11,8 @@
 //! Only the editor links this crate (`dependency_boundaries.rs`): shipped
 //! games never parse SVG.
 
+#![forbid(unsafe_code)]
+
 use backstage_core::{
     BlendMode, Color, CompId, Composition, FillRule, GradientStop, LineCap, LineJoin, Node, NodeId, NodeKind,
     Paint, PathCmd, Props, Shape, Stroke, StyledPath, Transform, Vec2,

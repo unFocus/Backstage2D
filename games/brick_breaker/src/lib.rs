@@ -52,6 +52,8 @@
 //! surge, a bomb, a lost ball, and a cleared board play their sounds ([`project::SOUNDS`], synths), and the theme
 //! ([`project::THEME`], a song) plays from the start, across scenes.
 
+#![forbid(unsafe_code)]
+
 pub mod project;
 
 use backstage_core::collide::{self, Circle, Collider, Hit};

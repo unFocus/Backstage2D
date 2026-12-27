@@ -25,6 +25,8 @@
 //! Space (pause), F (fullscreen), and Escape (quit), which otherwise pass
 //! through to the game (`backstage_core::input`).
 
+#![forbid(unsafe_code)]
+
 #[cfg(not(target_arch = "wasm32"))]
 use anyhow::bail;
 use anyhow::{Context, Result};

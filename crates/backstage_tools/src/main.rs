@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 use backstage_tools::app::{App, PROJECT_ENV, Startup};
 use backstage_tools::cli::{self, Args};
 

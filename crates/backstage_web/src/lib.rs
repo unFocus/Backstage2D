@@ -4,6 +4,8 @@
 //! Native builds compile this crate as an empty stub so desktop workspace
 //! builds stay fast and free of web-only glue.
 
+#![forbid(unsafe_code)]
+
 #[cfg(target_arch = "wasm32")]
 mod web {
     use backstage_player::{WebOptions, run_movie_bytes};

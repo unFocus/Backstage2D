@@ -134,6 +134,9 @@ cargo run --release -p backstage_render --example lit_vectors -- --scene charact
   crates never do.
 - Nothing depends on `backstage_uidriver`, the test-only input and
   screenshot tool. Tests start it as a binary.
+- Only `backstage_protocol` and `backstage_uidriver` may use `unsafe`. Every
+  other crate, games included, has `#![forbid(unsafe_code)]` in its `lib.rs`
+  and `main.rs`; a new crate needs it too.
 - The renderer draws `evaluate`'s `Scene`. It never samples animations
   itself.
 - Platforms are Wayland, macOS, Windows 11, and WebGPU (`wasm32-unknown-unknown`,

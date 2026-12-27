@@ -5,6 +5,8 @@
 //!
 //! What a project *is* lives in `backstage_core`; this crate only changes one.
 
+#![forbid(unsafe_code)]
+
 mod animations;
 mod arrange;
 mod carve;
