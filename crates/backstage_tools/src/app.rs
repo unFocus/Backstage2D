@@ -1129,11 +1129,12 @@ impl SimpleComponent for App {
             AppMsg::Menu(what) => self.on_menu(what),
             // What's under it is settled now: the view can move while the
             // edit waits for the stage.
-            AppMsg::Drop(placed, at) => {
-                if let Some((into, to)) = self.place_at(at) {
+            AppMsg::Drop(placed, at) => match self.place_at(at) {
+                Some((into, to)) => {
                     SimpleComponent::update(self, AppMsg::Place { placed, into, to }, sender);
                 }
-            }
+                None => self.status = NOT_READY.into(),
+            },
             AppMsg::Place { placed, into, to } => self.place(placed, into, to),
             AppMsg::Nudge(dx, dy) => self.update_nudge(dx, dy),
             AppMsg::Timeline(out) => self.on_timeline(out),
@@ -1847,11 +1848,10 @@ impl App {
             Do::ZoomFit => self.zoom_fit(),
             Do::NewComposition => self.on_library(LibraryOutput::NewComposition),
             Do::RenameComposition(comp) => self.library.emit(LibraryMsg::StartRename(comp)),
-            Do::PlaceComposition(comp) => {
-                if let Some((into, to)) = self.place_at(self.stage_size() / 2.0) {
-                    self.place(comp, into, to);
-                }
-            }
+            Do::PlaceComposition(comp) => match self.place_at(self.stage_size() / 2.0) {
+                Some((into, to)) => self.place(comp, into, to),
+                None => self.status = NOT_READY.into(),
+            },
             Do::RemoveComposition(comp) => self.on_library(LibraryOutput::RemoveComposition(comp)),
             Do::NewMaterial => self.on_library(LibraryOutput::NewMaterial),
             Do::RemoveMaterial(id) => self.on_library(LibraryOutput::RemoveMaterial(id)),
@@ -1916,6 +1916,7 @@ impl App {
                     self.at(),
                     item,
                     self.document.is_ready(),
+                    self.pen.points > 0,
                 );
                 self.show_menu(at, &menu);
             }
@@ -2063,11 +2064,12 @@ impl App {
     }
 
     /// Puts an instance of `placed` on composition `comp`, at `to` in its
-    /// space, and selects it, or says why it can't. Does nothing if `comp`
-    /// isn't the one edited any more.
+    /// space, and selects it, or says why it can't.
     fn place(&mut self, placed: CompId, comp: CompId, to: Vec2) {
-        if !self.document.is_ready() || self.stage_held || self.pen.points > 0 || self.edited() != Some(comp)
-        {
+        let shown = self.edited() == Some(comp);
+        let ready = self.document.is_ready();
+        if let Some(why) = cant_place(ready, self.pen.points > 0, self.stage_held, shown) {
+            self.status = why.into();
             return;
         }
         let Some(copy) = self.document.copy() else { return };
@@ -3710,6 +3712,21 @@ fn space_pans(window: &gtk::ApplicationWindow, sender: &ComponentSender<App>, st
     window.add_controller(controller);
 }
 
+const NOT_READY: &str = "The stage isn't ready yet";
+
+/// Why nothing can be placed now, for the status line: the stage isn't
+/// `ready`, a path is being drawn, the stage is `held`, or the composition
+/// it was for isn't `shown` any more.
+fn cant_place(ready: bool, drawing: bool, held: bool, shown: bool) -> Option<&'static str> {
+    match (ready, drawing, held, shown) {
+        (false, ..) => Some(NOT_READY),
+        (_, true, ..) => Some("Finish the path first"),
+        (_, _, true, _) => Some("Not placed: the stage was being used"),
+        (.., false) => Some("Not placed: another composition was opened"),
+        _ => None,
+    }
+}
+
 /// The point of `comp`'s space the stage shows at `shown`, snapped to `grid`.
 fn point_in(project: &Project, comp: CompId, shown: Vec2, grid: Option<f32>) -> Vec2 {
     let to = shown - edit::shown_origin(project, comp).unwrap_or_default();
@@ -4424,9 +4441,9 @@ paned.backstage-timeline-split > separator {
 mod tests {
     use super::{
         AppMsg, Arrange, At, COMBINE_ITEMS, Do, LayersOutput, PointerAt, PointerEvent, PropertiesOutput,
-        TimelineOutput, asks_for_menu, cursor_name, file_menu, file_menu_sections, frame_rate, menubar,
-        point_in, primary_accel, primary_accel_for, primary_shortcut_for, top_menubar, uses_native_menubar,
-        view_status, waits,
+        TimelineOutput, asks_for_menu, cant_place, cursor_name, file_menu, file_menu_sections, frame_rate,
+        menubar, point_in, primary_accel, primary_accel_for, primary_shortcut_for, top_menubar,
+        uses_native_menubar, view_status, waits,
     };
     use backstage_core::{EditorPrefs, Vec2, ViewMode};
     use backstage_protocol::CursorKind;
@@ -4471,6 +4488,16 @@ mod tests {
     fn keyed() -> PropertiesOutput {
         let (node, property) = (backstage_core::NodeId::from_raw(1), backstage_core::Property::X);
         PropertiesOutput::SetKeyed { node, property, on: true, at: START }
+    }
+
+    #[test]
+    fn placing_nothing_says_why() {
+        assert_eq!(cant_place(true, false, false, true), None);
+        assert_eq!(cant_place(true, true, false, true), Some("Finish the path first"));
+        let others = [(false, false, false, true), (true, false, true, true), (true, false, false, false)];
+        for (ready, drawing, held, shown) in others {
+            assert!(cant_place(ready, drawing, held, shown).is_some(), "{ready} {drawing} {held} {shown}");
+        }
     }
 
     #[test]
