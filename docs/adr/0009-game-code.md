@@ -5,6 +5,10 @@ generics, traits, closures, and library surface) is Proposed, and is fixed
 when the checker is built. Replaces the options in
 [scripting.md](../scripting.md) (Rhai, Luau, a custom language, WASM).
 
+**Reopened (2026-12-27):** whether to build the interpreter at all. The
+subset stands, and game code is compiled by rustc, in development too, until
+that's decided. The first release asks people to install Rust.
+
 ## Context
 Games need code, and [ADR 0008](0008-game-runtime.md) requires that code can
 do anything the editor can author. The user expects most game code to be

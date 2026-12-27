@@ -75,7 +75,7 @@ never references.
 | GR-53 | Game code shows another string in a text node (`set_text`), an override that beats the node's own text. | Built | Text tests |
 | GR-54 | A `go_to` from game code takes effect at once, with `scene_started` on the next tick; an event code raises reaches the director the next tick. | Built | Game tests |
 | GR-55 | A game is one binary: a library with its code and project, plus `main` calling `backstage_player::run_project` (`run_web` on the web). Movies without code run `NoGame`. | Built | `games/brick_breaker` |
-| GR-56 | Game code is the value-semantics subset of Rust, checked by a lint today; an interpreter with hot reload later. | Partial: the early lint (`backstage_script::subset`); the checker and interpreter are the language track | `tests/subset.rs` |
+| GR-56 | Game code is the value-semantics subset of Rust, checked by a lint today; an interpreter with hot reload is undecided. | Partial: the early lint (`backstage_script::subset`); the checker and interpreter are the language track | `tests/subset.rs` |
 | GR-57 | Timers and a seeded random generator in the engine. | Planned (M7) | — |
 
 ### Collision
