@@ -845,9 +845,10 @@ to run game code. In order, each planned on its own:
     is saved first.
   - [ ] **`src` in the Library, and an editor for its files** (EP-33): enough
     for a quick change, with a way to open the file in another editor.
-  - [ ] **What a coding agent needs** in the project folder: a guide to the
-    engine API, and a generated list of the names code can use (scenes,
-    instances, clips, clocks, sounds, actions). It flags names used twice in
+  - [x] **What a coding agent needs** in the project folder (PB-15): a guide
+    to the engine API (`AGENTS.md`, from `games/starter/guide.md`), and a
+    generated list of the names code can use (`NAMES.md`: scenes, instances,
+    clips, clocks, sounds, actions). It flags names used twice in
     a composition, since `Cx::find` sees only the first. The code is regular
     Rust, with no subset imposed.
   - [ ] **Publish makes a game that runs,** on the platform it was
@@ -855,7 +856,8 @@ to run game code. In order, each planned on its own:
 - [ ] **Text and fonts:** import a font, place text, and edit its words,
   font, size, weight, colour, and alignment.
 - [ ] **The rest of the game's data:** new scenes and their transitions,
-  input actions, clocks, and synths and songs.
+  input actions, clocks, and synths and songs. With each, and with text, take it
+  out of what `games/starter/guide.md` says the editor can't make yet.
 - [ ] **Level layouts:** a grid painter that places and names instances,
   brought forward from M9's tile painter for the brick breaker's levels. Game
   code can read a brick's kind from the composition it's an instance of; how

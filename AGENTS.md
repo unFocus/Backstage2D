@@ -201,7 +201,9 @@ What the runtime does is in the specs: [game runtime](docs/specs/game-runtime.md
   `backstage_script::subset` over `src/`, so game code keeps to the subset.
 - `games/starter` isn't a template: it's the code File → Add Game Code copies
   into a project (`backstage_tools/src/starter.rs`), kept as a crate so it's
-  compiled and tested. Everything in its `src/` ends up in people's games.
+  compiled and tested. Everything in its `src/` ends up in people's games, and
+  `guide.md` as their `AGENTS.md`: a new or changed `Cx` method goes in it
+  (`tests/guide.rs` checks, and holds its examples).
 - Templates are original games in each genre (our own names, art, and
   levels), not copies of existing games.
 

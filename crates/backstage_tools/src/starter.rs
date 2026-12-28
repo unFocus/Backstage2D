@@ -25,6 +25,9 @@ const ENGINE_REV: Option<&str> = option_env!("BACKSTAGE_ENGINE_REV");
 const LOCK: &str = include_str!("../../../Cargo.lock");
 
 const MAIN: &str = include_str!("../../../games/starter/src/main.rs");
+/// For coding agents, by the names they look for: Claude Code reads its own.
+const GUIDES: [(&str, &str); 2] =
+    [("AGENTS.md", include_str!("../../../games/starter/guide.md")), ("CLAUDE.md", "@AGENTS.md\n")];
 const GAME: &str = include_str!("../../../games/starter/src/game.rs");
 
 /// The file to start writing the game in.
@@ -119,10 +122,12 @@ fn write_all(dir: &Path, engine: &Engine) -> Result<(), AddCodeError> {
 
 /// Writes the files, each added to `made` once it's there.
 fn write_each(dir: &Path, engine: &Engine, made: &mut Vec<PathBuf>) -> Result<(), AddCodeError> {
-    // The project's own `.gitignore` stays as it is.
-    let ignore = dir.join(".gitignore");
-    if fs::symlink_metadata(&ignore).is_err() {
-        write_new(ignore, "/target\n", made)?;
+    // The project's own, if it has them, stay as they are.
+    for (name, text) in [(".gitignore", "/target\n")].into_iter().chain(GUIDES) {
+        let path = dir.join(name);
+        if fs::symlink_metadata(&path).is_err() {
+            write_new(path, text, made)?;
+        }
     }
     let src = dir.join("src");
     fs::create_dir(&src).map_err(|source| AddCodeError::Io { path: src.clone(), source })?;
@@ -279,7 +284,9 @@ mod tests {
         let dir = scratch("once");
         fs::write(dir.join("project.ron"), "the project").unwrap();
         add_code(&dir, &commit()).unwrap();
-        assert_eq!(files(&dir), [".gitignore", "Cargo.lock", "Cargo.toml", "project.ron", "src"]);
+        let there =
+            [".gitignore", "AGENTS.md", "CLAUDE.md", "Cargo.lock", "Cargo.toml", "project.ron", "src"];
+        assert_eq!(files(&dir), there);
         assert_eq!(files(&dir.join("src")), ["game.rs", "main.rs"]);
         assert!(crate::game_build::has_code(&dir));
         fs::write(dir.join(GAME_FILE), "mine").unwrap();
@@ -297,11 +304,15 @@ mod tests {
             assert_eq!(files(&dir), [name]);
             fs::remove_dir_all(dir).unwrap();
         }
-        // This one isn't code, and may ignore more.
-        let dir = scratch("ignore");
-        fs::write(dir.join(".gitignore"), "mine").unwrap();
+        // These aren't code, and the user's may say more.
+        let dir = scratch("own");
+        for name in [".gitignore", "AGENTS.md"] {
+            fs::write(dir.join(name), "mine").unwrap();
+        }
         add_code(&dir, &commit()).unwrap();
-        assert_eq!(fs::read_to_string(dir.join(".gitignore")).unwrap(), "mine");
+        for name in [".gitignore", "AGENTS.md"] {
+            assert_eq!(fs::read_to_string(dir.join(name)).unwrap(), "mine");
+        }
         fs::remove_dir_all(dir).unwrap();
     }
 

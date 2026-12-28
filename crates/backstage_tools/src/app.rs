@@ -2892,6 +2892,7 @@ impl App {
         if let Err(e) = added {
             return self.alert("Could not add game code", &e.to_string());
         }
+        copy.write_names();
         eprintln!("added game code to {}", dir.display());
         self.status = format!("Added game code: {}", starter::GAME_FILE);
         // The code is ours, so Play needn't ask. If this fails, it does.
