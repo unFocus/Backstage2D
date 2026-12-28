@@ -6,7 +6,7 @@ mod common;
 use backstage_tools::game_build::GameBuilds;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 type Built = (u64, Result<PathBuf, String>);
 
@@ -56,40 +56,45 @@ fn a_compile_error_is_reported() {
     let (_, result) = rx.recv_timeout(TIMEOUT).unwrap();
     let why = result.unwrap_err();
     assert!(why.contains("no_such_function") && why.contains("main.rs:1"), "{why}");
+    assert!(!why.contains('\x1b'), "colour codes: {why:?}");
 }
 
 /// The build script would run for a minute; stopping the build stops it.
+/// It's watched by what it writes, not by its process: in a container
+/// where nothing reaps orphans, a killed one stays as a zombie.
 #[test]
 fn a_replaced_build_stops_and_says_nothing() {
     let slow = project("slow", "fn main() {}");
-    let pid_file = slow.0.join("pid");
+    let beats = slow.0.join("beats");
     std::fs::write(
         slow.0.join("build.rs"),
-        "fn main() {
-            std::fs::write(\"pid.tmp\", std::process::id().to_string()).unwrap();
-            std::fs::rename(\"pid.tmp\", \"pid\").unwrap();
-            std::thread::sleep(std::time::Duration::from_secs(60));
+        "use std::io::Write;
+        fn main() {
+            let mut beats = std::fs::File::create(\"beats\").unwrap();
+            for _ in 0..1200 {
+                beats.write_all(b\".\").unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
         }",
     )
     .unwrap();
+    let written = || std::fs::metadata(&beats).map_or(0, |m| m.len());
     let mut builds = GameBuilds::default();
     let (first, stopped) = start(&mut builds, &slow);
-    let wait = |done: &dyn Fn() -> bool| {
-        for _ in 0..600 {
-            if done() {
-                return true;
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        false
-    };
-    assert!(wait(&|| pid_file.exists()), "the build script never ran");
-    let pid = std::fs::read_to_string(&pid_file).unwrap().parse().unwrap();
+    let started = Instant::now();
+    while written() == 0 {
+        assert!(started.elapsed() < TIMEOUT, "the build script never ran");
+        std::thread::sleep(Duration::from_millis(20));
+    }
 
     let (second, rx) = start(&mut builds, &project("replaces", "fn main() {}"));
     assert!(!builds.finish(first), "a late result of the first is ignored");
     assert_eq!(builds.current(), Some(second));
     rx.recv_timeout(TIMEOUT).unwrap().1.unwrap();
+    // It may take a moment to die. Then nothing more is written.
+    std::thread::sleep(Duration::from_secs(1));
+    let before = written();
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(written(), before, "the build script still runs");
     assert!(stopped.recv_timeout(TIMEOUT).is_err(), "a stopped build says nothing");
-    assert!(wait(&|| !common::pid_alive(pid)), "the build script still runs");
 }

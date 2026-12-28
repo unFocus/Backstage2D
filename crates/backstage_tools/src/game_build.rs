@@ -114,7 +114,9 @@ impl GameBuilds {
         self.stop();
         let mut command = Command::new(cargo);
         command
-            .args(["build", "--message-format=json-render-diagnostics", "--target-dir"])
+            // No colour codes, which the alert would show, whatever the user's
+            // own settings.
+            .args(["build", "--color=never", "--message-format=json-render-diagnostics", "--target-dir"])
             .arg(target)
             // For its `.cargo/config.toml` and `rust-toolchain.toml` too.
             .current_dir(project)
