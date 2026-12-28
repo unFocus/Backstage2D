@@ -404,8 +404,14 @@ its milestone or "Later".
   files (`lookup1_values` in both its Ogg and Vorbis crates,
   `synthesize_codewords`, and `render_line`; the files are in
   `backstage_audio/tests/fixtures/fuzz/`). `decode_within` catches it, but
-  `wasm32` can't catch a panic. Done: reported upstream, and fixed in a version
-  we use; then `CAUGHT` in `fuzz/fuzz_targets/sound.rs` goes.
+  `wasm32` can't catch a panic. All are reported upstream. On 2026-12-27
+  Symphonia's `main` had fixed `synthesize_codewords`
+  ([#589](https://github.com/pdeljanov/Symphonia/pull/589)); `lookup1_values`
+  ([#622](https://github.com/pdeljanov/Symphonia/issues/622)) and `render_line`
+  ([#658](https://github.com/pdeljanov/Symphonia/issues/658)) had fixes
+  proposed. Don't use AI to write to them: their guidelines rule it out. Done: a
+  release we use has all three; then `CAUGHT` in
+  `fuzz/fuzz_targets/sound.rs` goes.
 - **A small SVG can still take gigabytes through markers or `use`** (noted
   2026-12-27; `import` in `backstage_svg/src/lib.rs`): usvg copies a marker's
   content to every vertex it's drawn at, so 60 KB (1,000 shapes, 16,000

@@ -60,6 +60,12 @@ path = "fuzz_targets/entry.rs"
 test = false
 bench = false
 
+# Only `seeds` is built with this, once in a while: debug info and incremental
+# builds would be most of what it keeps in target/fuzz.
+[profile.dev]
+debug = false
+incremental = false
+
 # Overflow is checked in our own code only. A shipped build wraps it, so in a
 # dependency it isn't a crash; what the wrapped value then does wrong still is.
 [profile.release]
