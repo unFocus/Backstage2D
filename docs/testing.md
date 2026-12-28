@@ -307,10 +307,12 @@ Four workflows:
   never reports, so docs-only pull requests would need a stand-in job that
   passes.
 - **`macos.yml` (`macos-15`):** installs `gtk4` and `pkgconf` via
-  Homebrew and runs `cargo fmt --all --check` and
-  `cargo clippy --workspace --all-targets --locked` (`macOS: lint`) in parallel
-  with a unified `--workspace` build and all non-GPU test targets
-  (`macOS: test`, checked against `tests/*.rs` by `dependency_boundaries.rs`).
+  Homebrew, then runs a unified `--workspace` build, all non-GPU test targets
+  (checked against `tests/*.rs` by `dependency_boundaries.rs`), and
+  `cargo clippy --workspace --all-targets --locked`, even when a test fails.
+  It is one job (`macOS: test and lint`), because GitHub is often short of
+  macOS runners and two parallel jobs often got only one. Linux checks the
+  formatting.
   Hosted macOS VMs have no Metal GPU, so the GPU, stage, and golden tests need
   `scripts/check.sh` on Mac hardware.
 - **`windows.yml` (`windows-2025`):** `Windows: GTK 4 cache` checks the cached
