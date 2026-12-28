@@ -9,7 +9,7 @@
 //! app asks first ([`crate::trust`]). Nothing here checks that.
 
 use crate::process_tree;
-use crate::stderr_tail::StderrTail;
+use crate::stderr_tail::{Keep, StderrTail};
 use backstage_core::fnv::Fnv1a;
 use std::ffi::OsStr;
 use std::io::{self, Read};
@@ -22,8 +22,9 @@ use std::time::Duration;
 /// The file that makes a project folder a Rust project.
 pub const MANIFEST: &str = "Cargo.toml";
 
-/// How many of cargo's last lines a report shows.
-const TAIL_LINES: usize = 30;
+/// How much of what cargo says is kept for a report, in bytes: all of it,
+/// but for a build gone wild.
+const OUTPUT_LIMIT: usize = 4 << 20;
 
 /// Build numbers are unique in this process.
 static NEXT_BUILD: AtomicU64 = AtomicU64::new(1);
@@ -163,11 +164,34 @@ fn target_libdir_command(cargo: &Path, project: &Path) -> Command {
     command
 }
 
-/// Why a build failed: the end of what cargo said, or how it ended if it
-/// said nothing (killed when memory ran out, say).
-fn failure(status: ExitStatus, tail: &[String]) -> String {
-    let said = tail.join("\n");
-    if said.trim().is_empty() { format!("cargo said nothing and stopped ({status}).") } else { said }
+/// Why a build failed: what cargo said, and how it ended if it didn't get to
+/// say why (killed when memory ran out, say).
+fn failure(status: ExitStatus, output: &[String]) -> String {
+    let said = output.join("\n");
+    if said.trim().is_empty() {
+        format!("cargo said nothing and stopped ({status}).")
+    } else if status.code().is_none() {
+        format!("{said}\n\ncargo was stopped ({status}).")
+    } else {
+        said
+    }
+}
+
+/// The crate that cargo says it starts compiling in `line`, if it's such a
+/// line: `   Compiling backstage_core v0.1.0 (/path)`.
+fn compiling(line: &str) -> Option<&str> {
+    let (name, version) = line.strip_prefix("   Compiling ")?.split_once(' ')?;
+    let version = version.strip_prefix('v')?;
+    version.starts_with(|c: char| c.is_ascii_digit()).then_some(name)
+}
+
+/// What a build says while it runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BuildEvent {
+    /// It started compiling this crate.
+    Compiling(String),
+    /// It ended: the game it made, or why it failed.
+    Ended(Result<BuiltGame, String>),
 }
 
 /// One `cargo build`. Its thread reaps it, unless [`GameBuilds::stop`]
@@ -191,19 +215,19 @@ impl GameBuilds {
 
     /// Stops any running build and builds the project in `project` with
     /// `cargo`, into `target`. `emit` is called from a background thread
-    /// with the build's number and the game it made, or why it failed.
-    /// It isn't called for a build that was stopped.
+    /// with the build's number and what happens to it. A build that was
+    /// stopped says nothing of its end.
     pub fn start(
         &mut self,
         cargo: &Path,
         project: &Path,
         target: &Path,
-        emit: impl FnOnce(u64, Result<BuiltGame, String>) + Send + 'static,
+        emit: impl Fn(u64, BuildEvent) + Send + Sync + 'static,
     ) -> io::Result<u64> {
         self.stop();
         let mut command = Command::new(cargo);
         command
-            // No colour codes, which the alert would show, whatever the user's
+            // No colour codes, which the report would show, whatever the user's
             // own settings.
             .args(["build", "--color=never", "--message-format=json-render-diagnostics", "--target-dir"])
             .arg(target)
@@ -234,7 +258,15 @@ impl GameBuilds {
                 let _ = stdout.read_to_end(&mut bytes);
                 String::from_utf8_lossy(&bytes).into_owned()
             })?;
-        StderrTail::follow(stderr, format!("build-{build}"), "cargo: ", TAIL_LINES, move |tail| {
+        let emit = Arc::new(emit);
+        let progress = emit.clone();
+        let each = move |line: &str| {
+            if let Some(name) = compiling(line) {
+                progress(build, BuildEvent::Compiling(name.to_owned()));
+            }
+        };
+        let keep = Keep::Whole(OUTPUT_LIMIT);
+        StderrTail::follow(stderr, format!("build-{build}"), "cargo: ", keep, each, move |output| {
             let messages = messages.join().unwrap_or_default();
             let rust_libraries = rust_libraries.output().ok().filter(|output| output.status.success());
             // Its output closed, so it's exiting, or was stopped.
@@ -256,10 +288,10 @@ impl GameBuilds {
                     game.libraries.extend(dir.map(|dir| PathBuf::from(dir.trim())));
                     game
                 }),
-                Ok(status) => Err(failure(status, &tail)),
+                Ok(status) => Err(failure(status, &output)),
                 Err(e) => Err(format!("Could not wait for cargo: {e}")),
             };
-            emit(build, result);
+            emit(build, BuildEvent::Ended(result));
         })?;
         Ok(build)
     }
@@ -297,6 +329,22 @@ mod tests {
         format!(
             r#"{{"reason":"compiler-artifact","target":{{"kind":["{kind}"],"name":"{name}"}},"executable":{executable}}}"#
         )
+    }
+
+    #[test]
+    fn progress_is_read_from_cargos_compiling_lines_only() {
+        assert_eq!(compiling("   Compiling libc v0.2.180"), Some("libc"));
+        assert_eq!(compiling("   Compiling my_game v0.1.0 (/home/me/my game.bs2d)"), Some("my_game"));
+        for other in [
+            "    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.02s",
+            "error: could not compile `my_game` (bin \"my_game\") due to 1 previous error",
+            "   Compiling",
+            "   Compiling things very slowly",
+            "12 |     Compiling v1",
+            "",
+        ] {
+            assert_eq!(compiling(other), None, "{other:?}");
+        }
     }
 
     #[test]

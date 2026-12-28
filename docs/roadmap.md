@@ -830,9 +830,10 @@ to run game code. In order, each planned on its own:
     edited, unsaved edits included. Play asks once per project folder first,
     and Save As copies the project's other files too. Tried with the brick breaker's code and
     `samples/brick_breaker.bs2d`.
-  - [ ] **Build progress and errors:** a build shows that it's running and
-    can be cancelled, its errors can be read and copied whole for a coding
-    agent, and a missing Rust says so and how to get it.
+  - [x] **Build progress and errors** (EP-34): a strip over the stage shows
+    what compiles and for how long, with Stop. A failed build opens a window
+    with everything cargo said, to copy whole for a coding agent, and a
+    missing Rust says so and how to get it.
   - [ ] **Add game code:** a command that makes a starter game in
     the project (`Cargo.toml` and `src/`), pinned to the editor's engine
     version, and trusted without asking. An unsaved project

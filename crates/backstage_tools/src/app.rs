@@ -2,9 +2,10 @@
 
 use crate::animation_menu::AnimationAsk;
 use crate::arrange::{self, Arrange, Clipboard};
+use crate::build_view::{self, BuildStrip, Report};
 use crate::context_menu::{self, Do};
 use crate::delete_key::DeleteKey;
-use crate::game_build::{self, BuiltGame, GameBuilds};
+use crate::game_build::{self, BuildEvent, BuiltGame, GameBuilds};
 use crate::health::{AfterExit, StageHealth};
 use crate::import;
 use crate::imports::{Imports, ImportsModel, ImportsMsg};
@@ -230,6 +231,11 @@ pub struct App {
     player: Player,
     /// The build of the project's game code that Play is waiting for.
     builds: GameBuilds,
+    /// What it's doing, over the stage.
+    build_strip: BuildStrip,
+    /// The window with the last build's errors, until the next one starts.
+    /// The user may have closed it.
+    build_report: Option<gtk::Window>,
     /// The open project, and whether the stage can take edits to it.
     document: OpenDocument,
     stage_view: StageView,
@@ -462,11 +468,13 @@ pub enum AppMsg {
     /// The user lets Play build and run the code of the project in this
     /// folder.
     TrustCode(PathBuf),
-    /// Play's build of the game ended: the game, or why it failed.
-    GameBuilt {
+    /// Play's build of the game got further, or ended.
+    Build {
         build: u64,
-        result: Result<BuiltGame, String>,
+        event: BuildEvent,
     },
+    /// The strip's Stop: stop building the game.
+    StopBuild,
     /// A player that Play started exited.
     Player {
         run: u64,
@@ -475,6 +483,14 @@ pub enum AppMsg {
     /// Smoke test: a moment after a replaced player stopped, check the new
     /// one still runs.
     SmokeCheckPlaying,
+    /// Build smoke test: click the strip's Stop.
+    SmokeStopBuild,
+    /// Build smoke test: press Copy All in the report.
+    SmokeCopyErrors,
+    /// Build smoke test: what the clipboard has after that.
+    SmokeErrorsCopied(String),
+    /// Build smoke test: whether Save As closed the report, and freed it.
+    SmokeReportGone(bool),
     /// File → Publish: write the movie where the publish settings say.
     Publish,
     /// The user picked where to publish an untitled project.
@@ -885,6 +901,11 @@ impl SimpleComponent for App {
             supervisor: Supervisor::new(stage_binary),
             player: Player::new(player_binary),
             builds: GameBuilds::default(),
+            build_strip: BuildStrip::new({
+                let s = sender.clone();
+                move || s.input(AppMsg::StopBuild)
+            }),
+            build_report: None,
             document: OpenDocument::new(copy),
             stage_view: StageView::default(),
             timeline: Timeline::builder()
@@ -974,6 +995,7 @@ impl SimpleComponent for App {
         crumbs_widget.set_halign(gtk::Align::Start);
         top_left.append(crumbs_widget);
         top_left.append(options);
+        top_left.append(model.build_strip.widget());
         // Delete or Backspace on the stage: `selection::deletes`, or the last
         // point of the path being drawn. Only while the stage has the focus:
         // the outliner and the Library have their own.
@@ -1235,7 +1257,39 @@ impl SimpleComponent for App {
             },
             AppMsg::Play => self.play(&sender),
             AppMsg::TrustCode(dir) => self.trust_code(&dir, &sender),
-            AppMsg::GameBuilt { build, result } => self.game_built(build, result, &sender),
+            AppMsg::Build { build, event: BuildEvent::Compiling(name) } => {
+                if self.builds.current() == Some(build) {
+                    self.build_strip.compiling(name);
+                    let step = self.smoke.as_mut().and_then(SmokeTest::compiling);
+                    self.run_smoke_step(step, &sender);
+                }
+            }
+            AppMsg::Build { build, event: BuildEvent::Ended(result) } => {
+                self.game_built(build, result, &sender)
+            }
+            AppMsg::StopBuild => {
+                self.stop_build();
+                let shown = self.build_strip.widget().is_visible();
+                let step = self.smoke.as_mut().and_then(|s| s.build_stopped(shown));
+                self.run_smoke_step(step, &sender);
+            }
+            AppMsg::SmokeStopBuild => {
+                self.smoke_shot("building");
+                if let Err(why) = self.smoke_click_stop() {
+                    self.run_smoke_step(Some(SmokeStep::Fail(why)), &sender);
+                }
+            }
+            AppMsg::SmokeCopyErrors => self.smoke_copy_errors(&sender),
+            AppMsg::SmokeReportGone(gone) => {
+                let step = self.smoke.as_mut().and_then(|s| s.report_gone(gone));
+                self.run_smoke_step(step, &sender);
+            }
+            AppMsg::SmokeErrorsCopied(text) => {
+                let folder = self.document.copy().and_then(|c| c.path()).map(|p| p.display().to_string());
+                let step =
+                    self.smoke.as_mut().and_then(|s| s.errors_copied(&text, &folder.unwrap_or_default()));
+                self.run_smoke_step(step, &sender);
+            }
             AppMsg::Player { run, event: PlayerEvent::Exited { report } } => {
                 let current = self.player.running().is_some_and(|(r, _)| r == run);
                 if let Some(report) = report.as_deref().filter(|_| current) {
@@ -1280,6 +1334,7 @@ impl SimpleComponent for App {
             AppMsg::FocusMoved => {}
             AppMsg::Tick => {
                 self.fps = std::mem::take(&mut self.frames_this_second);
+                self.build_strip.refresh();
                 if self.health.is_stalled(Instant::now()) {
                     // Hung, not crashed: kill it and let the exit path restart it.
                     self.status = "Stage stopped responding".into();
@@ -2484,6 +2539,7 @@ impl App {
     fn replace_copy(&mut self, copy: WorkingCopy, discard: bool, sender: &ComponentSender<Self>) {
         self.banner = None;
         self.stop_build();
+        self.close_build_report();
         let project = copy.document().project();
         self.playhead = Playhead::new(pick_animation(project, project.home(), None));
         self.path = vec![project.home()];
@@ -2521,7 +2577,8 @@ impl App {
         if !self.document.close(discard) {
             return;
         }
-        self.builds.stop();
+        self.stop_build();
+        self.close_build_report();
         // With no copy, its last events are ignored: its exit won't restart it.
         self.supervisor.stop();
         self.forget_requests();
@@ -2735,6 +2792,11 @@ impl App {
         if saved {
             eprintln!("saved to {}", dir.display());
             carry_trust(from.as_deref(), dir);
+            // A build, or its report, is of the code in the old folder.
+            if from.as_deref() != Some(dir) {
+                self.stop_build();
+                self.close_build_report();
+            }
             if let Some(then) = then {
                 self.proceed(then, false, sender);
             }
@@ -2787,6 +2849,7 @@ impl App {
         if let Err(e) = backstage_core::publish_to(project, copy.assets(), &movie) {
             return self.alert("Could not play", &e.to_string());
         }
+        self.close_build_report();
         match code {
             Some(dir) => self.build_game(&dir, sender),
             None => self.start_player(None, &movie, sender),
@@ -2798,8 +2861,45 @@ impl App {
     fn stop_build(&mut self) {
         if self.builds.current().is_some() {
             self.builds.stop();
+            self.build_strip.hide();
             self.status = "Build stopped".into();
         }
+    }
+
+    fn close_build_report(&mut self) {
+        if let Some(window) = self.build_report.take() {
+            window.destroy();
+        }
+    }
+
+    /// Building needs Rust, and there's none: says how to get it.
+    fn rust_is_missing(&mut self, sender: &ComponentSender<Self>) {
+        eprintln!("cargo wasn't found");
+        let dialog = gtk::AlertDialog::builder()
+            .message("This project needs Rust")
+            .detail(build_view::missing_rust(std::env::consts::OS))
+            .buttons(["Cancel", "Get Rust", "Try Again"])
+            .cancel_button(0)
+            .default_button(1)
+            .modal(true)
+            .build();
+        let s = sender.clone();
+        let window = self.window.clone();
+        dialog.choose(Some(&self.window), None::<&gio::Cancellable>, move |answer| match answer {
+            Ok(1) => gtk::UriLauncher::new(build_view::GET_RUST).launch(
+                Some(&window),
+                None::<&gio::Cancellable>,
+                |opened| {
+                    if let Err(e) = opened {
+                        eprintln!("opening {}: {e}", build_view::GET_RUST);
+                    }
+                },
+            ),
+            Ok(2) => s.input(AppMsg::Play),
+            _ => {}
+        });
+        let step = self.smoke.as_mut().and_then(SmokeTest::rust_missing);
+        self.run_smoke_step(step, sender);
     }
 
     /// Asks whether Play may build and run the code of the project in `dir`.
@@ -2841,10 +2941,7 @@ impl App {
     /// [`Self::game_built`] carries on.
     fn build_game(&mut self, dir: &Path, sender: &ComponentSender<Self>) {
         let Some(cargo) = game_build::find_cargo() else {
-            return self.alert(
-                "Could not build the game",
-                "This project has game code, and building it needs Rust: cargo wasn't found.",
-            );
+            return self.rust_is_missing(sender);
         };
         let folders =
             backstage_protocol::dirs::cache_dir().and_then(|cache| Ok((cache, dir.canonicalize()?)));
@@ -2852,15 +2949,16 @@ impl App {
             Ok((cache, full)) => game_build::target_dir(&cache, &full),
             Err(e) => return self.alert("Could not build the game", &e.to_string()),
         };
-        let s = sender.clone();
-        let started = self.builds.start(&cargo, dir, &target, move |build, result| {
+        let s = sender.input_sender().clone();
+        let started = self.builds.start(&cargo, dir, &target, move |build, event| {
             // The window may have closed meanwhile.
-            let _ = s.input_sender().send(AppMsg::GameBuilt { build, result });
+            let _ = s.send(AppMsg::Build { build, event });
         });
         match started {
             Ok(build) => {
                 eprintln!("building {} (build {build}) in {}", dir.display(), target.display());
                 self.status = "Building the game…".into();
+                self.build_strip.show();
             }
             Err(e) => self.alert("Could not build the game", &e.to_string()),
         }
@@ -2870,6 +2968,7 @@ impl App {
         if !self.builds.finish(build) {
             return; // Stopped or replaced.
         }
+        self.build_strip.hide();
         match result {
             Ok(game) => match backstage_protocol::runtime_dir() {
                 Ok(dir) => {
@@ -2880,9 +2979,17 @@ impl App {
             },
             Err(why) => {
                 self.status = "The game didn't build".into();
-                self.alert("The game didn't build", &why);
-                let failed = self.smoke.is_some().then(|| SmokeStep::Fail("the game didn't build".into()));
-                self.run_smoke_step(failed, sender);
+                // The folder that was built: Save As and opening another
+                // project stop the build.
+                let folder = self.document.copy().and_then(|c| c.path()).unwrap_or(Path::new(""));
+                let folder = std::path::absolute(folder).unwrap_or_else(|_| folder.to_owned());
+                let s = sender.clone();
+                let report = Report { folder, output: why };
+                self.close_build_report();
+                self.build_report =
+                    Some(build_view::show_report(&self.window, report, move || s.input(AppMsg::Play)));
+                let step = self.smoke.as_mut().and_then(SmokeTest::build_failed);
+                self.run_smoke_step(step, sender);
             }
         }
     }
@@ -3067,6 +3174,42 @@ impl App {
                     s.input(AppMsg::SmokeCheckPlaying)
                 });
             }
+            // Long enough for the strip to show the time, and for the test
+            // project's build script to start.
+            Some(SmokeStep::StopBuild) => {
+                let s = sender.clone();
+                glib::timeout_add_local_once(Duration::from_millis(2500), move || {
+                    s.input(AppMsg::SmokeStopBuild)
+                });
+            }
+            Some(SmokeStep::CopyErrors) => {
+                let s = sender.clone();
+                glib::timeout_add_local_once(Duration::from_millis(2000), move || {
+                    s.input(AppMsg::SmokeCopyErrors)
+                });
+            }
+            Some(SmokeStep::SaveAs) => {
+                let report = self.build_report.as_ref().map(|w| w.downgrade());
+                let Some(dir) =
+                    self.document.copy().and_then(|c| c.path()).map(|p| p.with_extension("copy.bs2d"))
+                else {
+                    return self
+                        .run_smoke_step(Some(SmokeStep::Fail("the project has no path".into())), sender);
+                };
+                self.save_to(&dir, None, sender);
+                // What GTK still has queued for the window may hold it.
+                let s = sender.clone();
+                glib::timeout_add_local_once(Duration::from_millis(500), move || {
+                    let gone = report.is_some_and(|w| w.upgrade().is_none());
+                    s.input(AppMsg::SmokeReportGone(gone));
+                });
+            }
+            Some(SmokeStep::ShowMissingRust) => {
+                let s = sender.clone();
+                glib::timeout_add_local_once(Duration::from_millis(700), move || {
+                    s.input(AppMsg::SmokeShot("no-rust", Some(SmokeStep::Pass)))
+                });
+            }
             Some(SmokeStep::Reopen) => {
                 // Long enough for the stopped stage's exit to arrive, and
                 // for a wrongly scheduled restart (750 ms) to start.
@@ -3228,6 +3371,60 @@ impl App {
         let tool = input.tool_key();
         driver.send(&format!("key {tool} down"))?;
         driver.send(&format!("key {tool} up"))
+    }
+
+    /// Clicks Stop in the strip that shows a build.
+    fn smoke_click_stop(&mut self) -> Result<(), String> {
+        let button = shown_inside::<gtk::Button>(self.build_strip.widget().upcast_ref())
+            .ok_or("no Stop button while building")?;
+        let middle = gtk::graphene::Point::new(button.width() as f32 / 2.0, button.height() as f32 / 2.0);
+        let native = button.native().ok_or("the strip isn't shown")?;
+        let at = button.compute_point(&native, &middle).ok_or("the button has no position")?;
+        let (sx, sy) = native.surface_transform();
+        let driver = self.ui_driver.as_mut().ok_or("no UI driver")?;
+        driver.send(&format!("click {:.1} {:.1}", sx + at.x() as f64, sy + at.y() as f64))
+    }
+
+    /// Presses Copy All, next after the text, which has the focus in a new
+    /// report, and reads the clipboard a moment later.
+    fn smoke_copy_errors(&mut self, sender: &ComponentSender<Self>) {
+        self.smoke_shot("build-errors");
+        let problem =
+            match self.build_report.as_ref().map(|w| (w, shown_inside::<gtk::TextView>(w.upcast_ref()))) {
+                Some((window, Some(text))) => {
+                    let seen = text.visible_rect();
+                    let error =
+                        text.buffer().iter_at_line(smoke::FIRST_ERROR_LINE).map(|at| text.iter_location(&at));
+                    if !error.is_some_and(|e| e.y() >= seen.y() && e.y() < seen.y() + seen.height() / 2) {
+                        Some("the report didn't scroll to the first error")
+                    } else if gtk::prelude::GtkWindowExt::focus(window) != Some(text.upcast()) {
+                        Some("the report's text doesn't have the focus")
+                    } else {
+                        None
+                    }
+                }
+                _ => Some("no report is open"),
+            };
+        if let Some(why) = problem {
+            return self.run_smoke_step(Some(SmokeStep::Fail(why.into())), sender);
+        }
+        let pressed = match self.ui_driver.as_mut() {
+            Some(driver) => ["key tab down", "key tab up", "key space down", "key space up"]
+                .iter()
+                .try_for_each(|command| driver.send(command)),
+            None => Err("no UI driver".into()),
+        };
+        if let Err(why) = pressed {
+            return self.run_smoke_step(Some(SmokeStep::Fail(why)), sender);
+        }
+        let s = sender.clone();
+        let clipboard = self.window.clipboard();
+        glib::timeout_add_local_once(Duration::from_millis(500), move || {
+            clipboard.read_text_async(None::<&gio::Cancellable>, move |text| {
+                let text = text.ok().flatten().map(String::from).unwrap_or_default();
+                s.input(AppMsg::SmokeErrorsCopied(text));
+            });
+        });
     }
 
     /// What `input` should have done: one edit (none for the wheel without
@@ -4594,6 +4791,12 @@ paned.backstage-timeline-split > separator {
     font-size: 0.85em;
     padding: 3px 8px;
     border-radius: 4px;
+}
+.backstage-build-strip {
+    background: rgba(0, 0, 0, 0.7);
+    color: white;
+    padding: 3px 4px 3px 10px;
+    border-radius: 6px;
 }
 .backstage-view-bar {
     background: @theme_bg_color;

@@ -22,6 +22,12 @@
 //!   reported as a failure, and the second one keeps running. A project with
 //!   game code is built and run in its own game both times.
 //!
+//! - `BACKSTAGE_SMOKE=build` (only under `backstage_uidriver`) checks what a
+//!   build of game code shows: Play, a click on Stop in the strip over the
+//!   stage, then Play again on code that doesn't compile, whose errors open
+//!   in a window and are copied whole. Save As then closes the window.
+//! - `BACKSTAGE_SMOKE=norust` plays a project with game code where there's no
+//!   cargo, and passes once the editor says that it's missing.
 //! - `BACKSTAGE_SMOKE=import` checks File → Import: once the startup
 //!   project has loaded, it imports the SVG at `BACKSTAGE_SMOKE_IMPORT`
 //!   (as picking it in the dialog does), checks the commit added the
@@ -48,6 +54,9 @@ use std::time::Duration;
 pub const SMOKE_ENV: &str = "BACKSTAGE_SMOKE";
 /// The file `BACKSTAGE_SMOKE=import` imports.
 pub const SMOKE_IMPORT_ENV: &str = "BACKSTAGE_SMOKE_IMPORT";
+/// Where build mode's report has its first error: after cargo's own line and
+/// the warnings that the test project's build script prints.
+pub const FIRST_ERROR_LINE: i32 = 1001;
 pub const SMOKE_TIMEOUT: Duration = Duration::from_secs(20);
 /// The editor's stage starts paused and draws only when something changes,
 /// so a phase sees just a frame or two; one proves the stage draws.
@@ -227,6 +236,15 @@ pub enum SmokeStep {
     PlayAgain,
     /// Wait a moment, then check that a player still runs.
     CheckPlaying,
+    /// Wait a moment, then click Stop in the build's strip.
+    StopBuild,
+    /// Wait a moment, then press Copy All in the window with the errors.
+    CopyErrors,
+    /// Save the project in another folder, wait a moment, then check that
+    /// the window with the errors is gone.
+    SaveAs,
+    /// Wait a moment for the dialog, take a screenshot, and pass.
+    ShowMissingRust,
     /// Import the file `BACKSTAGE_SMOKE_IMPORT` names.
     Import,
     /// Check what the import's commit left: the composition, and the
@@ -278,6 +296,22 @@ enum Phase {
     AwaitClose,
     /// Asked to open the startup project again; waiting for it to load.
     AwaitReopen,
+    /// Build mode: waiting for the startup project to load.
+    BuildStartup,
+    /// Pressed Play; waiting for cargo to compile something.
+    AwaitCompiling,
+    /// Waiting for the click on Stop to stop it.
+    AwaitStopped,
+    /// Pressed Play again; waiting for the build to fail.
+    AwaitBuildErrors,
+    /// Pressed Copy All; waiting for the clipboard.
+    AwaitCopied,
+    /// Saved in another folder; waiting for the errors' window to go.
+    AwaitReportGone,
+    /// No Rust mode: waiting for the startup project to load.
+    NoRustStartup,
+    /// Pressed Play; waiting to be told that Rust is missing.
+    AwaitNoRust,
     /// Play mode: waiting for the startup project to load.
     PlayStartup,
     /// Pressed Play; waiting for a player to start.
@@ -355,6 +389,14 @@ impl SmokeTest {
         Self { first_session: None, phase: Phase::PlayStartup, stage_clicks: false }
     }
 
+    fn build() -> Self {
+        Self { first_session: None, phase: Phase::BuildStartup, stage_clicks: false }
+    }
+
+    fn no_rust() -> Self {
+        Self { first_session: None, phase: Phase::NoRustStartup, stage_clicks: false }
+    }
+
     fn import() -> Self {
         Self { first_session: None, phase: Phase::ImportStartup, stage_clicks: false }
     }
@@ -375,6 +417,8 @@ impl SmokeTest {
             "restore" => Some(Self::restore()),
             "files" => Some(Self::files()),
             "play" => Some(Self::play()),
+            "build" => Some(Self::build()),
+            "norust" => Some(Self::no_rust()),
             "import" => Some(Self::import()),
             "fields" => Some(Self::fields()),
             "menubar" => Some(Self::menubar()),
@@ -482,6 +526,68 @@ impl SmokeTest {
             }
             _ => Some(SmokeStep::Fail(format!("player {running:?} running in phase {:?}", self.phase))),
         }
+    }
+
+    /// A build started compiling a crate.
+    pub fn compiling(&mut self) -> Option<SmokeStep> {
+        if self.phase != Phase::AwaitCompiling {
+            return None; // Any other build's progress.
+        }
+        eprintln!("smoke: building, stopping it");
+        self.phase = Phase::AwaitStopped;
+        Some(SmokeStep::StopBuild)
+    }
+
+    /// The strip's Stop was clicked; `shown` if the strip still is.
+    pub fn build_stopped(&mut self, shown: bool) -> Option<SmokeStep> {
+        if self.phase != Phase::AwaitStopped || shown {
+            return Some(SmokeStep::Fail(format!("stopped in {:?}, strip shown: {shown}", self.phase)));
+        }
+        eprintln!("smoke: the build stopped, playing again");
+        self.phase = Phase::AwaitBuildErrors;
+        Some(SmokeStep::PlayAgain)
+    }
+
+    /// A build failed, and the window with its errors is open.
+    pub fn build_failed(&mut self) -> Option<SmokeStep> {
+        if self.phase != Phase::AwaitBuildErrors {
+            return Some(SmokeStep::Fail(format!("the game didn't build, in phase {:?}", self.phase)));
+        }
+        eprintln!("smoke: the errors are shown, copying them");
+        self.phase = Phase::AwaitCopied;
+        Some(SmokeStep::CopyErrors)
+    }
+
+    /// Copy All left `text` on the clipboard, for the project in `folder`.
+    pub fn errors_copied(&mut self, text: &str, folder: &str) -> Option<SmokeStep> {
+        let whole = ["no_such_function_0`", "no_such_function_39`", folder].iter().all(|p| text.contains(p));
+        if self.phase != Phase::AwaitCopied || !whole {
+            return Some(SmokeStep::Fail(format!("copied in phase {:?}: {text:?}", self.phase)));
+        }
+        eprintln!("smoke: the errors were copied whole, saving elsewhere");
+        self.phase = Phase::AwaitReportGone;
+        Some(SmokeStep::SaveAs)
+    }
+
+    /// A moment after Save As: `gone` if the errors' window is closed and
+    /// freed.
+    pub fn report_gone(&mut self, gone: bool) -> Option<SmokeStep> {
+        if self.phase != Phase::AwaitReportGone || !gone {
+            return Some(SmokeStep::Fail(format!("report gone: {gone}, in phase {:?}", self.phase)));
+        }
+        eprintln!("smoke: Save As closed the errors' window, passed");
+        self.phase = Phase::Done;
+        Some(SmokeStep::Pass)
+    }
+
+    /// Play found no cargo, and says so.
+    pub fn rust_missing(&mut self) -> Option<SmokeStep> {
+        if self.phase != Phase::AwaitNoRust {
+            return Some(SmokeStep::Fail(format!("no cargo, in phase {:?}", self.phase)));
+        }
+        eprintln!("smoke: told that Rust is missing, passed");
+        self.phase = Phase::Done;
+        Some(SmokeStep::ShowMissingRust)
     }
 
     /// The editor found unsaved edits from a crashed run.
@@ -651,6 +757,7 @@ impl SmokeTest {
                 self.phase = Phase::AwaitUndo;
                 Some(SmokeStep::Undo)
             }
+            (Phase::AwaitReportGone, true) => None,
             (phase, ok) => Some(SmokeStep::Fail(format!("unexpected save (ok: {ok}) in phase {phase:?}"))),
         }
     }
@@ -709,7 +816,17 @@ impl SmokeTest {
                 self.phase = Phase::AwaitPlayer;
                 return Some(SmokeStep::Play);
             }
+            Phase::BuildStartup if fresh && !untitled => {
+                self.phase = Phase::AwaitCompiling;
+                return Some(SmokeStep::Play);
+            }
+            Phase::NoRustStartup if fresh && !untitled => {
+                self.phase = Phase::AwaitNoRust;
+                return Some(SmokeStep::Play);
+            }
             Phase::FilesStartup
+            | Phase::BuildStartup
+            | Phase::NoRustStartup
             | Phase::AwaitBlank
             | Phase::AwaitReopen
             | Phase::PlayStartup
@@ -952,6 +1069,21 @@ mod tests {
         assert_eq!(smoke.played(8, true), None);
         assert_eq!(smoke.player_exited(7, None), Some(SmokeStep::CheckPlaying));
         assert_eq!(smoke.still_playing(Some(8)), Some(SmokeStep::Pass));
+    }
+
+    #[test]
+    fn build_mode_stops_one_build_and_copies_the_next_ones_errors() {
+        let mut smoke = SmokeTest::build();
+        assert_eq!(smoke.loaded(1, ok(0)), Some(SmokeStep::Play));
+        assert_eq!(smoke.compiling(), Some(SmokeStep::StopBuild));
+        assert_eq!(smoke.compiling(), None, "another crate");
+        assert_eq!(smoke.build_stopped(false), Some(SmokeStep::PlayAgain));
+        assert_eq!(smoke.build_failed(), Some(SmokeStep::CopyErrors));
+        let errors = "/a/b no_such_function_0` no_such_function_39`";
+        assert!(matches!(smoke.errors_copied("no_such_function_39`", "/a/b"), Some(SmokeStep::Fail(_))));
+        assert_eq!(smoke.errors_copied(errors, "/a/b"), Some(SmokeStep::SaveAs));
+        assert_eq!(smoke.report_gone(true), Some(SmokeStep::Pass));
+        assert!(matches!(SmokeTest::play().build_failed(), Some(SmokeStep::Fail(_))), "outside build mode");
     }
 
     #[test]

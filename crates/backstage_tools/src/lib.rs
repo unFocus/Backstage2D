@@ -10,6 +10,7 @@ pub mod animation_menu;
 pub mod app;
 pub mod appearance;
 mod arrange;
+pub mod build_view;
 pub mod cli;
 mod context_menu;
 pub mod delete_key;
