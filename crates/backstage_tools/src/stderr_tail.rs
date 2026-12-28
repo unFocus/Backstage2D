@@ -1,35 +1,93 @@
 //! A child process's stderr, followed on a thread of its own: each line is
 //! copied to the editor's stderr (where the stage's and player's logs have
 //! always gone), and the last few are kept to explain how the child ended.
-//! The stage's supervisor and Play both use it.
+//! The stage's supervisor and Play both use it. A build's is kept whole.
 
 use std::collections::VecDeque;
 use std::io::{self, BufRead, BufReader, Read};
 use std::sync::{Arc, Mutex};
 
-/// The end of a child's stderr, as far as it has been read.
+/// Which of a child's lines are kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Keep {
+    /// The last few.
+    Last(usize),
+    /// All of them, up to about this many bytes. Past that, the first and
+    /// the last half of it, with a line between that says what was left out.
+    Whole(usize),
+}
+
+/// The lines kept so far.
+struct Kept {
+    keep: Keep,
+    /// The beginning, for [`Keep::Whole`]: it stops growing at the first
+    /// line that doesn't fit.
+    first: Vec<String>,
+    first_bytes: usize,
+    last: VecDeque<String>,
+    last_bytes: usize,
+    /// How many lines were left out between the two.
+    dropped: usize,
+}
+
+impl Kept {
+    fn new(keep: Keep) -> Self {
+        Self { keep, first: Vec::new(), first_bytes: 0, last: VecDeque::new(), last_bytes: 0, dropped: 0 }
+    }
+
+    fn push(&mut self, line: String) {
+        // Its newline counts, so empty lines have a size too.
+        let size = line.len() + 1;
+        if let Keep::Whole(bytes) = self.keep
+            && self.last.is_empty()
+            && self.dropped == 0
+            && self.first_bytes + size <= bytes / 2
+        {
+            self.first_bytes += size;
+            return self.first.push(line);
+        }
+        self.last_bytes += size;
+        self.last.push_back(line);
+        while match self.keep {
+            Keep::Last(lines) => self.last.len() > lines,
+            Keep::Whole(bytes) => self.last_bytes > bytes / 2,
+        } {
+            let Some(line) = self.last.pop_front() else { break };
+            self.last_bytes -= line.len() + 1;
+            self.dropped += 1;
+        }
+    }
+
+    fn lines(&self) -> Vec<String> {
+        let left_out = (matches!(self.keep, Keep::Whole(_)) && self.dropped > 0)
+            .then(|| format!("[… {} lines left out …]", self.dropped));
+        self.first.iter().cloned().chain(left_out).chain(self.last.iter().cloned()).collect()
+    }
+}
+
+/// A child's stderr, as far as it has been read.
 #[derive(Clone)]
 pub struct StderrTail(Arc<Mutex<Tail>>);
 
-#[derive(Default)]
 struct Tail {
-    lines: VecDeque<String>,
+    kept: Kept,
     closed: bool,
 }
 
 impl StderrTail {
     /// Reads `stderr` on a new thread named `thread` until it closes, which
     /// for a child's stderr means the child exited. Each line goes to our
-    /// stderr after `prefix`, and the last `keep` are kept. Once it closes,
-    /// `then` runs on that thread with the kept lines.
+    /// stderr after `prefix`, then to `each`, and those `keep` says are kept.
+    /// Once it closes, `then` runs on that thread with the kept lines.
     pub fn follow(
         stderr: impl Read + Send + 'static,
         thread: String,
         prefix: &'static str,
-        keep: usize,
+        keep: Keep,
+        mut each: impl FnMut(&str) + Send + 'static,
         then: impl FnOnce(Vec<String>) + Send + 'static,
     ) -> io::Result<Self> {
-        let this = Self(Arc::default());
+        let this = Self(Arc::new(Mutex::new(Tail { kept: Kept::new(keep), closed: false })));
         let shared = this.clone();
         std::thread::Builder::new().name(thread).spawn(move || {
             let mut stderr = BufReader::new(stderr);
@@ -42,18 +100,13 @@ impl StderrTail {
                 let line = line.strip_suffix('\r').unwrap_or(line).to_owned();
                 bytes.clear();
                 eprintln!("{prefix}{line}");
-                let mut tail = shared.0.lock().unwrap();
-                if tail.lines.len() == keep {
-                    tail.lines.pop_front();
-                }
-                if keep > 0 {
-                    tail.lines.push_back(line);
-                }
+                each(&line);
+                shared.0.lock().unwrap().kept.push(line);
             }
             let lines = {
                 let mut tail = shared.0.lock().unwrap();
                 tail.closed = true;
-                Vec::from(tail.lines.clone())
+                tail.kept.lines()
             };
             then(lines);
         })?;
@@ -66,27 +119,34 @@ impl StderrTail {
         self.0.lock().unwrap().closed
     }
 
-    /// The last lines read so far, oldest first.
+    /// The kept lines of those read so far, oldest first.
     pub fn lines(&self) -> Vec<String> {
-        Vec::from(self.0.lock().unwrap().lines.clone())
+        self.0.lock().unwrap().kept.lines()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::StderrTail;
+    use super::{Keep, StderrTail};
     use std::sync::mpsc;
     use std::time::Duration;
 
     fn follow(text: &'static str, keep: usize) -> (StderrTail, Vec<String>) {
-        follow_bytes(text.as_bytes(), keep)
+        follow_bytes(text.as_bytes(), Keep::Last(keep))
     }
 
-    fn follow_bytes(text: &'static [u8], keep: usize) -> (StderrTail, Vec<String>) {
+    fn follow_bytes(text: &'static [u8], keep: Keep) -> (StderrTail, Vec<String>) {
         let (tx, rx) = mpsc::channel();
-        let tail = StderrTail::follow(text, "test-tail".into(), "test: ", keep, move |lines| {
-            tx.send(lines).unwrap();
-        })
+        let tail = StderrTail::follow(
+            text,
+            "test-tail".into(),
+            "test: ",
+            keep,
+            |_| {},
+            move |lines| {
+                tx.send(lines).unwrap();
+            },
+        )
         .unwrap();
         let lines = rx.recv_timeout(Duration::from_secs(5)).expect("`then` ran once the stream closed");
         (tail, lines)
@@ -108,8 +168,30 @@ mod tests {
 
     #[test]
     fn a_line_that_isnt_utf_8_doesnt_end_the_reading() {
-        let (_, lines) = follow_bytes(b"one\r\ncaf\xe9\n\nfour\n", 5);
+        let (_, lines) = follow_bytes(b"one\r\ncaf\xe9\n\nfour\n", Keep::Last(5));
         assert_eq!(lines, ["one", "caf\u{fffd}", "", "four"]);
+    }
+
+    #[test]
+    fn whole_output_is_kept_until_it_is_too_long() {
+        let text = b"one\ntwo\n\nthree\nfour\nfive\nsix\n";
+        let (_, lines) = follow_bytes(text, Keep::Whole(1000));
+        assert_eq!(lines, ["one", "two", "", "three", "four", "five", "six"]);
+        // Ten bytes at each end: "one two" and the empty line, "five six".
+        let (_, lines) = follow_bytes(text, Keep::Whole(20));
+        assert_eq!(lines, ["one", "two", "", "[… 2 lines left out …]", "five", "six"]);
+        // One line longer than all there's room for.
+        let (_, lines) = follow_bytes(b"one\na very long line indeed\n", Keep::Whole(10));
+        assert_eq!(lines, ["one", "[… 1 lines left out …]"]);
+    }
+
+    #[test]
+    fn each_line_is_passed_on_as_it_is_read() {
+        let (tx, rx) = mpsc::channel();
+        let each = move |line: &str| tx.send(line.to_owned()).unwrap();
+        StderrTail::follow(&b"one\ntwo\n"[..], "test-each".into(), "test: ", Keep::Last(0), each, drop)
+            .unwrap();
+        assert_eq!(rx.iter().collect::<Vec<_>>(), ["one", "two"]);
     }
 
     #[test]

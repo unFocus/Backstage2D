@@ -9,7 +9,7 @@
 
 use crate::game_build::BuiltGame;
 use crate::process_tree;
-use crate::stderr_tail::StderrTail;
+use crate::stderr_tail::{Keep, StderrTail};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -111,7 +111,14 @@ impl Player {
         let run = NEXT_RUN.fetch_add(1, Ordering::Relaxed);
         let state = Arc::new(Run { child: Mutex::new(Some(child)), is_game });
         let watched = state.clone();
-        let tail = StderrTail::follow(stderr, format!("player-{run}"), "player: ", TAIL_LINES, |_| {})?;
+        let tail = StderrTail::follow(
+            stderr,
+            format!("player-{run}"),
+            "player: ",
+            Keep::Last(TAIL_LINES),
+            |_| {},
+            drop,
+        )?;
         std::thread::Builder::new().name(format!("player-{run}-exit")).spawn(move || {
             let status = reap(&watched);
             // Its last lines may still be on their way. But something it

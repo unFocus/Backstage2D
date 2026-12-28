@@ -3,7 +3,7 @@
 
 mod common;
 
-use backstage_tools::game_build::{BuiltGame, GameBuilds, find_cargo};
+use backstage_tools::game_build::{BuildEvent, BuiltGame, GameBuilds, find_cargo};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
@@ -31,9 +31,12 @@ fn start_with(
     (dir, target): &(PathBuf, PathBuf),
 ) -> (u64, Receiver<Built>) {
     let (tx, rx) = channel();
-    let build =
-        builds.start(cargo, dir, target, move |build, result| drop(tx.send((build, result)))).unwrap();
-    (build, rx)
+    let ended = move |build, event| {
+        if let BuildEvent::Ended(result) = event {
+            drop(tx.send((build, result)));
+        }
+    };
+    (builds.start(cargo, dir, target, ended).unwrap(), rx)
 }
 
 #[test]
@@ -75,12 +78,37 @@ fn a_compile_error_is_reported() {
     assert!(!why.contains('\x1b'), "colour codes: {why:?}");
 }
 
-/// The build script would run for a minute; stopping the build stops it.
-/// It's watched by what it writes, not by its process: in a container
-/// where nothing reaps orphans, a killed one stays as a zombie.
+/// The first error matters most, and a tail would lose it.
 #[test]
-fn a_replaced_build_stops_and_says_nothing() {
-    let slow = project("slow", "fn main() {}");
+fn a_long_report_is_whole() {
+    let calls: String = (0..40).map(|i| format!("    no_such_function_{i}();\n")).collect();
+    let project = project("fails-at-length", &format!("fn main() {{\n{calls}}}\n"));
+    let mut builds = GameBuilds::default();
+    let (_, rx) = start(&mut builds, &project);
+    let why = rx.recv_timeout(TIMEOUT).unwrap().1.unwrap_err();
+    assert!(why.lines().count() > 100, "{why}");
+    for i in 0..40 {
+        assert!(why.contains(&format!("no_such_function_{i}`")), "no error {i}:\n{why}");
+    }
+}
+
+#[test]
+fn a_build_says_what_it_compiles() {
+    let (dir, target) = project("progress", "fn main() {}");
+    let mut builds = GameBuilds::default();
+    let (tx, rx) = channel();
+    let cargo = Path::new(env!("CARGO"));
+    let build =
+        builds.start(cargo, &dir, &target, move |build, event| drop(tx.send((build, event)))).unwrap();
+    assert_eq!(rx.recv_timeout(TIMEOUT).unwrap(), (build, BuildEvent::Compiling("tiny_game".into())));
+    assert!(matches!(rx.recv_timeout(TIMEOUT).unwrap(), (_, BuildEvent::Ended(Ok(_)))));
+}
+
+/// A project whose build script would run for a minute, and the file it
+/// keeps writing to. It's watched by what it writes, not by its process: in
+/// a container where nothing reaps orphans, a killed one stays as a zombie.
+fn slow_project(name: &str) -> ((PathBuf, PathBuf), PathBuf) {
+    let slow = project(name, "fn main() {}");
     let beats = slow.0.join("beats");
     std::fs::write(
         slow.0.join("build.rs"),
@@ -94,24 +122,54 @@ fn a_replaced_build_stops_and_says_nothing() {
         }",
     )
     .unwrap();
-    let written = || std::fs::metadata(&beats).map_or(0, |m| m.len());
-    let mut builds = GameBuilds::default();
-    let (first, stopped) = start(&mut builds, &slow);
+    (slow, beats)
+}
+
+fn written(beats: &Path) -> u64 {
+    std::fs::metadata(beats).map_or(0, |m| m.len())
+}
+
+fn wait_for_the_build_script(beats: &Path) {
     let started = Instant::now();
-    while written() == 0 {
+    while written(beats) == 0 {
         assert!(started.elapsed() < TIMEOUT, "the build script never ran");
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+fn assert_the_build_script_stopped(beats: &Path) {
+    // It may take a moment to die. Then nothing more is written.
+    std::thread::sleep(Duration::from_secs(1));
+    let before = written(beats);
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(written(beats), before, "the build script still runs");
+}
+
+#[test]
+fn stopping_a_build_stops_what_it_runs() {
+    let (slow, beats) = slow_project("stopped");
+    let mut builds = GameBuilds::default();
+    let (build, rx) = start(&mut builds, &slow);
+    wait_for_the_build_script(&beats);
+    builds.stop();
+    assert_eq!(builds.current(), None);
+    assert!(!builds.finish(build));
+    assert_the_build_script_stopped(&beats);
+    assert!(rx.recv_timeout(TIMEOUT).is_err(), "a stopped build says nothing of its end");
+}
+
+#[test]
+fn a_replaced_build_stops_and_says_nothing() {
+    let (slow, beats) = slow_project("slow");
+    let mut builds = GameBuilds::default();
+    let (first, stopped) = start(&mut builds, &slow);
+    wait_for_the_build_script(&beats);
 
     let (second, rx) = start(&mut builds, &project("replaces", "fn main() {}"));
     assert!(!builds.finish(first), "a late result of the first is ignored");
     assert_eq!(builds.current(), Some(second));
     rx.recv_timeout(TIMEOUT).unwrap().1.unwrap();
-    // It may take a moment to die. Then nothing more is written.
-    std::thread::sleep(Duration::from_secs(1));
-    let before = written();
-    std::thread::sleep(Duration::from_secs(1));
-    assert_eq!(written(), before, "the build script still runs");
+    assert_the_build_script_stopped(&beats);
     assert!(stopped.recv_timeout(TIMEOUT).is_err(), "a stopped build says nothing");
 }
 

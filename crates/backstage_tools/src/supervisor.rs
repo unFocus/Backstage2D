@@ -3,7 +3,7 @@
 //! Each start is a new *session*. Events from older sessions are tagged with
 //! their session number so the UI can ignore them after a restart.
 
-use crate::stderr_tail::StderrTail;
+use crate::stderr_tail::{Keep, StderrTail};
 use backstage_core::{CompId, NodeId};
 use backstage_edit::Entry;
 use backstage_protocol::{
@@ -146,7 +146,14 @@ impl Supervisor {
             .map_err(|e| crate::cli::spawn_error(&self.stage_binary, "backstage_stage", e))?;
         let stage_pid = child.id();
         let stderr = child.stderr.take().expect("stderr is piped");
-        let stderr = StderrTail::follow(stderr, format!("stage-stderr-{session}"), "", STDERR_LINES, drop)?;
+        let stderr = StderrTail::follow(
+            stderr,
+            format!("stage-stderr-{session}"),
+            "",
+            Keep::Last(STDERR_LINES),
+            |_| {},
+            drop,
+        )?;
         self.child = Some(child);
 
         let writer = self.writer.clone();

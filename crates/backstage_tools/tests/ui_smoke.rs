@@ -265,14 +265,8 @@ fn play_builds_and_runs_the_projects_own_code() {
         eprintln!("skipping: cage is not installed");
         return;
     }
-    common::stage_binary();
-    common::player_binary();
-    let state = std::env::temp_dir().join(format!("backstage-ui-play-code-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&state);
-    let project_dir = state.join("code.bs2d");
-    backstage_core::save(&backstage_core::sample::bounce(), &project_dir).unwrap();
-    common::write_tiny_game(
-        &project_dir,
+    let (state, project_dir, shots) = code_project(
+        "play-code",
         r#"fn main() {
             let movie = std::env::args().nth(1).unwrap();
             assert!(std::path::Path::new("project.ron").exists(), "not in the project's folder");
@@ -280,13 +274,6 @@ fn play_builds_and_runs_the_projects_own_code() {
             std::thread::sleep(std::time::Duration::from_secs(60));
         }"#,
     );
-    // The user said yes before: a smoke run can't answer the dialog.
-    Trust::at(private_dir(&state, "config").join("backstage2d/trusted_projects.ron"))
-        .set(&project_dir, true)
-        .unwrap();
-    let shots = Path::new(env!("CARGO_TARGET_TMPDIR")).join("ui-play-code-shots");
-    let _ = std::fs::remove_dir_all(&shots);
-    std::fs::create_dir_all(&shots).unwrap();
 
     let cache = state.join("cache");
     let (passed, log) = run_editor_with_env(
@@ -308,6 +295,89 @@ fn play_builds_and_runs_the_projects_own_code() {
     }
     assert!(!log.contains("backstage_player: using"), "the plain player ran:\n{log}");
     assert!(!in_project, "built inside the project");
+}
+
+/// What a build shows: the strip, whose Stop is clicked, then the window
+/// with every error of code that doesn't compile, copied whole.
+#[test]
+#[ignore = "needs cage; run with --ignored"]
+fn a_build_can_be_stopped_and_its_errors_copied() {
+    if Command::new("cage").arg("-v").output().is_err() {
+        eprintln!("skipping: cage is not installed");
+        return;
+    }
+    let (state, project_dir, shots) = code_project("build", &{
+        let calls: String = (0..40).map(|i| format!("    no_such_function_{i}();\n")).collect();
+        format!("fn main() {{\n{calls}}}\n")
+    });
+    // Slow the first time only: that build is the one to stop.
+    std::fs::write(
+        project_dir.join("build.rs"),
+        r#"fn main() {
+            if !std::path::Path::new("built-before").exists() {
+                std::fs::write("built-before", "").unwrap();
+                std::thread::sleep(std::time::Duration::from_secs(8));
+            }
+            // The window scrolls past these to the first error.
+            for i in 0..60 {
+                println!("cargo::warning=nothing to worry about ({i})");
+            }
+        }"#,
+    )
+    .unwrap();
+    let cache = state.join("cache");
+    let env = [("XDG_CACHE_HOME", cache.to_str().unwrap()), ("CARGO_NET_OFFLINE", "true")];
+    let (passed, log) = run_editor_with_env("build", &state, &project_dir, &shots, &env);
+    let _ = std::fs::remove_dir_all(&state);
+    assert!(passed, "build smoke test failed:\n{log}");
+    for step in [
+        "smoke: the build stopped, playing again",
+        "smoke: the errors are shown, copying them",
+        "smoke: the errors were copied whole, passed",
+    ] {
+        assert!(log.contains(step), "no {step:?}:\n{log}");
+    }
+}
+
+/// Without cargo, Play says that Rust is missing.
+#[test]
+#[ignore = "needs cage; run with --ignored"]
+fn play_says_when_rust_is_missing() {
+    // Only the folders of `PATH` without cargo.
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let dirs: Vec<_> = std::env::split_paths(&path).filter(|dir| !dir.join("cargo").exists()).collect();
+    if !["cage", "timeout"].iter().all(|tool| dirs.iter().any(|dir| dir.join(tool).exists())) {
+        eprintln!("skipping: cage is not installed, or only beside cargo");
+        return;
+    }
+    let path = std::env::join_paths(dirs).unwrap();
+    let (state, project_dir, shots) = code_project("no-rust", "fn main() {}");
+    let no_home = state.join("no-cargo-home");
+    let env = [("PATH", path.to_str().unwrap()), ("CARGO_HOME", no_home.to_str().unwrap())];
+    let (passed, log) = run_editor_with_env("norust", &state, &project_dir, &shots, &env);
+    let _ = std::fs::remove_dir_all(&state);
+    assert!(passed, "missing Rust smoke test failed:\n{log}");
+    assert!(log.contains("smoke: told that Rust is missing, passed"), "not told:\n{log}");
+}
+
+/// A trusted project with `main` as its game code, for the UI test `name`:
+/// its scratch folder, its own folder, and one for screenshots.
+fn code_project(name: &str, main: &str) -> (PathBuf, PathBuf, PathBuf) {
+    common::stage_binary();
+    common::player_binary();
+    let state = std::env::temp_dir().join(format!("backstage-ui-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&state);
+    let project_dir = state.join("code.bs2d");
+    backstage_core::save(&backstage_core::sample::bounce(), &project_dir).unwrap();
+    common::write_tiny_game(&project_dir, main);
+    // The user said yes before: a smoke run can't answer the dialog.
+    Trust::at(private_dir(&state, "config").join("backstage2d/trusted_projects.ron"))
+        .set(&project_dir, true)
+        .unwrap();
+    let shots = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("ui-{name}-shots"));
+    let _ = std::fs::remove_dir_all(&shots);
+    std::fs::create_dir_all(&shots).unwrap();
+    (state, project_dir, shots)
 }
 
 #[test]
