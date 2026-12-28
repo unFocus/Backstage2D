@@ -411,7 +411,6 @@ fn play_says_when_rust_is_missing() {
 /// A double-click on a code file in the Library starts the code editor from
 /// the preferences, here a stand-in that writes down what it's told. The
 /// folder's name has a space.
-#[cfg(unix)]
 #[test]
 #[ignore = "needs cage; run with --ignored"]
 fn code_opens_in_the_chosen_code_editor() {
