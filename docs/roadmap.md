@@ -845,9 +845,10 @@ to run game code. In order, each planned on its own:
     is saved first.
   - [ ] **`src` in the Library, and an editor for its files** (EP-33): enough
     for a quick change, with a way to open the file in another editor.
-  - [ ] **What a coding agent needs** in the project folder: a guide to the
-    engine API, and a generated list of the names code can use (scenes,
-    instances, clips, clocks, sounds, actions). It flags names used twice in
+  - [x] **What a coding agent needs** in the project folder (PB-15): a guide
+    to the engine API (`AGENTS.md`, from `games/starter/guide.md`), and a
+    generated list of the names code can use (`NAMES.md`: scenes, instances,
+    clips, clocks, sounds, actions). It flags names used twice in
     a composition, since `Cx::find` sees only the first. The code is regular
     Rust, with no subset imposed.
   - [ ] **Publish makes a game that runs,** on the platform it was

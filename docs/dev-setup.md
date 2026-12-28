@@ -212,6 +212,8 @@ Its `Cargo.toml` names the engine by the path of the checkout the editor was
 built from. `BACKSTAGE_ENGINE_REV=<commit>`, set when building the editor, makes
 that a commit on GitHub instead, for an editor that goes to other machines;
 `scripts/bundle-windows.ps1` sets it to the checkout's commit, which must be pushed.
+It also leaves a guide for coding agents (`AGENTS.md`, from
+`games/starter/guide.md`), and each save writes the names code can use to `NAMES.md`.
 
 The editor sends the project to the stage every time the stage (re)starts.
 A project that fails to load at startup is shown in a banner, and no stage

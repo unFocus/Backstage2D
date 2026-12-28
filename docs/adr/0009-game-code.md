@@ -168,6 +168,12 @@ the addendum first put the manifest and the code in `scripts/`.) Rejected:
   `Cargo.lock` begins as the engine's, so a game gets the versions of
   everything else that we test with. Publishing the crates, or vendoring them
   in the bundle, can still replace the git dependency.
+- **The editor writes a list of names, not Rust constants** (decided
+  2026-12-28): `NAMES.md`, from the project as last saved. A generated module
+  would catch a wrong name when compiling, but every rename in the editor
+  would then break the build, and code would mix with files that aren't
+  its author's. The guide for agents is written once, and is the user's
+  from then on.
 
 Still open:
 - What the script editor (EP-33) is built on. Leaning to GtkSourceView

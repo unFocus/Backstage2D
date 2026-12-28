@@ -7,6 +7,8 @@
 //! the project and marks the recovery log as saved. See
 //! `docs/adr/0004-commands-and-document-authority.md`.
 
+use crate::game_build::has_code;
+use crate::names;
 use crate::project_code::{CodeCopy, CopyCodeError};
 use crate::recovery::{self, Recovery, RecoveryMeta};
 use backstage_core::{AssetFiles, EditorPrefs, Project, SaveError};
@@ -277,6 +279,7 @@ impl WorkingCopy {
         code.keep();
         self.path = Some(dir.to_owned());
         self.saved = self.doc.project().clone();
+        self.write_names();
         let meta = RecoveryMeta { source: self.path.clone(), saved_seq: self.doc.seq() };
         if let Some(recovery) = &self.recovery
             && let Err(e) = kept.and_then(|()| recovery.write_meta(&meta))
@@ -285,6 +288,16 @@ impl WorkingCopy {
             return Err(SaveToError::AutosaveFailed(e));
         }
         Ok(())
+    }
+
+    /// Writes the names game code can use beside the project as saved, if it
+    /// has code. They're only for reading, so failing isn't the save's.
+    pub fn write_names(&self) {
+        if let Some(dir) = self.path().filter(|dir| has_code(dir))
+            && let Err(e) = names::write(dir, &self.saved)
+        {
+            eprintln!("writing {}: {e}", dir.join(names::NAMES_FILE).display());
+        }
     }
 
     /// Keeps for recovery the bytes of the base's assets that a save now
@@ -734,12 +747,15 @@ mod tests {
         fs::write(opened.join("src/main.rs"), "two").unwrap();
         copy.save_to(&opened).unwrap();
         assert_eq!(fs::read_to_string(opened.join("src/main.rs")).unwrap(), "two");
+        let names = |dir: &Path| fs::read_to_string(dir.join(names::NAMES_FILE)).unwrap();
+        assert!(names(&opened).contains("\"free ball\""));
 
         let target = root.join("copy.bs2d");
         copy.save_to(&target).unwrap();
         assert_eq!(fs::read_to_string(target.join("src/main.rs")).unwrap(), "two");
         assert_eq!(fs::read_to_string(target.join("Cargo.toml")).unwrap(), "[package]");
         assert_eq!(fs::read_to_string(target.join("levels.json")).unwrap(), "[]");
+        assert_eq!(names(&target), names(&opened));
         copy.save_to(&target).unwrap();
 
         // Onto a project with code of its own: refused, and nothing changes.
