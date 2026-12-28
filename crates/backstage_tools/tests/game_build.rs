@@ -3,12 +3,12 @@
 
 mod common;
 
-use backstage_tools::game_build::GameBuilds;
+use backstage_tools::game_build::{BuiltGame, GameBuilds, find_cargo};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-type Built = (u64, Result<PathBuf, String>);
+type Built = (u64, Result<BuiltGame, String>);
 
 const TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -21,11 +21,18 @@ fn project(name: &str, main: &str) -> (PathBuf, PathBuf) {
     (dir, root.join("cache"))
 }
 
-fn start(builds: &mut GameBuilds, (dir, target): &(PathBuf, PathBuf)) -> (u64, Receiver<Built>) {
+fn start(builds: &mut GameBuilds, project: &(PathBuf, PathBuf)) -> (u64, Receiver<Built>) {
+    start_with(Path::new(env!("CARGO")), builds, project)
+}
+
+fn start_with(
+    cargo: &Path,
+    builds: &mut GameBuilds,
+    (dir, target): &(PathBuf, PathBuf),
+) -> (u64, Receiver<Built>) {
     let (tx, rx) = channel();
-    let build = builds
-        .start(Path::new(env!("CARGO")), dir, target, move |build, result| drop(tx.send((build, result))))
-        .unwrap();
+    let build =
+        builds.start(cargo, dir, target, move |build, result| drop(tx.send((build, result)))).unwrap();
     (build, rx)
 }
 
@@ -38,10 +45,10 @@ fn a_build_gives_the_program_and_stays_out_of_the_project() {
         let (build, rx) = start(&mut builds, &project);
         let (built, result) = rx.recv_timeout(TIMEOUT).unwrap();
         assert_eq!(built, build);
-        let program = result.unwrap();
-        assert!(program.starts_with(&project.1), "{}", program.display());
+        let game = result.unwrap();
+        assert!(game.program.starts_with(&project.1), "{}", game.program.display());
         assert!(!project.0.join("target").exists());
-        let output = std::process::Command::new(program).output().unwrap();
+        let output = game.command().output().unwrap();
         assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "it runs");
         assert!(builds.finish(build));
         assert!(!builds.finish(build), "only once");
@@ -97,4 +104,55 @@ fn a_replaced_build_stops_and_says_nothing() {
     std::thread::sleep(Duration::from_secs(1));
     assert_eq!(written(), before, "the build script still runs");
     assert!(stopped.recv_timeout(TIMEOUT).is_err(), "a stopped build says nothing");
+}
+
+/// As a crate that bundles an SDK does.
+#[cfg(unix)]
+#[test]
+fn a_game_finds_the_shared_library_its_build_script_made() {
+    let project = project(
+        "library",
+        "unsafe extern \"C\" { fn lives() -> i32; }
+        fn main() { println!(\"{} lives\", unsafe { lives() }); }",
+    );
+    std::fs::write(
+        project.0.join("lives.rs"),
+        "#[unsafe(no_mangle)] pub extern \"C\" fn lives() -> i32 { 3 }",
+    )
+    .unwrap();
+    std::fs::write(
+        project.0.join("build.rs"),
+        "fn main() {
+            let out = std::env::var(\"OUT_DIR\").unwrap();
+            let args = [\"--edition=2024\", \"--crate-type=cdylib\", \"lives.rs\", \"--out-dir\", &out];
+            let rustc = std::env::var(\"RUSTC\").unwrap();
+            assert!(std::process::Command::new(rustc).args(args).status().unwrap().success());
+            println!(\"cargo:rustc-link-search=native={out}\");
+            println!(\"cargo:rustc-link-lib=dylib=lives\");
+        }",
+    )
+    .unwrap();
+    let mut builds = GameBuilds::default();
+    let (_, rx) = start(&mut builds, &project);
+    let game = rx.recv_timeout(TIMEOUT).unwrap().1.unwrap();
+    let output = game.command().output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "3 lives\n", "{output:?}");
+}
+
+/// This test runs under cargo, as an editor started by `cargo run` does.
+#[test]
+fn the_projects_own_toolchain_is_used() {
+    let cargo = find_cargo().unwrap();
+    let rustup = cargo.with_file_name(format!("rustup{}", std::env::consts::EXE_SUFFIX));
+    if !rustup.is_file() {
+        eprintln!("skipping: {} isn't rustup's", cargo.display());
+        return;
+    }
+    let project = project("toolchain", "fn main() {}");
+    std::fs::write(project.0.join("rust-toolchain.toml"), "[toolchain]\nchannel = \"no-such-toolchain\"\n")
+        .unwrap();
+    let mut builds = GameBuilds::default();
+    let (_, rx) = start_with(&cargo, &mut builds, &project);
+    let why = rx.recv_timeout(TIMEOUT).unwrap().1.unwrap_err();
+    assert!(why.contains("no-such-toolchain"), "{why}");
 }

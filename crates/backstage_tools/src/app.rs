@@ -4,7 +4,7 @@ use crate::animation_menu::AnimationAsk;
 use crate::arrange::{self, Arrange, Clipboard};
 use crate::context_menu::{self, Do};
 use crate::delete_key::DeleteKey;
-use crate::game_build::{self, GameBuilds};
+use crate::game_build::{self, BuiltGame, GameBuilds};
 use crate::health::{AfterExit, StageHealth};
 use crate::import;
 use crate::imports::{Imports, ImportsModel, ImportsMsg};
@@ -462,10 +462,10 @@ pub enum AppMsg {
     /// The user lets Play build and run the code of the project in this
     /// folder.
     TrustCode(PathBuf),
-    /// Play's build of the game ended: its program, or why it failed.
+    /// Play's build of the game ended: the game, or why it failed.
     GameBuilt {
         build: u64,
-        result: Result<PathBuf, String>,
+        result: Result<BuiltGame, String>,
     },
     /// A player that Play started exited.
     Player {
@@ -2866,7 +2866,7 @@ impl App {
         }
     }
 
-    fn game_built(&mut self, build: u64, result: Result<PathBuf, String>, sender: &ComponentSender<Self>) {
+    fn game_built(&mut self, build: u64, result: Result<BuiltGame, String>, sender: &ComponentSender<Self>) {
         if !self.builds.finish(build) {
             return; // Stopped or replaced.
         }
@@ -2888,7 +2888,7 @@ impl App {
     }
 
     /// Starts `game`, or the plain player, on `movie`.
-    fn start_player(&mut self, game: Option<&Path>, movie: &Path, sender: &ComponentSender<Self>) {
+    fn start_player(&mut self, game: Option<&BuiltGame>, movie: &Path, sender: &ComponentSender<Self>) {
         let Some(copy) = self.document.copy() else { return };
         let project = copy.document().project();
         let name = copy.display_name();

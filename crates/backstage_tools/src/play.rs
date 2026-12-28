@@ -7,6 +7,7 @@
 //!
 //! Game code runs here, never in the editing stage (ADR 0008).
 
+use crate::game_build::BuiltGame;
 use crate::stderr_tail::StderrTail;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -73,18 +74,18 @@ impl Player {
     /// [`start`](Self::start), with a project's own game (the player with
     /// its code built in) in place of the player. It runs in the project's
     /// `folder`, as `cargo run` there does, so relative paths mean the same.
-    /// `game` and `movie` must be absolute.
+    /// `movie` must be absolute.
     pub fn start_game(
         &mut self,
-        game: &Path,
+        game: &BuiltGame,
         folder: &Path,
         movie: &Path,
         emit: impl FnOnce(u64, PlayerEvent) + Send + 'static,
     ) -> io::Result<u64> {
-        let mut command = Command::new(game);
+        let mut command = game.command();
         command.current_dir(folder);
         self.run(command, movie, emit)
-            .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", game.display())))
+            .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", game.program.display())))
     }
 
     fn run(

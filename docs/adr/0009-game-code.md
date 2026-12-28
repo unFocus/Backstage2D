@@ -137,8 +137,9 @@ the addendum first put the manifest and the code in `scripts/`.) Rejected:
   and what the save writes itself. Code can need any file there (a helper
   crate, data it includes), and a list of what to copy would leave some out
   without a word (decided 2026-12-28). The cost: stray files go along too,
-  large ones and secrets included. Save As refuses a folder that already has
-  code, and never writes over another file there, so two projects never mix.
+  large ones and secrets included. Code is saved only to a new or empty
+  folder, and nothing is saved over a project with code: cargo finds files by
+  where they are, so what was there could become part of a trusted project.
 - **The editor builds into a cache folder** outside the project, because
   Rust's build output can run to gigabytes.
   Running `cargo` by hand in the project still makes a `target/` there.

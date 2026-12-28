@@ -41,9 +41,11 @@ pub fn target_dir(cache_dir: &Path, project: &Path) -> PathBuf {
     cache_dir.join("games").join(format!("{:016x}", hash.finish()))
 }
 
-/// The user's `cargo`: `$CARGO` (set when cargo started the editor), else
-/// the first on `PATH`, else rustup's in `$CARGO_HOME/bin` or `~/.cargo/bin`
-/// (an editor started from the desktop often lacks the shell's `PATH`).
+/// The user's `cargo`: the first on `PATH`, else rustup's in
+/// `$CARGO_HOME/bin` or `~/.cargo/bin` (an editor started from the desktop
+/// often lacks the shell's `PATH`), else `$CARGO`. That's set when cargo
+/// started the editor, to one toolchain's own cargo, which unlike rustup's
+/// doesn't look at the project's `rust-toolchain.toml`: so it comes last.
 pub fn find_cargo() -> Option<PathBuf> {
     let var = |name| std::env::var_os(name).filter(|v| !v.is_empty());
     let home = var("CARGO_HOME").map(PathBuf::from).or_else(|| Some(std::env::home_dir()?.join(".cargo")));
@@ -53,25 +55,85 @@ pub fn find_cargo() -> Option<PathBuf> {
 fn find_cargo_in(cargo: Option<&OsStr>, path: Option<&OsStr>, cargo_home: Option<&Path>) -> Option<PathBuf> {
     let name = format!("cargo{}", std::env::consts::EXE_SUFFIX);
     let on_path = path.into_iter().flat_map(std::env::split_paths).filter(|dir| dir.is_absolute());
-    cargo
-        .map(PathBuf::from)
-        .into_iter()
-        .chain(on_path.map(|dir| dir.join(&name)))
+    on_path
+        .map(|dir| dir.join(&name))
         .chain(cargo_home.map(|dir| dir.join("bin").join(&name)))
+        .chain(cargo.map(PathBuf::from))
         .find(|file| file.is_file())
 }
 
-/// The one program a build made, from cargo's JSON messages.
-fn built_program(messages: &str) -> Result<PathBuf, String> {
-    let mut programs: Vec<PathBuf> = messages
-        .lines()
-        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-        .filter(|m| m["reason"] == "compiler-artifact")
-        .filter(|m| m["target"]["kind"].as_array().is_some_and(|kinds| kinds.iter().any(|k| k == "bin")))
-        .filter_map(|m| m["executable"].as_str().map(PathBuf::from))
-        .collect();
+/// A project's own game, built.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuiltGame {
+    pub program: PathBuf,
+    /// Folders with shared libraries it may need, made by the build.
+    libraries: Vec<PathBuf>,
+}
+
+/// The variable the system finds shared libraries by.
+const LIBRARY_PATH: &str = if cfg!(windows) {
+    "PATH"
+} else if cfg!(target_os = "macos") {
+    "DYLD_FALLBACK_LIBRARY_PATH"
+} else {
+    "LD_LIBRARY_PATH"
+};
+
+impl BuiltGame {
+    /// A command that runs it, finding the shared libraries its build made
+    /// as it does under `cargo run`.
+    pub fn command(&self) -> Command {
+        let mut command = Command::new(&self.program);
+        let mut paths = self.libraries.clone();
+        match std::env::var_os(LIBRARY_PATH).filter(|v| !v.is_empty()) {
+            Some(own) => paths.extend(std::env::split_paths(&own)),
+            // What macOS looks in when it's unset.
+            None if cfg!(target_os = "macos") => {
+                paths.extend(std::env::home_dir().map(|home| home.join("lib")));
+                paths.extend(["/usr/local/lib".into(), "/usr/lib".into()]);
+            }
+            None => {}
+        }
+        if let Ok(paths) = std::env::join_paths(paths) {
+            command.env(LIBRARY_PATH, paths);
+        }
+        command
+    }
+}
+
+/// The one game a build into `target` made, from cargo's JSON messages.
+fn built_game(messages: &str, target: &Path) -> Result<BuiltGame, String> {
+    let mut programs = Vec::new();
+    let mut libraries = Vec::new();
+    for message in messages.lines().filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok()) {
+        if message["reason"] == "compiler-artifact" {
+            let is_program =
+                message["target"]["kind"].as_array().is_some_and(|kinds| kinds.iter().any(|k| k == "bin"));
+            programs.extend(message["executable"].as_str().filter(|_| is_program).map(PathBuf::from));
+        } else if message["reason"] == "build-script-executed" {
+            // Folders to link from, as `KIND=PATH` or `PATH`. Like cargo,
+            // only those in the build folder: the system knows its own.
+            let linked = message["linked_paths"].as_array().into_iter().flatten().filter_map(|p| p.as_str());
+            let dirs = linked.map(|path| match path.split_once('=') {
+                Some(("native" | "dependency" | "crate" | "framework" | "all", path)) => Path::new(path),
+                _ => Path::new(path),
+            });
+            for dir in dirs.filter(|dir| dir.starts_with(target)) {
+                if !libraries.iter().any(|known| known == dir) {
+                    libraries.push(dir.to_owned());
+                }
+            }
+        }
+    }
     match programs.len() {
-        1 => Ok(programs.remove(0)),
+        1 => {
+            let program = programs.remove(0);
+            // Where cargo puts the shared libraries it builds itself.
+            if let Some(dir) = program.parent() {
+                libraries.extend([dir.join("deps"), dir.to_owned()]);
+            }
+            Ok(BuiltGame { program, libraries })
+        }
         0 => Err("The project's code has no program to run: it needs a src/main.rs.".into()),
         n => {
             let names: Vec<_> =
@@ -109,14 +171,14 @@ impl GameBuilds {
 
     /// Stops any running build and builds the project in `project` with
     /// `cargo`, into `target`. `emit` is called from a background thread
-    /// with the build's number and the program it made, or why it failed.
+    /// with the build's number and the game it made, or why it failed.
     /// It isn't called for a build that was stopped.
     pub fn start(
         &mut self,
         cargo: &Path,
         project: &Path,
         target: &Path,
-        emit: impl FnOnce(u64, Result<PathBuf, String>) + Send + 'static,
+        emit: impl FnOnce(u64, Result<BuiltGame, String>) + Send + 'static,
     ) -> io::Result<u64> {
         self.stop();
         let mut command = Command::new(cargo);
@@ -130,6 +192,11 @@ impl GameBuilds {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        // Set, with `CARGO`, when cargo started the editor: its toolchain
+        // would win over the project's own choice.
+        if std::env::var_os("CARGO").is_some() {
+            command.env_remove("RUSTUP_TOOLCHAIN");
+        }
         // A group of its own, so stopping it stops its compilers too.
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
@@ -137,6 +204,7 @@ impl GameBuilds {
             command.spawn().map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", cargo.display())))?;
         let mut stdout = child.stdout.take().expect("stdout is piped");
         let stderr = child.stderr.take().expect("stderr is piped");
+        let target = target.to_owned();
         let build = NEXT_BUILD.fetch_add(1, Ordering::Relaxed);
         let run = Arc::new(Run { child: Mutex::new(Some(child)) });
         self.current = Some((build, run.clone()));
@@ -162,7 +230,7 @@ impl GameBuilds {
                 std::thread::sleep(Duration::from_millis(10));
             };
             let result = match status {
-                Ok(status) if status.success() => built_program(&messages),
+                Ok(status) if status.success() => built_game(&messages, &target),
                 Ok(status) => Err(failure(status, &tail)),
                 Err(e) => Err(format!("Could not wait for cargo: {e}")),
             };
@@ -221,16 +289,24 @@ mod tests {
             artifact("custom-build", "build-script-build", "null"),
             "not json".into(),
             artifact("bin", "game", r#""/cache/debug/game""#),
+            r#"{"reason":"build-script-executed","linked_paths":["native=/cache/out","/cache/all","native=/cache/out","native=/usr/lib"]}"#.into(),
             r#"{"reason":"build-finished","success":true}"#.into(),
         ];
-        assert_eq!(built_program(&messages.join("\n")), Ok("/cache/debug/game".into()));
+        let game = built_game(&messages.join("\n"), Path::new("/cache")).unwrap();
+        assert_eq!(game.program, Path::new("/cache/debug/game"));
+        let libraries = ["/cache/out", "/cache/all", "/cache/debug/deps", "/cache/debug"];
+        assert_eq!(game.libraries, libraries.map(PathBuf::from), "not the system's own");
     }
 
     #[test]
     fn no_program_or_several_is_an_error() {
-        assert!(built_program(&artifact("lib", "game", "null")).unwrap_err().contains("src/main.rs"));
+        assert!(
+            built_game(&artifact("lib", "game", "null"), Path::new("/c"))
+                .unwrap_err()
+                .contains("src/main.rs")
+        );
         let two = [artifact("bin", "a", r#""/c/a""#), artifact("bin", "b", r#""/c/b""#)].join("\n");
-        assert!(built_program(&two).unwrap_err().contains("2 programs (a, b)"));
+        assert!(built_game(&two, Path::new("/c")).unwrap_err().contains("2 programs (a, b)"));
     }
 
     /// Exit statuses can only be made up on Unix.
@@ -260,9 +336,9 @@ mod tests {
         let find = |cargo: Option<&Path>, path: Option<&OsStr>| {
             find_cargo_in(cargo.map(Path::as_os_str), path, Some(&home))
         };
-        assert_eq!(find(Some(&given), Some(&path)), Some(given.clone()));
-        assert_eq!(find(Some(&root.join("gone")), Some(&path)), Some(on_path.clone()));
-        assert_eq!(find(None, Some(&path)), Some(on_path));
+        assert_eq!(find(Some(&given), Some(&path)), Some(on_path));
+        assert_eq!(find(Some(&given), None), Some(rustup.clone()));
+        assert_eq!(find_cargo_in(Some(given.as_os_str()), None, None), Some(given));
         assert_eq!(find(None, Some(OsStr::new("relative"))), Some(rustup.clone()));
         assert_eq!(find(None, None), Some(rustup));
         assert_eq!(find_cargo_in(None, None, None), None);

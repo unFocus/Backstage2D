@@ -194,7 +194,7 @@ such as `brick_breaker` can also be built into static web bundles with
 `scripts/build-web.sh game brick_breaker`.
 
 **Game code:** a project whose folder has a `Cargo.toml` is built with `cargo`
-(from `CARGO`, `PATH`, or `~/.cargo/bin`) when you press Play, and run in its
+(from `PATH` or `~/.cargo/bin`; the project's `rust-toolchain.toml` counts) when you press Play, and run in its
 own game. The first build compiles the engine, so it takes a while. Play asks
 once per project folder; the answers are in `trusted_projects.ron` beside
 `preferences.ron`. Builds go to `games/` in `$XDG_CACHE_HOME/backstage2d/`

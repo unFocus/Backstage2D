@@ -6,16 +6,15 @@
 //! writes itself.
 
 use crate::game_build::has_code;
+use backstage_core::CompId;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
 /// Names that make a folder one with game code, which Save As won't mix
 /// with another project's.
-const CODE: [&str; 6] = ["src", "Cargo.toml", "Cargo.lock", "build.rs", ".cargo", "rust-toolchain.toml"];
-
-/// What every save writes, besides the asset files.
-const SAVED: [&str; 2] = ["project.ron", "compositions"];
+const CODE: [&str; 7] =
+    ["src", "Cargo.toml", "Cargo.lock", "build.rs", ".cargo", "rust-toolchain.toml", "rust-toolchain"];
 
 #[derive(Debug, thiserror::Error)]
 pub enum CopyCodeError {
@@ -23,8 +22,10 @@ pub enum CopyCodeError {
         "{0} already has game code, which saving there would mix with this project's. Choose another folder."
     )]
     InTheWay(PathBuf),
-    #[error("{0} is already there, and this project has a file of that name too. Choose another folder.")]
-    FileInTheWay(PathBuf),
+    #[error(
+        "{0} isn't empty, and this project has game code, which could mix with what's there. Choose a new folder."
+    )]
+    NotEmpty(PathBuf),
     #[error("copying the project's files: {path}: {source}")]
     Io { path: PathBuf, source: io::Error },
 }
@@ -48,8 +49,10 @@ impl CodeCopy {
     /// Copies the files of the project in `from` (`None` if it was never
     /// saved) to `to`, if it has game code and they aren't the same folder.
     /// `assets` are the paths of its asset files, which the save writes.
-    /// Refuses a `to` that has code already, whether or not `from` does, and
-    /// never writes over a file.
+    /// Refuses a `to` that has code already, whether or not `from` does.
+    /// Code goes only to a new or empty folder: cargo finds files by where
+    /// they are (a `build.rs` left in a folder of the same name, say), so
+    /// what's there could become part of a project the user trusts.
     pub fn start(from: Option<&Path>, to: &Path, assets: &[&Path]) -> Result<Self, CopyCodeError> {
         let mut copy = Self { made: Vec::new() };
         if from.is_some_and(|from| same_folder(from, to)) {
@@ -59,15 +62,12 @@ impl CodeCopy {
             return Err(CopyCodeError::InTheWay(to.to_owned()));
         }
         let Some(from) = from.filter(|from| has_code(from)) else { return Ok(copy) };
+        if fs::read_dir(to).is_ok_and(|mut there| there.next().is_some()) {
+            return Err(CopyCodeError::NotEmpty(to.to_owned()));
+        }
         // Listed before anything is written: `to` may be inside `from`.
         let mut entries = Vec::new();
         list(from, Path::new(""), to, assets, &mut entries)?;
-        for entry in entries.iter().filter(|e| !e.is_dir) {
-            let target = to.join(&entry.name);
-            if fs::symlink_metadata(&target).is_ok() {
-                return Err(CopyCodeError::FileInTheWay(target));
-            }
-        }
         copy.make_dir(to)?;
         for Entry { name, is_dir } in entries {
             let target = to.join(&name);
@@ -109,12 +109,22 @@ pub fn same_folder(a: &Path, b: &Path) -> bool {
     a == b || matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
 }
 
+/// Whether every save writes the file `name`, or removes it as one of a
+/// composition that's gone: `project.ron`, and compositions by their IDs.
+/// Other files in `compositions/` are the user's.
+fn is_saved(name: &Path) -> bool {
+    let composition = name.parent() == Some(Path::new("compositions"))
+        && name.extension().is_some_and(|e| e == "ron")
+        && name.file_stem().and_then(|s| s.to_str()).is_some_and(|s| s.parse::<CompId>().is_ok());
+    composition || name == Path::new("project.ron")
+}
+
 /// Whether Save As leaves out `name` (in the project) at `path`.
 fn left_out(name: &Path, path: &Path, assets: &[&Path]) -> bool {
     let file_name = name.file_name().unwrap_or_default();
     let top_level = name.components().count() == 1;
     file_name == ".git"
-        || (top_level && SAVED.iter().any(|saved| file_name == *saved))
+        || is_saved(name)
         // Cargo marks the build folders it makes: a crate inside the project
         // may have one, while a module named `target` isn't one.
         || (file_name == "target" && path.is_dir() && (top_level || path.join("CACHEDIR.TAG").exists()))
@@ -173,7 +183,9 @@ mod tests {
         fs::write(path, text).unwrap();
     }
 
-    const COPIED: [&str; 8] = [
+    const COPIED: [&str; 10] = [
+        "compositions/levels.json",
+        "compositions/notes.ron",
         "Cargo.toml",
         "src/main.rs",
         "src/target/mod.rs",
@@ -189,7 +201,7 @@ mod tests {
         ".git/HEAD",
         "helper/.git",
         "project.ron",
-        "compositions/old.ron",
+        "compositions/comp_0000001bme001.ron",
         "assets/font.ttf",
     ];
     const ASSET: &str = "assets/font.ttf";
@@ -245,16 +257,17 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    /// Another project's `helper/build.rs` would be run with this one's
+    /// `helper/Cargo.toml`, though no file is in both.
     #[test]
-    fn no_file_is_written_over() {
-        let (root, from) = scratch("collides");
-        let to = root.join("art.bs2d");
-        write(to.join("levels.json"), "theirs");
-        assert!(
-            matches!(copy(&from, &to), Err(CopyCodeError::FileInTheWay(path)) if path.ends_with("levels.json"))
-        );
-        assert_eq!(fs::read_to_string(to.join("levels.json")).unwrap(), "theirs");
-        assert!(!to.join("src").exists());
+    fn code_goes_only_to_an_empty_folder() {
+        let (root, from) = scratch("mixes");
+        let to = root.join("other.bs2d");
+        write(to.join("helper/build.rs"), "theirs");
+        assert!(matches!(copy(&from, &to), Err(CopyCodeError::NotEmpty(_))));
+        assert_eq!(fs::read_dir(&to).unwrap().count(), 1);
+        fs::remove_dir_all(to.join("helper")).unwrap();
+        copy(&from, &to).unwrap().keep();
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -278,17 +291,19 @@ mod tests {
     }
 
     #[test]
-    fn a_save_that_fails_leaves_only_what_was_there() {
+    fn a_save_that_fails_leaves_no_code_behind() {
         let (root, from) = scratch("undone");
         let to = root.join("copy.bs2d");
         drop(copy(&from, &to).unwrap());
         assert!(!to.exists());
 
-        write(to.join("assets/theirs.txt"), "theirs");
-        drop(copy(&from, &to).unwrap());
-        assert_eq!(fs::read_dir(&to).unwrap().count(), 1);
-        assert_eq!(fs::read_to_string(to.join("assets/theirs.txt")).unwrap(), "theirs");
-        assert!(!to.join("assets/readme.txt").exists());
+        // The save got as far as its asset files.
+        let made = copy(&from, &to).unwrap();
+        write(to.join(ASSET), "saved");
+        drop(made);
+        assert!(!to.join("src").exists() && !to.join("assets/readme.txt").exists());
+        assert!(to.join(ASSET).exists(), "not the copy's to remove");
+        fs::remove_dir_all(&to).unwrap();
         copy(&from, &to).unwrap().keep();
         fs::remove_dir_all(root).unwrap();
     }
