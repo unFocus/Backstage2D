@@ -31,10 +31,14 @@ use usvg::tiny_skia_path::PathSegment as Drawn;
 const MAX_RADIUS: f64 = 1e12;
 /// The most an SVGZ file may unpack to: a small one could fill the memory.
 const MAX_UNZIPPED: u64 = 64 * 1024 * 1024;
-/// A path closed more times than this in a row is refused. Once is all that
-/// draws anything, and usvg goes a call deeper for each: a thousand
-/// overflow a small stack in a debug build, and tens of thousands any.
-const MAX_CLOSES: usize = 100;
+/// A path with more commands in a row than this that draw nothing is refused: a
+/// close after a close, or an arc too short to turn. usvg goes a call deeper for
+/// each: a thousand overflow a small stack in a debug build, and tens of
+/// thousands any.
+const MAX_EMPTY: usize = 100;
+/// An arc whose ends are closer than this, for a radius of 1, may turn by less
+/// than an `f64` can tell from nothing (about 1e-16), and then has no curves.
+const SHORTEST_ARC: f64 = 1e-12;
 
 /// An SVG read into nodes, without IDs yet.
 #[derive(Debug, Clone, PartialEq)]
@@ -121,8 +125,8 @@ pub enum ImportError {
     Parse(#[from] usvg::Error),
     #[error("an arc or radius in the file is too large to draw")]
     HugeRadius,
-    #[error("a path in the file is closed over {MAX_CLOSES} times in a row")]
-    ManyCloses,
+    #[error("a path in the file has over {MAX_EMPTY} commands in a row that draw nothing")]
+    ManyEmpty,
     #[error("the file unpacks to over {} MiB", MAX_UNZIPPED >> 20)]
     TooLarge,
     #[error("the file draws nothing")]
@@ -440,17 +444,14 @@ fn unzip(bytes: &[u8]) -> Result<Vec<u8>, ImportError> {
     if reader.limit() == 0 { Err(ImportError::TooLarge) } else { Ok(out) }
 }
 
-/// Refuses a path with an arc past [`MAX_RADIUS`] or too many closes in a row.
-/// It reads the path as usvg does, up to the first mistake.
+/// Refuses a path with an arc past [`MAX_RADIUS`] or too many commands in
+/// a row that draw nothing. It reads the path as usvg does, up to the first
+/// mistake.
 fn check_path(d: &str) -> Result<(), ImportError> {
     let (mut start, mut at) = ((0.0, 0.0), (0.0, 0.0));
-    let mut closes = 0;
+    let mut empty = 0;
     for segment in PathParser::from(d).map_while(Result::ok) {
         let from = if segment.is_abs() { (0.0, 0.0) } else { at };
-        closes = if matches!(segment, PathSegment::ClosePath { .. }) { closes + 1 } else { 0 };
-        if closes > MAX_CLOSES {
-            return Err(ImportError::ManyCloses);
-        }
         let to = match segment {
             PathSegment::ClosePath { .. } => start,
             PathSegment::HorizontalLineTo { x, .. } => (from.0 + x, at.1),
@@ -463,12 +464,18 @@ fn check_path(d: &str) -> Result<(), ImportError> {
             | PathSegment::SmoothQuadratic { x, y, .. }
             | PathSegment::EllipticalArc { x, y, .. } => (from.0 + x, from.1 + y),
         };
+        let mut draws = !matches!(segment, PathSegment::ClosePath { .. });
         if let PathSegment::EllipticalArc { rx, ry, x_axis_rotation, .. } = segment {
-            let radius = arc_radius(at, to, (rx, ry), x_axis_rotation);
+            let (radius, length) = arc(at, to, (rx, ry), x_axis_rotation);
+            draws = length >= SHORTEST_ARC;
             // Not a number, too, which numbers past an `f64`'s range make.
             if radius.is_nan() || radius > MAX_RADIUS {
                 return Err(ImportError::HugeRadius);
             }
+        }
+        empty = if draws { 0 } else { empty + 1 };
+        if empty > MAX_EMPTY {
+            return Err(ImportError::ManyEmpty);
         }
         if let PathSegment::MoveTo { .. } = segment {
             start = to;
@@ -478,19 +485,20 @@ fn check_path(d: &str) -> Result<(), ImportError> {
     Ok(())
 }
 
-/// The larger radius an arc is drawn with: one too small to reach from end to
-/// end is enlarged until it does (SVG 1.1, F.6.6).
-fn arc_radius(from: (f64, f64), to: (f64, f64), (rx, ry): (f64, f64), rotation: f64) -> f64 {
+/// The larger radius an arc is drawn with, and how far apart its ends are if its
+/// radii were 1, at most 1. Radii too small to reach from end to end are enlarged
+/// until they do (SVG 1.1, F.6.6).
+fn arc(from: (f64, f64), to: (f64, f64), (rx, ry): (f64, f64), rotation: f64) -> (f64, f64) {
     let (rx, ry) = (rx.abs(), ry.abs());
     // Drawn as a straight line, as usvg decides it.
     if rx <= 1e-5 || ry <= 1e-5 || from == to {
-        return 0.0;
+        return (0.0, 1.0);
     }
     let (sin, cos) = rotation.to_radians().sin_cos();
     let (x, y) = ((from.0 - to.0) / 2.0, (from.1 - to.1) / 2.0);
     let scale = ((cos * x + sin * y) / rx).hypot((cos * y - sin * x) / ry);
     // Not `max`, which would lose a scale that isn't a number.
-    rx.max(ry) * if scale <= 1.0 { 1.0 } else { scale }
+    (rx.max(ry) * if scale <= 1.0 { 1.0 } else { scale }, scale.min(1.0))
 }
 
 /// The largest radius a circle, an ellipse, or a rounded corner could have. It's

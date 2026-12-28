@@ -203,9 +203,10 @@ publishing leaves it out.
   each other where a browser wouldn't.
 - **Refused:** a file where an arc, circle, or rounded corner has a radius over
   10^12, in whatever units, or once enlarged to reach its end
-  (`radii_too_large_to_draw_are_refused`); a path closed over 100 times in a
-  row (`a_path_closed_over_and_over_is_refused`); and an SVGZ file that unpacks
-  to over 64 MiB (`a_zipped_file_cant_fill_the_memory`). A radius in `em`, `ex`,
+  (`radii_too_large_to_draw_are_refused`); a path with over 100 commands in a
+  row that draw nothing, closes or arcs too short to turn
+  (`a_path_closed_over_and_over_is_refused`); and an SVGZ file that unpacks to
+  over 64 MiB (`a_zipped_file_cant_fill_the_memory`). A radius in `em`, `ex`,
   or `%` counts at the largest font size or viewport the file could make.
 
 ## Authoring today

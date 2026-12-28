@@ -132,13 +132,19 @@ fn a_path_closed_over_and_over_is_refused() {
         )
     };
     for close in ["z", " Z", "\n z"] {
-        assert!(matches!(svg(close, 100_000), Err(ImportError::ManyCloses)), "{close:?}");
+        assert!(matches!(svg(close, 100_000), Err(ImportError::ManyEmpty)), "{close:?}");
         assert!(svg(close, 100).is_ok(), "{close:?}");
     }
     assert!(svg("zM0 0L5 5", 5000).is_ok(), "many parts, each closed once");
     // The real path isn't the first attribute named `d`.
     let hidden = include_bytes!("fixtures/fuzz/closes-behind-another-d.svg");
-    assert!(matches!(import(hidden, "x"), Err(ImportError::ManyCloses)));
+    assert!(matches!(import(hidden, "x"), Err(ImportError::ManyEmpty)));
+    // Arcs can draw nothing too. Straight or small ones do draw.
+    let short = include_bytes!("fixtures/fuzz/arcs-too-short-to-turn.svg");
+    assert!(matches!(import(short, "x"), Err(ImportError::ManyEmpty)));
+    for arc in ["a1e-200 1e-200 0 0 1 1 1", "a9 9 0 0 1 1e-9 0", "a1e6 1e6 0 0 1 .01 0"] {
+        assert!(svg(arc, 5000).is_ok(), "{arc}");
+    }
 }
 
 #[test]
