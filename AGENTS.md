@@ -24,8 +24,9 @@ changing anything architectural.
 - ADR 0009: game code is Rust compiled by rustc. Our template games keep to
   a value-semantics subset (borrows only as parameters, no lifetimes,
   handles for sharing); people's projects are regular Rust, with no subset
-  imposed. Whether to interpret it in development is undecided. A project's
-  code is a crate in its `scripts/` folder (planned; its 2026-12-27 addendum).
+  imposed. Whether to interpret it in development is undecided. A project
+  with code is a Rust project: `Cargo.toml` in its folder, code in `src/`.
+  Play builds and runs it, asking once per folder (its 2026-12-27 addendum).
 - ADR 0010 (proposed): render policies (live vector, cached, baked, bitmap),
   render layers, named channels and channel layers, materials, lighting and a
   final remapping pass, and text.
@@ -98,6 +99,7 @@ cargo run -p backstage_player -- samples/remade.bs2d       # the game's paddle a
 scripts/build-web.sh player [out-dir] [--movie samples/bounce.bs2m]  # generic .bs2m WebGPU web player bundle
 scripts/build-web.sh game brick_breaker [out-dir]                    # static WebGPU web bundle for a Rust game crate
 powershell -ExecutionPolicy Bypass -File scripts/bundle-windows.ps1  # Windows x64 editor + stage + player bundle (target/windows/editor)
+cargo run -p brick_breaker_project                        # the same game as a project with code (samples/brick_breaker.bs2d; also Play in the editor)
 cargo run -p brick_breaker                                # the M6 template game (arrows or pointer; Enter/Up launches)
 BACKSTAGE_BLESS=1 cargo test -p brick_breaker checked_in  # rewrite samples/brick_breaker.bs2d from its code
 cargo run -p brick_breaker -- --record out.ron             # record play as an input log (also --replay in.ron)

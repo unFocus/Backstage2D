@@ -1,21 +1,27 @@
 //! Play (Ctrl+Enter): runs the edited project in `backstage_player`, beside
-//! the editor. The app publishes a temporary movie ([`movie_path`]) and
+//! the editor, or in the project's own game when it has code
+//! ([`crate::game_build`]). The app publishes a temporary movie ([`movie_path`]) and
 //! starts a player on it. Playing again replaces the running player. A
 //! player that fails or crashes is reported with the end of its stderr. One
 //! the user closes, or one we stopped, is not.
 //!
-//! Game code will run here, never in the editing stage (ADR 0008).
+//! Game code runs here, never in the editing stage (ADR 0008).
 
+use crate::game_build::BuiltGame;
+use crate::process_tree;
 use crate::stderr_tail::StderrTail;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How many of the player's last stderr lines a report shows.
 const TAIL_LINES: usize = 20;
+
+/// How long an exited player's last lines may take to arrive.
+const LAST_LINES_WAIT: Duration = Duration::from_secs(1);
 
 /// Run numbers are unique across all players in this process.
 static NEXT_RUN: AtomicU64 = AtomicU64::new(1);
@@ -37,6 +43,8 @@ pub enum PlayerEvent {
 /// takes it first.
 struct Run {
     child: Mutex<Option<Child>>,
+    /// A project's own game, which may have started processes too.
+    is_game: bool,
 }
 
 pub struct Player {
@@ -64,20 +72,56 @@ impl Player {
         movie: &Path,
         emit: impl FnOnce(u64, PlayerEvent) + Send + 'static,
     ) -> io::Result<u64> {
+        let command = Command::new(&self.binary);
+        self.run(command, false, movie, emit)
+            .map_err(|e| crate::cli::spawn_error(&self.binary, "backstage_player", e))
+    }
+
+    /// [`start`](Self::start), with a project's own game (the player with
+    /// its code built in) in place of the player. It runs in the project's
+    /// `folder`, as `cargo run` there does, so relative paths mean the same.
+    /// `movie` must be absolute.
+    pub fn start_game(
+        &mut self,
+        game: &BuiltGame,
+        folder: &Path,
+        movie: &Path,
+        emit: impl FnOnce(u64, PlayerEvent) + Send + 'static,
+    ) -> io::Result<u64> {
+        let mut command = game.command();
+        command.current_dir(folder);
+        // As `cargo run` sets it. The editor may have its own.
+        command.env("CARGO_MANIFEST_DIR", std::path::absolute(folder)?);
+        // So stopping it stops what it started too.
+        process_tree::in_its_own(&mut command);
+        self.run(command, true, movie, emit)
+            .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", game.program.display())))
+    }
+
+    fn run(
+        &mut self,
+        mut program: Command,
+        is_game: bool,
+        movie: &Path,
+        emit: impl FnOnce(u64, PlayerEvent) + Send + 'static,
+    ) -> io::Result<u64> {
         self.stop();
-        let mut child = Command::new(&self.binary)
-            .arg(movie)
-            .arg("--dev-keys")
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| crate::cli::spawn_error(&self.binary, "backstage_player", e))?;
+        let mut child = program.arg(movie).arg("--dev-keys").stderr(Stdio::piped()).spawn()?;
         let stderr = child.stderr.take().expect("stderr is piped");
         let run = NEXT_RUN.fetch_add(1, Ordering::Relaxed);
-        let state = Arc::new(Run { child: Mutex::new(Some(child)) });
+        let state = Arc::new(Run { child: Mutex::new(Some(child)), is_game });
         let watched = state.clone();
-        StderrTail::follow(stderr, format!("player-{run}"), "player: ", TAIL_LINES, move |tail| {
-            let report = match reap(&watched) {
-                Some(Ok(status)) => exit_report(status, &tail),
+        let tail = StderrTail::follow(stderr, format!("player-{run}"), "player: ", TAIL_LINES, |_| {})?;
+        std::thread::Builder::new().name(format!("player-{run}-exit")).spawn(move || {
+            let status = reap(&watched);
+            // Its last lines may still be on their way. But something it
+            // started may keep its stderr open for as long as it likes.
+            let exited = Instant::now();
+            while status.is_some() && !tail.closed() && exited.elapsed() < LAST_LINES_WAIT {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let report = match status {
+                Some(Ok(status)) => exit_report(status, &tail.lines()),
                 Some(Err(e)) => Some(format!("Could not wait for the player: {e}")),
                 None => None, // stopped by us
             };
@@ -91,9 +135,14 @@ impl Player {
     /// reported as a failure.
     pub fn stop(&mut self) {
         let Some((_, state)) = self.current.take() else { return };
-        if let Some(mut child) = state.child.lock().unwrap().take() {
-            let _ = child.kill();
-            let _ = child.wait();
+        let child = state.child.lock().unwrap().take();
+        if let Some(mut child) = child {
+            if state.is_game {
+                process_tree::stop(child);
+            } else {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
         }
     }
 }

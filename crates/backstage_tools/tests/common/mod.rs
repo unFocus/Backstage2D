@@ -65,6 +65,16 @@ fn built(package: &str) -> PathBuf {
     path
 }
 
+/// Makes `dir` a Rust project with no dependencies, `main` its `main.rs`.
+pub fn write_tiny_game(dir: &std::path::Path, main: &str) {
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    // A workspace of its own, wherever the scratch folder is.
+    let manifest =
+        "[package]\nname = \"tiny_game\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n";
+    std::fs::write(dir.join("Cargo.toml"), manifest).unwrap();
+    std::fs::write(dir.join("src/main.rs"), main).unwrap();
+}
+
 /// Whether `pid` is a live process: for tests that check one is gone.
 #[cfg(unix)]
 pub fn pid_alive(pid: u32) -> bool {

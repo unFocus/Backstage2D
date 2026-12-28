@@ -7,6 +7,7 @@
 //! the project and marks the recovery log as saved. See
 //! `docs/adr/0004-commands-and-document-authority.md`.
 
+use crate::project_code::{CodeCopy, CopyCodeError};
 use crate::recovery::{self, Recovery, RecoveryMeta};
 use backstage_core::{AssetFiles, EditorPrefs, Project, SaveError};
 use backstage_edit::{Document, Entry};
@@ -46,6 +47,9 @@ pub enum SaveToError {
     /// Nothing was saved; the copy still counts as unsaved.
     #[error(transparent)]
     Project(#[from] SaveError),
+    /// The project's game code couldn't go along, so nothing was saved.
+    #[error(transparent)]
+    Code(#[from] CopyCodeError),
     /// The project *was* saved, but marking the recovery log failed.
     /// Autosave is off from here on.
     #[error("saved, but autosave failed: {0}")]
@@ -256,13 +260,21 @@ impl WorkingCopy {
     }
 
     /// Saves the project and its asset files into `dir`, which becomes its
-    /// path, and marks the recovery log as saved up to here.
+    /// path, and marks the recovery log as saved up to here. In a new folder
+    /// the other files of a project with game code go along, as they are on
+    /// disk; saving where it already is never touches them.
     pub fn save_to(&mut self, dir: &Path) -> Result<(), SaveToError> {
         let kept = self.keep_left_out_assets();
+        // The save writes the asset files, and leaves out those of assets
+        // removed since the last one.
+        let assets = [&self.saved, self.doc.project()].into_iter().flat_map(|p| p.assets.values());
+        let assets: Vec<_> = assets.map(|asset| asset.path.as_path()).collect();
+        let code = CodeCopy::start(self.path.as_deref(), dir, &assets)?;
         // The asset files first: `project.ron`, written last, never names a
         // file that isn't there yet.
         backstage_core::save_asset_files(self.doc.project(), &self.assets, dir)?;
         backstage_core::save_with_prefs(self.doc.project(), &self.prefs, dir)?;
+        code.keep();
         self.path = Some(dir.to_owned());
         self.saved = self.doc.project().clone();
         let meta = RecoveryMeta { source: self.path.clone(), saved_seq: self.doc.seq() };
@@ -705,6 +717,40 @@ mod tests {
         assert_eq!(backstage_core::load_asset_files(&saved, &target).unwrap(), files);
         fs::remove_dir_all(opened.parent().unwrap()).unwrap();
         fs::remove_dir_all(target.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn save_as_copies_the_code_and_save_leaves_it_alone() {
+        let root = tempdir();
+        let opened = root.join("opened.bs2d");
+        backstage_core::save(&sample::bounce(), &opened).unwrap();
+        fs::create_dir_all(opened.join("src")).unwrap();
+        fs::write(opened.join("Cargo.toml"), "[package]").unwrap();
+        fs::write(opened.join("src/main.rs"), "one").unwrap();
+        fs::write(opened.join("levels.json"), "[]").unwrap();
+        let mut copy =
+            WorkingCopy::new(sample::bounce(), AssetFiles::new(), Some(opened.clone()), None).unwrap();
+        // Another editor changes a file; saving neither minds nor undoes it.
+        fs::write(opened.join("src/main.rs"), "two").unwrap();
+        copy.save_to(&opened).unwrap();
+        assert_eq!(fs::read_to_string(opened.join("src/main.rs")).unwrap(), "two");
+
+        let target = root.join("copy.bs2d");
+        copy.save_to(&target).unwrap();
+        assert_eq!(fs::read_to_string(target.join("src/main.rs")).unwrap(), "two");
+        assert_eq!(fs::read_to_string(target.join("Cargo.toml")).unwrap(), "[package]");
+        assert_eq!(fs::read_to_string(target.join("levels.json")).unwrap(), "[]");
+        copy.save_to(&target).unwrap();
+
+        // Onto a project with code of its own: refused, and nothing changes.
+        fs::write(opened.join("src/main.rs"), "theirs").unwrap();
+        copy.committed(1, &nudge(1.0)).unwrap();
+        assert!(matches!(copy.save_to(&opened), Err(SaveToError::Code(_))));
+        assert_eq!(fs::read_to_string(opened.join("src/main.rs")).unwrap(), "theirs");
+        assert_eq!(backstage_core::load(&opened).unwrap(), sample::bounce());
+        assert_eq!(copy.path(), Some(target.as_path()));
+        assert!(copy.is_dirty());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

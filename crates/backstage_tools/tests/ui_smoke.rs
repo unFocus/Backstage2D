@@ -15,6 +15,7 @@
 mod common;
 
 use backstage_core::sample::ids::{GROUND, STAGE};
+use backstage_tools::trust::Trust;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -253,6 +254,60 @@ fn play_runs_the_edited_project_in_the_player_and_replaces_it() {
     ] {
         assert!(log.contains(step), "no {step:?}:\n{log}");
     }
+}
+
+/// A project whose game code is a program with no dependencies, so it builds
+/// in a moment: Play builds it, runs it on the movie, and replaces it.
+#[test]
+#[ignore = "needs cage; run with --ignored"]
+fn play_builds_and_runs_the_projects_own_code() {
+    if Command::new("cage").arg("-v").output().is_err() {
+        eprintln!("skipping: cage is not installed");
+        return;
+    }
+    common::stage_binary();
+    common::player_binary();
+    let state = std::env::temp_dir().join(format!("backstage-ui-play-code-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&state);
+    let project_dir = state.join("code.bs2d");
+    backstage_core::save(&backstage_core::sample::bounce(), &project_dir).unwrap();
+    common::write_tiny_game(
+        &project_dir,
+        r#"fn main() {
+            let movie = std::env::args().nth(1).unwrap();
+            assert!(std::path::Path::new("project.ron").exists(), "not in the project's folder");
+            eprintln!("tiny game: {} bytes to play", std::fs::read(movie).unwrap().len());
+            std::thread::sleep(std::time::Duration::from_secs(60));
+        }"#,
+    );
+    // The user said yes before: a smoke run can't answer the dialog.
+    Trust::at(private_dir(&state, "config").join("backstage2d/trusted_projects.ron"))
+        .set(&project_dir, true)
+        .unwrap();
+    let shots = Path::new(env!("CARGO_TARGET_TMPDIR")).join("ui-play-code-shots");
+    let _ = std::fs::remove_dir_all(&shots);
+    std::fs::create_dir_all(&shots).unwrap();
+
+    let cache = state.join("cache");
+    let (passed, log) = run_editor_with_env(
+        "play",
+        &state,
+        &project_dir,
+        &shots,
+        &[("XDG_CACHE_HOME", cache.to_str().unwrap()), ("CARGO_NET_OFFLINE", "true")],
+    );
+    let in_project = project_dir.join("target").exists();
+    let _ = std::fs::remove_dir_all(&state);
+    assert!(passed, "play smoke test failed:\n{log}");
+    for step in [
+        "player: tiny game: ",
+        "smoke: a second player replaced the first",
+        "smoke: the second player is still playing, passed",
+    ] {
+        assert!(log.contains(step), "no {step:?}:\n{log}");
+    }
+    assert!(!log.contains("backstage_player: using"), "the plain player ran:\n{log}");
+    assert!(!in_project, "built inside the project");
 }
 
 #[test]

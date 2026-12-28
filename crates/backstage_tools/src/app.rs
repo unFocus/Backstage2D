@@ -4,6 +4,7 @@ use crate::animation_menu::AnimationAsk;
 use crate::arrange::{self, Arrange, Clipboard};
 use crate::context_menu::{self, Do};
 use crate::delete_key::DeleteKey;
+use crate::game_build::{self, BuiltGame, GameBuilds};
 use crate::health::{AfterExit, StageHealth};
 use crate::import;
 use crate::imports::{Imports, ImportsModel, ImportsMsg};
@@ -15,6 +16,7 @@ use crate::path;
 use crate::pen;
 use crate::play::{Player, PlayerEvent};
 use crate::preferences::{DesktopEnv, Preferences, PreferencesDialog, ResolvedMenuPrefs};
+use crate::project_code::same_folder;
 use crate::properties::{self, Properties, PropertiesModel, PropertiesMsg, PropertiesOutput};
 use crate::recovery::{self, Candidate, Recovery};
 use crate::selection::{self, Deletes, SelectionSync};
@@ -25,6 +27,7 @@ use crate::timeline::{Playhead, Timeline, TimelineModel, TimelineMsg, TimelineOu
 use crate::tool_options::{CurrentPaint, PaintChange, ToolOptions, ToolOptionsModel, ToolOptionsOutput};
 use crate::tools::{self, ToolState, ToolStrip, ToolStripMsg, ToolStripOutput};
 use crate::tree;
+use crate::trust::Trust;
 use crate::ui_driver::UiDriver;
 use crate::view_bar::{ViewBar, ViewBarModel, ViewBarOutput};
 use crate::web_publish;
@@ -47,6 +50,20 @@ use std::collections::{BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
+
+/// After a save from `from` to `dir`: a new folder is trusted as the old one
+/// was, since the code in it is the old one's. That also drops a yes that was
+/// about another project, gone since from that folder.
+fn carry_trust(from: Option<&Path>, dir: &Path) {
+    if from.is_some_and(|from| same_folder(from, dir)) {
+        return;
+    }
+    let carried =
+        Trust::open().and_then(|trust| trust.set(dir, from.is_some_and(|from| trust.is_trusted(from))));
+    if let Err(e) = carried {
+        eprintln!("trusted projects: {e}");
+    }
+}
 
 /// The stage status line's frame rate. A paused stage with nothing changing
 /// draws no frames at all, which is idle, not stuck (a hang shows up as a
@@ -211,6 +228,8 @@ pub struct App {
     supervisor: Supervisor,
     /// The player Play runs the project in.
     player: Player,
+    /// The build of the project's game code that Play is waiting for.
+    builds: GameBuilds,
     /// The open project, and whether the stage can take edits to it.
     document: OpenDocument,
     stage_view: StageView,
@@ -440,6 +459,14 @@ pub enum AppMsg {
     SaveAs,
     /// File → Play (Ctrl+Enter): run the edited project in the player.
     Play,
+    /// The user lets Play build and run the code of the project in this
+    /// folder.
+    TrustCode(PathBuf),
+    /// Play's build of the game ended: the game, or why it failed.
+    GameBuilt {
+        build: u64,
+        result: Result<BuiltGame, String>,
+    },
     /// A player that Play started exited.
     Player {
         run: u64,
@@ -857,6 +884,7 @@ impl SimpleComponent for App {
             may_close: may_close.clone(),
             supervisor: Supervisor::new(stage_binary),
             player: Player::new(player_binary),
+            builds: GameBuilds::default(),
             document: OpenDocument::new(copy),
             stage_view: StageView::default(),
             timeline: Timeline::builder()
@@ -1024,6 +1052,7 @@ impl SimpleComponent for App {
     }
 
     fn shutdown(&mut self, _widgets: &mut Self::Widgets, _output: relm4::Sender<()>) {
+        self.builds.stop();
         self.player.stop();
         // Unsaved edits stay in the recovery directory.
         self.document.close(false);
@@ -1205,6 +1234,8 @@ impl SimpleComponent for App {
                 Err(e) => self.alert("Could not save", &e),
             },
             AppMsg::Play => self.play(&sender),
+            AppMsg::TrustCode(dir) => self.trust_code(&dir, &sender),
+            AppMsg::GameBuilt { build, result } => self.game_built(build, result, &sender),
             AppMsg::Player { run, event: PlayerEvent::Exited { report } } => {
                 let current = self.player.running().is_some_and(|(r, _)| r == run);
                 if let Some(report) = report.as_deref().filter(|_| current) {
@@ -2452,6 +2483,7 @@ impl App {
     /// copy's unsaved edits.
     fn replace_copy(&mut self, copy: WorkingCopy, discard: bool, sender: &ComponentSender<Self>) {
         self.banner = None;
+        self.stop_build();
         let project = copy.document().project();
         self.playhead = Playhead::new(pick_animation(project, project.home(), None));
         self.path = vec![project.home()];
@@ -2489,6 +2521,7 @@ impl App {
         if !self.document.close(discard) {
             return;
         }
+        self.builds.stop();
         // With no copy, its last events are ignored: its exit won't restart it.
         self.supervisor.stop();
         self.forget_requests();
@@ -2685,6 +2718,7 @@ impl App {
 
     fn save_to(&mut self, dir: &Path, then: Option<Then>, sender: &ComponentSender<Self>) {
         let Some(copy) = self.document.copy_mut() else { return };
+        let from = copy.path().map(Path::to_owned);
         let result = copy.save_to(dir);
         let saved = match result {
             Ok(()) => true,
@@ -2693,13 +2727,14 @@ impl App {
                 self.banner = Some(format!("Autosave failed: {e}\nEdits from now on are only in memory."));
                 true
             }
-            Err(e @ SaveToError::Project(_)) => {
+            Err(e @ (SaveToError::Project(_) | SaveToError::Code(_))) => {
                 self.alert("Could not save", &e.to_string());
                 false
             }
         };
         if saved {
             eprintln!("saved to {}", dir.display());
+            carry_trust(from.as_deref(), dir);
             if let Some(then) = then {
                 self.proceed(then, false, sender);
             }
@@ -2730,13 +2765,21 @@ impl App {
 
     /// Play: publishes the editor's copy, unsaved edits included, to a
     /// temporary movie and runs the player on it, replacing any running
-    /// one. Needs no stage.
+    /// one. A project with game code is built first and run in its own game,
+    /// once the user has said its code may run. Needs no stage.
     fn play(&mut self, sender: &ComponentSender<Self>) {
+        // Stop the old player before overwriting the movie it plays, and
+        // the old build before it starts a player.
+        self.stop_build();
         let Some(copy) = self.document.copy() else { return };
-        // Stop the old player before overwriting the movie it plays.
         self.player.stop();
         let project = copy.document().project();
-        let name = copy.display_name();
+        let code = copy.path().filter(|dir| game_build::has_code(dir)).map(Path::to_owned);
+        if let Some(dir) = &code
+            && !Trust::open().is_ok_and(|trust| trust.is_trusted(dir))
+        {
+            return self.ask_to_trust(dir.clone(), sender);
+        }
         let movie = match backstage_protocol::runtime_dir() {
             Ok(dir) => crate::play::movie_path(&dir, std::process::id()),
             Err(e) => return self.alert("Could not play", &e.to_string()),
@@ -2744,12 +2787,122 @@ impl App {
         if let Err(e) = backstage_core::publish_to(project, copy.assets(), &movie) {
             return self.alert("Could not play", &e.to_string());
         }
+        match code {
+            Some(dir) => self.build_game(&dir, sender),
+            None => self.start_player(None, &movie, sender),
+        }
+    }
+
+    /// Stops the build Play is waiting for, if any, and stops saying that
+    /// it's building.
+    fn stop_build(&mut self) {
+        if self.builds.current().is_some() {
+            self.builds.stop();
+            self.status = "Build stopped".into();
+        }
+    }
+
+    /// Asks whether Play may build and run the code of the project in `dir`.
+    fn ask_to_trust(&mut self, dir: PathBuf, sender: &ComponentSender<Self>) {
+        // The command line's path may be relative: say which folder it is.
+        let full = std::path::absolute(&dir).unwrap_or_else(|_| dir.clone());
+        let dialog = gtk::AlertDialog::builder()
+            .message("Build and run this project's code?")
+            .detail(format!(
+                "Playing this project builds and runs the Rust code in its folder, which can do anything \
+                 your account can. Go on only if you wrote it or trust who did.\n\n{}",
+                full.display()
+            ))
+            .buttons(["Cancel", "Build and Run"])
+            .cancel_button(0)
+            .default_button(0)
+            .modal(true)
+            .build();
+        let s = sender.clone();
+        dialog.choose(Some(&self.window), None::<&gio::Cancellable>, move |answer| {
+            if matches!(answer, Ok(1)) {
+                s.input(AppMsg::TrustCode(dir));
+            }
+        });
+    }
+
+    /// The user trusts the project in `dir`: remembers it, and plays.
+    fn trust_code(&mut self, dir: &Path, sender: &ComponentSender<Self>) {
+        if self.document.copy().and_then(|c| c.path()) != Some(dir) {
+            return; // Another project opened meanwhile.
+        }
+        match Trust::open().and_then(|trust| trust.set(dir, true)) {
+            Ok(()) => self.play(sender),
+            Err(e) => self.alert("Could not play", &format!("remembering that you trust this project: {e}")),
+        }
+    }
+
+    /// Builds the game of the project in `dir`, whose movie is written.
+    /// [`Self::game_built`] carries on.
+    fn build_game(&mut self, dir: &Path, sender: &ComponentSender<Self>) {
+        let Some(cargo) = game_build::find_cargo() else {
+            return self.alert(
+                "Could not build the game",
+                "This project has game code, and building it needs Rust: cargo wasn't found.",
+            );
+        };
+        let folders =
+            backstage_protocol::dirs::cache_dir().and_then(|cache| Ok((cache, dir.canonicalize()?)));
+        let target = match folders {
+            Ok((cache, full)) => game_build::target_dir(&cache, &full),
+            Err(e) => return self.alert("Could not build the game", &e.to_string()),
+        };
+        let s = sender.clone();
+        let started = self.builds.start(&cargo, dir, &target, move |build, result| {
+            // The window may have closed meanwhile.
+            let _ = s.input_sender().send(AppMsg::GameBuilt { build, result });
+        });
+        match started {
+            Ok(build) => {
+                eprintln!("building {} (build {build}) in {}", dir.display(), target.display());
+                self.status = "Building the game…".into();
+            }
+            Err(e) => self.alert("Could not build the game", &e.to_string()),
+        }
+    }
+
+    fn game_built(&mut self, build: u64, result: Result<BuiltGame, String>, sender: &ComponentSender<Self>) {
+        if !self.builds.finish(build) {
+            return; // Stopped or replaced.
+        }
+        match result {
+            Ok(game) => match backstage_protocol::runtime_dir() {
+                Ok(dir) => {
+                    let movie = crate::play::movie_path(&dir, std::process::id());
+                    self.start_player(Some(&game), &movie, sender);
+                }
+                Err(e) => self.alert("Could not play", &e.to_string()),
+            },
+            Err(why) => {
+                self.status = "The game didn't build".into();
+                self.alert("The game didn't build", &why);
+                let failed = self.smoke.is_some().then(|| SmokeStep::Fail("the game didn't build".into()));
+                self.run_smoke_step(failed, sender);
+            }
+        }
+    }
+
+    /// Starts `game`, or the plain player, on `movie`.
+    fn start_player(&mut self, game: Option<&BuiltGame>, movie: &Path, sender: &ComponentSender<Self>) {
+        let Some(copy) = self.document.copy() else { return };
+        let project = copy.document().project();
+        let name = copy.display_name();
         let movie_ok = self.smoke.is_some().then(|| {
-            let read = std::fs::read(&movie).ok().and_then(|bytes| backstage_core::read_movie(&bytes).ok());
+            let read = std::fs::read(movie).ok().and_then(|bytes| backstage_core::read_movie(&bytes).ok());
             read.is_some_and(|read| read.project == backstage_core::movie::strip_for_publishing(project))
         });
         let s = sender.clone();
-        match self.player.start(&movie, move |run, event| s.input(AppMsg::Player { run, event })) {
+        let emit = move |run, event| s.input(AppMsg::Player { run, event });
+        let started = match (game, copy.path()) {
+            (Some(game), Some(folder)) => self.player.start_game(game, folder, movie, emit),
+            _ => self.player.start(movie, emit),
+        };
+        match started {
             Ok(run) => {
                 eprintln!("playing {} (run {run})", movie.display());
                 self.status = format!("Playing {name}");

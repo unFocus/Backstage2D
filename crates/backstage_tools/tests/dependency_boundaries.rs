@@ -175,6 +175,7 @@ fn only_the_editor_links_editing() {
         "backstage_player",
         "backstage_web",
         "brick_breaker",
+        "brick_breaker_project",
     ] {
         assert_excludes(graph, root, &["backstage_edit"]);
     }
@@ -236,7 +237,7 @@ fn nothing_depends_on_a_game() {
         "backstage_uidriver",
         "backstage_audio",
     ] {
-        assert_excludes(graph, root, &["brick_breaker"]);
+        assert_excludes(graph, root, &["brick_breaker", "brick_breaker_project"]);
     }
 }
 
@@ -268,11 +269,13 @@ fn only_two_crates_may_use_unsafe() {
 fn games_are_runtime_crates() {
     // A game ships the player, not the editor, the test driver, or the
     // subset lint (its tests use that as a dev-dependency).
-    assert_excludes(
-        graph(),
-        "brick_breaker",
-        &["gtk4", "relm4", "backstage_tools", "backstage_uidriver", "backstage_script"],
-    );
+    for game in ["brick_breaker", "brick_breaker_project"] {
+        assert_excludes(
+            graph(),
+            game,
+            &["gtk4", "relm4", "backstage_tools", "backstage_uidriver", "backstage_script"],
+        );
+    }
 }
 
 const EDITOR_GPL_CRATES: &[&str] = &["backstage_tools", "backstage_stage", "backstage_svg"];
@@ -390,7 +393,7 @@ fn license_and_cla_workflow_name_the_editor_crates() {
 
 /// Workspace crates that are desktop/host-only (editor, stage subprocess,
 /// SVG importer, edit commands, wire protocol, subset lint, Wayland UI test
-/// driver); every other workspace crate (runtime crates and games) must stay
+/// driver, and a sample that plays its own folder); every other workspace crate (runtime crates and games) must stay
 /// linted for `wasm32-unknown-unknown` in `scripts/check.sh`.
 const HOST_ONLY_WORKSPACE_CRATES: &[&str] = &[
     "backstage_edit",
@@ -400,6 +403,7 @@ const HOST_ONLY_WORKSPACE_CRATES: &[&str] = &[
     "backstage_svg",
     "backstage_tools",
     "backstage_uidriver",
+    "brick_breaker_project",
 ];
 
 /// Extracts every Fedora release number (`Fedora 45`, `fedora:45`,

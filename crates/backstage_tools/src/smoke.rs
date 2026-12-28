@@ -19,7 +19,8 @@
 //!   loaded, Ctrl+Enter starts a player on a movie of the edited project,
 //!   and Play again (from the menu's action: the player's window has the
 //!   keyboard) replaces it. The first player's exit is not
-//!   reported as a failure, and the second one keeps running.
+//!   reported as a failure, and the second one keeps running. A project with
+//!   game code is built and run in its own game both times.
 //!
 //! - `BACKSTAGE_SMOKE=import` checks File → Import: once the startup
 //!   project has loaded, it imports the SVG at `BACKSTAGE_SMOKE_IMPORT`
@@ -284,6 +285,9 @@ enum Phase {
     /// Pressed Play again; waiting for a second player.
     AwaitReplacement {
         first: u64,
+        /// Its exit arrived: game code is built between stopping the first
+        /// player and starting the second.
+        first_gone: bool,
     },
     /// The second player started; waiting for the first one's exit.
     AwaitReplacedExit {
@@ -431,11 +435,15 @@ impl SmokeTest {
         match self.phase {
             Phase::AwaitPlayer => {
                 eprintln!("smoke: a player started on the edited project, playing again");
-                self.phase = Phase::AwaitReplacement { first: run };
+                self.phase = Phase::AwaitReplacement { first: run, first_gone: false };
                 Some(SmokeStep::PlayAgain)
             }
-            Phase::AwaitReplacement { first } if run != first => {
+            Phase::AwaitReplacement { first, first_gone } if run != first => {
                 eprintln!("smoke: a second player replaced the first");
+                if first_gone {
+                    self.phase = Phase::AwaitStillPlaying { second: run };
+                    return Some(SmokeStep::CheckPlaying);
+                }
                 self.phase = Phase::AwaitReplacedExit { first, second: run };
                 None
             }
@@ -445,7 +453,12 @@ impl SmokeTest {
 
     /// Player `run` exited; `report` is what the user would be told.
     pub fn player_exited(&mut self, run: u64, report: Option<&str>) -> Option<SmokeStep> {
-        match (&self.phase, report) {
+        match (&mut self.phase, report) {
+            (Phase::AwaitReplacement { first, first_gone }, None) if run == *first => {
+                eprintln!("smoke: the replaced player stopped quietly");
+                *first_gone = true;
+                None
+            }
             // Play stops the first player before starting the second, and
             // its exit arrives through the main loop, after `played`.
             (Phase::AwaitReplacedExit { first, second }, None) if run == *first => {

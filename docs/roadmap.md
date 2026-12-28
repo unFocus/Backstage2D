@@ -543,6 +543,24 @@ its milestone or "Later".
   buttons are disabled. Easier to hit now that view toggles aren't
   undoable. Done: the editor sends neither when the document can't
   (`Document::can_undo`, and its redo counterpart), with a test.
+- **Old game builds are never cleaned up** (noted 2026-12-28; `target_dir` in
+  `backstage_tools/src/game_build.rs`): each project with code gets a build
+  folder in the cache (about 2 GB for the brick breaker), which stays when
+  the project is moved or deleted. Done: the editor removes folders whose
+  project is gone or that haven't been built in for a while.
+- **Ctrl+C in the editor's terminal leaves a running game or build behind**
+  (noted 2026-12-28; `backstage_tools/src/process_tree.rs`): each has a
+  process group of its own, so that all of it can be stopped, and the
+  terminal's Ctrl+C reaches only the editor's. Quitting the editor any other
+  way stops them. Done: the editor stops them on SIGINT and SIGTERM too.
+- **Publish leaves game code out without saying so** (noted 2026-12-28;
+  `publish` and `publish_web` in `backstage_tools/src/app.rs`): a project with
+  code publishes a movie that plays without it. Done: "Publish makes a game
+  that runs" is built, or until then Publish says the code isn't included.
+- **The brick breaker sample doesn't build from a copy** (noted 2026-12-28;
+  `samples/brick_breaker.bs2d/Cargo.toml`): it names the engine and
+  `games/brick_breaker` by paths inside the repository. Done: it names the
+  engine as "Add game code"'s starter does, with one copy of the game's code.
 - **An imported file nothing uses can't be removed** (noted 2026-12-27,
   `backstage_tools/src/imports.rs`): deleting an imported composition leaves
   its SVG in Imports as "unused". Done: Delete there removes a file nothing
@@ -801,23 +819,25 @@ to run game code. In order, each planned on its own:
   - [x] **Place one from the Library,** by dragging it or from its menu (EP-3).
   - [x] **Make one from the selection,** with an instance in its place (EP-31).
   - [x] **Choose what an instance plays,** in Properties (EP-32).
-- [ ] **Play with game code** (PB-14). Play and Publish leave game code out
-  today. Early, because it's the least proven part. The code lives in the
-  project, in `scripts/`
+- [ ] **Play with game code** (PB-14). Publish leaves game code out
+  today. Early, because it's the least proven part. The project folder is a
+  Rust project, with the code in `src/`
   ([ADR 0009's addendum](adr/0009-game-code.md#addendum-game-code-lives-in-the-project-2026-12-27)).
   What it needs from a downloaded editor is under "Game code from a
   downloaded editor" below. Web publishing with game code can wait. In
   order, each planned on its own:
-  - [ ] **Play builds and runs `scripts/`,** with the project as edited,
-    unsaved edits included. Save As copies the folder. Tried with the brick
-    breaker's code and `samples/brick_breaker.bs2d`.
+  - [x] **Play builds and runs the project's code,** with the project as
+    edited, unsaved edits included. Play asks once per project folder first,
+    and Save As copies the project's other files too. Tried with the brick breaker's code and
+    `samples/brick_breaker.bs2d`.
   - [ ] **Build progress and errors:** a build shows that it's running and
     can be cancelled, its errors can be read and copied whole for a coding
     agent, and a missing Rust says so and how to get it.
   - [ ] **Add game code:** a command that makes a starter game in
-    `scripts/`, pinned to the editor's engine version. An unsaved project
+    the project (`Cargo.toml` and `src/`), pinned to the editor's engine
+    version, and trusted without asking. An unsaved project
     is saved first.
-  - [ ] **Scripts in the Library, and an editor for them** (EP-33): enough
+  - [ ] **`src` in the Library, and an editor for its files** (EP-33): enough
     for a quick change, with a way to open the file in another editor.
   - [ ] **What a coding agent needs** in the project folder: a guide to the
     engine API, and a generated list of the names code can use (scenes,

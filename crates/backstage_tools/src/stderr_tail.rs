@@ -32,7 +32,15 @@ impl StderrTail {
         let this = Self(Arc::default());
         let shared = this.clone();
         std::thread::Builder::new().name(thread).spawn(move || {
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            let mut stderr = BufReader::new(stderr);
+            let mut bytes = Vec::new();
+            // As bytes: a game may write anything, and one that's no longer
+            // read from fails at its next line.
+            while stderr.read_until(b'\n', &mut bytes).is_ok_and(|read| read > 0) {
+                let line = String::from_utf8_lossy(&bytes);
+                let line = line.strip_suffix('\n').unwrap_or(&line);
+                let line = line.strip_suffix('\r').unwrap_or(line).to_owned();
+                bytes.clear();
                 eprintln!("{prefix}{line}");
                 let mut tail = shared.0.lock().unwrap();
                 if tail.lines.len() == keep {
@@ -71,8 +79,12 @@ mod tests {
     use std::time::Duration;
 
     fn follow(text: &'static str, keep: usize) -> (StderrTail, Vec<String>) {
+        follow_bytes(text.as_bytes(), keep)
+    }
+
+    fn follow_bytes(text: &'static [u8], keep: usize) -> (StderrTail, Vec<String>) {
         let (tx, rx) = mpsc::channel();
-        let tail = StderrTail::follow(text.as_bytes(), "test-tail".into(), "test: ", keep, move |lines| {
+        let tail = StderrTail::follow(text, "test-tail".into(), "test: ", keep, move |lines| {
             tx.send(lines).unwrap();
         })
         .unwrap();
@@ -92,6 +104,12 @@ mod tests {
     fn a_last_line_without_a_newline_still_counts() {
         let (_, lines) = follow("one\ntwo", 5);
         assert_eq!(lines, ["one", "two"]);
+    }
+
+    #[test]
+    fn a_line_that_isnt_utf_8_doesnt_end_the_reading() {
+        let (_, lines) = follow_bytes(b"one\r\ncaf\xe9\n\nfour\n", 5);
+        assert_eq!(lines, ["one", "caf\u{fffd}", "", "four"]);
     }
 
     #[test]

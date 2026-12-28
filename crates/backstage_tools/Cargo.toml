@@ -21,9 +21,10 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 
-# Signal names for Play's crash reports.
+# Signal names for Play's crash reports, and stopping its builds.
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
+rustix.workspace = true
 
 [dev-dependencies]
 backstage_edit = { workspace = true, features = ["test-util"] }
