@@ -23,7 +23,8 @@ changing anything architectural.
   clocks; four genre templates.
 - ADR 0009: game code is valid Rust restricted to value semantics (borrows
   only as parameters, no lifetimes, handles for sharing), compiled by
-  rustc. Whether to interpret it in development is undecided.
+  rustc. Whether to interpret it in development is undecided. A project's
+  code is a crate in its `scripts/` folder (planned; its 2026-12-27 addendum).
 - ADR 0010 (proposed): render policies (live vector, cached, baked, bitmap),
   render layers, named channels and channel layers, materials, lighting and a
   final remapping pass, and text.

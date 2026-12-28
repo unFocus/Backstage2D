@@ -42,7 +42,6 @@ open questions.
   and iterator adapters.
 - **Edge-case semantics** both backends must share: integer overflow,
   evaluation order, stale handles.
-- **Where game code lives in a project.** For M6 a game is a binary crate
-  whose `main` calls `backstage_player::run(game)`. Whether it moves into a
-  `code/` folder in the project directory, and how the editor shows a scene
-  as code, is still open.
+- **How the editor shows a scene as code.** Where the code lives is decided
+  (2026-12-27): a crate in the project's `scripts/` folder
+  ([ADR 0009's addendum](adr/0009-game-code.md#addendum-game-code-lives-in-the-project-2026-12-27)).

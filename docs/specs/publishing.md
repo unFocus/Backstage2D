@@ -31,7 +31,7 @@ same way. Editor-only data stays behind.
 | PB-11 | **File → Publish (Shift+F12)** writes the movie at once with no dialog, unsaved edits included: to the settings' file (absolute, or relative to the folder holding the project), else `<name>.bs2m` beside the project. An untitled project without an absolute file asks where. The file is replaced atomically. | Built | `movie_paths`; `publish_to` tests |
 | PB-12 | **Play (Ctrl+Enter)** publishes the edited project to a temporary movie and runs the player on it, replacing a running one. A player that fails or crashes is reported with its exit code or signal and the end of its stderr; one the user closes isn't. Quitting the editor closes it. | Built | `play` tests; UI smoke (`BACKSTAGE_SMOKE=play`) |
 | PB-13 | **File → Publish for Web…** writes a static folder (`index.html`, `backstage_player.js`, `backstage_player_bg.wasm`, `movie.bs2m`) from a prebuilt web runtime, refusing an incomplete or stale runtime. Re-publishing replaces the folder cleanly; a failed publish leaves none behind. | Built | `web_publish` tests |
-| PB-14 | Play and Publish for a project with game code (building its crate). | Planned for the first release | — |
+| PB-14 | **Play and Publish with game code:** a project with a `scripts/` folder has its crate built and run with the project as edited. Build errors are shown and can be copied. Publish makes a game that runs on the platform it was published on. A project without one needs no Rust, and a movie never contains the source ([ADR 0009](../adr/0009-game-code.md#addendum-game-code-lives-in-the-project-2026-12-27)). | Planned for the first release | — |
 
 ### Players and game binaries
 | ID | Requirement | Status | Verifies |

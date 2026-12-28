@@ -109,3 +109,34 @@ source ──► parser (syn) ──► subset and ownership checker ──┬�
 - The handler ideas in scripting.md (`on update`, `await` over time) become
   open questions for the engine API: what events and timers look like in
   plain Rust.
+
+## Addendum: game code lives in the project (2026-12-27)
+A project's code is a crate in its folder, `my_game.bs2d/scripts/`: the
+`.rs` files and a `Cargo.toml`. A project stays one folder to copy, commit,
+or hand to a coding agent, and the manifest lets rust-analyzer, `cargo`, and
+agents work on the code as on any crate. Rejected: a crate beside the
+project, which keeps build output out of the folder but makes a project two
+things to keep together.
+
+- **The files on disk are the truth.** Script edits aren't `Entry`s in the
+  document log ([ADR 0004](0004-commands-and-document-authority.md)): other
+  editors and agents change them too. So undoing in the document never
+  touches a script, and crash recovery doesn't cover them.
+- **Saving leaves them alone, and Save As copies them,** without build
+  output. Today's save already ignores files it doesn't know, but Save As
+  would leave them behind.
+- **The editor builds into a cache folder** outside the project, because
+  Rust's build output can run to gigabytes.
+- **The game gets the edited project as a movie,** the temporary one Play
+  already writes, so unsaved edits play.
+- **Published movies never contain the source.**
+
+Still open:
+- How the starter's `Cargo.toml` names the engine. Leaning to a git
+  dependency pinned to the editor's version; publishing the crates or
+  vendoring them are the others.
+- Trust. Building and running a project's code runs whatever its author
+  wrote, where playing a project never did before. Whether Play asks first
+  for a project from someone else is to be decided with its first step.
+- What the script editor (EP-33) is built on. Leaning to GtkSourceView
+  (LGPL), once its packaging on Windows and macOS is checked.
