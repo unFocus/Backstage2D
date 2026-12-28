@@ -34,7 +34,8 @@ point-and-click template follows when convenient.
   rewind, and tests come cheap.
 - **Independent playback speed.** Named clocks let anything run faster, slower,
   or pause on its own: hit-stops, slow motion, and watching slow plants move.
-- **Game code is a value-semantics subset of Rust**
+- **Game code is Rust,** and our template games keep to a value-semantics
+  subset of it that isn't imposed on anyone else's
   ([ADR 0009](adr/0009-game-code.md)): no references to keep alive,
   compiled by rustc, perhaps with an interpreter for hot reload while
   developing (undecided). Designed to be easy to check, since LLMs will write much of it.

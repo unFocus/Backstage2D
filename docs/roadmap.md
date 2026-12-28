@@ -796,19 +796,30 @@ to run game code. In order, each planned on its own:
   - [x] **Make one from the selection,** with an instance in its place (EP-31).
   - [x] **Choose what an instance plays,** in Properties (EP-32).
 - [ ] **Play with game code** (PB-14). Play and Publish leave game code out
-  today. Early, because it's the least proven part;
-  `samples/brick_breaker.bs2d` can try it before the steps below. What it
-  needs from a downloaded editor is under "Game code from a downloaded
-  editor" below. Web publishing with game code can wait. Done:
-  - a project has a place for its code, and a starter game pinned to the
-    editor's engine version;
-  - a coding agent working in the project folder has a guide to the engine
-    API and its rules, and a generated list of the names code can use
-    (scenes, instances, clips, clocks, sounds, actions). It flags names used
-    twice in a composition, since `Cx::find` sees only the first;
-  - Play builds the code, runs it with the project as edited, and shows build
-    errors in a form that can be handed to the agent. Publish makes a game
-    that runs.
+  today. Early, because it's the least proven part. The code lives in the
+  project, in `scripts/`
+  ([ADR 0009's addendum](adr/0009-game-code.md#addendum-game-code-lives-in-the-project-2026-12-27)).
+  What it needs from a downloaded editor is under "Game code from a
+  downloaded editor" below. Web publishing with game code can wait. In
+  order, each planned on its own:
+  - [ ] **Play builds and runs `scripts/`,** with the project as edited,
+    unsaved edits included. Save As copies the folder. Tried with the brick
+    breaker's code and `samples/brick_breaker.bs2d`.
+  - [ ] **Build progress and errors:** a build shows that it's running and
+    can be cancelled, its errors can be read and copied whole for a coding
+    agent, and a missing Rust says so and how to get it.
+  - [ ] **Add game code:** a command that makes a starter game in
+    `scripts/`, pinned to the editor's engine version. An unsaved project
+    is saved first.
+  - [ ] **Scripts in the Library, and an editor for them** (EP-33): enough
+    for a quick change, with a way to open the file in another editor.
+  - [ ] **What a coding agent needs** in the project folder: a guide to the
+    engine API, and a generated list of the names code can use (scenes,
+    instances, clips, clocks, sounds, actions). It flags names used twice in
+    a composition, since `Cx::find` sees only the first. The code is regular
+    Rust, with no subset imposed.
+  - [ ] **Publish makes a game that runs,** on the platform it was
+    published on.
 - [ ] **Text and fonts:** import a font, place text, and edit its words,
   font, size, weight, colour, and alignment.
 - [ ] **The rest of the game's data:** new scenes and their transitions,
@@ -910,7 +921,13 @@ taken so far are in it.
   and installing Rust once that's needed) lives in the repo, is published to
   `backstage2d.org`, and is what Help → Backstage2D Help opens (through
   `gtk::UriLauncher`, the portal, rather than spawning a browser). That
-  settles the rest of the Help loose end.
+  settles the rest of the Help loose end. Two parts, planned as one set of
+  docs (noted 2026-12-27):
+  - **using the editor,** for people who never write code: drawing, relief
+    and materials, animation, compositions, and publishing;
+  - **the scripting API,** for people and coding agents: a guide and a
+    reference. The agent guide under "Play with game code" comes first, and
+    should share its source with these rather than become a second copy.
 - [ ] **Examples are downloads, not bundle contents:** hosted on
   `backstage2d.org` (a CDN), and listed by Help → Examples, which opens a
   page for the editor's own version (`backstage2d.org/examples/v0.1/`,

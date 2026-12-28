@@ -1,8 +1,10 @@
 # Game code
 
-Decided in [ADR 0009](adr/0009-game-code.md): game code is a
-**value-semantics subset of Rust**. This page summarizes it and keeps the
-open questions.
+**People's projects use regular Rust, with no subset imposed**
+(2026-12-27). This page summarizes the **value-semantics subset of Rust** in
+[ADR 0009](adr/0009-game-code.md), which our template games keep to and
+which may or may not be asked of anyone else later, and keeps its open
+questions.
 
 ## In short
 - **Valid Rust source**, restricted by a checker: values are owned, `&` and
@@ -42,7 +44,6 @@ open questions.
   and iterator adapters.
 - **Edge-case semantics** both backends must share: integer overflow,
   evaluation order, stale handles.
-- **Where game code lives in a project.** For M6 a game is a binary crate
-  whose `main` calls `backstage_player::run(game)`. Whether it moves into a
-  `code/` folder in the project directory, and how the editor shows a scene
-  as code, is still open.
+- **How the editor shows a scene as code.** Where the code lives is decided
+  (2026-12-27): a crate in the project's `scripts/` folder
+  ([ADR 0009's addendum](adr/0009-game-code.md#addendum-game-code-lives-in-the-project-2026-12-27)).
