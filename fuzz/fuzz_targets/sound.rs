@@ -21,7 +21,8 @@ fuzz_target!(init: {
     let end = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let file = info.location().map_or("", |l| l.file());
-        if !CAUGHT.iter().any(|name| file.contains(name)) {
+        // The Ogg reader's code for Vorbis, not for Opus or for Ogg itself.
+        if !(file.contains("vorbis") && CAUGHT.iter().any(|name| file.contains(name))) {
             end(info);
         }
     }));

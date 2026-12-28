@@ -44,7 +44,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: target/fuzz/corpus
-          key: fuzz-corpus-${{ github.run_id }}
+          key: fuzz-corpus-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Upload the inputs that failed
         if: failure()

@@ -4,7 +4,11 @@
 #[path = "../../crates/backstage_audio/tests/common/ogg.rs"]
 mod ogg;
 
-use backstage_core::{io, movie, sample};
+use backstage_core::input::Key;
+use backstage_core::{
+    Asset, AssetFiles, AssetId, AssetKind, Binding, ClockDef, ClockId, Envelope, Pitch, PointerButton,
+    Project, Sound, SoundId, Synth, Time, Voice, Wave, io, movie, sample,
+};
 use backstage_edit::{Document, Entry, test_util};
 use proptest::{strategy::Strategy, strategy::ValueTree, test_runner::TestRunner};
 use std::fs;
@@ -19,6 +23,7 @@ fn main() {
     let write = |target: &str, name: &str, bytes: &[u8]| {
         // A longer one would be cut off, and only slow the target down.
         if bytes.len() > MAX_LEN {
+            eprintln!("warning: no {target} seed from {name}: {} bytes is too long", bytes.len());
             return;
         }
         let dir = out.join(target);
@@ -31,7 +36,7 @@ fn main() {
         ("bounce-v1".to_owned(), fs::read("samples/compat/bounce-movie-v1.bs2m").unwrap()),
         ("bounce-format-1".to_owned(), fs::read("samples/compat/bounce-v1.bs2m").unwrap()),
     ];
-    let samples = ["bounce", "scenes", "lit", "remade", "brick_breaker", "compat/bounce-v1"];
+    let samples = ["bounce", "scenes", "lit", "remade", "compat/bounce-v1"];
     for sample in samples {
         let dir = Path::new("samples").join(format!("{sample}.bs2d"));
         let name = sample.replace('/', "-");
@@ -40,6 +45,11 @@ fn main() {
         let files = io::load_asset_files(&project, &dir).unwrap();
         movies.push((name, movie::publish(&project, &files).unwrap()));
     }
+    // The samples above have no sounds, clocks, actions, or assets a movie carries,
+    // and `brick_breaker`, which does, is too long.
+    let (project, files) = full();
+    write("project", "full", &joined(io::to_files(&project).unwrap()));
+    movies.push(("full".to_owned(), movie::publish(&project, &files).unwrap()));
     for (name, bytes) in movies {
         write("movie", &name, &bytes);
         write("movie_project", &name, &contents(&bytes));
@@ -88,11 +98,39 @@ fn folder(dir: &Path) -> Vec<u8> {
         paths.push(format!("compositions/{}", file.unwrap().file_name().to_str().unwrap()));
     }
     paths.sort();
-    let parts = paths.into_iter().map(|path| {
-        let text = fs::read_to_string(dir.join(&path)).unwrap();
-        format!("{path}\0{text}")
-    });
+    let read = |path: String| (path.clone().into(), fs::read_to_string(dir.join(path)).unwrap());
+    joined(paths.into_iter().map(read).collect())
+}
+
+fn joined(files: Vec<(PathBuf, String)>) -> Vec<u8> {
+    let parts = files.into_iter().map(|(path, text)| format!("{}\0{text}", path.to_str().unwrap()));
     parts.collect::<Vec<_>>().join("\0").into_bytes()
+}
+
+/// The bounce sample with one of each kind of thing the samples leave out.
+fn full() -> (Project, AssetFiles) {
+    let mut project = sample::bounce();
+    let mut files = AssetFiles::new();
+    let read = |path: &str| fs::read(path).unwrap();
+    for (id, path, kind, bytes) in [
+        (1, "assets/a.opus", AssetKind::Audio, read("crates/backstage_audio/tests/fixtures/tone.opus")),
+        (2, "assets/b.png", AssetKind::Bitmap, read("crates/backstage_render/tests/golden/tiny_64x64.png")),
+    ] {
+        let id = AssetId::from_raw(id);
+        project.assets.insert(id, Asset { name: path.into(), path: path.into(), kind });
+        files.insert(id, bytes);
+    }
+    let clock = ClockId::from_raw(1);
+    project.clocks.insert(clock, ClockDef::new("game"));
+    let file = Sound { clock: Some(clock), ..Sound::file("tone", AssetId::from_raw(1)) };
+    project.sounds.insert(SoundId::from_raw(1), file);
+    let decay = Envelope { decay: Time::from_ratio(1, 10), ..Default::default() };
+    let voice = Voice::new(Wave::Square { duty: 0.5 }, Pitch::Hz(440.0), decay);
+    project.sounds.insert(SoundId::from_raw(2), Sound::synth("beep", Synth::voice(voice)));
+    let bindings = vec![Binding::Key(Key::Enter), Binding::Pointer(PointerButton::Primary)];
+    project.actions.insert("start".into(), bindings);
+    project.validate().unwrap();
+    (project, files)
 }
 
 /// A movie's text and asset section, as the `movie_project` target takes them.

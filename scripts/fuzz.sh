@@ -58,6 +58,7 @@ if [[ "${targets[*]}" != svg ]]; then
 fi
 mkdir -p "$out/seeds/svg"
 cp crates/backstage_svg/tests/fixtures/{,fuzz/}*.svg "$out/seeds/svg/"
+gzip -nc crates/backstage_svg/tests/fixtures/gradients.svg >"$out/seeds/svg/gradients.svgz"
 
 failed=()
 for t in "${targets[@]}"; do
