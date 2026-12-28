@@ -13,7 +13,7 @@ use backstage_core::fnv::Fnv1a;
 use std::ffi::OsStr;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -79,6 +79,13 @@ fn built_program(messages: &str) -> Result<PathBuf, String> {
             Err(format!("The project's code makes {n} programs ({}); Play needs just one.", names.join(", ")))
         }
     }
+}
+
+/// Why a build failed: the end of what cargo said, or how it ended if it
+/// said nothing (killed when memory ran out, say).
+fn failure(status: ExitStatus, tail: &[String]) -> String {
+    let said = tail.join("\n");
+    if said.trim().is_empty() { format!("cargo said nothing and stopped ({status}).") } else { said }
 }
 
 /// One `cargo build`. Its thread reaps it, unless [`GameBuilds::stop`]
@@ -156,7 +163,7 @@ impl GameBuilds {
             };
             let result = match status {
                 Ok(status) if status.success() => built_program(&messages),
-                Ok(_) => Err(tail.join("\n")),
+                Ok(status) => Err(failure(status, &tail)),
                 Err(e) => Err(format!("Could not wait for cargo: {e}")),
             };
             emit(build, result);
@@ -224,6 +231,17 @@ mod tests {
         assert!(built_program(&artifact("lib", "game", "null")).unwrap_err().contains("src/main.rs"));
         let two = [artifact("bin", "a", r#""/c/a""#), artifact("bin", "b", r#""/c/b""#)].join("\n");
         assert!(built_program(&two).unwrap_err().contains("2 programs (a, b)"));
+    }
+
+    /// Exit statuses can only be made up on Unix.
+    #[cfg(unix)]
+    #[test]
+    fn a_failure_always_says_something() {
+        use std::os::unix::process::ExitStatusExt;
+        let killed = ExitStatus::from_raw(9);
+        assert!(failure(killed, &[]).contains("signal: 9"));
+        assert!(failure(killed, &["".into()]).contains("signal: 9"));
+        assert_eq!(failure(ExitStatus::from_raw(101 << 8), &["error: a".into(), "b".into()]), "error: a\nb");
     }
 
     #[test]

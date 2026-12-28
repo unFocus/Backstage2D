@@ -2483,7 +2483,7 @@ impl App {
     /// copy's unsaved edits.
     fn replace_copy(&mut self, copy: WorkingCopy, discard: bool, sender: &ComponentSender<Self>) {
         self.banner = None;
-        self.builds.stop();
+        self.stop_build();
         let project = copy.document().project();
         self.playhead = Playhead::new(pick_animation(project, project.home(), None));
         self.path = vec![project.home()];
@@ -2768,10 +2768,10 @@ impl App {
     /// one. A project with game code is built first and run in its own game,
     /// once the user has said its code may run. Needs no stage.
     fn play(&mut self, sender: &ComponentSender<Self>) {
-        let Some(copy) = self.document.copy() else { return };
         // Stop the old player before overwriting the movie it plays, and
         // the old build before it starts a player.
-        self.builds.stop();
+        self.stop_build();
+        let Some(copy) = self.document.copy() else { return };
         self.player.stop();
         let project = copy.document().project();
         let code = copy.path().filter(|dir| game_build::has_code(dir)).map(Path::to_owned);
@@ -2790,6 +2790,15 @@ impl App {
         match code {
             Some(dir) => self.build_game(&dir, sender),
             None => self.start_player(None, &movie, sender),
+        }
+    }
+
+    /// Stops the build Play is waiting for, if any, and stops saying that
+    /// it's building.
+    fn stop_build(&mut self) {
+        if self.builds.current().is_some() {
+            self.builds.stop();
+            self.status = "Build stopped".into();
         }
     }
 
