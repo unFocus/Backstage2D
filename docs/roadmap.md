@@ -856,7 +856,8 @@ to run game code. In order, each planned on its own:
 - [ ] **Text and fonts:** import a font, place text, and edit its words,
   font, size, weight, colour, and alignment.
 - [ ] **The rest of the game's data:** new scenes and their transitions,
-  input actions, clocks, and synths and songs.
+  input actions, clocks, and synths and songs. With each, and with text, take it
+  out of what `games/starter/guide.md` says the editor can't make yet.
 - [ ] **Level layouts:** a grid painter that places and names instances,
   brought forward from M9's tile painter for the brick breaker's levels. Game
   code can read a brick's kind from the composition it's an instance of; how

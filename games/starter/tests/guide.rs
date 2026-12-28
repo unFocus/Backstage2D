@@ -3,8 +3,10 @@
 //! too, word for word, so it compiles and does what the guide says.
 
 use backstage_core::collide::{Circle, Collider, first_hit, reflect};
+use backstage_core::input::Key;
 use backstage_core::{
-    ClockDef, ClockId, Cx, Game, Handle, InputFrame, NoGame, Property, Time, Value, Vec2, World, sample, step,
+    Binding, ClockDef, ClockId, Cx, Game, Handle, InputFrame, NoGame, Node, NodeId, NodeKind, PointerButton,
+    Project, Property, Props, Rate, Time, Value, Vec2, World, evaluate, sample, step,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -49,6 +51,18 @@ fn show_at(cx: &mut Cx, handle: Handle, x: f32, y: f32) {
     cx.snap(handle);
 }
 
+/// Left is -1, right 1, and both or neither 0.
+fn steering(cx: &Cx) -> f32 {
+    let held = |key| f32::from(cx.input().key_held(key));
+    held(Key::ArrowRight) - held(Key::ArrowLeft)
+}
+
+/// Whether the space bar or the pointer's button went down on this tick.
+fn fired(cx: &Cx) -> bool {
+    let pressed = &cx.input().pressed;
+    pressed.contains(&Binding::Key(Key::Space)) || pressed.contains(&Binding::Pointer(PointerButton::Primary))
+}
+
 fn follow_pointer(cx: &mut Cx, paddle: Handle) {
     if let Some(pointer) = cx.input().pointer() {
         cx.set_number(paddle, Property::X, pointer.x);
@@ -64,6 +78,11 @@ fn fall(cx: &mut Cx, drop: Handle, speed: f32) {
 fn big_hit(cx: &mut Cx) {
     cx.hit_stop("play", Time::from_ratio(1, 10));
     cx.shake(6.0, Time::from_ratio(3, 10));
+}
+
+fn slow_motion(cx: &mut Cx) {
+    let half = Rate::new(1, 2).unwrap();
+    cx.ramp_clock_rate("play", half, Time::from_ratio(1, 4));
 }
 
 /// Moves `ball` for `dt` seconds, bouncing off `walls`.
@@ -103,7 +122,12 @@ fn with_ball(test: impl Fn(&mut Cx, Handle)) -> World {
     project.clocks.insert(ClockId::new(), ClockDef::new("play"));
     let mut world = backstage_core::game::start(&project, &mut NoGame);
     step(&project, &mut world, &mut NoGame, &InputFrame::default());
-    let input = InputFrame { pointer: Some(Vec2::new(12.0, 34.0)), ..InputFrame::default() };
+    let input = InputFrame {
+        held: [Binding::Key(Key::ArrowRight)].into(),
+        pressed: [Binding::Key(Key::Space)].into(),
+        pointer: Some(Vec2::new(12.0, 34.0)),
+        ..InputFrame::default()
+    };
     let mut cx = Cx::new(&project, &mut world, &input);
     let ball = cx.find("ball").unwrap();
     test(&mut cx, ball);
@@ -123,6 +147,8 @@ fn the_small_examples_work() {
         follow_pointer(cx, ball);
         assert_eq!(cx.number(ball, Property::X), Some(12.0));
         big_hit(cx);
+        slow_motion(cx);
+        assert_eq!((steering(cx), fired(cx)), (1.0, true));
     });
     // Off a wall 5 pixels to the right, and as far again back.
     let (mut ball, mut velocity) = (Circle::new(Vec2::ZERO, 1.0), Vec2::new(10.0, 0.0));
@@ -142,6 +168,55 @@ fn handles_go_stale_as_the_guide_says() {
         assert!(cx.exists(again) && cx.find("ball") == Some(again));
         assert!(!cx.play_sound("no such sound"));
     });
+}
+
+/// What's drawn of `project` after `change` and some ticks, by position.
+fn drawn(project: &Project, change: impl Fn(&mut Cx)) -> Vec<String> {
+    let mut world = backstage_core::game::start(project, &mut NoGame);
+    change(&mut Cx::new(project, &mut world, &InputFrame::default()));
+    for _ in 0..10 {
+        step(project, &mut world, &mut NoGame, &InputFrame::default());
+    }
+    let scene = evaluate(project, &world, Time::ZERO);
+    scene.items.iter().map(|item| format!("{:?}", item.transform)).collect()
+}
+
+/// The guide's warnings are true of the engine. If one of these fails, the
+/// engine got better: change the guide.
+#[test]
+fn the_warnings_in_the_guide_hold() {
+    let scenes = sample::scenes();
+    let before = drawn(&scenes, |_| {});
+    let despawned = drawn(&scenes, |cx| assert!(cx.despawn(cx.find("ball").unwrap())));
+    assert_eq!(despawned.len(), before.len(), "a despawned instance is still drawn");
+    let hidden = drawn(&scenes, |cx| hide(cx, cx.find("ball").unwrap()));
+    assert!(hidden.len() < before.len());
+    with_ball(|cx, ball| {
+        cx.set_number(ball, Property::X, 7.0);
+        cx.despawn(ball);
+        let again = cx.spawn(cx.root().unwrap(), "ball").unwrap();
+        assert_eq!(cx.number(again, Property::X), Some(7.0), "the placement keeps what code set");
+    });
+
+    let bounce = sample::bounce();
+    let play =
+        |name: &'static str| drawn(&bounce, move |cx| assert!(cx.play(cx.find(name).unwrap(), "squash")));
+    assert_ne!(play("free ball"), drawn(&bounce, |_| {}));
+    assert_eq!(play("synced ball"), drawn(&bounce, |_| {}), "one in step doesn't change");
+
+    // In a group moved by 100, 50 is drawn where 150 is without it.
+    let at = |x: f32| move |cx: &mut Cx| assert!(cx.set_number(cx.find("ball").unwrap(), Property::X, x));
+    let mut grouped = scenes.clone();
+    let home = grouped.home();
+    let title = grouped.compositions.get_mut(&home).unwrap();
+    let (ball, group) = (title.node_named("ball").unwrap(), NodeId::new());
+    let root = title.nodes.get_mut(&title.root).unwrap();
+    for child in root.children.iter_mut().filter(|child| **child == ball) {
+        *child = group;
+    }
+    let node = Node::new("group", NodeKind::Group).with_children(vec![ball]);
+    title.nodes.insert(group, node.with_rest(Props::at(100.0, 0.0)));
+    assert_eq!(drawn(&grouped, at(50.0)), drawn(&scenes, at(150.0)));
 }
 
 #[test]

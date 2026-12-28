@@ -3,7 +3,8 @@
 //! It's written on each save, from the project as saved.
 
 use backstage_core::{
-    Binding, CompId, Composition, LoopMode, NodeId, NodeKind, PointerButton, Project, StateId, Trigger,
+    Binding, CompId, Composition, LoopMode, NodeId, NodeKind, PointerButton, Project, StateId, TimeMode,
+    Trigger,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
@@ -16,19 +17,25 @@ pub const NAMES_FILE: &str = "NAMES.md";
 const GENERATED: &str = "<!-- Written by Backstage2D on each save: changes here are lost. -->";
 
 /// Writes the names in `project` to its folder, `dir`. A file there that the
-/// editor didn't write stays as it is, and so does one that's current.
+/// editor didn't write stays as it is, and so does one that's current. An
+/// empty one is a write that was cut short.
 pub fn write(dir: &Path, project: &Project) -> io::Result<()> {
     let path = dir.join(NAMES_FILE);
     let text = names(project);
     match fs::read_to_string(&path) {
-        Ok(old) if old == text || old.lines().next() != Some(GENERATED) => return Ok(()),
+        Ok(old) if old == text || old.lines().next().is_some_and(|line| line != GENERATED) => return Ok(()),
         Ok(_) => {}
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         // Not text, so not ours.
         Err(e) if e.kind() == io::ErrorKind::InvalidData => return Ok(()),
         Err(e) => return Err(e),
     }
-    fs::write(path, text)
+    let tmp = dir.join(format!(".{NAMES_FILE}.{}.tmp", std::process::id()));
+    let written = fs::write(&tmp, text).and_then(|()| fs::rename(&tmp, &path));
+    if written.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    written
 }
 
 /// `name` as the Rust string it's written as in code.
@@ -79,7 +86,8 @@ fn names(project: &Project) -> String {
     out.push_str(
         "Instances are found from the scene's composition down, joining names with `/`:\n\
          `cx.find(\"hud/lives\")` is the instance \"lives\" in the composition that \"hud\"\n\
-         is an instance of.\n",
+         is an instance of. One \"in step\" plays with what holds it, whatever code\n\
+         plays on it; one in a group is positioned in that group.\n",
     );
     for composition in project.compositions.values() {
         self::composition(&mut out, project, composition);
@@ -170,10 +178,11 @@ fn composition(out: &mut String, project: &Project, composition: &Composition) {
 
     // In the order code looks: the first of a name is what it finds.
     let mut nodes = Vec::new();
-    in_order(composition, composition.root, &mut nodes);
+    in_order(composition, composition.root, None, &mut nodes);
     let mut count: BTreeMap<&str, usize> = BTreeMap::new();
     let (mut instances, mut texts, mut others) = (BTreeMap::<String, Vec<String>>::new(), vec![], vec![]);
-    for &id in &nodes {
+    let mut unreachable = Vec::new();
+    for &(id, parent) in &nodes {
         let node = &composition.nodes[&id];
         let uses = count.entry(&node.name).or_default();
         *uses += 1;
@@ -182,8 +191,19 @@ fn composition(out: &mut String, project: &Project, composition: &Composition) {
         }
         let name = code(&node.name);
         match &node.kind {
+            // `cx.find` takes a `/` for the end of a name.
+            NodeKind::Instance(_) if node.name.contains('/') => unreachable.push(name),
             NodeKind::Instance(instance) => {
-                instances.entry(composition_name(project, instance.comp)).or_default().push(name);
+                let mut notes = Vec::new();
+                if matches!(instance.time, TimeMode::Synced { .. }) {
+                    notes.push("in step".to_owned());
+                }
+                if let Some(parent) = parent.filter(|parent| *parent != composition.root) {
+                    notes.push(format!("in the group {}", code(&composition.nodes[&parent].name)));
+                }
+                let notes = if notes.is_empty() { String::new() } else { format!(" ({})", notes.join(", ")) };
+                let of = instances.entry(composition_name(project, instance.comp)).or_default();
+                of.push(name + &notes);
             }
             NodeKind::Text(_) => texts.push(name),
             _ if id == composition.root => {}
@@ -214,22 +234,37 @@ fn composition(out: &mut String, project: &Project, composition: &Composition) {
             list(&twice)
         );
     }
+    if !unreachable.is_empty() {
+        any = true;
+        let _ = writeln!(
+            out,
+            "- **Instances with a `/` in their names:** {}. `cx.find` can't reach them; rename them in the \
+             editor.",
+            list(&unreachable)
+        );
+    }
     none_if(out, !any);
 }
 
-/// The nodes under `id`, it first, in the order of `Composition::node_named`.
-fn in_order(composition: &Composition, id: NodeId, nodes: &mut Vec<NodeId>) {
+/// The nodes under `id`, it first, each with its parent, in the order of
+/// `Composition::node_named`.
+fn in_order(
+    composition: &Composition,
+    id: NodeId,
+    parent: Option<NodeId>,
+    nodes: &mut Vec<(NodeId, Option<NodeId>)>,
+) {
     let Some(node) = composition.nodes.get(&id) else { return };
-    nodes.push(id);
+    nodes.push((id, parent));
     for &child in &node.children {
-        in_order(composition, child, nodes);
+        in_order(composition, child, Some(id), nodes);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use backstage_core::{ClockDef, ClockId, sample};
+    use backstage_core::{ClockDef, ClockId, Node, sample};
 
     #[test]
     fn scenes_and_what_changes_them_are_listed() {
@@ -261,8 +296,29 @@ mod tests {
         }
         let text = names(&project);
         assert!(text.contains("- **Names used more than once:** `\"ball\"` (2 times)."), "{text}");
-        assert!(text.contains(&format!("- Instances of `\"{of}\"`, for `cx.find`: `\"ball\"`\n")), "{text}");
+        assert!(text.contains(&format!("- Instances of `\"{of}\"`, for `cx.find`: `\"ball\"`")), "{text}");
         assert_eq!(text.matches("(name used again: code gets the first)").count(), 1, "{text}");
+    }
+
+    #[test]
+    fn what_code_cant_do_with_an_instance_is_noted() {
+        let mut project = sample::bounce();
+        let home = project.home();
+        let stage = project.compositions.get_mut(&home).unwrap();
+        let (free, synced) =
+            (stage.node_named("free ball").unwrap(), stage.node_named("synced ball").unwrap());
+        let group = NodeId::new();
+        stage.nodes.get_mut(&stage.root).unwrap().children.retain(|child| *child != free);
+        stage.nodes.get_mut(&stage.root).unwrap().children.push(group);
+        stage.nodes.insert(group, Node::new("balls", NodeKind::Group).with_children(vec![free]));
+        let text = names(&project);
+        let line = "for `cx.find`: `\"synced ball\"` (in step), `\"free ball\"` (in the group `\"balls\"`)\n";
+        assert!(text.contains(line), "{text}");
+
+        project.compositions.get_mut(&home).unwrap().nodes.get_mut(&synced).unwrap().name = "a/b".into();
+        let text = names(&project);
+        assert!(text.contains("names:** `\"a/b\"`. `cx.find` can't reach"), "{text}");
+        assert!(text.contains("for `cx.find`: `\"free ball\"` (in"), "{text}");
     }
 
     #[test]
@@ -283,6 +339,10 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), names(&one));
         write(&dir, &two).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), names(&two));
+        fs::write(&path, "").unwrap();
+        write(&dir, &one).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), names(&one), "a write cut short is made good");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "nothing else is left there");
         fs::write(&path, "# My own names\n").unwrap();
         write(&dir, &one).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "# My own names\n");

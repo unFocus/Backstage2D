@@ -13,8 +13,14 @@ Backstage2D editor. The code in `src/` decides what happens.
   nothing.
 - `project.ron`, `compositions/`, `assets/`: the editor's. Read them for positions
   and sizes, but don't edit them: the editor doesn't notice, and its next save
-  replaces them. If the game needs
-  something that isn't on the stage, ask for it to be made in the editor.
+  replaces them. If the game needs something that isn't on the stage, ask for
+  it to be made in the editor, if the editor can.
+
+The editor can't make these yet, so `NAMES.md` lists none in a new project: more
+scenes, input actions, clocks, sounds, and text. Do without them: read keys
+directly ([Input](#input)), time things with `cx.dt()`, and make a title or a
+"game over" from instances that code shows and hides. What's said of them below
+is for projects that have them.
 
 ## Building and running
 
@@ -82,8 +88,10 @@ impl Game for MyGame {
 `cx.find_in(handle, "score")` starts at another instance, and `cx.root()` is the
 scene's own. Names used twice in a composition find only the first.
 
-Positions are in pixels, in the composition the instance is placed in, with y
-down. Rotation is in degrees. What code sets stays, over any animation, until
+Positions are in pixels, with y down, measured in what holds the instance: its
+composition, or the group it's in there, which may itself be moved, turned, or
+scaled. `NAMES.md` says which instances are in groups. To move one by stage
+positions, have it taken out of its group. Rotation is in degrees. What code sets stays, over any animation, until
 `cx.clear` (or `cx.clear_node`, `cx.clear_text`) gives it back.
 
 ```rust
@@ -104,10 +112,13 @@ fn show_at(cx: &mut Cx, handle: Handle, x: f32, y: f32) {
   They don't see animation, so let code or an animation move a thing, not both.
 - `cx.set_node(handle, "flame", …)` sets a property of a shape or group inside an
   instance, and `cx.set_text(handle, "score", "120")` changes a text there.
-- For things that come and go (bullets, drops), place as many as are ever needed
-  at once in the editor, hidden, and show and hide them. `cx.despawn` removes an
-  instance, `cx.spawn(parent, "name")` brings back the one placed under that name,
-  and `cx.exists` says whether a handle is still good.
+- For things that come and go (bullets, drops, broken bricks), place as many as
+  are ever needed at once in the editor, and show and hide them.
+- **Don't use `cx.despawn` to take something off the screen.** It ends the
+  instance's own state (its animations and what's inside it), but the editor's
+  placement stays and is still drawn, as it was placed. `cx.spawn(parent, "name")`
+  starts it afresh there, with a new handle; what code set on the placement, like
+  its position, still holds. `cx.exists` says whether a handle is still good.
 
 ## Animations
 
@@ -115,13 +126,32 @@ fn show_at(cx: &mut Cx, handle: Handle, x: f32, y: f32) {
 its start. `cx.crossfade(handle, "run", time)` blends into it. `cx.set_rate` makes an
 instance slower or faster.
 
+None of them changes what's drawn for an instance that plays in step with what
+holds it, though they return `true`. `NAMES.md` marks those "in step". To play
+animations on one from code, have its Timing in Properties set to "On its own".
+
 ## Input
 
-Ask for actions, by the names in `NAMES.md`: `cx.held("left")` while it's down,
-`cx.pressed("jump")` on the tick it goes down, and `cx.released("jump")` on the
-tick it comes up. The pointer is in stage pixels:
+If `NAMES.md` lists actions, ask for them by name: `cx.held("left")` while it's
+down, `cx.pressed("jump")` on the tick it goes down, and `cx.released("jump")` on
+the tick it comes up. Without them, read keys (`backstage_core::input::Key`; the
+`Key` in `backstage_core` itself is an animation's) and the pointer, which is in
+stage pixels:
 
 ```rust
+/// Left is -1, right 1, and both or neither 0.
+fn steering(cx: &Cx) -> f32 {
+    let held = |key| f32::from(cx.input().key_held(key));
+    held(Key::ArrowRight) - held(Key::ArrowLeft)
+}
+
+/// Whether the space bar or the pointer's button went down on this tick.
+fn fired(cx: &Cx) -> bool {
+    let pressed = &cx.input().pressed;
+    pressed.contains(&Binding::Key(Key::Space))
+        || pressed.contains(&Binding::Pointer(PointerButton::Primary))
+}
+
 fn follow_pointer(cx: &mut Cx, paddle: Handle) {
     if let Some(pointer) = cx.input().pointer() {
         cx.set_number(paddle, Property::X, pointer.x);
@@ -148,10 +178,15 @@ fn big_hit(cx: &mut Cx) {
     cx.hit_stop("play", Time::from_ratio(1, 10));
     cx.shake(6.0, Time::from_ratio(3, 10));
 }
+
+fn slow_motion(cx: &mut Cx) {
+    let half = Rate::new(1, 2).unwrap();
+    cx.ramp_clock_rate("play", half, Time::from_ratio(1, 4));
+}
 ```
 
-`cx.pause_clock` and `cx.resume_clock` are for a pause; `cx.set_clock_rate` and
-`cx.ramp_clock_rate` for slow motion, with `Rate::new(1, 2)` for half speed.
+`cx.set_clock_rate` changes a clock's speed at once (`Rate::ONE` is normal), and
+`cx.pause_clock` and `cx.resume_clock` are for a pause.
 
 ## Scenes
 
