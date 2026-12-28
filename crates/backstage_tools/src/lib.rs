@@ -26,6 +26,7 @@ pub mod path;
 pub mod pen;
 pub mod play;
 pub mod preferences;
+mod process_tree;
 pub mod project_code;
 pub mod properties;
 pub mod recovery;

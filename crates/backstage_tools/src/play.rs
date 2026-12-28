@@ -8,16 +8,20 @@
 //! Game code runs here, never in the editing stage (ADR 0008).
 
 use crate::game_build::BuiltGame;
+use crate::process_tree;
 use crate::stderr_tail::StderrTail;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How many of the player's last stderr lines a report shows.
 const TAIL_LINES: usize = 20;
+
+/// How long an exited player's last lines may take to arrive.
+const LAST_LINES_WAIT: Duration = Duration::from_secs(1);
 
 /// Run numbers are unique across all players in this process.
 static NEXT_RUN: AtomicU64 = AtomicU64::new(1);
@@ -39,6 +43,8 @@ pub enum PlayerEvent {
 /// takes it first.
 struct Run {
     child: Mutex<Option<Child>>,
+    /// A project's own game, which may have started processes too.
+    is_game: bool,
 }
 
 pub struct Player {
@@ -67,7 +73,7 @@ impl Player {
         emit: impl FnOnce(u64, PlayerEvent) + Send + 'static,
     ) -> io::Result<u64> {
         let command = Command::new(&self.binary);
-        self.run(command, movie, emit)
+        self.run(command, false, movie, emit)
             .map_err(|e| crate::cli::spawn_error(&self.binary, "backstage_player", e))
     }
 
@@ -84,13 +90,18 @@ impl Player {
     ) -> io::Result<u64> {
         let mut command = game.command();
         command.current_dir(folder);
-        self.run(command, movie, emit)
+        // As `cargo run` sets it. The editor may have its own.
+        command.env("CARGO_MANIFEST_DIR", std::path::absolute(folder)?);
+        // So stopping it stops what it started too.
+        process_tree::in_its_own(&mut command);
+        self.run(command, true, movie, emit)
             .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", game.program.display())))
     }
 
     fn run(
         &mut self,
         mut program: Command,
+        is_game: bool,
         movie: &Path,
         emit: impl FnOnce(u64, PlayerEvent) + Send + 'static,
     ) -> io::Result<u64> {
@@ -98,11 +109,19 @@ impl Player {
         let mut child = program.arg(movie).arg("--dev-keys").stderr(Stdio::piped()).spawn()?;
         let stderr = child.stderr.take().expect("stderr is piped");
         let run = NEXT_RUN.fetch_add(1, Ordering::Relaxed);
-        let state = Arc::new(Run { child: Mutex::new(Some(child)) });
+        let state = Arc::new(Run { child: Mutex::new(Some(child)), is_game });
         let watched = state.clone();
-        StderrTail::follow(stderr, format!("player-{run}"), "player: ", TAIL_LINES, move |tail| {
-            let report = match reap(&watched) {
-                Some(Ok(status)) => exit_report(status, &tail),
+        let tail = StderrTail::follow(stderr, format!("player-{run}"), "player: ", TAIL_LINES, |_| {})?;
+        std::thread::Builder::new().name(format!("player-{run}-exit")).spawn(move || {
+            let status = reap(&watched);
+            // Its last lines may still be on their way. But something it
+            // started may keep its stderr open for as long as it likes.
+            let exited = Instant::now();
+            while status.is_some() && !tail.closed() && exited.elapsed() < LAST_LINES_WAIT {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let report = match status {
+                Some(Ok(status)) => exit_report(status, &tail.lines()),
                 Some(Err(e)) => Some(format!("Could not wait for the player: {e}")),
                 None => None, // stopped by us
             };
@@ -116,9 +135,14 @@ impl Player {
     /// reported as a failure.
     pub fn stop(&mut self) {
         let Some((_, state)) = self.current.take() else { return };
-        if let Some(mut child) = state.child.lock().unwrap().take() {
-            let _ = child.kill();
-            let _ = child.wait();
+        let child = state.child.lock().unwrap().take();
+        if let Some(mut child) = child {
+            if state.is_game {
+                process_tree::stop(child);
+            } else {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
         }
     }
 }

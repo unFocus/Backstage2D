@@ -8,6 +8,7 @@
 //! Building runs the project's code already (build scripts, macros), so the
 //! app asks first ([`crate::trust`]). Nothing here checks that.
 
+use crate::process_tree;
 use crate::stderr_tail::StderrTail;
 use backstage_core::fnv::Fnv1a;
 use std::ffi::OsStr;
@@ -66,8 +67,8 @@ fn find_cargo_in(cargo: Option<&OsStr>, path: Option<&OsStr>, cargo_home: Option
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuiltGame {
     pub program: PathBuf,
-    /// Folders with shared libraries it may need, made by the build.
-    libraries: Vec<PathBuf>,
+    /// Folders with shared libraries it may need: the build's, and Rust's.
+    pub libraries: Vec<PathBuf>,
 }
 
 /// The variable the system finds shared libraries by.
@@ -80,8 +81,8 @@ const LIBRARY_PATH: &str = if cfg!(windows) {
 };
 
 impl BuiltGame {
-    /// A command that runs it, finding the shared libraries its build made
-    /// as it does under `cargo run`.
+    /// A command that runs it, finding shared libraries as it does under
+    /// `cargo run`.
     pub fn command(&self) -> Command {
         let mut command = Command::new(&self.program);
         let mut paths = self.libraries.clone();
@@ -143,6 +144,25 @@ fn built_game(messages: &str, target: &Path) -> Result<BuiltGame, String> {
     }
 }
 
+/// `RUSTUP_TOOLCHAIN` is set, with `CARGO`, when cargo started the editor:
+/// that toolchain would win over the project's own choice.
+fn use_the_projects_toolchain(command: &mut Command) {
+    if std::env::var_os("CARGO").is_some() {
+        command.env_remove("RUSTUP_TOOLCHAIN");
+    }
+}
+
+/// Asks where Rust's own shared libraries are, which a game with a `dylib`
+/// crate needs: `cargo`'s `rustc`, for the project in `project`.
+fn target_libdir_command(cargo: &Path, project: &Path) -> Command {
+    let beside = cargo.with_file_name(format!("rustc{}", std::env::consts::EXE_SUFFIX));
+    let mut command = Command::new(if beside.is_file() { beside } else { "rustc".into() });
+    command.args(["--print", "target-libdir"]).current_dir(project);
+    use_the_projects_toolchain(&mut command);
+    process_tree::in_its_own(&mut command);
+    command
+}
+
 /// Why a build failed: the end of what cargo said, or how it ended if it
 /// said nothing (killed when memory ran out, say).
 fn failure(status: ExitStatus, tail: &[String]) -> String {
@@ -189,17 +209,16 @@ impl GameBuilds {
             .arg(target)
             // For its `.cargo/config.toml` and `rust-toolchain.toml` too.
             .current_dir(project)
-            .stdin(Stdio::null())
+            // Git and ssh would ask for a password on the terminal, which
+            // the build can't read: now they fail, and say why. A desktop's
+            // own password dialogs still work.
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("SSH_ASKPASS_REQUIRE", "force")
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        // Set, with `CARGO`, when cargo started the editor: its toolchain
-        // would win over the project's own choice.
-        if std::env::var_os("CARGO").is_some() {
-            command.env_remove("RUSTUP_TOOLCHAIN");
-        }
-        // A group of its own, so stopping it stops its compilers too.
-        #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        use_the_projects_toolchain(&mut command);
+        process_tree::in_its_own(&mut command);
+        let mut rust_libraries = target_libdir_command(cargo, project);
         let mut child =
             command.spawn().map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", cargo.display())))?;
         let mut stdout = child.stdout.take().expect("stdout is piped");
@@ -217,6 +236,7 @@ impl GameBuilds {
             })?;
         StderrTail::follow(stderr, format!("build-{build}"), "cargo: ", TAIL_LINES, move |tail| {
             let messages = messages.join().unwrap_or_default();
+            let rust_libraries = rust_libraries.output().ok().filter(|output| output.status.success());
             // Its output closed, so it's exiting, or was stopped.
             let status = loop {
                 let mut child = run.child.lock().unwrap();
@@ -230,7 +250,12 @@ impl GameBuilds {
                 std::thread::sleep(Duration::from_millis(10));
             };
             let result = match status {
-                Ok(status) if status.success() => built_game(&messages, &target),
+                Ok(status) if status.success() => built_game(&messages, &target).map(|mut game| {
+                    let dir =
+                        rust_libraries.map(|output| String::from_utf8_lossy(&output.stdout).into_owned());
+                    game.libraries.extend(dir.map(|dir| PathBuf::from(dir.trim())));
+                    game
+                }),
                 Ok(status) => Err(failure(status, &tail)),
                 Err(e) => Err(format!("Could not wait for cargo: {e}")),
             };
@@ -253,16 +278,8 @@ impl GameBuilds {
     /// Stops the running build, if any, and its compilers.
     pub fn stop(&mut self) {
         let Some((_, run)) = self.current.take() else { return };
-        let Some(mut child) = run.child.lock().unwrap().take() else { return };
-        // Not after it's reaped: its number may be another process's by then.
-        #[cfg(unix)]
-        if matches!(child.try_wait(), Ok(None)) {
-            let group = rustix::process::Pid::from_child(&child);
-            let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
-        }
-        // On Windows, cargo's job object ends its compilers with it.
-        let _ = child.kill();
-        let _ = child.wait();
+        let Some(child) = run.child.lock().unwrap().take() else { return };
+        process_tree::stop(child);
     }
 }
 

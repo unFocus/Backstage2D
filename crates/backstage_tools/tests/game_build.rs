@@ -48,6 +48,15 @@ fn a_build_gives_the_program_and_stays_out_of_the_project() {
         let game = result.unwrap();
         assert!(game.program.starts_with(&project.1), "{}", game.program.display());
         assert!(!project.0.join("target").exists());
+        // Rust's own shared library, for a game with a `dylib` crate.
+        let has_std = |dir: &PathBuf| {
+            let files = std::fs::read_dir(dir).into_iter().flatten().flatten();
+            files.map(|f| f.file_name().to_string_lossy().into_owned()).any(|name| {
+                (name.starts_with("libstd-") || name.starts_with("std-"))
+                    && name.ends_with(std::env::consts::DLL_SUFFIX)
+            })
+        };
+        assert!(game.libraries.iter().any(has_std), "{:?}", game.libraries);
         let output = game.command().output().unwrap();
         assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "it runs");
         assert!(builds.finish(build));

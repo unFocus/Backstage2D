@@ -542,6 +542,11 @@ its milestone or "Later".
   folder in the cache (about 2 GB for the brick breaker), which stays when
   the project is moved or deleted. Done: the editor removes folders whose
   project is gone or that haven't been built in for a while.
+- **Ctrl+C in the editor's terminal leaves a running game or build behind**
+  (noted 2026-12-28; `backstage_tools/src/process_tree.rs`): each has a
+  process group of its own, so that all of it can be stopped, and the
+  terminal's Ctrl+C reaches only the editor's. Quitting the editor any other
+  way stops them. Done: the editor stops them on SIGINT and SIGTERM too.
 - **Publish leaves game code out without saying so** (noted 2026-12-28;
   `publish` and `publish_web` in `backstage_tools/src/app.rs`): a project with
   code publishes a movie that plays without it. Done: "Publish makes a game
