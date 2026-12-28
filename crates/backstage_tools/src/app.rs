@@ -53,6 +53,17 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+/// Trusts the project in `dir` without asking, unless files above its folder
+/// would have a say in its build: the user hasn't been asked about those, so
+/// Play will.
+fn trust_unasked(trust: &Trust, dir: &Path) -> std::io::Result<()> {
+    let above = game_build::settings_above(dir)?;
+    if let Some(file) = &above {
+        eprintln!("Play will ask before building {}: {} applies to it", dir.display(), file.display());
+    }
+    trust.set(dir, above.is_none())
+}
+
 /// After a save from `from` to `dir`: a new folder is trusted as the old one
 /// was, since the code in it is the old one's. That also drops a yes that was
 /// about another project, gone since from that folder.
@@ -60,8 +71,10 @@ fn carry_trust(from: Option<&Path>, dir: &Path) {
     if from.is_some_and(|from| same_folder(from, dir)) {
         return;
     }
-    let carried =
-        Trust::open().and_then(|trust| trust.set(dir, from.is_some_and(|from| trust.is_trusted(from))));
+    let carried = Trust::open().and_then(|trust| match from {
+        Some(from) if trust.is_trusted(from) => trust_unasked(&trust, dir),
+        _ => trust.set(dir, false),
+    });
     if let Err(e) = carried {
         eprintln!("trusted projects: {e}");
     }
@@ -2882,7 +2895,7 @@ impl App {
         eprintln!("added game code to {}", dir.display());
         self.status = format!("Added game code: {}", starter::GAME_FILE);
         // The code is ours, so Play needn't ask. If this fails, it does.
-        if let Err(e) = Trust::open().and_then(|trust| trust.set(&dir, true)) {
+        if let Err(e) = Trust::open().and_then(|trust| trust_unasked(&trust, &dir)) {
             eprintln!("trusted projects: {e}");
         }
         let step = self.smoke.as_mut().and_then(SmokeTest::code_added);

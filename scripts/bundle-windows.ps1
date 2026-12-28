@@ -16,6 +16,7 @@ $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$PreviousEngineRev = $env:BACKSTAGE_ENGINE_REV
 Push-Location $RepoRoot
 try {
     $GtkBin = Join-Path $GtkPrefix "bin"
@@ -229,5 +230,7 @@ try {
     )
     Write-Host "==> ready: $ResolvedOut ($totalMb MB)"
 } finally {
+    # Or the next bundle from this session would keep this commit.
+    $env:BACKSTAGE_ENGINE_REV = $PreviousEngineRev
     Pop-Location
 }
