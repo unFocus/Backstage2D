@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "games/*"]
+# The brick breaker sample is a project with game code: its folder is a crate.
+members = ["crates/*", "games/*", "samples/brick_breaker.bs2d"]
 
 [workspace.package]
 version = "0.1.0"
@@ -74,6 +75,8 @@ symphonia-opus = "0.1.3"
 rtrb = "0.4.1"
 # POSIX signal numbers (backstage_tools, on Unix).
 libc = "0.2"
+# Stopping a build with its compilers (backstage_tools, on Unix), without `unsafe`.
+rustix = { version = "1.1.5", features = ["process"] }
 
 # Web runtime (wasm32-unknown-unknown), player only.
 js-sys = "0.3.105"

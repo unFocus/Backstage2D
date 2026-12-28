@@ -172,7 +172,7 @@ fn title(path: Option<&Path>, project: &Project) -> String {
 pub fn run<G: Game + 'static>(game: G) -> Result<()> {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        play(game, None)
+        play(game, None, None)
     }
     #[cfg(target_arch = "wasm32")]
     {
@@ -189,12 +189,21 @@ pub fn run_project<G: Game + 'static>(game: G, project: Project, files: AssetFil
     let movie = Movie { project, files };
     #[cfg(not(target_arch = "wasm32"))]
     {
-        play(game, Some(movie))
+        play(game, Some(movie), None)
     }
     #[cfg(target_arch = "wasm32")]
     {
         run_web(game, movie, WebOptions::default())
     }
+}
+
+/// Plays the project folder `dir` with `game` as its code: what a project's
+/// own `main.rs` calls, with its `CARGO_MANIFEST_DIR`, so `cargo run` there
+/// plays the project as last saved. A movie or project named on the command
+/// line wins, which is how the editor's Play passes unsaved edits.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn run_folder<G: Game + 'static>(game: G, dir: impl AsRef<Path>) -> Result<()> {
+    play(game, None, Some(dir.as_ref()))
 }
 
 /// Options for starting the player in a web page (`wasm32`).
@@ -264,8 +273,9 @@ fn install_web_panic_hook() {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn play<G: Game>(game: G, built_in: Option<Movie>) -> Result<()> {
-    let args = parse_args(std::env::args().skip(1))?;
+fn play<G: Game>(game: G, built_in: Option<Movie>, folder: Option<&Path>) -> Result<()> {
+    let mut args = parse_args(std::env::args().skip(1))?;
+    args.path = args.path.or_else(|| folder.map(Path::to_owned));
     let Movie { project, files } = match (&args.path, built_in) {
         (Some(path), _) => open(path)?,
         (None, Some(movie)) => movie,

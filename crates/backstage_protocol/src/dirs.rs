@@ -1,8 +1,8 @@
 //! Where Backstage2D keeps its files on each platform, side by side: the
 //! runtime folder (frame rings, Play's movie; see [`crate::runtime_dir`]),
-//! the editor's recovery folder, and the editor's configuration folder.
+//! the editor's recovery folder, its configuration folder, and its cache.
 //!
-//! `XDG_RUNTIME_DIR`, `XDG_STATE_HOME`, and `XDG_CONFIG_HOME` win on every
+//! `XDG_RUNTIME_DIR`, `XDG_STATE_HOME`, `XDG_CONFIG_HOME`, and `XDG_CACHE_HOME` win on every
 //! platform when set, which is how tests (and Windows CI) point them at
 //! scratch folders. Otherwise each platform has its own default. The rules
 //! are pure functions of a [`Platform`] and the environment, so every
@@ -104,6 +104,31 @@ fn config_dir_from(platform: Platform, xdg: Option<OsString>, home: Option<OsStr
     })
 }
 
+/// The editor's cache folder (not created), for what can be made again:
+/// `$XDG_CACHE_HOME/backstage2d` when set; otherwise
+/// `~/.cache/backstage2d` on XDG systems,
+/// `~/Library/Caches/Backstage2D` on macOS, and
+/// `%LOCALAPPDATA%\Backstage2D\cache` on Windows.
+pub fn cache_dir() -> io::Result<PathBuf> {
+    let platform = Platform::CURRENT;
+    let home_var = if platform == Platform::Windows { "LOCALAPPDATA" } else { "HOME" };
+    cache_dir_from(platform, std::env::var_os("XDG_CACHE_HOME"), std::env::var_os(home_var))
+}
+
+/// `home` is `HOME`, or on Windows `LOCALAPPDATA`.
+fn cache_dir_from(platform: Platform, xdg: Option<OsString>, home: Option<OsString>) -> io::Result<PathBuf> {
+    if let Some(base) = set(xdg) {
+        return Ok(PathBuf::from(base).join("backstage2d"));
+    }
+    let missing = if platform == Platform::Windows { "LOCALAPPDATA" } else { "HOME" };
+    let home = PathBuf::from(set(home).ok_or_else(|| io::Error::other(format!("{missing} is not set")))?);
+    Ok(match platform {
+        Platform::Xdg => home.join(".cache/backstage2d"),
+        Platform::Macos => home.join("Library/Caches/Backstage2D"),
+        Platform::Windows => home.join("Backstage2D").join("cache"),
+    })
+}
+
 /// A variable's value, unless it's unset or empty.
 fn set(var: Option<OsString>) -> Option<OsString> {
     var.filter(|v| !v.is_empty())
@@ -124,6 +149,8 @@ mod tests {
             assert_eq!(recovery, PathBuf::from("/s").join("backstage2d").join("recovery"));
             let config = config_dir_from(platform, Some("/c".into()), Some("/h".into())).unwrap();
             assert_eq!(config, PathBuf::from("/c").join("backstage2d"));
+            let cache = cache_dir_from(platform, Some("/k".into()), Some("/h".into())).unwrap();
+            assert_eq!(cache, PathBuf::from("/k").join("backstage2d"));
         }
     }
 
@@ -178,6 +205,19 @@ mod tests {
                 let wanted = if platform == Platform::Windows { "APPDATA" } else { "HOME" };
                 assert!(err.to_string().contains(wanted), "{platform:?}: {err}");
             }
+        }
+    }
+
+    #[test]
+    fn cache_dir_defaults_per_platform() {
+        let xdg = cache_dir_from(Platform::Xdg, None, Some("/home/u".into())).unwrap();
+        assert_eq!(xdg, PathBuf::from("/home/u/.cache/backstage2d"));
+        let mac = cache_dir_from(Platform::Macos, None, Some("/Users/u".into())).unwrap();
+        assert_eq!(mac, PathBuf::from("/Users/u/Library/Caches/Backstage2D"));
+        let win = cache_dir_from(Platform::Windows, Some("".into()), Some("C:/L".into())).unwrap();
+        assert_eq!(win, PathBuf::from("C:/L").join("Backstage2D").join("cache"));
+        for platform in ALL {
+            assert!(cache_dir_from(platform, None, None).is_err());
         }
     }
 

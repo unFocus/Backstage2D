@@ -45,5 +45,5 @@ questions.
 - **Edge-case semantics** both backends must share: integer overflow,
   evaluation order, stale handles.
 - **How the editor shows a scene as code.** Where the code lives is decided
-  (2026-12-27): a crate in the project's `scripts/` folder
+  (2026-12-27): the project's folder is a crate, with the code in `src/`
   ([ADR 0009's addendum](adr/0009-game-code.md#addendum-game-code-lives-in-the-project-2026-12-27)).

@@ -193,6 +193,18 @@ prebuilt web player runtime from `<exe-dir>/web-player/`, `target/web/player/`
 such as `brick_breaker` can also be built into static web bundles with
 `scripts/build-web.sh game brick_breaker`.
 
+**Game code:** a project whose folder has a `Cargo.toml` is built with `cargo`
+(from `CARGO`, `PATH`, or `~/.cargo/bin`) when you press Play, and run in its
+own game. The first build compiles the engine, so it takes a while. Play asks
+once per project folder; the answers are in `trusted_projects.ron` beside
+`preferences.ron`. Builds go to `games/` in `$XDG_CACHE_HOME/backstage2d/`
+(defaulting to `~/.cache/backstage2d/` on Linux,
+`~/Library/Caches/Backstage2D/` on macOS, or
+`%LOCALAPPDATA%\Backstage2D\cache\` on Windows), about 2 GB a project; it's
+safe to delete. Try it with `samples/brick_breaker.bs2d`, or run `cargo run` in
+that folder, which plays it as last saved. On Bazzite, `PKG_CONFIG` must be set
+for the editor too, since the player's audio needs `alsa-lib`'s headers.
+
 The editor sends the project to the stage every time the stage (re)starts.
 A project that fails to load at startup is shown in a banner, and no stage
 is started until one opens, the same as after Close.
@@ -216,8 +228,8 @@ starts, the files of any owner whose lock is free (a process that died).
   undoable step.
 - **F11:** View → Full Screen (macOS uses its own View menu).
 - **Ctrl+Enter** (`⌘Return` on macOS): Play: publish the edited project (unsaved edits included)
-  to a temporary movie and run `backstage_player` on it, replacing a running
-  one.
+  to a temporary movie and run `backstage_player` on it, or the project's own game if it has code,
+  replacing a running one.
 - **Shift+F12:** Publish the movie, with no dialog, to `<name>.bs2m` beside
   the project (or the file set in the Properties panel's document view). An
   untitled project asks where.

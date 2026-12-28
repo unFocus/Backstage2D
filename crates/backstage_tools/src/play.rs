@@ -1,10 +1,11 @@
 //! Play (Ctrl+Enter): runs the edited project in `backstage_player`, beside
-//! the editor. The app publishes a temporary movie ([`movie_path`]) and
+//! the editor, or in the project's own game when it has code
+//! ([`crate::game_build`]). The app publishes a temporary movie ([`movie_path`]) and
 //! starts a player on it. Playing again replaces the running player. A
 //! player that fails or crashes is reported with the end of its stderr. One
 //! the user closes, or one we stopped, is not.
 //!
-//! Game code will run here, never in the editing stage (ADR 0008).
+//! Game code runs here, never in the editing stage (ADR 0008).
 
 use crate::stderr_tail::StderrTail;
 use std::io;
@@ -64,13 +65,31 @@ impl Player {
         movie: &Path,
         emit: impl FnOnce(u64, PlayerEvent) + Send + 'static,
     ) -> io::Result<u64> {
+        let command = Command::new(&self.binary);
+        self.run(command, movie, emit)
+            .map_err(|e| crate::cli::spawn_error(&self.binary, "backstage_player", e))
+    }
+
+    /// [`start`](Self::start), with a project's own game (the player with
+    /// its code built in) in place of the player.
+    pub fn start_game(
+        &mut self,
+        game: &Path,
+        movie: &Path,
+        emit: impl FnOnce(u64, PlayerEvent) + Send + 'static,
+    ) -> io::Result<u64> {
+        self.run(Command::new(game), movie, emit)
+            .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", game.display())))
+    }
+
+    fn run(
+        &mut self,
+        mut program: Command,
+        movie: &Path,
+        emit: impl FnOnce(u64, PlayerEvent) + Send + 'static,
+    ) -> io::Result<u64> {
         self.stop();
-        let mut child = Command::new(&self.binary)
-            .arg(movie)
-            .arg("--dev-keys")
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| crate::cli::spawn_error(&self.binary, "backstage_player", e))?;
+        let mut child = program.arg(movie).arg("--dev-keys").stderr(Stdio::piped()).spawn()?;
         let stderr = child.stderr.take().expect("stderr is piped");
         let run = NEXT_RUN.fetch_add(1, Ordering::Relaxed);
         let state = Arc::new(Run { child: Mutex::new(Some(child)) });

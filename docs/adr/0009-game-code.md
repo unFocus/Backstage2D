@@ -113,12 +113,16 @@ source ──► parser (syn) ──► subset and ownership checker ──┬�
   plain Rust.
 
 ## Addendum: game code lives in the project (2026-12-27)
-A project's code is a crate in its folder, `my_game.bs2d/scripts/`: the
-`.rs` files and a `Cargo.toml`. A project stays one folder to copy, commit,
-or hand to a coding agent, and the manifest lets rust-analyzer, `cargo`, and
-agents work on the code as on any crate. Rejected: a crate beside the
-project, which keeps build output out of the folder but makes a project two
-things to keep together.
+A project's code is in its folder, which is a Rust project: `my_game.bs2d/`
+has the `Cargo.toml` and `Cargo.lock`, and the code is in `src/`. A project
+stays one folder to copy, commit, or hand to a coding agent, and `cargo run`,
+rust-analyzer, and agents work there as in any crate. (Changed 2026-12-28:
+the addendum first put the manifest and the code in `scripts/`.) Rejected:
+- **A crate beside the project,** which keeps build output out of the folder
+  but makes a project two things to keep together.
+- **A crate in `scripts/`,** which Save As could copy as one folder, but
+  which `cargo` and agents have to be pointed at. The editor says `src` too,
+  not "Scripts", so one thing has one name.
 
 - **It's regular Rust.** No subset is imposed or checked: any Rust that
   compiles against the engine API is fine, crates from elsewhere included.
@@ -128,21 +132,28 @@ things to keep together.
   document log ([ADR 0004](0004-commands-and-document-authority.md)): other
   editors and agents change them too. So undoing in the document never
   touches a script, and crash recovery doesn't cover them.
-- **Saving leaves them alone, and Save As copies them,** without build
-  output. Today's save already ignores files it doesn't know, but Save As
-  would leave them behind.
+- **Saving leaves them alone, and Save As copies them** (`src/`,
+  `Cargo.toml`, `Cargo.lock`, `build.rs`, `.cargo/`, `rust-toolchain.toml`),
+  without build output. Save As refuses a folder that already has code, so
+  two projects' code never mixes and none is overwritten.
 - **The editor builds into a cache folder** outside the project, because
   Rust's build output can run to gigabytes.
+  Running `cargo` by hand in the project still makes a `target/` there.
 - **The game gets the edited project as a movie,** the temporary one Play
-  already writes, so unsaved edits play.
+  already writes, so unsaved edits play. `cargo run` by hand plays the
+  folder, as last saved (`backstage_player::run_folder`).
+- **Play asks once per project folder** (decided 2026-12-28) before running
+  `cargo` at all: building runs the project's build scripts, so building is
+  running its code. The editor can't tell who wrote a project, so it asks
+  about your own too. The answer is kept in the editor's configuration by
+  the folder's full path, never in the project, which could vouch for
+  itself. A moved project asks again; a Save As of a trusted one is trusted;
+  code that changes in a trusted folder isn't asked about.
 - **Published movies never contain the source.**
 
 Still open:
 - How the starter's `Cargo.toml` names the engine. Leaning to a git
   dependency pinned to the editor's version; publishing the crates or
   vendoring them are the others.
-- Trust. Building and running a project's code runs whatever its author
-  wrote, where playing a project never did before. Whether Play asks first
-  for a project from someone else is to be decided with its first step.
 - What the script editor (EP-33) is built on. Leaning to GtkSourceView
   (LGPL), once its packaging on Windows and macOS is checked.
