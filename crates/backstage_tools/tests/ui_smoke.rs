@@ -275,6 +275,7 @@ fn play_builds_and_runs_the_projects_own_code() {
         &project_dir,
         r#"fn main() {
             let movie = std::env::args().nth(1).unwrap();
+            assert!(std::path::Path::new("src/main.rs").exists(), "not in the project's folder");
             eprintln!("tiny game: {} bytes to play", std::fs::read(movie).unwrap().len());
             std::thread::sleep(std::time::Duration::from_secs(60));
         }"#,

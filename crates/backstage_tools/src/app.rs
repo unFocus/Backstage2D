@@ -2898,9 +2898,9 @@ impl App {
         });
         let s = sender.clone();
         let emit = move |run, event| s.input(AppMsg::Player { run, event });
-        let started = match game {
-            Some(game) => self.player.start_game(game, movie, emit),
-            None => self.player.start(movie, emit),
+        let started = match (game, copy.path()) {
+            (Some(game), Some(folder)) => self.player.start_game(game, folder, movie, emit),
+            _ => self.player.start(movie, emit),
         };
         match started {
             Ok(run) => {

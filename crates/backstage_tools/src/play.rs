@@ -71,14 +71,19 @@ impl Player {
     }
 
     /// [`start`](Self::start), with a project's own game (the player with
-    /// its code built in) in place of the player.
+    /// its code built in) in place of the player. It runs in the project's
+    /// `folder`, as `cargo run` there does, so relative paths mean the same.
+    /// `game` and `movie` must be absolute.
     pub fn start_game(
         &mut self,
         game: &Path,
+        folder: &Path,
         movie: &Path,
         emit: impl FnOnce(u64, PlayerEvent) + Send + 'static,
     ) -> io::Result<u64> {
-        self.run(Command::new(game), movie, emit)
+        let mut command = Command::new(game);
+        command.current_dir(folder);
+        self.run(command, movie, emit)
             .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", game.display())))
     }
 
