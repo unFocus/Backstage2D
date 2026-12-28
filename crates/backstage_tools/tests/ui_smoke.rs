@@ -300,6 +300,8 @@ fn play_builds_and_runs_the_projects_own_code() {
 /// File → Add Game Code, then Play, which builds and runs it without asking.
 /// The cargo is a stand-in: the real one would compile the engine
 /// (`game_build.rs` does).
+/// Unix only, for the script; cage is Linux's anyway.
+#[cfg(unix)]
 #[test]
 #[ignore = "needs cage; run with --ignored"]
 fn added_code_plays_without_asking() {
