@@ -152,12 +152,23 @@ the addendum first put the manifest and the code in `scripts/`.) Rejected:
   about your own too. The answer is kept in the editor's configuration by
   the folder's full path, never in the project, which could vouch for
   itself. A moved project asks again; a Save As of a trusted one is trusted;
-  code that changes in a trusted folder isn't asked about.
+  code that changes in a trusted folder isn't asked about. Code that Add Game
+  Code writes is trusted without asking. Neither that nor Save As trusts a
+  folder with cargo's or rustup's settings somewhere above it (the user's own
+  in cargo's home aside): they can name a compiler to run, and may have come
+  with the project, so Play asks.
 - **Published movies never contain the source.**
+- **Add Game Code pins the engine to the editor's own version** (decided
+  2026-12-28), so the game reads the movies that editor writes. An editor
+  built for other machines has its commit compiled in
+  (`BACKSTAGE_ENGINE_REV`), and the starter's `Cargo.toml` names our GitHub
+  repository at that commit. Any other editor names the checkout it was built
+  from by path, so engine changes that aren't pushed work; such a project
+  builds only on that machine, and its `Cargo.toml` says so. The starter's
+  `Cargo.lock` begins as the engine's, so a game gets the versions of
+  everything else that we test with. Publishing the crates, or vendoring them
+  in the bundle, can still replace the git dependency.
 
 Still open:
-- How the starter's `Cargo.toml` names the engine. Leaning to a git
-  dependency pinned to the editor's version; publishing the crates or
-  vendoring them are the others.
 - What the script editor (EP-33) is built on. Leaning to GtkSourceView
   (LGPL), once its packaging on Windows and macOS is checked.

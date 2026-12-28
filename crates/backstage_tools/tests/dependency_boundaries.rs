@@ -237,7 +237,7 @@ fn nothing_depends_on_a_game() {
         "backstage_uidriver",
         "backstage_audio",
     ] {
-        assert_excludes(graph, root, &["brick_breaker", "brick_breaker_project"]);
+        assert_excludes(graph, root, &["brick_breaker", "brick_breaker_project", "starter"]);
     }
 }
 
@@ -269,7 +269,7 @@ fn only_two_crates_may_use_unsafe() {
 fn games_are_runtime_crates() {
     // A game ships the player, not the editor, the test driver, or the
     // subset lint (its tests use that as a dev-dependency).
-    for game in ["brick_breaker", "brick_breaker_project"] {
+    for game in ["brick_breaker", "brick_breaker_project", "starter"] {
         assert_excludes(
             graph(),
             game,
@@ -393,7 +393,7 @@ fn license_and_cla_workflow_name_the_editor_crates() {
 
 /// Workspace crates that are desktop/host-only (editor, stage subprocess,
 /// SVG importer, edit commands, wire protocol, subset lint, Wayland UI test
-/// driver, and a sample that plays its own folder); every other workspace crate (runtime crates and games) must stay
+/// driver, and the sample and the starter, which play their own folders); every other workspace crate (runtime crates and games) must stay
 /// linted for `wasm32-unknown-unknown` in `scripts/check.sh`.
 const HOST_ONLY_WORKSPACE_CRATES: &[&str] = &[
     "backstage_edit",
@@ -404,6 +404,7 @@ const HOST_ONLY_WORKSPACE_CRATES: &[&str] = &[
     "backstage_tools",
     "backstage_uidriver",
     "brick_breaker_project",
+    "starter",
 ];
 
 /// Extracts every Fedora release number (`Fedora 45`, `fedora:45`,

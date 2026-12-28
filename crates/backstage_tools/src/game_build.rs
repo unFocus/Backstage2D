@@ -50,8 +50,37 @@ pub fn target_dir(cache_dir: &Path, project: &Path) -> PathBuf {
 /// doesn't look at the project's `rust-toolchain.toml`: so it comes last.
 pub fn find_cargo() -> Option<PathBuf> {
     let var = |name| std::env::var_os(name).filter(|v| !v.is_empty());
-    let home = var("CARGO_HOME").map(PathBuf::from).or_else(|| Some(std::env::home_dir()?.join(".cargo")));
-    find_cargo_in(var("CARGO").as_deref(), var("PATH").as_deref(), home.as_deref())
+    find_cargo_in(var("CARGO").as_deref(), var("PATH").as_deref(), cargo_home().as_deref())
+}
+
+/// Cargo's own folder, `$CARGO_HOME` or `~/.cargo`.
+fn cargo_home() -> Option<PathBuf> {
+    let set = std::env::var_os("CARGO_HOME").filter(|v| !v.is_empty());
+    set.map(PathBuf::from).or_else(|| Some(std::env::home_dir()?.join(".cargo")))
+}
+
+/// A file in a folder above `project` that a build there would obey, so
+/// someone other than the project's author can decide what it runs: cargo's
+/// configuration (which can name a compiler) or rustup's toolchain file. The
+/// user's own, in cargo's home, doesn't count.
+pub fn settings_above(project: &Path) -> io::Result<Option<PathBuf>> {
+    settings_above_in(project, cargo_home().as_deref())
+}
+
+fn settings_above_in(project: &Path, cargo_home: Option<&Path>) -> io::Result<Option<PathBuf>> {
+    let project = project.canonicalize()?;
+    let cargo_home = cargo_home.and_then(|home| home.canonicalize().ok());
+    for dir in project.ancestors().skip(1) {
+        let cargo = dir.join(".cargo");
+        let is_home = cargo_home.is_some() && cargo.canonicalize().ok() == cargo_home;
+        let configs = ["config.toml", "config"].map(|name| cargo.join(name));
+        let toolchains = ["rust-toolchain.toml", "rust-toolchain"].map(|name| dir.join(name));
+        let configs = configs.into_iter().filter(|_| !is_home);
+        if let Some(file) = configs.chain(toolchains).find(|file| file.symlink_metadata().is_ok()) {
+            return Ok(Some(file));
+        }
+    }
+    Ok(None)
 }
 
 fn find_cargo_in(cargo: Option<&OsStr>, path: Option<&OsStr>, cargo_home: Option<&Path>) -> Option<PathBuf> {
@@ -407,6 +436,34 @@ mod tests {
         assert_eq!(find(None, Some(OsStr::new("relative"))), Some(rustup.clone()));
         assert_eq!(find(None, None), Some(rustup));
         assert_eq!(find_cargo_in(None, None, None), None);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn settings_above_a_project_are_found_but_not_the_users_own() {
+        let root = std::env::temp_dir().join(format!("backstage-settings-above-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let project = root.join("pack/art.bs2d");
+        std::fs::create_dir_all(project.join(".cargo")).unwrap();
+        std::fs::write(project.join(".cargo/config.toml"), "").unwrap();
+        let root = root.canonicalize().unwrap();
+        let home = root.join(".cargo");
+        let found = || settings_above_in(&project, Some(&home)).unwrap();
+        // Above the scratch folder is this machine's business.
+        let ours = || found().filter(|file| file.starts_with(&root));
+        assert_eq!(ours(), None, "the project's own isn't above it");
+        for name in [".cargo/config.toml", ".cargo/config", "rust-toolchain.toml", "rust-toolchain"] {
+            let file = root.join("pack").join(name);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, "").unwrap();
+            assert_eq!(ours(), Some(file.clone()));
+            std::fs::remove_file(file).unwrap();
+        }
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("config.toml"), "").unwrap();
+        assert_eq!(ours(), None, "the user's own");
+        assert_eq!(settings_above_in(&project, None).unwrap(), Some(home.join("config.toml")));
+        assert!(settings_above_in(&root.join("gone"), None).is_err());
         std::fs::remove_dir_all(root).unwrap();
     }
 

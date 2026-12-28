@@ -399,6 +399,11 @@ aren't lost in a conversation. Each says where it is and what done looks
 like; the commit that fixes one deletes it. Bigger deferred work goes under
 its milestone or "Later".
 
+- **A game stays on the engine version it was started with** (noted
+  2026-12-28; `backstage_tools/src/starter.rs`): Add Game Code pins the
+  editor's engine in the project's `Cargo.toml`, and a newer editor doesn't
+  notice an older pin. Its movies may then be too new for the game to read.
+  Done: Play says when the two differ and offers to update the pin.
 - **A damaged Vorbis file can stop the web player** (noted 2026-12-27; `ogg` in
   `backstage_audio/src/decode.rs`): Symphonia 0.6.1 panics on some damaged
   files (`lookup1_values` in both its Ogg and Vorbis crates,
@@ -834,9 +839,9 @@ to run game code. In order, each planned on its own:
     what compiles and for how long, with Stop. A failed build opens a window
     with everything cargo said, to copy whole for a coding agent, and a
     missing Rust says so and how to get it.
-  - [ ] **Add game code:** a command that makes a starter game in
-    the project (`Cargo.toml` and `src/`), pinned to the editor's engine
-    version, and trusted without asking. An unsaved project
+  - [x] **Add game code:** File → Add Game Code makes a starter game in
+    the project (`Cargo.toml` and `src/`, from `games/starter`), pinned to the
+    editor's engine version, and trusted without asking. An unsaved project
     is saved first.
   - [ ] **`src` in the Library, and an editor for its files** (EP-33): enough
     for a quick change, with a way to open the file in another editor.

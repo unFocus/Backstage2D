@@ -1,0 +1,18 @@
+# The code File → Add Game Code puts in a project: the editor
+# (`backstage_tools::starter`) copies `src/` as it is and writes a manifest
+# like this one. It's a crate here so that it's compiled, linted, and tested
+# with the engine. There's no project in this folder to play.
+[package]
+name = "starter"
+version.workspace = true
+edition.workspace = true
+license = "MIT OR Apache-2.0"
+publish.workspace = true
+repository.workspace = true
+description = "The game code a project starts with."
+
+[dependencies]
+anyhow.workspace = true
+backstage_core.workspace = true
+backstage_player.workspace = true
+serde.workspace = true

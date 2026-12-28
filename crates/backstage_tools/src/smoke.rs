@@ -231,6 +231,8 @@ pub enum SmokeStep {
     Close,
     /// Play (Ctrl+Enter).
     Play,
+    /// File → Add Game Code.
+    AddGameCode,
     /// Play again, as the File menu does: the player's window has the
     /// keyboard now.
     PlayAgain,
@@ -296,6 +298,10 @@ enum Phase {
     AwaitClose,
     /// Asked to open the startup project again; waiting for it to load.
     AwaitReopen,
+    /// Code mode: waiting for the startup project to load.
+    CodeStartup,
+    /// Asked for game code; waiting for it.
+    AwaitCode,
     /// Build mode: waiting for the startup project to load.
     BuildStartup,
     /// Pressed Play; waiting for cargo to compile something.
@@ -389,6 +395,11 @@ impl SmokeTest {
         Self { first_session: None, phase: Phase::PlayStartup, stage_clicks: false }
     }
 
+    /// Adds game code, then goes on as [`play`](Self::play).
+    fn code() -> Self {
+        Self { first_session: None, phase: Phase::CodeStartup, stage_clicks: false }
+    }
+
     fn build() -> Self {
         Self { first_session: None, phase: Phase::BuildStartup, stage_clicks: false }
     }
@@ -417,6 +428,7 @@ impl SmokeTest {
             "restore" => Some(Self::restore()),
             "files" => Some(Self::files()),
             "play" => Some(Self::play()),
+            "code" => Some(Self::code()),
             "build" => Some(Self::build()),
             "norust" => Some(Self::no_rust()),
             "import" => Some(Self::import()),
@@ -493,6 +505,16 @@ impl SmokeTest {
             }
             _ => Some(SmokeStep::Fail(format!("unexpected player {run} in phase {:?}", self.phase))),
         }
+    }
+
+    /// File → Add Game Code added it.
+    pub fn code_added(&mut self) -> Option<SmokeStep> {
+        if self.phase != Phase::AwaitCode {
+            return Some(SmokeStep::Fail(format!("unexpected game code in phase {:?}", self.phase)));
+        }
+        eprintln!("smoke: game code added, Play");
+        self.phase = Phase::AwaitPlayer;
+        Some(SmokeStep::Play)
     }
 
     /// Player `run` exited; `report` is what the user would be told.
@@ -816,6 +838,11 @@ impl SmokeTest {
                 self.phase = Phase::AwaitPlayer;
                 return Some(SmokeStep::Play);
             }
+            Phase::CodeStartup if fresh && !untitled => {
+                eprintln!("smoke: the startup project loaded, adding game code");
+                self.phase = Phase::AwaitCode;
+                return Some(SmokeStep::AddGameCode);
+            }
             Phase::BuildStartup if fresh && !untitled => {
                 self.phase = Phase::AwaitCompiling;
                 return Some(SmokeStep::Play);
@@ -825,6 +852,7 @@ impl SmokeTest {
                 return Some(SmokeStep::Play);
             }
             Phase::FilesStartup
+            | Phase::CodeStartup
             | Phase::BuildStartup
             | Phase::NoRustStartup
             | Phase::AwaitBlank
@@ -1069,6 +1097,15 @@ mod tests {
         assert_eq!(smoke.played(8, true), None);
         assert_eq!(smoke.player_exited(7, None), Some(SmokeStep::CheckPlaying));
         assert_eq!(smoke.still_playing(Some(8)), Some(SmokeStep::Pass));
+    }
+
+    #[test]
+    fn code_mode_adds_code_before_it_plays() {
+        let mut smoke = SmokeTest::code();
+        assert_eq!(smoke.loaded(1, ok(0)), Some(SmokeStep::AddGameCode));
+        assert_eq!(smoke.code_added(), Some(SmokeStep::Play));
+        assert_eq!(smoke.played(7, true), Some(SmokeStep::PlayAgain));
+        assert!(matches!(SmokeTest::play().code_added(), Some(SmokeStep::Fail(_))), "outside code mode");
     }
 
     #[test]

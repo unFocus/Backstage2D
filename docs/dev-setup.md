@@ -207,6 +207,12 @@ safe to delete. Try it with `samples/brick_breaker.bs2d`, or run `cargo run` in
 that folder, which plays it as last saved. On Bazzite, `PKG_CONFIG` must be set
 for the editor too, since the player's audio needs `alsa-lib`'s headers.
 
+File → Add Game Code gives a project a starter game (`games/starter`'s code).
+Its `Cargo.toml` names the engine by the path of the checkout the editor was
+built from. `BACKSTAGE_ENGINE_REV=<commit>`, set when building the editor, makes
+that a commit on GitHub instead, for an editor that goes to other machines;
+`scripts/bundle-windows.ps1` sets it to the checkout's commit, which must be pushed.
+
 The editor sends the project to the stage every time the stage (re)starts.
 A project that fails to load at startup is shown in a banner, and no stage
 is started until one opens, the same as after Close.
