@@ -854,6 +854,10 @@ to run game code. In order, each planned on its own:
   brought forward from M9's tile painter for the brick breaker's levels. Game
   code can read a brick's kind from the composition it's an instance of; how
   a brick is marked as carrying a drop is still to decide.
+- [ ] **Reordering and grouping in the outliner** (moved up from "Later",
+  2026-12-28): drag rows in the timeline's outliner to reorder them and
+  move them into or out of groups (`MoveNode` exists; stacking is menu- and
+  key-only today, EP-26).
 - [ ] **The proof:** the brick breaker staged in the editor from an empty
   project, or something better in its place, then its logic written by a
   coding agent that hasn't seen `games/brick_breaker`.
@@ -1174,8 +1178,7 @@ rustc as the referee against a checker of our own
 - **Deferred from M3:**
   - Timeline: zoom and scrolling, and one row per property (editing keys
     moved up to "the brick breaker, made in the editor")
-  - The outliner: reordering and grouping by drag (`MoveNode` exists), and
-    highlighting every selected row, not just the primary
+  - The outliner: highlighting every selected row, not just the primary
   - Editing a composition in place, with its parent shown around it, and
     returning to where you were when you leave it
   - Library: renaming compositions, opening assets
