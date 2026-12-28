@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 /// Names that make a folder one with game code, which Save As won't mix
 /// with another project's.
-const CODE: [&str; 7] =
+pub(crate) const CODE: [&str; 7] =
     ["src", "Cargo.toml", "Cargo.lock", "build.rs", ".cargo", "rust-toolchain.toml", "rust-toolchain"];
 
 #[derive(Debug, thiserror::Error)]

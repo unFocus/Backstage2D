@@ -45,6 +45,19 @@ try {
         $env:LIB = $GtkLib
     }
 
+    # Games made with this editor (File > Add Game Code) get the engine from
+    # GitHub at this commit: this checkout won't be on their machines.
+    if (-not $env:BACKSTAGE_ENGINE_REV) {
+        $env:BACKSTAGE_ENGINE_REV = (& git rev-parse HEAD)
+        if ($LASTEXITCODE -ne 0) {
+            throw "git rev-parse failed: set BACKSTAGE_ENGINE_REV to the commit being bundled"
+        }
+        if ((& git status --porcelain --untracked-files=no) -or -not (& git branch -r --contains HEAD)) {
+            Write-Warning "This checkout has changes that aren't pushed: games made with this editor won't have them, and won't build if the commit isn't on GitHub."
+        }
+    }
+    Write-Host "==> engine for new games: $env:BACKSTAGE_ENGINE_REV"
+
     Write-Host "==> cargo build --release --locked (editor, stage, player)"
     & cargo build --release --locked -p backstage_tools -p backstage_stage -p backstage_player
     if ($LASTEXITCODE -ne 0) {

@@ -154,10 +154,17 @@ the addendum first put the manifest and the code in `scripts/`.) Rejected:
   itself. A moved project asks again; a Save As of a trusted one is trusted;
   code that changes in a trusted folder isn't asked about.
 - **Published movies never contain the source.**
+- **Add Game Code pins the engine to the editor's own version** (decided
+  2026-12-28), so the game reads the movies that editor writes. An editor
+  built for other machines has its commit compiled in
+  (`BACKSTAGE_ENGINE_REV`), and the starter's `Cargo.toml` names our GitHub
+  repository at that commit. Any other editor names the checkout it was built
+  from by path, so engine changes that aren't pushed work; such a project
+  builds only on that machine, and its `Cargo.toml` says so. The starter's
+  `Cargo.lock` begins as the engine's, so a game gets the versions of
+  everything else that we test with. Publishing the crates, or vendoring them
+  in the bundle, can still replace the git dependency.
 
 Still open:
-- How the starter's `Cargo.toml` names the engine. Leaning to a git
-  dependency pinned to the editor's version; publishing the crates or
-  vendoring them are the others.
 - What the script editor (EP-33) is built on. Leaning to GtkSourceView
   (LGPL), once its packaging on Windows and macOS is checked.

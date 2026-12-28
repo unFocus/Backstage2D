@@ -35,6 +35,7 @@ pub mod relief;
 pub mod selection;
 pub mod smoke;
 pub mod stage_view;
+pub mod starter;
 pub mod stderr_tail;
 pub mod supervisor;
 pub mod timeline;

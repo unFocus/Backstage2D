@@ -23,6 +23,7 @@ use crate::recovery::{self, Candidate, Recovery};
 use crate::selection::{self, Deletes, SelectionSync};
 use crate::smoke::{self, FieldInput, MenuBarStep, SmokeStep, SmokeTest};
 use crate::stage_view::StageView;
+use crate::starter::{self, Engine};
 use crate::supervisor::{StageEvent, Supervisor};
 use crate::timeline::{Playhead, Timeline, TimelineModel, TimelineMsg, TimelineOutput, pick_animation};
 use crate::tool_options::{CurrentPaint, PaintChange, ToolOptions, ToolOptionsModel, ToolOptionsOutput};
@@ -169,6 +170,7 @@ relm4::new_stateless_action!(ImportAction, WinActions, "import");
 relm4::new_stateless_action!(SaveAction, WinActions, "save");
 relm4::new_stateless_action!(SaveAsAction, WinActions, "save-as");
 relm4::new_stateless_action!(PlayAction, WinActions, "play");
+relm4::new_stateless_action!(AddGameCodeAction, WinActions, "add-game-code");
 relm4::new_stateless_action!(PublishAction, WinActions, "publish");
 relm4::new_stateless_action!(PublishWebAction, WinActions, "publish-web");
 relm4::new_stateless_action!(CloseAction, WinActions, "close");
@@ -201,6 +203,8 @@ pub enum Then {
     Close,
     /// Close the window and quit.
     Quit,
+    /// Give the project, now saved, game code.
+    AddGameCode,
 }
 
 /// Controls inside the window's CSD `HeaderBar`, when one is attached.
@@ -463,6 +467,8 @@ pub enum AppMsg {
     Close,
     Save,
     SaveAs,
+    /// File → Add Game Code.
+    AddGameCode,
     /// File → Play (Ctrl+Enter): run the edited project in the player.
     Play,
     /// The user lets Play build and run the code of the project in this
@@ -1256,6 +1262,7 @@ impl SimpleComponent for App {
                 Err(e) => self.alert("Could not save", &e),
             },
             AppMsg::Play => self.play(&sender),
+            AppMsg::AddGameCode => self.add_game_code(&sender),
             AppMsg::TrustCode(dir) => self.trust_code(&dir, &sender),
             AppMsg::Build { build, event: BuildEvent::Compiling(name) } => {
                 if self.builds.current() == Some(build) {
@@ -1594,6 +1601,7 @@ impl App {
                 self.may_close.set(true);
                 self.window.close();
             }
+            Then::AddGameCode => self.add_game_code(sender),
         }
     }
 
@@ -1709,6 +1717,7 @@ impl App {
     /// Falls back to another animation if the shown one is gone, and drops
     /// a selection whose node is gone.
     fn refresh_panels(&mut self) {
+        self.sync_add_game_code();
         // With no project, the document view, the timeline's grid, and the
         // Library's + have nothing to edit.
         self.properties.widget().set_sensitive(self.document.is_open());
@@ -2792,6 +2801,7 @@ impl App {
         if saved {
             eprintln!("saved to {}", dir.display());
             carry_trust(from.as_deref(), dir);
+            self.sync_add_game_code();
             // A build, or its report, is of the code in the old folder.
             if from.as_deref() != Some(dir) {
                 self.stop_build();
@@ -2853,6 +2863,38 @@ impl App {
         match code {
             Some(dir) => self.build_game(&dir, sender),
             None => self.start_player(None, &movie, sender),
+        }
+    }
+
+    /// File → Add Game Code: a game that does nothing yet, in the project's
+    /// folder, for the user to go on from. An untitled project is saved
+    /// first.
+    fn add_game_code(&mut self, sender: &ComponentSender<Self>) {
+        let Some(copy) = self.document.copy() else { return };
+        let Some(dir) = copy.path().map(Path::to_owned) else {
+            return self.save_as(Some(Then::AddGameCode), sender);
+        };
+        let added = Engine::of_this_editor().and_then(|engine| starter::add_code(&dir, &engine));
+        self.sync_add_game_code();
+        if let Err(e) = added {
+            return self.alert("Could not add game code", &e.to_string());
+        }
+        eprintln!("added game code to {}", dir.display());
+        self.status = format!("Added game code: {}", starter::GAME_FILE);
+        // The code is ours, so Play needn't ask. If this fails, it does.
+        if let Err(e) = Trust::open().and_then(|trust| trust.set(&dir, true)) {
+            eprintln!("trusted projects: {e}");
+        }
+        let step = self.smoke.as_mut().and_then(SmokeTest::code_added);
+        self.run_smoke_step(step, sender);
+    }
+
+    /// Add Game Code is for a project without any.
+    fn sync_add_game_code(&self) {
+        let without = |copy: &WorkingCopy| !copy.path().is_some_and(game_build::has_code);
+        let action = self.window.lookup_action(AddGameCodeAction::NAME);
+        if let Some(action) = action.and_then(|a| a.downcast::<gio::SimpleAction>().ok()) {
+            action.set_enabled(self.document.copy().is_some_and(without));
         }
     }
 
@@ -3167,6 +3209,14 @@ impl App {
             Some(SmokeStep::New) => self.smoke_shortcut("n", AppMsg::New, sender),
             Some(SmokeStep::Close) => self.smoke_shortcut("w", AppMsg::Close, sender),
             Some(SmokeStep::Play) => self.smoke_shortcut("enter", AppMsg::Play, sender),
+            Some(SmokeStep::AddGameCode) => {
+                // As its menu item does, if that's enabled.
+                if gtk::prelude::WidgetExt::activate_action(&self.window, "win.add-game-code", None).is_err()
+                {
+                    let why = "File → Add Game Code is disabled".into();
+                    self.run_smoke_step(Some(SmokeStep::Fail(why)), sender);
+                }
+            }
             Some(SmokeStep::PlayAgain) => sender.input(AppMsg::Play),
             Some(SmokeStep::CheckPlaying) => {
                 let s = sender.clone();
@@ -4398,6 +4448,7 @@ fn file_menu_sections(macos: bool) -> Vec<Vec<(&'static str, &'static str)>> {
         vec![("New", "win.new"), ("Open…", "win.open"), ("Import…", "win.import")],
         vec![("Save", "win.save"), ("Save As…", "win.save-as")],
         vec![("Play", "win.play"), ("Publish", "win.publish"), ("Publish for Web…", "win.publish-web")],
+        vec![("Add Game Code", "win.add-game-code")],
         vec![("Preferences…", "app.preferences")],
     ];
     let mut closing = vec![("Close", "win.close")];
@@ -4639,6 +4690,7 @@ fn register_file_actions(window: &gtk::ApplicationWindow, sender: &ComponentSend
     add_stateless::<SaveAction>(window, sender, || AppMsg::Save);
     add_stateless::<SaveAsAction>(window, sender, || AppMsg::SaveAs);
     add_stateless::<PlayAction>(window, sender, || AppMsg::Play);
+    add_stateless::<AddGameCodeAction>(window, sender, || AppMsg::AddGameCode);
     add_stateless::<PublishAction>(window, sender, || AppMsg::Publish);
     add_stateless::<PublishWebAction>(window, sender, || AppMsg::PublishWeb);
     add_stateless::<CloseAction>(window, sender, || AppMsg::Close);
@@ -5044,6 +5096,7 @@ mod tests {
                     ("Publish".into(), "win.publish".into()),
                     ("Publish for Web…".into(), "win.publish-web".into()),
                 ],
+                vec![("Add Game Code".into(), "win.add-game-code".into())],
                 vec![("Preferences…".into(), "app.preferences".into())],
                 vec![("Close".into(), "win.close".into())],
             ]

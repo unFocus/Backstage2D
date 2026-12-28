@@ -4,6 +4,7 @@
 mod common;
 
 use backstage_tools::game_build::{BuildEvent, BuiltGame, GameBuilds, find_cargo};
+use backstage_tools::starter;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
@@ -65,6 +66,34 @@ fn a_build_gives_the_program_and_stays_out_of_the_project() {
         assert!(builds.finish(build));
         assert!(!builds.finish(build), "only once");
     }
+}
+
+/// What File → Add Game Code writes, built against this checkout. It shares
+/// the tests' build folder, where most of the engine is already compiled.
+#[test]
+fn the_starter_builds() {
+    let project = project("starter", "");
+    let _ = std::fs::remove_dir_all(&project.0);
+    let bounce = backstage_core::sample::bounce();
+    backstage_core::save(&bounce, &project.0).unwrap();
+    starter::add_code(&project.0, &starter::Engine::of_this_editor().unwrap()).unwrap();
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR")).parent().unwrap().to_owned();
+    let mut builds = GameBuilds::default();
+    let (_, rx) = start(&mut builds, &(project.0.clone(), target));
+    let game = rx.recv_timeout(Duration::from_secs(900)).unwrap().1.unwrap();
+    // It's the player: it knows its options, and that this isn't one.
+    let output = game.command().arg("--no-such-option").output().unwrap();
+    assert!(String::from_utf8_lossy(&output.stderr).contains("[--dev-keys]"), "{output:?}");
+    // The versions are the ones the engine is tested with.
+    let versions = |lock: &Path| -> std::collections::BTreeSet<String> {
+        let text = std::fs::read_to_string(lock).unwrap();
+        let external = text.split("[[package]]").filter(|package| package.contains("checksum = "));
+        external.map(|package| package.lines().skip(1).take(2).collect()).collect()
+    };
+    let engine = versions(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.lock"));
+    let game = versions(&project.0.join("Cargo.lock"));
+    assert!(!game.is_empty() && game.len() < engine.len(), "cargo dropped what it doesn't use");
+    assert_eq!(game.difference(&engine).collect::<Vec<_>>(), Vec::<&String>::new());
 }
 
 #[test]

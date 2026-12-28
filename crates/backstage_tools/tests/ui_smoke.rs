@@ -297,6 +297,49 @@ fn play_builds_and_runs_the_projects_own_code() {
     assert!(!in_project, "built inside the project");
 }
 
+/// File → Add Game Code, then Play, which builds and runs it without asking.
+/// The cargo is a stand-in: the real one would compile the engine
+/// (`game_build.rs` does).
+#[test]
+#[ignore = "needs cage; run with --ignored"]
+fn added_code_plays_without_asking() {
+    if Command::new("cage").arg("-v").output().is_err() {
+        eprintln!("skipping: cage is not installed");
+        return;
+    }
+    let (state, project_dir, shots) = new_project("add-code");
+    let bin = private_dir(&state, "bin");
+    let script = |name: &str, text: &str| {
+        use std::os::unix::fs::PermissionsExt;
+        let path = bin.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{text}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    };
+    let game = script("game", "test -f src/game.rs && echo \"stand-in game: playing\" >&2\nexec sleep 60");
+    let message = format!(
+        r#"{{"reason":"compiler-artifact","target":{{"kind":["bin"],"name":"game"}},"executable":"{}"}}"#,
+        game.display()
+    );
+    script("cargo", &format!("test -f Cargo.toml || exit 1\necho '{message}'"));
+    script("rustc", "exit 1");
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&path))).unwrap();
+
+    let cache = state.join("cache");
+    let env = [("XDG_CACHE_HOME", cache.to_str().unwrap()), ("PATH", path.to_str().unwrap())];
+    let (passed, log) = run_editor_with_env("code", &state, &project_dir, &shots, &env);
+    let _ = std::fs::remove_dir_all(&state);
+    assert!(passed, "code smoke test failed:\n{log}");
+    for step in [
+        "smoke: game code added, Play",
+        "player: stand-in game: playing",
+        "smoke: the second player is still playing, passed",
+    ] {
+        assert!(log.contains(step), "no {step:?}:\n{log}");
+    }
+}
+
 /// What a build shows: the strip, whose Stop is clicked, then the window
 /// with every error of code that doesn't compile, copied whole.
 #[test]
@@ -364,17 +407,23 @@ fn play_says_when_rust_is_missing() {
 /// A trusted project with `main` as its game code, for the UI test `name`:
 /// its scratch folder, its own folder, and one for screenshots.
 fn code_project(name: &str, main: &str) -> (PathBuf, PathBuf, PathBuf) {
+    let (state, project_dir, shots) = new_project(name);
+    common::write_tiny_game(&project_dir, main);
+    // The user said yes before: a smoke run can't answer the dialog.
+    Trust::at(private_dir(&state, "config").join("backstage2d/trusted_projects.ron"))
+        .set(&project_dir, true)
+        .unwrap();
+    (state, project_dir, shots)
+}
+
+/// The state folder, a project without code in it, and a folder for shots.
+fn new_project(name: &str) -> (PathBuf, PathBuf, PathBuf) {
     common::stage_binary();
     common::player_binary();
     let state = std::env::temp_dir().join(format!("backstage-ui-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&state);
     let project_dir = state.join("code.bs2d");
     backstage_core::save(&backstage_core::sample::bounce(), &project_dir).unwrap();
-    common::write_tiny_game(&project_dir, main);
-    // The user said yes before: a smoke run can't answer the dialog.
-    Trust::at(private_dir(&state, "config").join("backstage2d/trusted_projects.ron"))
-        .set(&project_dir, true)
-        .unwrap();
     let shots = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("ui-{name}-shots"));
     let _ = std::fs::remove_dir_all(&shots);
     std::fs::create_dir_all(&shots).unwrap();
