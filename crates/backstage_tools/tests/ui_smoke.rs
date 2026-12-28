@@ -319,7 +319,7 @@ fn a_build_can_be_stopped_and_its_errors_copied() {
                 std::thread::sleep(std::time::Duration::from_secs(8));
             }
             // The window scrolls past these to the first error.
-            for i in 0..60 {
+            for i in 0..1000 {
                 println!("cargo::warning=nothing to worry about ({i})");
             }
         }"#,
@@ -333,7 +333,8 @@ fn a_build_can_be_stopped_and_its_errors_copied() {
     for step in [
         "smoke: the build stopped, playing again",
         "smoke: the errors are shown, copying them",
-        "smoke: the errors were copied whole, passed",
+        "smoke: the errors were copied whole, saving elsewhere",
+        "smoke: Save As closed the errors' window, passed",
     ] {
         assert!(log.contains(step), "no {step:?}:\n{log}");
     }

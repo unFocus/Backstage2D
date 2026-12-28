@@ -489,6 +489,8 @@ pub enum AppMsg {
     SmokeCopyErrors,
     /// Build smoke test: what the clipboard has after that.
     SmokeErrorsCopied(String),
+    /// Build smoke test: whether Save As closed the report, and freed it.
+    SmokeReportGone(bool),
     /// File → Publish: write the movie where the publish settings say.
     Publish,
     /// The user picked where to publish an untitled project.
@@ -1278,6 +1280,10 @@ impl SimpleComponent for App {
                 }
             }
             AppMsg::SmokeCopyErrors => self.smoke_copy_errors(&sender),
+            AppMsg::SmokeReportGone(gone) => {
+                let step = self.smoke.as_mut().and_then(|s| s.report_gone(gone));
+                self.run_smoke_step(step, &sender);
+            }
             AppMsg::SmokeErrorsCopied(text) => {
                 let folder = self.document.copy().and_then(|c| c.path()).map(|p| p.display().to_string());
                 let step =
@@ -2786,6 +2792,11 @@ impl App {
         if saved {
             eprintln!("saved to {}", dir.display());
             carry_trust(from.as_deref(), dir);
+            // A build, or its report, is of the code in the old folder.
+            if from.as_deref() != Some(dir) {
+                self.stop_build();
+                self.close_build_report();
+            }
             if let Some(then) = then {
                 self.proceed(then, false, sender);
             }
@@ -2968,7 +2979,8 @@ impl App {
             },
             Err(why) => {
                 self.status = "The game didn't build".into();
-                // The project's folder: a new one stops the build.
+                // The folder that was built: Save As and opening another
+                // project stop the build.
                 let folder = self.document.copy().and_then(|c| c.path()).unwrap_or(Path::new(""));
                 let folder = std::path::absolute(folder).unwrap_or_else(|_| folder.to_owned());
                 let s = sender.clone();
@@ -3172,8 +3184,24 @@ impl App {
             }
             Some(SmokeStep::CopyErrors) => {
                 let s = sender.clone();
-                glib::timeout_add_local_once(Duration::from_millis(700), move || {
+                glib::timeout_add_local_once(Duration::from_millis(2000), move || {
                     s.input(AppMsg::SmokeCopyErrors)
+                });
+            }
+            Some(SmokeStep::SaveAs) => {
+                let report = self.build_report.as_ref().map(|w| w.downgrade());
+                let Some(dir) =
+                    self.document.copy().and_then(|c| c.path()).map(|p| p.with_extension("copy.bs2d"))
+                else {
+                    return self
+                        .run_smoke_step(Some(SmokeStep::Fail("the project has no path".into())), sender);
+                };
+                self.save_to(&dir, None, sender);
+                // What GTK still has queued for the window may hold it.
+                let s = sender.clone();
+                glib::timeout_add_local_once(Duration::from_millis(500), move || {
+                    let gone = report.is_some_and(|w| w.upgrade().is_none());
+                    s.input(AppMsg::SmokeReportGone(gone));
                 });
             }
             Some(SmokeStep::ShowMissingRust) => {
@@ -3357,18 +3385,33 @@ impl App {
         driver.send(&format!("click {:.1} {:.1}", sx + at.x() as f64, sy + at.y() as f64))
     }
 
-    /// Presses Copy All, which has the focus in a new report, and reads the
-    /// clipboard a moment later.
+    /// Presses Copy All, next after the text, which has the focus in a new
+    /// report, and reads the clipboard a moment later.
     fn smoke_copy_errors(&mut self, sender: &ComponentSender<Self>) {
         self.smoke_shot("build-errors");
-        let scroller =
-            self.build_report.as_ref().and_then(|w| shown_inside::<gtk::ScrolledWindow>(w.upcast_ref()));
-        if scroller.is_none_or(|s| s.vadjustment().value() <= 0.0) {
-            let why = "the report didn't scroll to the first error".into();
-            return self.run_smoke_step(Some(SmokeStep::Fail(why)), sender);
+        let problem =
+            match self.build_report.as_ref().map(|w| (w, shown_inside::<gtk::TextView>(w.upcast_ref()))) {
+                Some((window, Some(text))) => {
+                    let seen = text.visible_rect();
+                    let error =
+                        text.buffer().iter_at_line(smoke::FIRST_ERROR_LINE).map(|at| text.iter_location(&at));
+                    if !error.is_some_and(|e| e.y() >= seen.y() && e.y() < seen.y() + seen.height() / 2) {
+                        Some("the report didn't scroll to the first error")
+                    } else if gtk::prelude::GtkWindowExt::focus(window) != Some(text.upcast()) {
+                        Some("the report's text doesn't have the focus")
+                    } else {
+                        None
+                    }
+                }
+                _ => Some("no report is open"),
+            };
+        if let Some(why) = problem {
+            return self.run_smoke_step(Some(SmokeStep::Fail(why.into())), sender);
         }
         let pressed = match self.ui_driver.as_mut() {
-            Some(driver) => driver.send("key space down").and_then(|()| driver.send("key space up")),
+            Some(driver) => ["key tab down", "key tab up", "key space down", "key space up"]
+                .iter()
+                .try_for_each(|command| driver.send(command)),
             None => Err("no UI driver".into()),
         };
         if let Err(why) = pressed {

@@ -5,6 +5,7 @@
 use relm4::gtk;
 use relm4::gtk::prelude::*;
 use relm4::gtk::{gdk, glib};
+use std::cell::Cell;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -132,6 +133,29 @@ impl Report {
     }
 }
 
+/// How many frames a report's text must stay as it is to be laid out.
+const SETTLED_FRAMES: u32 = 10;
+
+/// How long a report may take to lay out before it stays where it is.
+const LAYOUT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Scrolls `text` to `mark`, again each frame until the text is laid out:
+/// GTK does that bit by bit, and forgets or misplaces a scroll before then.
+fn scroll_once_laid_out(text: &gtk::TextView, mark: gtk::TextMark) {
+    let started = Instant::now();
+    let (height, settled) = (Cell::new(0.0), Cell::new(0));
+    text.add_tick_callback(move |text, _| {
+        if started.elapsed() > LAYOUT_TIMEOUT {
+            return glib::ControlFlow::Break;
+        }
+        let now = text.vadjustment().map_or(0.0, |a| a.upper());
+        let same = text.height() > 0 && now == height.replace(now);
+        settled.set(if same { settled.get() + 1 } else { 0 });
+        text.scroll_to_mark(&mark, 0.0, true, 0.0, 0.0);
+        if settled.get() < SETTLED_FRAMES { glib::ControlFlow::Continue } else { glib::ControlFlow::Break }
+    });
+}
+
 /// Opens a window with `report`. It isn't modal, so the code can be fixed
 /// with it in view. `on_again` is called for Play Again.
 pub fn show_report(
@@ -149,6 +173,7 @@ pub fn show_report(
 
     let text = gtk::TextView::builder()
         .editable(false)
+        .accepts_tab(false)
         .cursor_visible(false)
         .monospace(true)
         .left_margin(12)
@@ -160,15 +185,8 @@ pub fn show_report(
     buffer.set_text(&report.output);
     let scroller = gtk::ScrolledWindow::builder().child(&text).vexpand(true).build();
     if let Some(at) = report.first_error().and_then(|line| buffer.iter_at_line(line as i32)) {
-        // Once the text has a size: asked for earlier, GTK forgets it.
         let mark = buffer.create_mark(None, &at, true);
-        text.add_tick_callback(move |text, _| {
-            if text.height() == 0 {
-                return glib::ControlFlow::Continue;
-            }
-            text.scroll_to_mark(&mark, 0.0, true, 0.0, 0.0);
-            glib::ControlFlow::Break
-        });
+        scroll_once_laid_out(&text, mark);
     }
 
     let copy = gtk::Button::with_label("Copy All");
@@ -180,8 +198,13 @@ pub fn show_report(
     let again = gtk::Button::with_label("Play Again");
     again.connect_clicked(move |_| on_again());
     let close = gtk::Button::with_label("Close");
-    let win = window.clone();
-    close.connect_clicked(move |_| win.close());
+    // Weak, here and below: the window owns what would keep it.
+    let win = window.downgrade();
+    close.connect_clicked(move |_| {
+        if let Some(win) = win.upgrade() {
+            win.close();
+        }
+    });
 
     let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     buttons.set_margin_top(10);
@@ -202,17 +225,21 @@ pub fn show_report(
     window.set_child(Some(&root));
 
     let keys = gtk::EventControllerKey::new();
-    let win = window.clone();
+    let win = window.downgrade();
     keys.connect_key_pressed(move |_, key, _, _| {
         if key == gdk::Key::Escape {
-            win.close();
+            if let Some(win) = win.upgrade() {
+                win.close();
+            }
             glib::Propagation::Stop
         } else {
             glib::Propagation::Proceed
         }
     });
     window.add_controller(keys);
-    gtk::prelude::GtkWindowExt::set_focus(&window, Some(&copy));
+    // Not a button: the window opens by itself, and a Space or Enter meant
+    // for the editor would press it.
+    gtk::prelude::GtkWindowExt::set_focus(&window, Some(&text));
     window.present();
     window
 }

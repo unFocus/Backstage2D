@@ -25,7 +25,7 @@
 //! - `BACKSTAGE_SMOKE=build` (only under `backstage_uidriver`) checks what a
 //!   build of game code shows: Play, a click on Stop in the strip over the
 //!   stage, then Play again on code that doesn't compile, whose errors open
-//!   in a window and are copied whole.
+//!   in a window and are copied whole. Save As then closes the window.
 //! - `BACKSTAGE_SMOKE=norust` plays a project with game code where there's no
 //!   cargo, and passes once the editor says that it's missing.
 //! - `BACKSTAGE_SMOKE=import` checks File → Import: once the startup
@@ -54,6 +54,9 @@ use std::time::Duration;
 pub const SMOKE_ENV: &str = "BACKSTAGE_SMOKE";
 /// The file `BACKSTAGE_SMOKE=import` imports.
 pub const SMOKE_IMPORT_ENV: &str = "BACKSTAGE_SMOKE_IMPORT";
+/// Where build mode's report has its first error: after cargo's own line and
+/// the warnings that the test project's build script prints.
+pub const FIRST_ERROR_LINE: i32 = 1001;
 pub const SMOKE_TIMEOUT: Duration = Duration::from_secs(20);
 /// The editor's stage starts paused and draws only when something changes,
 /// so a phase sees just a frame or two; one proves the stage draws.
@@ -237,6 +240,9 @@ pub enum SmokeStep {
     StopBuild,
     /// Wait a moment, then press Copy All in the window with the errors.
     CopyErrors,
+    /// Save the project in another folder, wait a moment, then check that
+    /// the window with the errors is gone.
+    SaveAs,
     /// Wait a moment for the dialog, take a screenshot, and pass.
     ShowMissingRust,
     /// Import the file `BACKSTAGE_SMOKE_IMPORT` names.
@@ -300,6 +306,8 @@ enum Phase {
     AwaitBuildErrors,
     /// Pressed Copy All; waiting for the clipboard.
     AwaitCopied,
+    /// Saved in another folder; waiting for the errors' window to go.
+    AwaitReportGone,
     /// No Rust mode: waiting for the startup project to load.
     NoRustStartup,
     /// Pressed Play; waiting to be told that Rust is missing.
@@ -556,7 +564,18 @@ impl SmokeTest {
         if self.phase != Phase::AwaitCopied || !whole {
             return Some(SmokeStep::Fail(format!("copied in phase {:?}: {text:?}", self.phase)));
         }
-        eprintln!("smoke: the errors were copied whole, passed");
+        eprintln!("smoke: the errors were copied whole, saving elsewhere");
+        self.phase = Phase::AwaitReportGone;
+        Some(SmokeStep::SaveAs)
+    }
+
+    /// A moment after Save As: `gone` if the errors' window is closed and
+    /// freed.
+    pub fn report_gone(&mut self, gone: bool) -> Option<SmokeStep> {
+        if self.phase != Phase::AwaitReportGone || !gone {
+            return Some(SmokeStep::Fail(format!("report gone: {gone}, in phase {:?}", self.phase)));
+        }
+        eprintln!("smoke: Save As closed the errors' window, passed");
         self.phase = Phase::Done;
         Some(SmokeStep::Pass)
     }
@@ -738,6 +757,7 @@ impl SmokeTest {
                 self.phase = Phase::AwaitUndo;
                 Some(SmokeStep::Undo)
             }
+            (Phase::AwaitReportGone, true) => None,
             (phase, ok) => Some(SmokeStep::Fail(format!("unexpected save (ok: {ok}) in phase {phase:?}"))),
         }
     }
@@ -1061,7 +1081,8 @@ mod tests {
         assert_eq!(smoke.build_failed(), Some(SmokeStep::CopyErrors));
         let errors = "/a/b no_such_function_0` no_such_function_39`";
         assert!(matches!(smoke.errors_copied("no_such_function_39`", "/a/b"), Some(SmokeStep::Fail(_))));
-        assert_eq!(smoke.errors_copied(errors, "/a/b"), Some(SmokeStep::Pass));
+        assert_eq!(smoke.errors_copied(errors, "/a/b"), Some(SmokeStep::SaveAs));
+        assert_eq!(smoke.report_gone(true), Some(SmokeStep::Pass));
         assert!(matches!(SmokeTest::play().build_failed(), Some(SmokeStep::Fail(_))), "outside build mode");
     }
 
