@@ -843,8 +843,11 @@ to run game code. In order, each planned on its own:
     the project (`Cargo.toml` and `src/`, from `games/starter`), pinned to the
     editor's engine version, and trusted without asking. An unsaved project
     is saved first.
-  - [ ] **`src` in the Library, and an editor for its files** (EP-33): enough
-    for a quick change, with a way to open the file in another editor.
+  - [ ] **`src` in the Library, opened in your code editor** (EP-33). We
+    planned a small editor of our own, and dropped it 2026-12-28 (ADR 0009's
+    addendum says why).
+    - [x] The code files in the Library, and a choice of code editor.
+    - [ ] From a build error to its line in that editor.
   - [x] **What a coding agent needs** in the project folder (PB-15): a guide
     to the engine API (`AGENTS.md`, from `games/starter/guide.md`), and a
     generated list of the names code can use (`NAMES.md`: scenes, instances,

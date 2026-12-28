@@ -6,8 +6,10 @@
 //! edited is highlighted. Drag one onto the stage to place it there. F2
 //! renames one. Click a material to show it in
 //! Properties. + adds either, and Delete removes an unused one. Other items
-//! are listed but can't be opened yet.
+//! are listed but can't be opened yet. Last come the project's code files,
+//! which open in the user's code editor.
 
+use crate::code_files::{self, CodeFiles, CodeId};
 use crate::context_menu;
 use crate::layers::rename_entry;
 use backstage_core::{AssetId, AssetKind, CompId, Material, MaterialId, Project, SoundId, SoundSource};
@@ -24,6 +26,7 @@ pub enum Section {
     Bitmaps,
     Fonts,
     Sounds,
+    Code,
 }
 
 impl Section {
@@ -34,6 +37,7 @@ impl Section {
             Section::Bitmaps => "Bitmaps",
             Section::Fonts => "Fonts",
             Section::Sounds => "Sounds",
+            Section::Code => code_files::FOLDER,
         }
     }
 }
@@ -46,6 +50,8 @@ pub enum Item {
     Asset(AssetId),
     Sound(SoundId),
     Material(MaterialId),
+    /// A file of the game's code.
+    Code(CodeId),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -189,13 +195,24 @@ impl LibraryModel {
         let inspected = inspected.filter(|id| project.materials.contains_key(id));
         LibraryModel { rows, editing: Some(editing), inspected }
     }
+
+    /// With the project's code files after everything else, in their order.
+    pub fn with_code(mut self, code: &CodeFiles) -> Self {
+        self.rows.extend(code.files.iter().map(|file| LibraryRow {
+            section: Section::Code,
+            item: Item::Code(file.id),
+            name: file.name.clone(),
+            detail: String::new(),
+        }));
+        self
+    }
 }
 
 /// What activating a row edits: compositions only.
 pub fn edit_target(row: &LibraryRow) -> Option<CompId> {
     match row.item {
         Item::Composition(c) => Some(c),
-        Item::Asset(_) | Item::Sound(_) | Item::Material(_) => None,
+        Item::Asset(_) | Item::Sound(_) | Item::Material(_) | Item::Code(_) => None,
     }
 }
 
@@ -281,6 +298,8 @@ pub enum LibraryOutput {
     RemoveComposition(CompId),
     NewMaterial,
     RemoveMaterial(MaterialId),
+    /// Open this file in the user's code editor.
+    OpenCode(CodeId),
     /// Open the right-click menu for this, at this point of the window.
     Menu(Option<Item>, (f32, f32)),
 }
@@ -442,6 +461,9 @@ impl SimpleComponent for Library {
                 self.model = model;
             }
             LibraryMsg::DoubleClicked(i) => {
+                if let Some(Item::Code(file)) = self.model.rows.get(i).map(|r| r.item) {
+                    let _ = sender.output(LibraryOutput::OpenCode(file));
+                }
                 // A double-click in the name being edited selects a word.
                 let comp = self.model.rows.get(i).and_then(edit_target);
                 if let Some(comp) = comp.filter(|c| self.renaming != Some(*c)) {
@@ -461,7 +483,7 @@ impl SimpleComponent for Library {
                 let _ = match self.model.rows.get(i).map(|r| r.item) {
                     Some(Item::Material(id)) => sender.output(LibraryOutput::RemoveMaterial(id)),
                     Some(Item::Composition(id)) => sender.output(LibraryOutput::RemoveComposition(id)),
-                    Some(Item::Asset(_) | Item::Sound(_)) | None => Ok(()),
+                    Some(Item::Asset(_) | Item::Sound(_) | Item::Code(_)) | None => Ok(()),
                 };
             }
             LibraryMsg::Removing(item) => {
@@ -540,6 +562,7 @@ impl SimpleComponent for Library {
                     Item::Material(_) => line.set_tooltip_text(Some(
                         "Click to edit in Properties; Delete removes it if nothing uses it",
                     )),
+                    Item::Code(_) => line.set_tooltip_text(Some("Double-click to open in your code editor")),
                     Item::Asset(_) | Item::Sound(_) => {}
                 }
                 w.list.append(&line);
@@ -674,6 +697,25 @@ mod tests {
             "the WAV and the SVG are files: Imports lists them"
         );
         assert_eq!(model.editing, Some(BALL));
+    }
+
+    #[test]
+    fn code_files_come_last_and_arent_edited_here() {
+        let dir = std::env::temp_dir().join(format!("backstage-library-code-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("src/a")).unwrap();
+        for file in ["Cargo.toml", "src/main.rs", "src/a/b.rs"] {
+            std::fs::write(dir.join(file), "").unwrap();
+        }
+        let code = CodeFiles::list(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let without = LibraryModel::build(&sample::bounce(), STAGE, None);
+        let model = without.clone().with_code(&code);
+        let (before, files) = model.rows.split_at(without.rows.len());
+        assert_eq!(before, without.rows);
+        let names: Vec<_> = files.iter().map(|r| (r.section.title(), r.name.as_str())).collect();
+        assert_eq!(names, [("src", "main.rs"), ("src", "a/b.rs")]);
+        assert_eq!(files[1].item, Item::Code(code.files[1].id));
+        assert_eq!(edit_target(&files[0]), None);
     }
 
     #[test]

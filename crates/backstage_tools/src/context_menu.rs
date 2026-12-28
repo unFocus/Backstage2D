@@ -4,6 +4,7 @@
 
 use crate::app::primary_accel;
 use crate::arrange::{self, Arrange, Clipboard};
+use crate::code_files::CodeId;
 use crate::keys::{self, KeyEdit, PickedKeys};
 use crate::layers::{self, Flag};
 use crate::library;
@@ -44,6 +45,10 @@ pub enum Do {
     PlaceComposition(CompId),
     NewMaterial,
     RemoveMaterial(MaterialId),
+    /// Open this file in the user's code editor.
+    OpenCode(CodeId),
+    /// Show this file in the system's file manager.
+    ShowCode(CodeId),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -185,6 +190,10 @@ pub fn library_menu(
             let delete = item("Delete", Do::RemoveMaterial(m), ready && unused);
             vec![Item { accel: Some("Delete".into()), ..delete }]
         }
+        Some(library::Item::Code(file)) => vec![
+            item("Open in Code Editor", Do::OpenCode(file), true),
+            item("Show in Folder", Do::ShowCode(file), true),
+        ],
         Some(library::Item::Asset(_) | library::Item::Sound(_)) | None => vec![],
     };
     let new = vec![
@@ -324,6 +333,7 @@ pub fn flag_entry(target: &Target, flag: Flag) -> Option<edit::Entry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::code_files;
     use backstage_core::sample::{self, ids::*};
     use backstage_core::{Material, Time};
     use backstage_edit::Entry;
@@ -458,6 +468,12 @@ mod tests {
         assert_eq!(on(&menu(Some(library::Item::Material(material)), true)), ["Delete", new[0], new[1]]);
         assert_eq!(on(&menu(Some(library::Item::Material(material)), false)), [""; 0]);
         assert_eq!(labels(&menu(None, true)), [new]);
+        // A code file is on disk, so it needs no stage.
+        let file = code_files::CodeId::of("game.rs");
+        assert_eq!(
+            on(&menu(Some(library::Item::Code(file)), false)),
+            ["Open in Code Editor", "Show in Folder"]
+        );
 
         // Used by the ground, it can't go.
         let mut used = project.clone();

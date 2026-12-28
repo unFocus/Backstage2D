@@ -185,6 +185,9 @@ bar layout (default on GNOME and macOS). On Linux and Windows the header bar's
 hamburger button is always shown when the top menu bar is off; on macOS, where
 the native OS menu bar already holds every menu, **Show hamburger menu
 button** lets you optionally show it in header bar mode (off by default).
+**Code editor** is what game code opens in, from the Library's `src` section:
+one of those found, the system's default app, or a command of your own, such as
+`my-editor {folder} {file}:{line}`. It's asked for when it's first needed.
 
 `File → Publish for Web…` writes a self-contained static folder (`index.html`,
 `backstage_player.js`, `backstage_player_bg.wasm`, and `movie.bs2m`) using a
@@ -231,7 +234,7 @@ starts, the files of any owner whose lock is free (a process that died).
   header menu on Linux, or the native File menu on macOS). Opening or closing with unsaved changes asks first.
 - **Ctrl+N / Ctrl+W / Ctrl+Q** (⌘ on macOS): new, close, quit.
 - **Ctrl+,** (`⌘,` on macOS): File → Preferences… (menu bar and header bar
-  layout options). When the top menu bar is shown, **F10** focuses it and
+  layout options, and the code editor). When the top menu bar is shown, **F10** focuses it and
   **Alt+F / E / V / H** open its menus.
 - **Ctrl+R** (`⌘R` on macOS): File → Import…: an SVG becomes a composition
   in the Library plus an instance of it on the edited composition, in one

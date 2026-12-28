@@ -15,6 +15,8 @@
 mod common;
 
 use backstage_core::sample::ids::{GROUND, STAGE};
+use backstage_tools::code_editor::CodeEditor;
+use backstage_tools::preferences::Preferences;
 use backstage_tools::trust::Trust;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -404,6 +406,43 @@ fn play_says_when_rust_is_missing() {
     let _ = std::fs::remove_dir_all(&state);
     assert!(passed, "missing Rust smoke test failed:\n{log}");
     assert!(log.contains("smoke: told that Rust is missing, passed"), "not told:\n{log}");
+}
+
+/// A double-click on a code file in the Library starts the code editor from
+/// the preferences, here a stand-in that writes down what it's told. The
+/// folder's name has a space.
+#[cfg(unix)]
+#[test]
+#[ignore = "needs cage; run with --ignored"]
+fn code_opens_in_the_chosen_code_editor() {
+    if Command::new("cage").arg("-v").output().is_err() {
+        eprintln!("skipping: cage is not installed");
+        return;
+    }
+    let (state, project_dir, shots) = code_project("edit code", "fn main() {}");
+    // The UI driver's commands can't have a space in a path.
+    let _ = std::fs::remove_dir_all(&shots);
+    let shots = shots.with_file_name("ui-edit-code-shots");
+    let _ = std::fs::remove_dir_all(&shots);
+    std::fs::create_dir_all(&shots).unwrap();
+    let told = state.join("told");
+    // Renamed when it's whole: the editor may be gone before it's written.
+    let script = format!("printf '%s\\n' \"$@\" > '{0}.tmp' && mv '{0}.tmp' '{0}'", told.display());
+    std::fs::write(state.join("editor.sh"), script).unwrap();
+    let command = format!("sh '{}' {{folder}} {{file}}:{{line}}", state.join("editor.sh").display());
+    let prefs = Preferences { code_editor: Some(CodeEditor::Command(command)), ..Default::default() };
+    prefs.save_to(&private_dir(&state, "config").join("backstage2d/preferences.ron")).unwrap();
+
+    let (passed, log) = run_editor("editcode", &state, &project_dir, &shots);
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !told.exists() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let told = std::fs::read_to_string(&told).unwrap_or_default();
+    let _ = std::fs::remove_dir_all(&state);
+    assert!(passed, "edit code smoke test failed:\n{log}");
+    let expected = format!("{0}\n{0}/src/main.rs:1\n", project_dir.display());
+    assert_eq!(told, expected, "{log}");
 }
 
 /// A trusted project with `main` as its game code, for the UI test `name`:
