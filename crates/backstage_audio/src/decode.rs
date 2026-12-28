@@ -14,7 +14,7 @@ use symphonia_core::codecs::audio::AudioCodecParameters;
 use symphonia_core::codecs::audio::well_known::{CODEC_ID_OPUS, CODEC_ID_VORBIS};
 use symphonia_core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
 use symphonia_core::formats::{FormatOptions, FormatReader};
-use symphonia_core::io::MediaSourceStream;
+use symphonia_core::io::{BitReaderRtl, MediaSourceStream, ReadBitsRtl};
 use symphonia_format_ogg::OggReader;
 
 /// Decoded sound: interleaved `f32` samples at the file's own rate. The
@@ -76,9 +76,17 @@ pub enum DecodeError {
 /// 6 kbps, its lowest rate). Real files stay under it at any length. Without it
 /// a small hostile one could fill the memory: one byte of Opus can stand for
 /// 120 ms of sound.
+///
+/// Never past 512 MiB where memory is 32-bit (the web), whose 4 GiB hold a clip
+/// twice while it's decoded, in buffers up to twice its size.
 pub fn allowance(file_bytes: usize) -> usize {
-    file_bytes.saturating_mul(500).saturating_add(256 * 1024 * 1024)
+    let most = if cfg!(target_pointer_width = "32") { 512 * 1024 * 1024 } else { usize::MAX };
+    file_bytes.saturating_mul(500).saturating_add(256 * 1024 * 1024).min(most)
 }
+
+/// The most memory a Vorbis file's codebooks may take. Real ones take a few
+/// MiB; 20 hostile bytes can ask for 150.
+const MAX_CODEBOOKS: usize = 64 * 1024 * 1024;
 
 /// Decodes a WAV, Ogg Opus, or Ogg Vorbis file, within its [`allowance`].
 pub fn decode(bytes: &[u8]) -> Result<Clip, DecodeError> {
@@ -166,6 +174,9 @@ fn ogg(bytes: &[u8], max_samples: usize) -> Result<Clip, DecodeError> {
     let mut decoder: Box<dyn AudioDecoder> = match opus {
         true => Box::new(symphonia_opus::OpusDecoder::try_new(params, &options).map_err(codec_error)?),
         false => {
+            if params.extra_data.as_deref().is_some_and(|headers| codebook_memory(headers) > MAX_CODEBOOKS) {
+                return Err(DecodeError::Vorbis("its codebooks are too large".into()));
+            }
             Box::new(symphonia_codec_vorbis::VorbisDecoder::try_new(params, &options).map_err(codec_error)?)
         }
     };
@@ -218,6 +229,86 @@ fn ogg(bytes: &[u8], max_samples: usize) -> Result<Clip, DecodeError> {
     Ok(Clip { rate, channels: channels as u16, samples: samples.into() })
 }
 
+/// About how much memory Symphonia's decoder would take for the codebooks in a
+/// Vorbis file's headers, which it unpacks before any sound (section 3.2.1 of
+/// the Vorbis I specification). It counts as far as the headers can be read:
+/// the decoder stops at the same place, and says why.
+fn codebook_memory(headers: &[u8]) -> usize {
+    let mut total = 0usize;
+    // The identification header is 30 bytes, then the setup header's type and
+    // name are 7.
+    let Some(setup) = headers.get(37..) else { return 0 };
+    let mut bits = BitReaderRtl::new(setup);
+    let count = bits.read_bits_leq32(8).unwrap_or(0) + 1;
+    for _ in 0..count {
+        if codebook(&mut bits, &mut total).is_err() || total > MAX_CODEBOOKS {
+            break;
+        }
+    }
+    total
+}
+
+/// Reads past one codebook, adding the memory it would take to `total`.
+fn codebook(bits: &mut BitReaderRtl<'_>, total: &mut usize) -> std::io::Result<()> {
+    let damaged = || std::io::Error::from(std::io::ErrorKind::InvalidData);
+    if bits.read_bits_leq32(24)? != 0x564342 {
+        return Err(damaged());
+    }
+    let dimensions = bits.read_bits_leq32(16)?;
+    let entries = bits.read_bits_leq32(24)?;
+    // What Symphonia refuses.
+    if !(1..=32).contains(&dimensions) || entries > 128 * 1024 {
+        return Err(damaged());
+    }
+    // Entries by the length of their code.
+    let mut lengths = [0usize; 33];
+    if bits.read_bool()? {
+        let (mut read, mut length) = (0, bits.read_bits_leq32(5)? as usize + 1);
+        while read < entries {
+            let left = entries - read;
+            let n = bits.read_bits_leq32(u32::BITS - left.leading_zeros())?;
+            if n > left || length > 32 {
+                return Err(damaged());
+            }
+            lengths[length] += n as usize;
+            read += n;
+            length += 1;
+        }
+    } else {
+        let sparse = bits.read_bool()?;
+        for _ in 0..entries {
+            if !sparse || bits.read_bool()? {
+                lengths[bits.read_bits_leq32(5)? as usize + 1] += 1;
+            }
+        }
+    }
+    // The codes become a tree of tables, each for 8 bits of a code: 256 entries
+    // of 8 bytes. A table under the first holds at least two codes.
+    let tables = |bits: usize| (lengths[bits + 1..].iter().sum::<usize>() / 2).min(1 << bits);
+    *total += (1 + tables(8) + tables(16) + tables(24)) * 256 * 8;
+
+    let lookup = bits.read_bits_leq32(4)?;
+    if lookup == 0 {
+        return Ok(());
+    }
+    // Then a vector of numbers for each entry.
+    *total += entries as usize * dimensions as usize * size_of::<f32>();
+    bits.ignore_bits(64)?;
+    let width = bits.read_bits_leq32(4)? + 1;
+    bits.read_bool()?;
+    let numbers = match lookup {
+        // The most that, multiplied by itself for each dimension, isn't past
+        // the number of entries.
+        1 => (1..=entries)
+            .take_while(|n| n.checked_pow(dimensions).is_some_and(|all| all <= entries))
+            .last()
+            .unwrap_or(0),
+        2 => entries * dimensions,
+        _ => return Err(damaged()),
+    };
+    bits.ignore_bits(numbers * width)
+}
+
 /// An Opus decoder (`symphonia-opus`, safe Rust) for 1 or 2 channels at
 /// 48 kHz, given no `OpusHead`, for raw packets (the RFC 8251 vectors).
 #[cfg(test)]
@@ -235,7 +326,7 @@ fn opus_decoder(channels: usize) -> Result<symphonia_opus::OpusDecoder, DecodeEr
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::ogg_crc;
+    use crate::ogg_files::ogg_crc;
     use proptest::prelude::*;
     use symphonia_core::packet::PacketRef;
     use symphonia_core::units::{Duration, Timestamp};
@@ -513,7 +604,7 @@ mod tests {
     #[test]
     fn a_small_file_cant_decode_to_gigabytes() {
         // 230 s of sound at 120 ms a byte.
-        let bomb = crate::tests::opus_bomb(1_920);
+        let bomb = crate::ogg_files::opus_bomb(1_920);
         assert!(bomb.len() < 6_000, "{} bytes", bomb.len());
         let sound = decode(&bomb).unwrap();
         assert!(sound.frames() > 200 * 48_000, "{} frames", sound.frames());
@@ -522,7 +613,7 @@ mod tests {
         assert_eq!(decode_within(&bomb, size / 2), Err(DecodeError::TooLong));
 
         // Past the 256 MiB any file may use, its size decides.
-        let bomb = crate::tests::opus_bomb(6_500);
+        let bomb = crate::ogg_files::opus_bomb(6_500);
         assert_eq!(decode(&bomb), Err(DecodeError::TooLong));
     }
 

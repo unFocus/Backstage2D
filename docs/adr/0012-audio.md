@@ -317,7 +317,13 @@ the dated record of how it was built, and why.
     and one that would pass that is refused like any damaged file. One byte of
     Opus can stand for 120 ms of sound, so a small hostile movie could fill the
     memory. 256 MiB is 11 minutes of stereo, and 500 times is Opus at about
-    6 kbps, its lowest rate, so real files of any length pass.
+    6 kbps, its lowest rate, so real files of any length pass. On `wasm32` it's
+    never over 512 MiB (22 minutes of stereo): a longer clip's buffers don't fit
+    in 32-bit memory, and running out stops the player.
+  - **A limit on Vorbis codebooks** (2026-12-27): 64 MiB, estimated from the
+    file's headers before Symphonia unpacks them. Real files take about 3 MiB. A
+    codebook 20 bytes long can take 150 MB, most of it the table that decodes
+    its codes rather than the numbers it holds.
   - **Symphonia's Vorbis code panics on some damaged files** (found by
     fuzzing, 2026-12-27). The decoder catches it and reports the file; on
     `wasm32`, which can't catch a panic, the player stops. Opus had none.

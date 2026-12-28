@@ -574,8 +574,8 @@ mod tests {
         let mut project = backstage_core::sample::bounce();
         let mut files = AssetFiles::new();
         let sounds = [
-            crate::tests::opus_bomb(3_500),
-            crate::tests::opus_bomb(3_500),
+            crate::ogg_files::opus_bomb(3_500),
+            crate::ogg_files::opus_bomb(3_500),
             crate::tests::TONE_OPUS.to_vec(),
         ];
         for (i, bytes) in (1..).zip(sounds) {

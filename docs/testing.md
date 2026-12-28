@@ -9,7 +9,7 @@ scripts/check.sh
 It runs `cargo fmt --check`, clippy with `-D warnings` (native, plus
 `--target wasm32-unknown-unknown` over the runtime crates, `backstage_web`, and
 `brick_breaker` whenever the target is installed — required in CI), `cargo test
---workspace`, the replays on `wasm32` (when that target and Node are
+--workspace`, the replays and the sound limits on `wasm32` (when that target and Node are
 installed; also required in CI), and the headless smoke tests (the editor, the player, and
 `brick_breaker`).
 It takes about 1.5 minutes on the dev host with a warm build cache. On Linux, tests need **no GPU and no display**:
@@ -54,6 +54,7 @@ checks.
 | Regression: docs | `crates/backstage_core/tests/spec_references.rs` | Spec requirement rows use a known status, and every name in backticks in a Verifies cell still exists in the repo |
 | Regression: replays | `games/brick_breaker/tests/replay.rs`, `tests/replays/*.ron` and `*.expect.ron` | Recorded input logs played through `step` from the game's start, each matching its expectation: the tick count, every scene change with its tick, the score, lives, outcome, and `state_hash` of the world and game every 500 ticks and at the end. `clear` (the autopilot clearing all three levels, about 9,400 ticks) and `lose` (every ball lost). Each checked-in log has a test, and a log played twice gives the same hash every tick. Needs no GPU: it runs on Linux, macOS, Windows, and `wasm32` (in Node), which must all agree |
 | Regression: memory | `crates/backstage_core/tests/movie_memory.rs` | A tiny movie with a false length doesn't make the reader reserve 256 MiB (an allocator that records the largest request) |
+| Regression: sound limits | `crates/backstage_audio/tests/limits.rs` | Small files that would take gigabytes are refused. Also runs on `wasm32` (in Node), where memory is 32-bit |
 | Regression: replay frames | `games/brick_breaker/tests/replay_frames.rs`, `tests/golden/*.png` | Golden frames on lavapipe along the way through the same replays, and the bricks up close |
 | Game smoke | `games/brick_breaker/tests/smoke.rs` (ignored by default) | The brick breaker binary runs 30 frames in headless cage |
 | Player smoke | `crates/backstage_player/tests/player_smoke.rs` (ignored by default) | The player opens a Wayland window in headless cage and plays `samples/bounce.bs2m` for 30 frames |
@@ -256,7 +257,8 @@ scripts/fuzz.sh sound 60                   # one target, 60 seconds
 
 The targets are in `fuzz/`, and `svg` in `crates/backstage_svg/fuzz/`, since
 linking the import makes it GPL. Both are outside the workspace. The seeds are
-made from `samples/` and the test fixtures by `fuzz/src/seeds.rs`. Integer
+made from `samples/`, the test fixtures, and the hostile sounds in
+`backstage_audio/tests/common/ogg.rs` by `fuzz/src/seeds.rs`. Integer
 overflow is a failure in our crates but not in dependencies, where shipped builds
 wrap it.
 

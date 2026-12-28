@@ -143,11 +143,17 @@ which would drift from the code.
       A path closed tens of thousands of times in a row overflowed the stack.
       Such files are refused. It also caught a panic in the first version of
       that check.
+    - **In review, not by fuzzing:** Vorbis headers that take gigabytes, more
+      Opus than `wasm32` can hold, SVG radii in `em` or enlarged by usvg, a second
+      attribute named `d`, and an SVGZ file with no limit. Fixed, and their files
+      are now seeds.
     - Movie text, project files, and document logs: nothing in 20 minutes each.
   - Learned: a checksum hides what's behind it, so targets for the inside of a
     movie and an Ogg page have to make it right. Planting a panic behind each
     showed that they get there. Both memory problems of our own were found by
-    reading, while planning what a target should check.
+    reading, while planning what a target should check. And 20 quiet minutes don't
+    mean a limit holds: ask what the dependency does with the value checked, and
+    measure a file made to get past it.
 
 - [x] **8. Replays agree on every platform** (2026-12-27). What happens in
   the brick breaker's replays (`tests/replay.rs`) no longer needs a GPU, so

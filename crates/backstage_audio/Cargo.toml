@@ -21,5 +21,8 @@ thiserror.workspace = true
 cpal = { workspace = true, features = ["wasm-bindgen"] }
 
 [dev-dependencies]
-proptest.workspace = true
 serde.workspace = true
+
+# It doesn't build for wasm32, where only `tests/limits.rs` runs.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+proptest.workspace = true

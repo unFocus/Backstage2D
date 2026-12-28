@@ -57,7 +57,7 @@ if [[ "${targets[*]}" != svg ]]; then
     cargo run --quiet --manifest-path fuzz/Cargo.toml --target-dir "$out/build" --bin seeds -- "$out/seeds"
 fi
 mkdir -p "$out/seeds/svg"
-cp crates/backstage_svg/tests/fixtures/*.svg "$out/seeds/svg/"
+cp crates/backstage_svg/tests/fixtures/{,fuzz/}*.svg "$out/seeds/svg/"
 
 failed=()
 for t in "${targets[@]}"; do

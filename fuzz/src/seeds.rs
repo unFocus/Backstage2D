@@ -1,6 +1,9 @@
 //! Writes the inputs each target starts from: `seeds <folder>` makes a folder in
 //! it for each target. Run from the repository's root.
 
+#[path = "../../crates/backstage_audio/tests/common/ogg.rs"]
+mod ogg;
+
 use backstage_core::{io, movie, sample};
 use backstage_edit::{Document, Entry, test_util};
 use proptest::{strategy::Strategy, strategy::ValueTree, test_runner::TestRunner};
@@ -49,6 +52,9 @@ fn main() {
         }
         write("sound", path.file_name().unwrap().to_str().unwrap(), &fs::read(&path).unwrap());
     }
+    // Hostile ones, which the changes to a real file rarely add up to.
+    write("sound", "opus-bomb", &ogg::opus_bomb(1_000));
+    write("sound", "vorbis-codebooks", &ogg::vorbis_codebooks(1));
     for (name, format, bits) in
         [("float", 3u16, 32u16), ("8", 1, 8), ("16", 1, 16), ("24", 1, 24), ("32", 1, 32)]
     {
