@@ -817,7 +817,7 @@ to run game code. In order, each planned on its own:
   order, each planned on its own:
   - [x] **Play builds and runs the project's code,** with the project as
     edited, unsaved edits included. Play asks once per project folder first,
-    and Save As copies the code. Tried with the brick breaker's code and
+    and Save As copies the project's other files too. Tried with the brick breaker's code and
     `samples/brick_breaker.bs2d`.
   - [ ] **Build progress and errors:** a build shows that it's running and
     can be cancelled, its errors can be read and copied whole for a coding

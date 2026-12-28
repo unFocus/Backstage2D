@@ -132,10 +132,13 @@ the addendum first put the manifest and the code in `scripts/`.) Rejected:
   document log ([ADR 0004](0004-commands-and-document-authority.md)): other
   editors and agents change them too. So undoing in the document never
   touches a script, and crash recovery doesn't cover them.
-- **Saving leaves them alone, and Save As copies them** (`src/`,
-  `Cargo.toml`, `Cargo.lock`, `build.rs`, `.cargo/`, `rust-toolchain.toml`),
-  without build output. Save As refuses a folder that already has code, so
-  two projects' code never mixes and none is overwritten.
+- **Saving leaves them alone, and Save As copies the whole folder** of a
+  project with code, except build output (`target/`), Git's data (`.git`),
+  and what the save writes itself. Code can need any file there (a helper
+  crate, data it includes), and a list of what to copy would leave some out
+  without a word (decided 2026-12-28). The cost: stray files go along too,
+  large ones and secrets included. Save As refuses a folder that already has
+  code, and never writes over another file there, so two projects never mix.
 - **The editor builds into a cache folder** outside the project, because
   Rust's build output can run to gigabytes.
   Running `cargo` by hand in the project still makes a `target/` there.

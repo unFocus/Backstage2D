@@ -261,11 +261,15 @@ impl WorkingCopy {
 
     /// Saves the project and its asset files into `dir`, which becomes its
     /// path, and marks the recovery log as saved up to here. In a new folder
-    /// the project's game code goes along, as it is on disk; saving where it
-    /// already is never touches the code.
+    /// the other files of a project with game code go along, as they are on
+    /// disk; saving where it already is never touches them.
     pub fn save_to(&mut self, dir: &Path) -> Result<(), SaveToError> {
         let kept = self.keep_left_out_assets();
-        let code = CodeCopy::start(self.path.as_deref(), dir)?;
+        // The save writes the asset files, and leaves out those of assets
+        // removed since the last one.
+        let assets = [&self.saved, self.doc.project()].into_iter().flat_map(|p| p.assets.values());
+        let assets: Vec<_> = assets.map(|asset| asset.path.as_path()).collect();
+        let code = CodeCopy::start(self.path.as_deref(), dir, &assets)?;
         // The asset files first: `project.ron`, written last, never names a
         // file that isn't there yet.
         backstage_core::save_asset_files(self.doc.project(), &self.assets, dir)?;
@@ -723,6 +727,7 @@ mod tests {
         fs::create_dir_all(opened.join("src")).unwrap();
         fs::write(opened.join("Cargo.toml"), "[package]").unwrap();
         fs::write(opened.join("src/main.rs"), "one").unwrap();
+        fs::write(opened.join("levels.json"), "[]").unwrap();
         let mut copy =
             WorkingCopy::new(sample::bounce(), AssetFiles::new(), Some(opened.clone()), None).unwrap();
         // Another editor changes a file; saving neither minds nor undoes it.
@@ -734,6 +739,7 @@ mod tests {
         copy.save_to(&target).unwrap();
         assert_eq!(fs::read_to_string(target.join("src/main.rs")).unwrap(), "two");
         assert_eq!(fs::read_to_string(target.join("Cargo.toml")).unwrap(), "[package]");
+        assert_eq!(fs::read_to_string(target.join("levels.json")).unwrap(), "[]");
         copy.save_to(&target).unwrap();
 
         // Onto a project with code of its own: refused, and nothing changes.
