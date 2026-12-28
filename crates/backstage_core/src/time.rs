@@ -223,7 +223,7 @@ impl<'de> Deserialize<'de> for Time {
 }
 
 /// A snapping grid of `ticks_per_second` evenly spaced ticks. Only an editing
-/// aid: it never affects playback speed.
+/// aid: it never affects playback speed. A file can hold 0, which is no grid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct TimeGrid {
@@ -235,13 +235,16 @@ impl TimeGrid {
         Self { ticks_per_second }
     }
 
-    /// Duration of one tick.
+    /// Duration of one tick. Panics if there's no grid.
     pub fn tick(self) -> Time {
         Time::from_ratio(1, self.ticks_per_second as i64)
     }
 
-    /// The nearest tick to `t`.
+    /// The nearest tick to `t`, or `t` itself if there's no grid.
     pub fn snap(self, t: Time) -> Time {
+        if self.ticks_per_second == 0 {
+            return t;
+        }
         let tps = self.ticks_per_second as i128;
         let fps = FLICKS_PER_SECOND as i128;
         let ticks = div_round(t.0 as i128 * tps, fps);
@@ -352,6 +355,14 @@ mod tests {
         assert_eq!(g30.tick(), Time::from_ratio(1, 30));
     }
 
+    #[test]
+    fn no_grid_leaves_times_alone() {
+        let none: TimeGrid = ron::from_str("0").unwrap();
+        for t in [Time::ZERO, Time::from_flicks(-7), Time::MAX] {
+            assert_eq!(none.snap(t), t);
+        }
+    }
+
     proptest! {
         #[test]
         fn string_form_round_trips(flicks in any::<i64>()) {
@@ -399,5 +410,41 @@ mod tests {
             prop_assert_eq!(t.to_string().parse::<Time>(), Ok(t));
             prop_assert!(!t.to_string().ends_with('f'), "{} should be readable", t);
         }
+    }
+}
+
+/// Proved by Kani for every input (docs/testing.md, "Proofs").
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    fn clamp(v: i128) -> Time {
+        Time(v.clamp(i64::MIN as i128, i64::MAX as i128) as i64)
+    }
+
+    #[kani::proof]
+    fn sums_stop_at_the_ends() {
+        let (a, b): (i64, i64) = (kani::any(), kani::any());
+        assert!(Time(a) + Time(b) == clamp(a as i128 + b as i128));
+        assert!(Time(a) - Time(b) == clamp(a as i128 - b as i128));
+        assert!(-Time(a) == clamp(-(a as i128)));
+    }
+
+    #[kani::proof]
+    fn products_stop_at_the_ends() {
+        let (a, b): (i64, i64) = (kani::any(), kani::any());
+        assert!(Time(a) * b == clamp(a as i128 * b as i128));
+    }
+
+    #[kani::proof]
+    fn any_ratio_is_a_time() {
+        let (num, den): (i64, i64) = (kani::any(), kani::any());
+        kani::assume(den != 0);
+        Time::from_ratio(num, den);
+    }
+
+    #[kani::proof]
+    fn any_grid_snaps_without_a_panic() {
+        TimeGrid::new(kani::any()).snap(Time(kani::any()));
     }
 }

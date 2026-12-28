@@ -20,3 +20,7 @@ getrandom = { workspace = true, features = ["wasm_js"] }
 [dev-dependencies]
 insta.workspace = true
 proptest.workspace = true
+
+# Kani sets this for its proofs (docs/testing.md, "Proofs").
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
