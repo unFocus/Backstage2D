@@ -814,10 +814,10 @@ to run game code. In order, each planned on its own:
   - [ ] **Scripts in the Library, and an editor for them** (EP-33): enough
     for a quick change, with a way to open the file in another editor.
   - [ ] **What a coding agent needs** in the project folder: a guide to the
-    engine API and its rules, a check of those rules
-    (`backstage_script::subset`), and a generated list of the names code can
-    use (scenes, instances, clips, clocks, sounds, actions). It flags names
-    used twice in a composition, since `Cx::find` sees only the first.
+    engine API, and a generated list of the names code can use (scenes,
+    instances, clips, clocks, sounds, actions). It flags names used twice in
+    a composition, since `Cx::find` sees only the first. The code is regular
+    Rust, with no subset imposed.
   - [ ] **Publish makes a game that runs,** on the platform it was
     published on.
 - [ ] **Text and fonts:** import a font, place text, and edit its words,

@@ -5,9 +5,11 @@ generics, traits, closures, and library surface) is Proposed, and is fixed
 when the checker is built. Replaces the options in
 [scripting.md](../scripting.md) (Rhai, Luau, a custom language, WASM).
 
-**Reopened (2026-12-27):** whether to build the interpreter at all. The
-subset stands, and game code is compiled by rustc, in development too, until
-that's decided. The first release asks people to install Rust.
+**Reopened (2026-12-27):** whether to build the interpreter at all, and
+whether to hold people's games to the subset. Until that's decided, a
+project's game code is regular Rust, compiled by rustc, in development too,
+and nothing checks it against the subset. The first release asks people to
+install Rust.
 
 ## Context
 Games need code, and [ADR 0008](0008-game-runtime.md) requires that code can
@@ -118,6 +120,10 @@ agents work on the code as on any crate. Rejected: a crate beside the
 project, which keeps build output out of the folder but makes a project two
 things to keep together.
 
+- **It's regular Rust.** No subset is imposed or checked: any Rust that
+  compiles against the engine API is fine, crates from elsewhere included.
+  The subset was an idea for the interpreter's sake and can come later if it
+  proves worth having. Our own template games keep to it for now.
 - **The files on disk are the truth.** Script edits aren't `Entry`s in the
   document log ([ADR 0004](0004-commands-and-document-authority.md)): other
   editors and agents change them too. So undoing in the document never

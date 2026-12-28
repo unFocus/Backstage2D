@@ -21,9 +21,10 @@ changing anything architectural.
   instances named by generational handles; `step` on a fixed tick,
   `evaluate` pure; a director of scenes; controllers; code parity; named
   clocks; four genre templates.
-- ADR 0009: game code is valid Rust restricted to value semantics (borrows
-  only as parameters, no lifetimes, handles for sharing), compiled by
-  rustc. Whether to interpret it in development is undecided. A project's
+- ADR 0009: game code is Rust compiled by rustc. Our template games keep to
+  a value-semantics subset (borrows only as parameters, no lifetimes,
+  handles for sharing); people's projects are regular Rust, with no subset
+  imposed. Whether to interpret it in development is undecided. A project's
   code is a crate in its `scripts/` folder (planned; its 2026-12-27 addendum).
 - ADR 0010 (proposed): render policies (live vector, cached, baked, bitmap),
   render layers, named channels and channel layers, materials, lighting and a
