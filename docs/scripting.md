@@ -1,8 +1,10 @@
 # Game code
 
-Decided in [ADR 0009](adr/0009-game-code.md): game code is a
-**value-semantics subset of Rust**. This page summarizes it and keeps the
-open questions.
+**People's projects use regular Rust, with no subset imposed**
+(2026-12-27). This page summarizes the **value-semantics subset of Rust** in
+[ADR 0009](adr/0009-game-code.md), which our template games keep to and
+which may or may not be asked of anyone else later, and keeps its open
+questions.
 
 ## In short
 - **Valid Rust source**, restricted by a checker: values are owned, `&` and
