@@ -215,7 +215,8 @@ fn ogg(bytes: &[u8], max_samples: usize) -> Result<Clip, DecodeError> {
             (0, frames)
         };
         samples.extend_from_slice(&frame[start * channels..end * channels]);
-        if samples.len() > max_samples {
+        // The delay is dropped below, so it isn't the file's to pay for.
+        if samples.len() > max_samples.saturating_add(delay * channels) {
             return Err(DecodeError::TooLong);
         }
     }
@@ -633,7 +634,7 @@ mod tests {
 
     #[test]
     fn a_file_exactly_at_the_limit_decodes() {
-        for file in [&crate::tests::tone_wav()[..], TONE_VORBIS] {
+        for file in [&crate::tests::tone_wav()[..], TONE_VORBIS, crate::tests::TONE_OPUS] {
             let size = decode(file).unwrap().samples.len() * size_of::<f32>();
             assert!(decode_within(file, size).is_ok());
             assert_eq!(decode_within(file, size - 4), Err(DecodeError::TooLong));
