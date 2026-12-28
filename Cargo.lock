@@ -282,9 +282,11 @@ version = "0.1.0"
 dependencies = [
  "backstage_core",
  "backstage_render",
+ "flate2",
  "image",
  "proptest",
  "resvg",
+ "svgtypes",
  "thiserror 2.0.21",
  "usvg",
 ]

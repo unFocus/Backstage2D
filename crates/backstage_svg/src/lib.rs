@@ -19,13 +19,18 @@ use backstage_core::{
 };
 use std::collections::BTreeMap;
 use std::fmt;
+use std::io::Read;
+use std::str::FromStr;
+use svgtypes::{Length, LengthUnit, PathParser, PathSegment};
 use usvg::roxmltree::Document;
-use usvg::tiny_skia_path::PathSegment;
+use usvg::tiny_skia_path::PathSegment as Drawn;
 
-/// Larger numbers in a path or a radius are refused. usvg cuts an arc into more
-/// curves the larger it is: about 150 at this size, and without end at infinity,
-/// which is what it makes of a number past an `f32`'s range.
-const MAX_NUMBER: f64 = 1e12;
+/// An arc, circle, or rounded corner with a larger radius is refused. usvg cuts
+/// one into more curves the larger it is: about 150 at this size, 80,000 at
+/// 1e28, and without end at infinity.
+const MAX_RADIUS: f64 = 1e12;
+/// The most an SVGZ file may unpack to: a small one could fill the memory.
+const MAX_UNZIPPED: u64 = 64 * 1024 * 1024;
 /// A path closed more times than this in a row is refused. Once is all that
 /// draws anything, and usvg goes a call deeper for each: a thousand
 /// overflow a small stack in a debug build, and tens of thousands any.
@@ -114,10 +119,12 @@ impl fmt::Display for Warning {
 pub enum ImportError {
     #[error("not a readable SVG file: {0}")]
     Parse(#[from] usvg::Error),
-    #[error("a path or radius in the file has a number too large to draw")]
-    HugeNumber,
+    #[error("an arc or radius in the file is too large to draw")]
+    HugeRadius,
     #[error("a path in the file is closed over {MAX_CLOSES} times in a row")]
     ManyCloses,
+    #[error("the file unpacks to over {} MiB", MAX_UNZIPPED >> 20)]
+    TooLarge,
     #[error("the file draws nothing")]
     Empty,
 }
@@ -135,7 +142,7 @@ pub fn import(bytes: &[u8], name: &str) -> Result<Imported, ImportError> {
     };
     let unzipped;
     let bytes = if bytes.starts_with(&[0x1f, 0x8b]) {
-        unzipped = usvg::decompress_svgz(bytes)?;
+        unzipped = unzip(bytes)?;
         &unzipped[..]
     } else {
         bytes
@@ -143,11 +150,13 @@ pub fn import(bytes: &[u8], name: &str) -> Result<Imported, ImportError> {
     let text = std::str::from_utf8(bytes).map_err(|_| usvg::Error::NotAnUtf8Str)?;
     let options = usvg::roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
     let doc = Document::parse_with_options(text, options).map_err(usvg::Error::ParsingFailed)?;
-    if has_a_huge_number(&doc) {
-        return Err(ImportError::HugeNumber);
+    // By name in any namespace: usvg skips the ones it doesn't know, and
+    // `node.attribute` would return whichever comes first.
+    for d in doc.descendants().flat_map(|n| n.attributes()).filter(|a| a.name() == "d") {
+        check_path(d.value())?;
     }
-    if doc.descendants().filter_map(|n| n.attribute("d")).any(|d| closes_in_a_row(d) > MAX_CLOSES) {
-        return Err(ImportError::ManyCloses);
+    if largest_radius(&doc) > MAX_RADIUS {
+        return Err(ImportError::HugeRadius);
     }
     let tree = usvg::Tree::from_xmltree(&doc, &usvg::Options::default(), &resolvers)?;
     let mut cx = Cx::default();
@@ -341,11 +350,11 @@ fn path_cmds(path: &usvg::tiny_skia_path::Path) -> Vec<PathCmd> {
     let v = |p: usvg::tiny_skia_path::Point| Vec2::new(p.x, p.y);
     path.segments()
         .map(|segment| match segment {
-            PathSegment::MoveTo(p) => PathCmd::MoveTo(v(p)),
-            PathSegment::LineTo(p) => PathCmd::LineTo(v(p)),
-            PathSegment::QuadTo(c, p) => PathCmd::QuadTo(v(c), v(p)),
-            PathSegment::CubicTo(c1, c2, p) => PathCmd::CubicTo(v(c1), v(c2), v(p)),
-            PathSegment::Close => PathCmd::Close,
+            Drawn::MoveTo(p) => PathCmd::MoveTo(v(p)),
+            Drawn::LineTo(p) => PathCmd::LineTo(v(p)),
+            Drawn::QuadTo(c, p) => PathCmd::QuadTo(v(c), v(p)),
+            Drawn::CubicTo(c1, c2, p) => PathCmd::CubicTo(v(c1), v(c2), v(p)),
+            Drawn::Close => PathCmd::Close,
         })
         .collect()
 }
@@ -424,57 +433,214 @@ fn count_dropped_elements(doc: &Document, cx: &mut Cx) {
     }
 }
 
-/// Whether a path or a radius has a number past [`MAX_NUMBER`].
-fn has_a_huge_number(doc: &Document) -> bool {
-    doc.descendants()
-        .flat_map(|node| node.attributes())
-        .filter(|a| matches!(a.name(), "d" | "r" | "rx" | "ry"))
-        .any(|a| largest_number(a.value()) > MAX_NUMBER)
+fn unzip(bytes: &[u8]) -> Result<Vec<u8>, ImportError> {
+    let mut out = Vec::new();
+    let mut reader = flate2::read::GzDecoder::new(bytes).take(MAX_UNZIPPED + 1);
+    reader.read_to_end(&mut out).map_err(|_| usvg::Error::MalformedGZip)?;
+    if reader.limit() == 0 { Err(ImportError::TooLarge) } else { Ok(out) }
 }
 
-/// The most close commands in a row in a path.
-fn closes_in_a_row(path: &str) -> usize {
-    let (mut run, mut most) = (0, 0);
-    for b in path.bytes() {
-        match b {
-            b'z' | b'Z' => run += 1,
-            b' ' | b'\t' | b'\n' | b'\r' | b',' => {}
-            _ => run = 0,
+/// Refuses a path with an arc past [`MAX_RADIUS`] or too many closes in a row.
+/// It reads the path as usvg does, up to the first mistake.
+fn check_path(d: &str) -> Result<(), ImportError> {
+    let (mut start, mut at) = ((0.0, 0.0), (0.0, 0.0));
+    let mut closes = 0;
+    for segment in PathParser::from(d).map_while(Result::ok) {
+        let from = if segment.is_abs() { (0.0, 0.0) } else { at };
+        closes = if matches!(segment, PathSegment::ClosePath { .. }) { closes + 1 } else { 0 };
+        if closes > MAX_CLOSES {
+            return Err(ImportError::ManyCloses);
         }
-        most = most.max(run);
+        let to = match segment {
+            PathSegment::ClosePath { .. } => start,
+            PathSegment::HorizontalLineTo { x, .. } => (from.0 + x, at.1),
+            PathSegment::VerticalLineTo { y, .. } => (at.0, from.1 + y),
+            PathSegment::MoveTo { x, y, .. }
+            | PathSegment::LineTo { x, y, .. }
+            | PathSegment::CurveTo { x, y, .. }
+            | PathSegment::SmoothCurveTo { x, y, .. }
+            | PathSegment::Quadratic { x, y, .. }
+            | PathSegment::SmoothQuadratic { x, y, .. }
+            | PathSegment::EllipticalArc { x, y, .. } => (from.0 + x, from.1 + y),
+        };
+        if let PathSegment::EllipticalArc { rx, ry, x_axis_rotation, .. } = segment {
+            let radius = arc_radius(at, to, (rx, ry), x_axis_rotation);
+            // Not a number, too, which numbers past an `f64`'s range make.
+            if radius.is_nan() || radius > MAX_RADIUS {
+                return Err(ImportError::HugeRadius);
+            }
+        }
+        if let PathSegment::MoveTo { .. } = segment {
+            start = to;
+        }
+        at = to;
     }
-    most
+    Ok(())
 }
 
-/// The largest number in a list as SVG writes them, where separators may be
-/// left out (`1-2.5.5e3`), whatever its sign.
-fn largest_number(list: &str) -> f64 {
-    let bytes = list.as_bytes();
-    let digits = |mut at: usize| {
-        while bytes.get(at).is_some_and(u8::is_ascii_digit) {
+/// The larger radius an arc is drawn with: one too small to reach from end to
+/// end is enlarged until it does (SVG 1.1, F.6.6).
+fn arc_radius(from: (f64, f64), to: (f64, f64), (rx, ry): (f64, f64), rotation: f64) -> f64 {
+    let (rx, ry) = (rx.abs(), ry.abs());
+    // Drawn as a straight line, as usvg decides it.
+    if rx <= 1e-5 || ry <= 1e-5 || from == to {
+        return 0.0;
+    }
+    let (sin, cos) = rotation.to_radians().sin_cos();
+    let (x, y) = ((from.0 - to.0) / 2.0, (from.1 - to.1) / 2.0);
+    let scale = ((cos * x + sin * y) / rx).hypot((cos * y - sin * x) / ry);
+    // Not `max`, which would lose a scale that isn't a number.
+    rx.max(ry) * if scale <= 1.0 { 1.0 } else { scale }
+}
+
+/// The largest radius a circle, an ellipse, or a rounded corner could have. It's
+/// exact for a plain number. One relative to the font size or the viewport is
+/// taken at the largest that could be anywhere in the file: finding its own would
+/// mean resolving CSS and `use` as usvg does.
+fn largest_radius(doc: &Document) -> f64 {
+    let attributes = || doc.descendants().flat_map(|n| n.attributes().map(move |a| (n, a)));
+    let mut largest = 0f64;
+    let (mut of_font, mut of_viewport) = (0f64, 0f64);
+    for (_, a) in attributes().filter(|(_, a)| matches!(a.name(), "r" | "rx" | "ry")) {
+        let Ok(length) = Length::from_str(a.value()) else { continue };
+        let n = length.number.abs();
+        match length.unit {
+            LengthUnit::Em | LengthUnit::Ex => of_font = of_font.max(n),
+            LengthUnit::Percent => of_viewport = of_viewport.max(n / 100.0),
+            _ => largest = largest.max(pixels(length)),
+        }
+    }
+    if of_font == 0.0 && of_viewport == 0.0 {
+        return largest;
+    }
+
+    // The largest font size: the largest given in absolute units, times the
+    // largest relative one for each element it could be nested in. `use` can
+    // nest elements deeper than they are in the file.
+    let (mut font, mut nested) = (16f64, 1f64);
+    let inline =
+        attributes().filter(|(_, a)| matches!(a.name(), "font-size" | "style")).map(|(_, a)| a.value());
+    let sheets = doc.descendants().filter(|n| n.tag_name().name() == "style");
+    for text in inline.chain(sheets.flat_map(|n| n.descendants()).filter_map(|n| n.text())) {
+        for length in sizes(text) {
+            match length {
+                Size::Absolute(n) => font = font.max(n),
+                Size::Relative(n) => nested = nested.max(n),
+            }
+        }
+    }
+    let elements = || doc.descendants().filter(|n| n.is_element());
+    let depth = if elements().any(|n| n.tag_name().name() == "use") {
+        elements().count()
+    } else {
+        elements().map(|n| n.ancestors().count()).max().unwrap_or(0)
+    };
+    let font = font * nested.powf(depth as f64);
+
+    // The largest viewport, likewise. Only these elements make one.
+    let (mut viewport, mut nested) = (100f64, 1f64);
+    for (node, a) in attributes() {
+        match a.name() {
+            "viewBox" => {
+                for length in sizes(a.value()) {
+                    let (Size::Absolute(n) | Size::Relative(n)) = length;
+                    viewport = viewport.max(n);
+                }
+            }
+            "width" | "height" if matches!(node.tag_name().name(), "svg" | "symbol" | "use") => {
+                let Ok(length) = Length::from_str(a.value()) else { continue };
+                let n = length.number.abs();
+                match length.unit {
+                    LengthUnit::Em | LengthUnit::Ex => viewport = viewport.max(n * font),
+                    LengthUnit::Percent => nested = nested.max(n / 100.0),
+                    _ => viewport = viewport.max(pixels(length)),
+                }
+            }
+            _ => {}
+        }
+    }
+    let depth = elements().filter(|n| matches!(n.tag_name().name(), "svg" | "symbol")).count();
+    let viewport = viewport * nested.powf(depth as f64);
+    // None of them, times a size past an `f64`'s range, isn't a number.
+    let times = |n: f64, size: f64| if n == 0.0 { 0.0 } else { n * size };
+    largest.max(times(of_font, font)).max(times(of_viewport, viewport))
+}
+
+/// An absolute length in pixels, at usvg's 96 to the inch.
+fn pixels(length: Length) -> f64 {
+    let scale = match length.unit {
+        LengthUnit::In => 96.0,
+        LengthUnit::Cm => 96.0 / 2.54,
+        LengthUnit::Mm => 96.0 / 25.4,
+        LengthUnit::Pt => 96.0 / 72.0,
+        LengthUnit::Pc => 16.0,
+        _ => 1.0,
+    };
+    length.number.abs() * scale
+}
+
+/// A size found in CSS, whatever its sign: in pixels, or as a multiple of
+/// another.
+#[derive(Debug, PartialEq)]
+enum Size {
+    Absolute(f64),
+    Relative(f64),
+}
+
+/// Every size in some CSS or a list of numbers, whatever it's for. Names,
+/// colours, and IDs aren't sizes, whatever digits they have.
+fn sizes(text: &str) -> Vec<Size> {
+    let bytes = text.as_bytes();
+    let run = |mut at: usize, of: fn(&u8) -> bool| {
+        while bytes.get(at).is_some_and(of) {
             at += 1;
         }
         at
     };
-    let (mut at, mut largest) = (0, 0f64);
+    let in_name = |b: &u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_') || !b.is_ascii();
+    let mut found = Vec::new();
+    let mut at = 0;
     while at < bytes.len() {
         let start = at;
-        at = digits(at);
+        at = run(at, u8::is_ascii_digit);
         if bytes.get(at) == Some(&b'.') {
-            at = digits(at + 1);
+            at = run(at + 1, u8::is_ascii_digit);
         }
+        // An exponent, unless it's the start of `em`.
         if at > start && matches!(bytes.get(at), Some(b'e' | b'E')) {
             let sign = matches!(bytes.get(at + 1), Some(b'+' | b'-')) as usize;
-            let end = digits(at + 1 + sign);
+            let end = run(at + 1 + sign, u8::is_ascii_digit);
             if end > at + 1 + sign {
                 at = end;
             }
         }
-        // `None` inside a character that isn't ASCII.
-        largest = largest.max(list.get(start..at).and_then(|n| n.parse().ok()).unwrap_or(0.0));
         if at == start {
-            at += 1;
+            // A name or a `#` colour, or anything else, one byte at a time.
+            at = match bytes[at] {
+                b'#' => run(at + 1, in_name),
+                b if b.is_ascii_alphabetic() || b == b'_' || !b.is_ascii() => {
+                    let end = run(at, in_name);
+                    // `larger` and `x-large` multiply the size around them.
+                    if text.get(at..end).is_some_and(|name| name.contains("large")) {
+                        found.push(Size::Relative(1.2f64.powi(3)));
+                    }
+                    end
+                }
+                _ => at + 1,
+            };
+            continue;
         }
+        let Ok(number) = text[start..at].parse::<f64>() else { continue };
+        let unit = run(at, |b| b.is_ascii_alphabetic() || *b == b'%');
+        found.push(match &text[at..unit] {
+            "em" | "ex" => Size::Relative(number),
+            "%" => Size::Relative(number / 100.0),
+            unit => match Length::from_str(&format!("1{unit}")) {
+                Ok(one) => Size::Absolute(number * pixels(one)),
+                Err(_) => Size::Absolute(number),
+            },
+        });
+        at = unit;
     }
-    largest
+    found
 }

@@ -406,6 +406,12 @@ its milestone or "Later".
   `backstage_audio/tests/fixtures/fuzz/`). `decode_within` catches it, but
   `wasm32` can't catch a panic. Done: reported upstream, and fixed in a version
   we use; then `CAUGHT` in `fuzz/fuzz_targets/sound.rs` goes.
+- **A small SVG can still take gigabytes through markers or `use`** (noted
+  2026-12-27; `import` in `backstage_svg/src/lib.rs`): usvg copies a marker's
+  content to every vertex it's drawn at, so 60 KB (1,000 shapes, 16,000
+  vertices) took over 3 GB, and 941 bytes of `use` elements that double took
+  860 MB (usvg stops at a million nodes). Only the editor imports SVG. Done: the
+  expanded size is estimated first, and a file past a limit is refused.
 - **Playing a hostile movie isn't fuzzed** (noted 2026-12-27, `fuzz/`): the
   targets stop once a file has loaded. Bitmaps and fonts, which the renderer
   decodes, and `step` and `evaluate` over a strange but valid project, aren't

@@ -5,8 +5,11 @@ use backstage_core::eval::local_matrix;
 use backstage_core::{
     BlendMode, CompId, FillRule, LineCap, LineJoin, Node, NodeId, NodeKind, Paint, StyledPath, Vec2,
 };
-use backstage_svg::{Imported, Item, Warning, WarningKind, decompose, import, linear_in_user_space};
+use backstage_svg::{
+    ImportError, Imported, Item, Warning, WarningKind, decompose, import, linear_in_user_space,
+};
 use proptest::prelude::*;
+use std::io::Write;
 
 fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
@@ -74,7 +77,7 @@ fn group_transforms_land_on_their_nodes() {
 /// Found by fuzzing (docs/testing.md#fuzzing): an arc this large took all the
 /// memory there was.
 #[test]
-fn numbers_too_large_to_draw_are_refused() {
+fn radii_too_large_to_draw_are_refused() {
     let svg = |body: &str| {
         let file = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9">{body}</svg>"#);
         import(file.as_bytes(), "x")
@@ -87,9 +90,28 @@ fn numbers_too_large_to_draw_are_refused() {
             format!(r#"<ellipse cx="1" cy="1" rx="{number}" ry="1"/>"#),
             format!(r#"<circle r="{number}"/>"#),
         ] {
-            assert!(matches!(svg(&body), Err(backstage_svg::ImportError::HugeNumber)), "{body}");
+            assert!(matches!(svg(&body), Err(ImportError::HugeRadius)), "{body}");
         }
     }
+    // In a file whose sizes are relative too, and one enlarged to reach its end.
+    for file in [
+        &include_bytes!("fixtures/fuzz/radius-in-em.svg")[..],
+        include_bytes!("fixtures/fuzz/radius-in-nested-css-em.svg"),
+        include_bytes!("fixtures/fuzz/radius-in-percent.svg"),
+        include_bytes!("fixtures/fuzz/arc-enlarged.svg"),
+    ] {
+        let result = import(file, "x");
+        assert!(matches!(result, Err(ImportError::HugeRadius)), "{}", String::from_utf8_lossy(file));
+    }
+    // Ordinary relative ones, among CSS with other numbers in it.
+    let css = "<style>.st1e99{fill:#1e9999;font-size:120%}.b{font:1.5em serif}/* 2em */</style>";
+    for body in [r#"<circle r="50%"/>"#, r#"<g><g class="b"><rect width="5" height="5" rx=".1em"/></g></g>"#]
+    {
+        assert!(svg(&format!("{css}{body}")).is_ok(), "{body}");
+    }
+    let sprite =
+        r##"<symbol id="s" viewBox="0 0 16 9"><circle r="50%"/></symbol><use href="#s" width="50%"/>"##;
+    assert!(svg(&sprite.repeat(200)).is_ok());
     // As large as is let through, and numbers that only look large.
     for d in
         ["M1 1L5 5Б", "M1,1a1e12,1 30 1 1 -2,0z", "M1,1a1e-13,1 30 1 1 -2,0L5,5", "M1.5.5.5 1L99999-99999z"]
@@ -110,10 +132,13 @@ fn a_path_closed_over_and_over_is_refused() {
         )
     };
     for close in ["z", " Z", "\n z"] {
-        assert!(matches!(svg(close, 100_000), Err(backstage_svg::ImportError::ManyCloses)), "{close:?}");
+        assert!(matches!(svg(close, 100_000), Err(ImportError::ManyCloses)), "{close:?}");
         assert!(svg(close, 100).is_ok(), "{close:?}");
     }
     assert!(svg("zM0 0L5 5", 5000).is_ok(), "many parts, each closed once");
+    // The real path isn't the first attribute named `d`.
+    let hidden = include_bytes!("fixtures/fuzz/closes-behind-another-d.svg");
+    assert!(matches!(import(hidden, "x"), Err(ImportError::ManyCloses)));
 }
 
 #[test]
@@ -201,8 +226,8 @@ fn what_is_dropped_is_counted() {
 #[test]
 fn files_that_draw_nothing_or_are_not_svg_are_refused() {
     let empty = br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><text>hi</text></svg>"#;
-    assert!(matches!(import(empty, "e"), Err(backstage_svg::ImportError::Empty)));
-    assert!(matches!(import(b"not svg", "x"), Err(backstage_svg::ImportError::Parse(_))));
+    assert!(matches!(import(empty, "e"), Err(ImportError::Empty)));
+    assert!(matches!(import(b"not svg", "x"), Err(ImportError::Parse(_))));
 }
 
 #[test]
@@ -301,4 +326,20 @@ proptest! {
         let allowed = 1e-3 * (1.0 + want.abs()) + rounding;
         prop_assert!((want - got).abs() < allowed, "{want} vs {got}, {allowed} allowed");
     }
+}
+
+#[test]
+fn a_zipped_file_cant_fill_the_memory() {
+    let zip = |spaces: usize| {
+        let mut zip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        zip.write_all(br#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9">"#).unwrap();
+        zip.write_all(&vec![b' '; spaces]).unwrap();
+        zip.write_all(br#"<circle r="4"/></svg>"#).unwrap();
+        zip.finish().unwrap()
+    };
+    assert!(import(&zip(1 << 20), "x").is_ok());
+    let large = zip(64 << 20);
+    assert!(large.len() < 100_000, "{} bytes", large.len());
+    assert!(matches!(import(&large, "x"), Err(ImportError::TooLarge)));
+    assert!(matches!(import(&large[..99], "x"), Err(ImportError::Parse(_))), "cut off");
 }

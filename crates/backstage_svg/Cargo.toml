@@ -8,6 +8,8 @@ repository.workspace = true
 
 [dependencies]
 backstage_core.workspace = true
+flate2.workspace = true
+svgtypes.workspace = true
 thiserror.workspace = true
 usvg.workspace = true
 
