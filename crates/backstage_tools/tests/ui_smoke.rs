@@ -374,13 +374,17 @@ fn a_build_can_be_stopped_and_its_errors_copied() {
     .unwrap();
     let cache = state.join("cache");
     let env = [("XDG_CACHE_HOME", cache.to_str().unwrap()), ("CARGO_NET_OFFLINE", "true")];
+    let told = stand_in_code_editor(&state);
     let (passed, log) = run_editor_with_env("build", &state, &project_dir, &shots, &env);
+    let told = what_it_was_told(&told);
     let _ = std::fs::remove_dir_all(&state);
     assert!(passed, "build smoke test failed:\n{log}");
+    assert_eq!(told, format!("{0}\n{0}/src/main.rs:2\n", project_dir.display()), "{log}");
     for step in [
         "smoke: the build stopped, playing again",
         "smoke: the errors are shown, copying them",
-        "smoke: the errors were copied whole, saving elsewhere",
+        "smoke: the errors were copied whole, opening the first",
+        "smoke: the first error opened, saving elsewhere",
         "smoke: Save As closed the errors' window, passed",
     ] {
         assert!(log.contains(step), "no {step:?}:\n{log}");
@@ -424,24 +428,35 @@ fn code_opens_in_the_chosen_code_editor() {
     let shots = shots.with_file_name("ui-edit-code-shots");
     let _ = std::fs::remove_dir_all(&shots);
     std::fs::create_dir_all(&shots).unwrap();
-    let told = state.join("told");
-    // Renamed when it's whole: the editor may be gone before it's written.
-    let script = format!("printf '%s\\n' \"$@\" > '{0}.tmp' && mv '{0}.tmp' '{0}'", told.display());
-    std::fs::write(state.join("editor.sh"), script).unwrap();
-    let command = format!("sh '{}' {{folder}} {{file}}:{{line}}", state.join("editor.sh").display());
-    let prefs = Preferences { code_editor: Some(CodeEditor::Command(command)), ..Default::default() };
-    prefs.save_to(&private_dir(&state, "config").join("backstage2d/preferences.ron")).unwrap();
-
+    let told = stand_in_code_editor(&state);
     let (passed, log) = run_editor("editcode", &state, &project_dir, &shots);
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while !told.exists() && std::time::Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    let told = std::fs::read_to_string(&told).unwrap_or_default();
+    let told = what_it_was_told(&told);
     let _ = std::fs::remove_dir_all(&state);
     assert!(passed, "edit code smoke test failed:\n{log}");
     let expected = format!("{0}\n{0}/src/main.rs:1\n", project_dir.display());
     assert_eq!(told, expected, "{log}");
+}
+
+/// Makes a code editor the user's choice that writes down what it's told, in
+/// the file returned.
+fn stand_in_code_editor(state: &Path) -> PathBuf {
+    let (told, script) = (state.join("told"), state.join("editor.sh"));
+    // Renamed when it's whole: the editor may be gone before it's written.
+    let text = format!("printf '%s\\n' \"$@\" > '{0}.tmp' && mv '{0}.tmp' '{0}'", told.display());
+    std::fs::write(&script, text).unwrap();
+    let command = format!("sh '{}' {{folder}} {{file}}:{{line}}", script.display());
+    let prefs = Preferences { code_editor: Some(CodeEditor::Command(command)), ..Default::default() };
+    prefs.save_to(&private_dir(state, "config").join("backstage2d/preferences.ron")).unwrap();
+    told
+}
+
+/// What the stand-in code editor wrote to `told`, once it has.
+fn what_it_was_told(told: &Path) -> String {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !told.exists() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::fs::read_to_string(told).unwrap_or_default()
 }
 
 /// A trusted project with `main` as its game code, for the UI test `name`:

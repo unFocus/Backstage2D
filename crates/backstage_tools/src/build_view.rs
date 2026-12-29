@@ -2,11 +2,14 @@
 //! stage while it runs, a window with everything cargo said when it fails,
 //! and what to do when there's no Rust to build with.
 
+use crate::game_build::BuildFailure;
 use relm4::gtk;
 use relm4::gtk::prelude::*;
 use relm4::gtk::{gdk, glib};
 use std::cell::Cell;
-use std::path::PathBuf;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 /// Where Rust comes from.
@@ -114,13 +117,43 @@ pub struct Report {
     pub folder: PathBuf,
     /// Everything cargo said.
     pub output: String,
+    /// The folder its paths start from.
+    workspace: PathBuf,
 }
 
 impl Report {
+    pub fn new(folder: PathBuf, failure: BuildFailure) -> Self {
+        // As the text shown has them: GTK starts a line at each of these.
+        let output = failure.output.replace("\r\n", "\n").replace(['\r', '\u{2029}'], "\n");
+        let workspace = failure.workspace.unwrap_or_else(|| folder.clone());
+        Self { folder, output, workspace }
+    }
+
     /// The line of the first error, from 0: the later ones, and cargo's
     /// summary, often follow from it.
     fn first_error(&self) -> Option<usize> {
         self.output.lines().position(|line| line.starts_with("error:") || line.starts_with("error["))
+    }
+
+    /// The places in the project's own files that the output names, as the
+    /// compiler does: `  --> src/game.rs:12:5`.
+    fn links(&self) -> Vec<Link> {
+        let mut found: HashMap<&str, Option<PathBuf>> = HashMap::new();
+        let named = self.output.lines().enumerate().filter_map(|(row, text)| {
+            let (file, line, columns) = location(text)?;
+            let path = found.entry(file).or_insert_with(|| self.own_file(file)).clone()?;
+            Some(Link { row, columns, file: path, line })
+        });
+        named.collect()
+    }
+
+    /// The full path of `file`, if it's in the project's folder.
+    fn own_file(&self, file: &str) -> Option<PathBuf> {
+        // The compiler's `..` may lead out of the folder, and so may a link.
+        let path = self.workspace.join(file).canonicalize().ok().filter(|path| path.is_file())?;
+        let inside = path.strip_prefix(self.folder.canonicalize().ok()?).ok()?;
+        // By the folder's own name, as the code editor is given it.
+        Some(self.folder.join(inside))
     }
 
     /// What Copy All copies: enough for a coding agent to start from.
@@ -131,6 +164,76 @@ impl Report {
             self.output.trim_end()
         )
     }
+}
+
+/// A place in the project's code that a report names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Link {
+    /// The line of the report it's on, from 0.
+    row: usize,
+    /// Where on that line, in characters.
+    columns: std::ops::Range<usize>,
+    file: PathBuf,
+    /// The line of the file, from 1.
+    line: u32,
+}
+
+/// The file and line that a line of the compiler's output points to, and
+/// where on it that's written: `  --> src/game.rs:12:5`, or `:::` for a
+/// second file.
+fn location(text: &str) -> Option<(&str, u32, std::ops::Range<usize>)> {
+    let start = text.trim_start();
+    let place = start.strip_prefix("--> ").or_else(|| start.strip_prefix("::: "))?.trim_end();
+    let mut parts = place.rsplitn(3, ':');
+    let _column: u32 = parts.next()?.parse().ok()?;
+    let line = parts.next()?.parse().ok()?;
+    let file = parts.next().filter(|file| !file.is_empty())?;
+    let from = text.len() - start.len() + "--> ".len();
+    Some((file, line, from..from + place.chars().count()))
+}
+
+/// Makes `links` in `text` open with a click, underlined. Dragging over one
+/// still selects.
+fn add_links(text: &gtk::TextView, links: Vec<Link>, on_open: impl Fn(&Path, u32) + 'static) {
+    let buffer = text.buffer();
+    let tag = gtk::TextTag::builder().foreground("#3584e4").underline(gtk::pango::Underline::Single).build();
+    buffer.tag_table().add(&tag);
+    for link in &links {
+        let at = |column: usize| buffer.iter_at_line_offset(link.row as i32, column as i32);
+        if let (Some(from), Some(to)) = (at(link.columns.start), at(link.columns.end)) {
+            buffer.apply_tag(&tag, &from, &to);
+        }
+    }
+    // Weak: the text owns what calls this.
+    let view = text.downgrade();
+    let links = Rc::new(links);
+    let link_at = move |x: f64, y: f64| {
+        let view = view.upgrade()?;
+        let (x, y) = view.window_to_buffer_coords(gtk::TextWindowType::Widget, x as i32, y as i32);
+        let at = view.iter_at_location(x, y)?;
+        let (row, column) = (at.line() as usize, at.line_offset() as usize);
+        links.iter().find(|link| link.row == row && link.columns.contains(&column)).cloned()
+    };
+    let click = gtk::GestureClick::new();
+    let (at, selected) = (link_at.clone(), buffer.downgrade());
+    click.connect_released(move |_, clicks, x, y| {
+        let selects = selected.upgrade().is_some_and(|buffer| buffer.has_selection());
+        if clicks == 1
+            && !selects
+            && let Some(link) = at(x, y)
+        {
+            on_open(&link.file, link.line);
+        }
+    });
+    text.add_controller(click);
+    let motion = gtk::EventControllerMotion::new();
+    let view = text.downgrade();
+    motion.connect_motion(move |_, x, y| {
+        if let Some(view) = view.upgrade() {
+            view.set_cursor_from_name(Some(if link_at(x, y).is_some() { "pointer" } else { "text" }));
+        }
+    });
+    text.add_controller(motion);
 }
 
 /// How many frames a report's text must stay as it is to be laid out.
@@ -157,10 +260,12 @@ fn scroll_once_laid_out(text: &gtk::TextView, mark: gtk::TextMark) {
 }
 
 /// Opens a window with `report`. It isn't modal, so the code can be fixed
-/// with it in view. `on_again` is called for Play Again.
+/// with it in view. `on_open` is called with a file and its line when a link
+/// to it is clicked, and `on_again` for Play Again.
 pub fn show_report(
     parent: &gtk::ApplicationWindow,
     report: Report,
+    on_open: impl Fn(&Path, u32) + 'static,
     on_again: impl Fn() + 'static,
 ) -> gtk::Window {
     let window = gtk::Window::builder()
@@ -183,6 +288,7 @@ pub fn show_report(
         .build();
     let buffer = text.buffer();
     buffer.set_text(&report.output);
+    add_links(&text, report.links(), on_open);
     let scroller = gtk::ScrolledWindow::builder().child(&text).vexpand(true).build();
     if let Some(at) = report.first_error().and_then(|line| buffer.iter_at_line(line as i32)) {
         let mark = buffer.create_mark(None, &at, true);
@@ -255,7 +361,8 @@ mod tests {
     }
 
     fn report(output: &str) -> Report {
-        Report { folder: "/home/me/my game.bs2d".into(), output: output.into() }
+        let failure = BuildFailure { output: output.into(), workspace: None };
+        Report::new("/home/me/my game.bs2d".into(), failure)
     }
 
     #[test]
@@ -272,6 +379,63 @@ mod tests {
         let copied = report("error: one\nerror: two\n").to_copy();
         assert!(copied.contains("\n/home/me/my game.bs2d\n"), "{copied}");
         assert!(copied.ends_with("$ cargo build\nerror: one\nerror: two\n"), "{copied}");
+    }
+
+    #[test]
+    fn places_in_the_code_are_found_on_their_lines() {
+        assert_eq!(location("  --> src/game.rs:12:5"), Some(("src/game.rs", 12, 6..22)));
+        assert_eq!(location("   ::: src/a b.rs:3:1"), Some(("src/a b.rs", 3, 7..21)));
+        // Columns are characters, as the text's are.
+        assert_eq!(location("--> src/é.rs:1:2"), Some(("src/é.rs", 1, 4..16)));
+        assert_eq!(
+            location(r"  --> C:\g\src\main.rs:7:9").map(|l| (l.0, l.1)),
+            Some((r"C:\g\src\main.rs", 7))
+        );
+        for other in
+            ["error: src/game.rs:12:5", "  --> src/game.rs", "  --> :1:2", "12 |     --> x", "--> a:b:c"]
+        {
+            assert_eq!(location(other), None, "{other:?}");
+        }
+    }
+
+    #[test]
+    fn only_the_projects_own_files_are_linked() {
+        let root = std::env::temp_dir().join(format!("backstage-report-links-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let folder = root.join("game.bs2d");
+        std::fs::create_dir_all(folder.join("src")).unwrap();
+        for file in ["game.bs2d/src/main.rs", "game.bs2d/build.rs", "engine.rs"] {
+            std::fs::write(root.join(file), "").unwrap();
+        }
+        // The workspace's own package has a file by the same name.
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/main.rs"), "").unwrap();
+        let (main, build) = (folder.join("src/main.rs"), folder.join("build.rs"));
+        let links = |workspace: &Path, output: String| {
+            let failure = BuildFailure { output, workspace: Some(workspace.to_owned()) };
+            let links = Report::new(folder.clone(), failure).links();
+            links.into_iter().map(|l| (l.row, l.file, l.line)).collect::<Vec<_>>()
+        };
+        let own = links(
+            &folder,
+            format!(
+                "error: one\n --> src/main.rs:2:5\n ::: {}:9:1\n --> ../engine.rs:1:1\n --> src/gone.rs:1:1\n \
+                 --> build.rs:4:1",
+                root.join("engine.rs").display()
+            ),
+        );
+        let above = links(&root, " --> src/main.rs:3:14\n --> game.bs2d/src/main.rs:6:1".into());
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(own, [(1, main.clone(), 2), (5, build, 4)]);
+        assert_eq!(above, [(1, main, 6)], "the first is the workspace's own");
+    }
+
+    #[test]
+    fn a_report_has_the_lines_that_are_shown() {
+        // Cargo's progress goes back to the start of its line.
+        let shown = report("   Building 1/9\r   Building 2/9\r\nerror[E1]: no\u{2029}after");
+        assert_eq!(shown.output.lines().count(), 4);
+        assert_eq!(shown.first_error(), Some(2));
     }
 
     #[test]

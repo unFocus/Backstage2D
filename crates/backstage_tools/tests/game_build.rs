@@ -3,13 +3,13 @@
 
 mod common;
 
-use backstage_tools::game_build::{BuildEvent, BuiltGame, GameBuilds, find_cargo};
+use backstage_tools::game_build::{BuildEvent, BuildFailure, BuiltGame, GameBuilds, find_cargo};
 use backstage_tools::starter;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-type Built = (u64, Result<BuiltGame, String>);
+type Built = (u64, Result<BuiltGame, BuildFailure>);
 
 const TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -102,9 +102,28 @@ fn a_compile_error_is_reported() {
     let mut builds = GameBuilds::default();
     let (_, rx) = start(&mut builds, &project);
     let (_, result) = rx.recv_timeout(TIMEOUT).unwrap();
-    let why = result.unwrap_err();
+    let BuildFailure { output: why, workspace } = result.unwrap_err();
+    assert_eq!(workspace.unwrap().canonicalize().unwrap(), project.0.canonicalize().unwrap());
     assert!(why.contains("no_such_function") && why.contains("main.rs:1"), "{why}");
     assert!(!why.contains('\x1b'), "colour codes: {why:?}");
+}
+
+/// Cargo's paths start at the workspace, which isn't always the project.
+#[test]
+fn a_failure_says_where_its_paths_start() {
+    let project = project("fails-in-a-workspace", "fn main() { no_such_function(); }");
+    let root = project.0.parent().unwrap();
+    std::fs::write(root.join("Cargo.toml"), "[workspace]\nmembers = [\"game.bs2d\"]\nresolver = \"3\"\n")
+        .unwrap();
+    let manifest = project.0.join("Cargo.toml");
+    let own = std::fs::read_to_string(&manifest).unwrap().replace("[workspace]", "");
+    std::fs::write(manifest, own).unwrap();
+    let mut builds = GameBuilds::default();
+    let (_, rx) = start(&mut builds, &project);
+    let BuildFailure { output, workspace } = rx.recv_timeout(TIMEOUT).unwrap().1.unwrap_err();
+    assert_eq!(workspace.unwrap().canonicalize().unwrap(), root.canonicalize().unwrap());
+    let place = Path::new("game.bs2d").join("src").join("main.rs");
+    assert!(output.contains(&format!("--> {}:1", place.display())), "{output}");
 }
 
 /// The first error matters most, and a tail would lose it.
@@ -114,7 +133,7 @@ fn a_long_report_is_whole() {
     let project = project("fails-at-length", &format!("fn main() {{\n{calls}}}\n"));
     let mut builds = GameBuilds::default();
     let (_, rx) = start(&mut builds, &project);
-    let why = rx.recv_timeout(TIMEOUT).unwrap().1.unwrap_err();
+    let why = rx.recv_timeout(TIMEOUT).unwrap().1.unwrap_err().output;
     assert!(why.lines().count() > 100, "{why}");
     for i in 0..40 {
         assert!(why.contains(&format!("no_such_function_{i}`")), "no error {i}:\n{why}");
@@ -249,6 +268,6 @@ fn the_projects_own_toolchain_is_used() {
         .unwrap();
     let mut builds = GameBuilds::default();
     let (_, rx) = start_with(&cargo, &mut builds, &project);
-    let why = rx.recv_timeout(TIMEOUT).unwrap().1.unwrap_err();
+    let why = rx.recv_timeout(TIMEOUT).unwrap().1.unwrap_err().output;
     assert!(why.contains("no-such-toolchain"), "{why}");
 }
