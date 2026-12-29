@@ -200,7 +200,8 @@ such as `brick_breaker` can also be built into static web bundles with
 (from `PATH` or `~/.cargo/bin`; the project's `rust-toolchain.toml` counts) when you press Play, and run in its
 own game. The first build compiles the engine, so it takes a while: a strip over
 the stage shows how far it is, with Stop. If it fails, a window has everything
-cargo said, which Copy All copies for a coding agent. Play asks
+cargo said, which Copy All copies for a coding agent, and a click on a place in
+your code opens it in your code editor. Play asks
 once per project folder; the answers are in `trusted_projects.ron` beside
 `preferences.ron`. Builds go to `games/` in `$XDG_CACHE_HOME/backstage2d/`
 (defaulting to `~/.cache/backstage2d/` on Linux,

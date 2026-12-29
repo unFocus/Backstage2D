@@ -214,13 +214,32 @@ fn compiling(line: &str) -> Option<&str> {
     version.starts_with(|c: char| c.is_ascii_digit()).then_some(name)
 }
 
+/// A build that made no game.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildFailure {
+    /// Everything cargo said, or why there's nothing to run.
+    pub output: String,
+    /// The folder that the paths in it start from: cargo's workspace, which
+    /// may be above the project. `None` if cargo can't say.
+    pub workspace: Option<PathBuf>,
+}
+
+/// Asks `cargo` where the workspace of the project in `project` is.
+fn workspace_command(cargo: &Path, project: &Path) -> Command {
+    let mut command = Command::new(cargo);
+    command.args(["locate-project", "--workspace", "--message-format=plain"]).current_dir(project);
+    use_the_projects_toolchain(&mut command);
+    process_tree::in_its_own(&mut command);
+    command
+}
+
 /// What a build says while it runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BuildEvent {
     /// It started compiling this crate.
     Compiling(String),
     /// It ended: the game it made, or why it failed.
-    Ended(Result<BuiltGame, String>),
+    Ended(Result<BuiltGame, BuildFailure>),
 }
 
 /// One `cargo build`. Its thread reaps it, unless [`GameBuilds::stop`]
@@ -272,6 +291,7 @@ impl GameBuilds {
         use_the_projects_toolchain(&mut command);
         process_tree::in_its_own(&mut command);
         let mut rust_libraries = target_libdir_command(cargo, project);
+        let mut workspace = workspace_command(cargo, project);
         let mut child =
             command.spawn().map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", cargo.display())))?;
         let mut stdout = child.stdout.take().expect("stdout is piped");
@@ -320,6 +340,12 @@ impl GameBuilds {
                 Ok(status) => Err(failure(status, &output)),
                 Err(e) => Err(format!("Could not wait for cargo: {e}")),
             };
+            let result = result.map_err(|output| {
+                let manifest = workspace.output().ok().filter(|said| said.status.success());
+                let manifest = manifest.and_then(|said| String::from_utf8(said.stdout).ok());
+                let workspace = manifest.and_then(|file| Some(Path::new(file.trim()).parent()?.to_owned()));
+                BuildFailure { output, workspace }
+            });
             emit(build, BuildEvent::Ended(result));
         })?;
         Ok(build)

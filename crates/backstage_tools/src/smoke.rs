@@ -25,7 +25,8 @@
 //! - `BACKSTAGE_SMOKE=build` (only under `backstage_uidriver`) checks what a
 //!   build of game code shows: Play, a click on Stop in the strip over the
 //!   stage, then Play again on code that doesn't compile, whose errors open
-//!   in a window and are copied whole. Save As then closes the window.
+//!   in a window and are copied whole. A click on the first one's place in the
+//!   code opens it in the code editor. Save As then closes the window.
 //! - `BACKSTAGE_SMOKE=norust` plays a project with game code where there's no
 //!   cargo, and passes once the editor says that it's missing.
 //! - `BACKSTAGE_SMOKE=editcode` double-clicks a code file in the Library,
@@ -244,6 +245,8 @@ pub enum SmokeStep {
     StopBuild,
     /// Wait a moment, then press Copy All in the window with the errors.
     CopyErrors,
+    /// Click the place in the code that the first error points to.
+    OpenError,
     /// Save the project in another folder, wait a moment, then check that
     /// the window with the errors is gone.
     SaveAs,
@@ -318,6 +321,8 @@ enum Phase {
     AwaitBuildErrors,
     /// Pressed Copy All; waiting for the clipboard.
     AwaitCopied,
+    /// Clicked an error's place in the code; waiting for the code editor.
+    AwaitErrorOpened,
     /// Saved in another folder; waiting for the errors' window to go.
     AwaitReportGone,
     /// No Rust mode: waiting for the startup project to load.
@@ -601,9 +606,9 @@ impl SmokeTest {
         if self.phase != Phase::AwaitCopied || !whole {
             return Some(SmokeStep::Fail(format!("copied in phase {:?}: {text:?}", self.phase)));
         }
-        eprintln!("smoke: the errors were copied whole, saving elsewhere");
-        self.phase = Phase::AwaitReportGone;
-        Some(SmokeStep::SaveAs)
+        eprintln!("smoke: the errors were copied whole, opening the first");
+        self.phase = Phase::AwaitErrorOpened;
+        Some(SmokeStep::OpenError)
     }
 
     /// A moment after Save As: `gone` if the errors' window is closed and
@@ -629,6 +634,11 @@ impl SmokeTest {
 
     /// The user's code editor started.
     pub fn code_opened(&mut self) -> Option<SmokeStep> {
+        if self.phase == Phase::AwaitErrorOpened {
+            eprintln!("smoke: the first error opened, saving elsewhere");
+            self.phase = Phase::AwaitReportGone;
+            return Some(SmokeStep::SaveAs);
+        }
         if self.phase != Phase::AwaitCodeEditor {
             return Some(SmokeStep::Fail(format!("a code editor started in phase {:?}", self.phase)));
         }
@@ -1157,7 +1167,8 @@ mod tests {
         assert_eq!(smoke.build_failed(), Some(SmokeStep::CopyErrors));
         let errors = "/a/b no_such_function_0` no_such_function_39`";
         assert!(matches!(smoke.errors_copied("no_such_function_39`", "/a/b"), Some(SmokeStep::Fail(_))));
-        assert_eq!(smoke.errors_copied(errors, "/a/b"), Some(SmokeStep::SaveAs));
+        assert_eq!(smoke.errors_copied(errors, "/a/b"), Some(SmokeStep::OpenError));
+        assert_eq!(smoke.code_opened(), Some(SmokeStep::SaveAs));
         assert_eq!(smoke.report_gone(true), Some(SmokeStep::Pass));
         assert!(matches!(SmokeTest::play().build_failed(), Some(SmokeStep::Fail(_))), "outside build mode");
     }

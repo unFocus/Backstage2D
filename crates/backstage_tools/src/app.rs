@@ -7,7 +7,7 @@ use crate::code_editor::{self, CodeEditor, Target};
 use crate::code_files::{CodeId, CodeWatch};
 use crate::context_menu::{self, Do};
 use crate::delete_key::DeleteKey;
-use crate::game_build::{self, BuildEvent, BuiltGame, GameBuilds};
+use crate::game_build::{self, BuildEvent, BuildFailure, BuiltGame, GameBuilds};
 use crate::health::{AfterExit, StageHealth};
 use crate::import;
 use crate::imports::{Imports, ImportsModel, ImportsMsg};
@@ -568,8 +568,11 @@ pub enum AppMsg {
     OpenAnswer {
         dir: PathBuf,
         file: PathBuf,
+        line: Option<u32>,
         trust: bool,
     },
+    /// Open this file of the project at this line: a link in the errors.
+    OpenCodeAt(PathBuf, u32),
     /// The user chose what this file opens in.
     CodeEditorChosen(CodeEditor, Target),
     /// The code editor didn't start, and why.
@@ -1385,7 +1388,16 @@ impl SimpleComponent for App {
                 }
             }
             AppMsg::OpenCode(file) => self.open_code(file, &sender),
-            AppMsg::OpenAnswer { dir, file, trust } => self.open_answer(dir, file, trust, &sender),
+            AppMsg::OpenAnswer { dir, file, line, trust } => {
+                let folder = if trust { Some(dir.clone()) } else { None };
+                self.open_answer(&dir, Target { folder, file, line }, &sender);
+            }
+            AppMsg::OpenCodeAt(file, line) => {
+                if let Some(dir) = self.document.copy().and_then(|c| c.path()) {
+                    let dir = std::path::absolute(dir).unwrap_or_else(|_| dir.to_owned());
+                    self.open_file(dir, file, Some(line), &sender);
+                }
+            }
             AppMsg::CodeEditorChosen(editor, target) => {
                 if let Some(next) = self.prefs.with_code_editor(Some(editor)) {
                     self.apply_preferences(next);
@@ -2095,22 +2107,33 @@ impl App {
         Some((dir, file?))
     }
 
-    /// Opens a code file in the user's code editor, with the project's folder
-    /// if they trust it.
+    /// Opens a code file from the Library.
     fn open_code(&mut self, id: CodeId, sender: &ComponentSender<Self>) {
         let Some((dir, file)) = self.code_file(id) else { return };
+        self.open_file(dir, file, None, sender);
+    }
+
+    /// Opens `file` of the project in `dir` in the user's code editor, first
+    /// asking whether they trust the project.
+    fn open_file(&mut self, dir: PathBuf, file: PathBuf, line: Option<u32>, sender: &ComponentSender<Self>) {
         if Trust::open().is_ok_and(|trust| trust.is_trusted(&dir)) {
-            self.open_target(Target { folder: Some(dir), file, line: None }, sender);
+            self.open_target(Target { folder: Some(dir), file, line }, sender);
         } else if self.opened_alone.as_ref() == Some(&dir) {
-            self.open_target(Target { folder: None, file, line: None }, sender);
+            self.open_target(Target { folder: None, file, line }, sender);
         } else {
-            self.ask_to_open(dir, file, sender);
+            self.ask_to_open(dir, file, line, sender);
         }
     }
 
     /// Asks whether to trust the project in `dir` before opening `file` of it:
     /// code editors look for the project around a file, and may build it.
-    fn ask_to_open(&mut self, dir: PathBuf, file: PathBuf, sender: &ComponentSender<Self>) {
+    fn ask_to_open(
+        &mut self,
+        dir: PathBuf,
+        file: PathBuf,
+        line: Option<u32>,
+        sender: &ComponentSender<Self>,
+    ) {
         let dialog = gtk::AlertDialog::builder()
             .message("Do you trust this project?")
             .detail(format!(
@@ -2128,21 +2151,21 @@ impl App {
         let s = sender.input_sender().clone();
         dialog.choose(Some(&self.window), None::<&gio::Cancellable>, move |answer| {
             if let Ok(answer @ 1..=2) = answer {
-                s.emit(AppMsg::OpenAnswer { dir, file, trust: answer == 2 });
+                s.emit(AppMsg::OpenAnswer { dir, file, line, trust: answer == 2 });
             }
         });
     }
 
-    fn open_answer(&mut self, dir: PathBuf, file: PathBuf, trust: bool, sender: &ComponentSender<Self>) {
-        if !trust {
-            self.opened_alone = Some(dir);
-            return self.open_target(Target { folder: None, file, line: None }, sender);
+    /// Opens `target`, with a folder if the user now trusts the project in
+    /// `dir`: that's remembered.
+    fn open_answer(&mut self, dir: &Path, target: Target, sender: &ComponentSender<Self>) {
+        if target.folder.is_none() {
+            self.opened_alone = Some(dir.to_owned());
+        } else if let Err(e) = Trust::open().and_then(|list| list.set(dir, true)) {
+            let why = format!("remembering that you trust this project: {e}");
+            return self.alert("Could not open the file", &why);
         }
-        match Trust::open().and_then(|list| list.set(&dir, true)) {
-            Ok(()) => self.open_target(Target { folder: Some(dir), file, line: None }, sender),
-            Err(e) => self
-                .alert("Could not open the file", &format!("remembering that you trust this project: {e}")),
-        }
+        self.open_target(target, sender);
     }
 
     /// Opens `target`, first asking in what if the user hasn't said yet.
@@ -3220,7 +3243,12 @@ impl App {
         }
     }
 
-    fn game_built(&mut self, build: u64, result: Result<BuiltGame, String>, sender: &ComponentSender<Self>) {
+    fn game_built(
+        &mut self,
+        build: u64,
+        result: Result<BuiltGame, BuildFailure>,
+        sender: &ComponentSender<Self>,
+    ) {
         if !self.builds.finish(build) {
             return; // Stopped or replaced.
         }
@@ -3239,11 +3267,15 @@ impl App {
                 // project stop the build.
                 let folder = self.document.copy().and_then(|c| c.path()).unwrap_or(Path::new(""));
                 let folder = std::path::absolute(folder).unwrap_or_else(|_| folder.to_owned());
-                let s = sender.clone();
-                let report = Report { folder, output: why };
+                let (open, again) = (sender.clone(), sender.clone());
+                let report = Report::new(folder, why);
                 self.close_build_report();
-                self.build_report =
-                    Some(build_view::show_report(&self.window, report, move || s.input(AppMsg::Play)));
+                self.build_report = Some(build_view::show_report(
+                    &self.window,
+                    report,
+                    move |file, line| open.input(AppMsg::OpenCodeAt(file.to_owned(), line)),
+                    move || again.input(AppMsg::Play),
+                ));
                 let step = self.smoke.as_mut().and_then(SmokeTest::build_failed);
                 self.run_smoke_step(step, sender);
             }
@@ -3451,6 +3483,11 @@ impl App {
                 glib::timeout_add_local_once(Duration::from_millis(2000), move || {
                     s.input(AppMsg::SmokeCopyErrors)
                 });
+            }
+            Some(SmokeStep::OpenError) => {
+                if let Err(why) = self.smoke_click_error() {
+                    self.run_smoke_step(Some(SmokeStep::Fail(why)), sender);
+                }
             }
             Some(SmokeStep::SaveAs) => {
                 let report = self.build_report.as_ref().map(|w| w.downgrade());
@@ -3661,6 +3698,29 @@ impl App {
         let (sx, sy) = native.surface_transform();
         let driver = self.ui_driver.as_mut().ok_or("no UI driver")?;
         driver.send(&format!("click {:.1} {:.1}", sx + at.x() as f64, sy + at.y() as f64))
+    }
+
+    /// Clicks the place in the code that the first error points to.
+    fn smoke_click_error(&mut self) -> Result<(), String> {
+        let window = self.build_report.as_ref().ok_or("no report")?;
+        let text = shown_inside::<gtk::TextView>(window.upcast_ref()).ok_or("the report has no text")?;
+        let link = text.buffer().iter_at_line_offset(smoke::FIRST_ERROR_LINE + 1, 10);
+        let place = text.iter_location(&link.ok_or("the first error points nowhere")?);
+        let (x, y) = text.buffer_to_window_coords(
+            gtk::TextWindowType::Widget,
+            place.x(),
+            place.y() + place.height() / 2,
+        );
+        let at = text
+            .compute_point(window, &gtk::graphene::Point::new(x as f32, y as f32))
+            .ok_or("the text has no position")?;
+        // cage puts a second window in the middle of its 1280 × 720, but for
+        // the shadow, which moves it on.
+        let (sx, sy) = window.surface_transform();
+        let (left, top) = ((1280 - window.width()) / 2, (720 - window.height()) / 2);
+        let (left, top) = (left as f32 + sx as f32, top as f32 + sy as f32);
+        let driver = self.ui_driver.as_mut().ok_or("no UI driver")?;
+        driver.send(&format!("click {:.1} {:.1}", left + at.x(), top + at.y()))
     }
 
     /// Presses Copy All, next after the text, which has the focus in a new

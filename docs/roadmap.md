@@ -660,6 +660,10 @@ its milestone or "Later".
   `backstage_stage/src/main.rs`): several points are selected one Shift-click
   at a time. Done: with the Points tool, a drag from empty space selects the
   points inside it (Shift adds).
+- **Links in a failed build's errors need a pointer** (noted 2026-12-28;
+  `add_links` in `backstage_tools/src/build_view.rs`): the places in the code
+  can be clicked but not reached by keyboard. Done: one can be picked and
+  opened with the keys alone.
 
 ### From here: four genre templates
 Backstage2D is now a 2D game engine ([ADR 0008](adr/0008-game-runtime.md)).
@@ -843,11 +847,11 @@ to run game code. In order, each planned on its own:
     the project (`Cargo.toml` and `src/`, from `games/starter`), pinned to the
     editor's engine version, and trusted without asking. An unsaved project
     is saved first.
-  - [ ] **`src` in the Library, opened in your code editor** (EP-33). We
+  - [x] **`src` in the Library, opened in your code editor** (EP-33). We
     planned a small editor of our own, and dropped it 2026-12-28 (ADR 0009's
     addendum says why).
     - [x] The code files in the Library, and a choice of code editor.
-    - [ ] From a build error to its line in that editor.
+    - [x] From a build error to its line in that editor.
   - [x] **What a coding agent needs** in the project folder (PB-15): a guide
     to the engine API (`AGENTS.md`, from `games/starter/guide.md`), and a
     generated list of the names code can use (`NAMES.md`: scenes, instances,
