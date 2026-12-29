@@ -615,6 +615,14 @@ its milestone or "Later".
   opens it in Terminal, and without a signature Gatekeeper blocks a
   downloaded one. Done: Publish makes an `.app` there, with an icon, and the
   docs say what signing it takes.
+- **A game's first build can use the wrong Rust when cargo started the editor**
+  (noted 2026-12-29; `use_the_projects_toolchain` in
+  `backstage_tools/src/game_build.rs`): with `RUSTUP_TOOLCHAIN` removed and
+  cargo run directly, rustup picks `rustc` by the folder of the crate being
+  compiled, and `hound`'s names Rust 1.40, which can't build it.
+  `the_starter_builds` fails that way when `hound` isn't compiled yet. An editor
+  started any other way is fine. Done: the project's own choice of toolchain is
+  used for every crate.
 - **The editor's fields smoke test fails on a busy machine** (noted
   2026-12-29; `SmokeCheckField` in `backstage_tools/src/app.rs`): it checks
   each input after a fixed wait, and failed once in CI while another test was
@@ -975,7 +983,20 @@ needed moves back.
   player or a test tool.
 
 ### Then: downloadable builds
-Once the brick breaker can be made as above, the
+**First, an unsigned Mac preview** (decided 2026-12-29), ahead of the rest of
+the first release, for people to try: Apple Silicon only, ad-hoc signed, as a
+zip on a GitHub pre-release. It leaves out About, Publish for Web, and a DMG.
+- [x] **The editor runs as an app:** it finds GTK's files in
+  `Contents/Resources` by starting itself again with GTK's variables set
+  (`backstage_tools/src/bundle.rs`), and gives cargo, games, and code editors
+  the user's own back. `--version`, and the app ID below.
+- [ ] **A script makes the app,** with an icon and licence notices, and a
+  GitHub job started by hand runs it and starts the editor with Homebrew out
+  of reach. Then it's tried on a Mac with a GPU.
+- [ ] **A simple update notice:** the update check below, shown as a line in
+  the window. It asks first, and only opens the download page.
+
+Then, once the brick breaker can be made as above, the
 editor ships as downloads built on tags (planned 2026-12-17; revised
 2026-12-18 after review). Each bullet is planned on its own; the decisions
 taken so far are in it.

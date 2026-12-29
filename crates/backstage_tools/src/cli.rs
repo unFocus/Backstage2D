@@ -3,7 +3,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub const USAGE: &str = "usage: backstage_tools [project.bs2d]";
+pub const USAGE: &str = "usage: backstage_tools [--version] [project.bs2d]";
 
 /// What the command line asks for.
 #[derive(Debug, PartialEq)]
@@ -13,6 +13,17 @@ pub enum Args {
         project: Option<PathBuf>,
     },
     Help,
+    Version,
+}
+
+/// This editor's version, and the engine commit it gives new games, if it was
+/// built to go to other machines.
+pub fn version() -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    match crate::starter::engine_rev() {
+        Some(rev) => format!("Backstage2D {version} ({rev})"),
+        None => format!("Backstage2D {version}"),
+    }
 }
 
 /// Parses the arguments after the program name.
@@ -21,6 +32,7 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String
     for arg in args {
         match arg.as_str() {
             "-h" | "--help" => return Ok(Args::Help),
+            "-V" | "--version" => return Ok(Args::Version),
             flag if flag.starts_with('-') => return Err(format!("unknown option {flag}; {USAGE}")),
             _ if project.is_some() => return Err(format!("more than one project given; {USAGE}")),
             path => project = Some(PathBuf::from(path)),
@@ -132,6 +144,7 @@ mod tests {
         assert_eq!(parse(&["a.bs2d"]), Ok(Args::Run { project: Some("a.bs2d".into()) }));
         assert_eq!(parse(&["--help"]), Ok(Args::Help));
         assert_eq!(parse(&["a.bs2d", "-h"]), Ok(Args::Help));
+        assert_eq!(parse(&["--version"]), Ok(Args::Version));
     }
 
     #[test]

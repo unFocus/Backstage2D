@@ -6,7 +6,10 @@ use std::process::{Child, Command};
 /// Makes `command` start in a process group of its own, which [`stop`] can
 /// then stop whole. It's in the background of a terminal the editor was
 /// started from, so it must never read from it: the system would stop it.
+/// It gets the user's own environment, without what an app bundle sets for
+/// itself.
 pub fn in_its_own(command: &mut Command) {
+    crate::bundle::restore(command);
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(command, 0);
     command.stdin(std::process::Stdio::null());
