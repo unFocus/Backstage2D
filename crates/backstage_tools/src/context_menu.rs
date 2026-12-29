@@ -5,11 +5,12 @@
 use crate::app::primary_accel;
 use crate::arrange::{self, Arrange, Clipboard};
 use crate::code_files::CodeId;
+use crate::imports;
 use crate::keys::{self, KeyEdit, PickedKeys};
 use crate::layers::{self, Flag};
 use crate::library;
 use crate::properties;
-use backstage_core::{CompId, MaterialId, NodeId, NodeKind, Project, Property, Vec2};
+use backstage_core::{AssetId, CompId, MaterialId, NodeId, NodeKind, Project, Property, Vec2};
 use backstage_edit::{self as edit, At, Restack};
 use gtk::{gdk, gio, glib, graphene, prelude::*};
 use relm4::gtk;
@@ -45,6 +46,7 @@ pub enum Do {
     PlaceComposition(CompId),
     NewMaterial,
     RemoveMaterial(MaterialId),
+    RemoveAsset(AssetId),
     /// Open this file in the user's code editor.
     OpenCode(CodeId),
     /// Show this file in the system's file manager.
@@ -194,7 +196,12 @@ pub fn library_menu(
             item("Open in Code Editor", Do::OpenCode(file), true),
             item("Show in Folder", Do::ShowCode(file), true),
         ],
-        Some(library::Item::Asset(_) | library::Item::Sound(_)) | None => vec![],
+        Some(library::Item::Asset(a)) => {
+            let unused = imports::remove_asset(project, a).is_ok();
+            let delete = item("Delete", Do::RemoveAsset(a), ready && unused);
+            vec![Item { accel: Some("Delete".into()), ..delete }]
+        }
+        Some(library::Item::Sound(_)) | None => vec![],
     };
     let new = vec![
         item("New Composition", Do::NewComposition, ready),
@@ -468,6 +475,17 @@ mod tests {
         assert_eq!(on(&menu(Some(library::Item::Material(material)), true)), ["Delete", new[0], new[1]]);
         assert_eq!(on(&menu(Some(library::Item::Material(material)), false)), [""; 0]);
         assert_eq!(labels(&menu(None, true)), [new]);
+        let font = AssetId::from_raw(0xf0);
+        let row = Some(library::Item::Asset(font));
+        assert_eq!(on(&menu(row, true)), new, "it's gone");
+        let mut with_font = project.clone();
+        let asset = backstage_core::Asset {
+            name: "Display".into(),
+            path: "assets/fonts/display.ttf".into(),
+            kind: backstage_core::AssetKind::Font,
+        };
+        with_font.assets.insert(font, asset);
+        assert_eq!(on(&library_menu(&with_font, None, AT, row, true, false)), ["Delete", new[0], new[1]]);
         // A code file is on disk, so it needs no stage.
         let file = code_files::CodeId::of("game.rs");
         assert_eq!(

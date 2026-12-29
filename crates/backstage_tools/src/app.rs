@@ -7,11 +7,12 @@ use crate::code_editor::{self, CodeEditor, Target};
 use crate::code_files::{CodeId, CodeWatch};
 use crate::context_menu::{self, Do};
 use crate::delete_key::DeleteKey;
+use crate::fonts;
 use crate::game_build::{self, BuildEvent, BuildFailure, BuiltGame, GameBuilds, Purpose};
 use crate::game_publish::Destination;
 use crate::health::{AfterExit, StageHealth};
 use crate::import;
-use crate::imports::{Imports, ImportsModel, ImportsMsg};
+use crate::imports::{self, Imports, ImportsModel, ImportsMsg};
 use crate::keys::{self, KeyEdit, PickedKeys};
 use crate::layers::{self, LayersModel, LayersOutput};
 use crate::library::{self, Dragged, Library, LibraryModel, LibraryMsg, LibraryOutput};
@@ -540,7 +541,7 @@ pub enum AppMsg {
     Publish,
     /// The user picked where to publish an untitled project.
     PublishTo(PathBuf),
-    /// File → Import… (Ctrl+R): pick an SVG to bring in.
+    /// File → Import… (Ctrl+R): pick an SVG or a font to bring in.
     Import,
     /// The user picked a file to import.
     ImportPath(PathBuf),
@@ -2046,6 +2047,7 @@ impl App {
             Do::RemoveComposition(comp) => self.on_library(LibraryOutput::RemoveComposition(comp)),
             Do::NewMaterial => self.on_library(LibraryOutput::NewMaterial),
             Do::RemoveMaterial(id) => self.on_library(LibraryOutput::RemoveMaterial(id)),
+            Do::RemoveAsset(id) => self.on_library(LibraryOutput::RemoveAsset(id)),
             Do::OpenCode(file) => self.on_library(LibraryOutput::OpenCode(file)),
             Do::ShowCode(file) => self.show_code(file),
         }
@@ -2099,6 +2101,13 @@ impl App {
                 Ok(entry) => {
                     self.submit(entry);
                     self.library.emit(LibraryMsg::Removing(library::Item::Material(id)));
+                }
+                Err(why) => self.status = why,
+            },
+            LibraryOutput::RemoveAsset(id) => match imports::remove_asset(project, id) {
+                Ok(entry) => {
+                    self.submit(entry);
+                    self.library.emit(LibraryMsg::Removing(library::Item::Asset(id)));
                 }
                 Err(why) => self.status = why,
             },
@@ -2957,17 +2966,23 @@ impl App {
         }
     }
 
-    /// File → Import…: picks an SVG file to import.
+    /// File → Import…: picks an SVG or a font to import.
     fn import(&mut self, sender: &ComponentSender<Self>) {
         if !self.document.is_open() {
             return;
         }
-        let filter = gtk::FileFilter::new();
-        filter.set_name(Some("SVG images"));
-        filter.add_suffix("svg");
-        filter.add_suffix("svgz");
         let filters = gio::ListStore::new::<gtk::FileFilter>();
-        filters.append(&filter);
+        let (svg, fonts) = (vec!["svg", "svgz"], fonts::EXTENSIONS.to_vec());
+        for (name, suffixes) in [
+            ("SVG images and fonts", [svg.clone(), fonts.clone()].concat()),
+            ("SVG images", svg),
+            ("Fonts", fonts),
+        ] {
+            let filter = gtk::FileFilter::new();
+            filter.set_name(Some(name));
+            suffixes.iter().for_each(|s| filter.add_suffix(s));
+            filters.append(&filter);
+        }
         let dialog = gtk::FileDialog::builder().title("Import").modal(true).filters(&filters).build();
         let s = sender.clone();
         dialog.open(Some(&self.window), None::<&gio::Cancellable>, move |picked| {
@@ -2977,9 +2992,10 @@ impl App {
         });
     }
 
-    /// Imports the file at `path` into the edited composition: its bytes go
-    /// to the stage first, then one entry adds the source, the composition,
-    /// and an instance on top, which is selected once it commits.
+    /// Imports the file at `path`: a font into the Library, or an SVG into
+    /// the edited composition. An SVG's bytes go to the stage first, then one
+    /// entry adds the source, the composition, and an instance on top, which
+    /// is selected once it commits.
     fn import_path(&mut self, path: &Path) {
         let Some(edited) = self.edited() else { return };
         if !self.document.is_ready() {
@@ -2991,6 +3007,14 @@ impl App {
         };
         let Some(copy) = self.document.copy_mut() else { return };
         let file_name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        if path.extension().is_some_and(|e| e.to_str().is_some_and(fonts::is_font_file)) {
+            let project = copy.document().project();
+            let imported = import::font_entry(project, copy.assets(), &bytes, &file_name, AssetId::new());
+            return match imported {
+                Ok(font) => self.import_font(font, path),
+                Err(e) => self.alert("Could not import", &format!("{}: {e}", path.display())),
+            };
+        }
         let mut nodes = NodeId::new;
         let ids = import::Ids {
             asset: AssetId::new(),
@@ -3003,15 +3027,8 @@ impl App {
             Ok(imported) => imported,
             Err(e) => return self.alert("Could not import", &format!("{}: {e}", path.display())),
         };
-        match copy.put_assets(&imported.files) {
-            Ok(message) => self.supervisor.send(&message),
-            Err(PutError::AutosaveFailed { message, error }) => {
-                eprintln!("autosave failed: {error}");
-                self.banner =
-                    Some(format!("Autosave failed: {error}\nEdits from now on are only in memory."));
-                self.supervisor.send(&message);
-            }
-            Err(e @ PutError::Conflict(_)) => return self.alert("Could not import", &e.to_string()),
+        if !self.put_assets(&imported.files) {
+            return;
         }
         if let Some((request, message)) = self.document.submit(imported.entry) {
             self.pending_select = Some((request, edited, vec![imported.placed]));
@@ -3021,6 +3038,38 @@ impl App {
         if let Some(text) = import::warnings_text(&imported.warnings) {
             self.alert(&format!("Imported {file_name}, with changes"), &text);
         }
+    }
+
+    fn import_font(&mut self, font: import::FontImport, path: &Path) {
+        if !self.put_assets(&font.files) {
+            return;
+        }
+        self.submit(font.entry);
+        self.status = format!("Imported the font “{}”", font.name);
+        eprintln!("importing {}", path.display());
+        if let Some(warning) = &font.warning {
+            self.alert("Check this font's licence", warning);
+        }
+    }
+
+    /// Keeps `files` and sends them to the stage, for an entry about to
+    /// declare them. `false`, and an alert, if they can't be added.
+    fn put_assets(&mut self, files: &AssetFiles) -> bool {
+        let Some(copy) = self.document.copy_mut() else { return false };
+        match copy.put_assets(files) {
+            Ok(message) => self.supervisor.send(&message),
+            Err(PutError::AutosaveFailed { message, error }) => {
+                eprintln!("autosave failed: {error}");
+                self.banner =
+                    Some(format!("Autosave failed: {error}\nEdits from now on are only in memory."));
+                self.supervisor.send(&message);
+            }
+            Err(e @ (PutError::Conflict(_) | PutError::TooLarge { .. })) => {
+                self.alert("Could not import", &e.to_string());
+                return false;
+            }
+        }
+        true
     }
 
     fn save_as(&mut self, then: Option<Then>, sender: &ComponentSender<Self>) {

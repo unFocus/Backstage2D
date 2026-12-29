@@ -44,6 +44,10 @@ pub const PROTOCOL_VERSION: u32 = 27;
 /// enough for a project snapshot.
 const MAX_MESSAGE_LEN: u32 = 64 << 20;
 
+/// The most asset bytes a document may hold while it's edited: `Load` sends
+/// them all in one message, with the project and its log.
+pub const MAX_ASSET_BYTES: usize = 48 << 20;
+
 /// A whole project as its canonical files (`backstage_core::to_files`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {

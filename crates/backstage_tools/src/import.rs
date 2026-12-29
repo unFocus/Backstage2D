@@ -1,10 +1,11 @@
 //! File → Import… (Ctrl+R): an SVG becomes a composition in the Library,
 //! and one instance of it goes on top of the edited composition, as
 //! Flash's Import to Stage did. The file itself is kept as a source asset
-//! (`AssetKind::Svg`), which publishing leaves out. Pure: the app reads the
-//! file, sends [`Import::files`] (`WorkingCopy::put_assets`), then submits
-//! [`Import::entry`].
+//! (`AssetKind::Svg`), which publishing leaves out. A font is an asset by
+//! itself, for texts to use. Pure: the app reads the file, sends its bytes
+//! (`WorkingCopy::put_assets`), then submits the entry.
 
+use crate::fonts;
 use backstage_core::{
     Asset, AssetFiles, AssetId, AssetKind, CompId, Instance, Node, NodeId, NodeKind, Project, TimeMode,
 };
@@ -14,6 +15,9 @@ use std::path::{Path, PathBuf};
 
 /// Where imported files are kept in a project folder.
 pub const SOURCES_DIR: &str = "sources";
+
+/// Where a project folder's fonts are. They ship, so they aren't sources.
+pub const FONTS_DIR: &str = "assets/fonts";
 
 /// New IDs for one import. The app draws them at random; tests count.
 pub struct Ids<'a> {
@@ -52,9 +56,7 @@ pub fn import_entry(
     let extension = file.extension().and_then(|s| s.to_str()).unwrap_or("svg").to_lowercase();
 
     let name = unique(stem, |n| project.compositions.values().any(|c| c.name == n));
-    let path_for = |n: &str| PathBuf::from(SOURCES_DIR).join(format!("{n}.{extension}"));
-    let file_stem = unique(stem, |n| project.assets.values().any(|a| a.path == path_for(n)));
-    let path = path_for(&file_stem);
+    let path = free_path(project, SOURCES_DIR, stem, &extension);
 
     let svg = backstage_svg::import(bytes, &name).map_err(|e| e.to_string())?;
     let warnings = svg.warnings.clone();
@@ -80,6 +82,64 @@ pub fn import_entry(
     let mut files = AssetFiles::new();
     files.insert(ids.asset, bytes);
     Ok(Import { files, entry, comp: ids.comp, placed: ids.placed, warnings })
+}
+
+#[derive(Debug)]
+pub struct FontImport {
+    /// The file's bytes, to send before the entry.
+    pub files: AssetFiles,
+    /// Declares the font.
+    pub entry: Entry,
+    /// What the Library calls it.
+    pub name: String,
+    /// Why games might not be free to carry it.
+    pub warning: Option<String>,
+}
+
+/// Imports `bytes`, the font file `file_name`, into `project` as asset `id`.
+/// Nothing is placed: texts pick it by name.
+pub fn font_entry(
+    project: &Project,
+    assets: &AssetFiles,
+    bytes: &[u8],
+    file_name: &str,
+    id: AssetId,
+) -> Result<FontImport, String> {
+    let info = fonts::read(bytes)?;
+    let same = |(a, asset): (&AssetId, &Asset)| {
+        (asset.kind == AssetKind::Font && assets.get(*a) == Some(bytes)).then(|| asset.name.clone())
+    };
+    if let Some(name) = project.assets.iter().find_map(same) {
+        return Err(format!("it's already in the Library, as “{name}”"));
+    }
+    let file = Path::new(file_name);
+    let stem = file.file_stem().and_then(|s| s.to_str()).filter(|s| !s.is_empty()).unwrap_or("font");
+    let extension = file.extension().and_then(|s| s.to_str()).unwrap_or("ttf").to_lowercase();
+    let path = free_path(project, FONTS_DIR, stem, &extension);
+
+    let name = if info.name.is_empty() { stem } else { &info.name };
+    let name = unique(name, |n| project.assets.values().any(|a| a.kind == AssetKind::Font && a.name == n));
+    let warning = info.restriction.map(|why| {
+        format!(
+            "“{name}” says it {why}. Published games carry their fonts, so check its licence before you publish."
+        )
+    });
+    let asset = Asset { name: name.clone(), path, kind: AssetKind::Font };
+    let mut files = AssetFiles::new();
+    files.insert(id, bytes);
+    Ok(FontImport { files, entry: Entry::Do(Command::AddAsset { id, asset }), name, warning })
+}
+
+/// Where in `dir` to keep a file named `stem`: under that name, but for the
+/// characters some systems' file names can't have, and a number if another
+/// asset has it. Names that differ only in case are one file on macOS and
+/// Windows.
+fn free_path(project: &Project, dir: &str, stem: &str, extension: &str) -> PathBuf {
+    let stem = stem.replace(|c: char| c.is_control() || r#"\/:*?"<>|"#.contains(c), "-");
+    let path = |n: &str| PathBuf::from(dir).join(format!("{n}.{extension}"));
+    let folded = |p: &Path| p.to_string_lossy().to_lowercase();
+    let taken = |n: &str| project.assets.values().any(|a| folded(&a.path) == folded(&path(n)));
+    path(&unique(&stem, taken))
 }
 
 /// `name`, or `name 2`, `name 3`… : the first that isn't `taken`.
@@ -180,5 +240,58 @@ mod tests {
         };
         let err = import_entry(&sample::bounce(), STAGE, b"hello", "x.svg", ids).unwrap_err();
         assert!(err.contains("not a readable SVG"), "{err}");
+    }
+
+    #[test]
+    fn a_font_is_declared_under_its_own_name_and_undone() {
+        use crate::fonts::tests::ATKINSON;
+        let original = sample::bounce();
+        let id = AssetId::from_raw(0xf1);
+        let import = font_entry(&original, &AssetFiles::new(), ATKINSON, "Next.TTF", id).unwrap();
+        assert_eq!((import.name.as_str(), &import.warning), ("Atkinson Hyperlegible Next", &None));
+        assert_eq!(import.files.get(id), Some(ATKINSON));
+        let mut doc = Document::new(original.clone());
+        doc.apply(&import.entry).unwrap();
+        let asset = &doc.project().assets[&id];
+        assert_eq!((asset.kind, &asset.path), (AssetKind::Font, &PathBuf::from("assets/fonts/Next.ttf")));
+        assert_eq!(asset.name, import.name);
+        assert_eq!(doc.project().compositions, original.compositions, "nothing is placed");
+        doc.apply(&Entry::Undo).unwrap();
+        assert_eq!(*doc.project(), original);
+    }
+
+    #[test]
+    fn files_get_names_every_system_can_keep_apart() {
+        let mut project = sample::bounce();
+        let free = |p: &Project, stem: &str| free_path(p, FONTS_DIR, stem, "ttf");
+        assert_eq!(free(&project, r"Foo: Bar\Baz?"), PathBuf::from("assets/fonts/Foo- Bar-Baz-.ttf"));
+        assert!(backstage_core::project::asset_path_is_inside(&free(&project, r"C:\a")));
+        let asset = Asset { name: "Lato".into(), path: free(&project, "Lato"), kind: AssetKind::Font };
+        project.assets.insert(AssetId::from_raw(1), asset);
+        assert_eq!(free(&project, "lato"), PathBuf::from("assets/fonts/lato 2.ttf"));
+    }
+
+    #[test]
+    fn the_same_font_is_refused_and_another_with_its_names_gets_new_ones() {
+        use crate::fonts::tests::{ATKINSON, with_flags};
+        let mut project = sample::bounce();
+        let (first, second) = (AssetId::from_raw(0xf1), AssetId::from_raw(0xf2));
+        let import = font_entry(&project, &AssetFiles::new(), ATKINSON, "a.ttf", first).unwrap();
+        let Entry::Do(command) = &import.entry else { panic!() };
+        command.apply(&mut project).unwrap();
+        let again = font_entry(&project, &import.files, ATKINSON, "b.ttf", second).unwrap_err();
+        assert!(again.contains("already") && again.contains(&import.name), "{again}");
+
+        // Another version of the font, which may not be carried freely.
+        let other = font_entry(&project, &import.files, &with_flags(2), "a.ttf", second).unwrap();
+        assert_eq!(other.name, "Atkinson Hyperlegible Next 2");
+        assert!(other.warning.unwrap().contains(&other.name));
+        let Entry::Do(command) = &other.entry else { panic!() };
+        command.apply(&mut project).unwrap();
+        assert_eq!(project.assets[&second].path, PathBuf::from("assets/fonts/a 2.ttf"));
+
+        // Its files gone, the font removed can come back.
+        project.assets.remove(&first);
+        assert!(font_entry(&project, &import.files, ATKINSON, "a.ttf", AssetId::from_raw(3)).is_ok());
     }
 }

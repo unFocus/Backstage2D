@@ -423,6 +423,13 @@ its milestone or "Later".
   vertices) took over 3 GB, and 941 bytes of `use` elements that double took
   860 MB (usvg stops at a million nodes). Only the editor imports SVG. Done: the
   expanded size is estimated first, and a file past a limit is refused.
+- **A project's assets must fit in one message to the stage** (noted
+  2026-12-29; `ToStage::Load`, and `Supervisor::send`, which drops the
+  error). Importing refuses what would pass `MAX_ASSET_BYTES` (48 MiB), but
+  a project opened with more, from game code or put together by hand, gets a
+  stage that never loads. Done: assets travel in as many messages as they
+  need, with no limit of their own, and a message that can't be sent is
+  reported.
 - **Playing a hostile movie isn't fuzzed** (noted 2026-12-27, `fuzz/`): the
   targets stop once a file has loaded. Bitmaps and fonts, which the renderer
   decodes, and `step` and `evaluate` over a strange but valid project, aren't
@@ -898,6 +905,11 @@ to run game code. In order, each planned on its own:
     `samples/brick_breaker.bs2d` opens, plays, and publishes anywhere.
 - [ ] **Text and fonts:** import a font, place text, and edit its words,
   font, size, weight, colour, and alignment.
+  - [x] File → Import… takes a font into the Library, and Delete removes an
+    unused one.
+  - [ ] A text's words, font, size, weight, colour, alignment, and digits in
+    Properties.
+  - [ ] A Text tool, which brings a font to a project without one.
 - [ ] **The rest of the game's data:** new scenes and their transitions,
   input actions, clocks, and synths and songs. With each, and with text, take it
   out of what `games/starter/guide.md` says the editor can't make yet.
@@ -1226,6 +1238,9 @@ rustc as the referee against a checker of our own
   times are measured: first decode music lazily when a scene needs it,
   then stream it (a worker thread natively, decoding ahead each frame on
   the web), with `LOOPSTART`/`LOOPLENGTH` loop points
+- **Free fonts from inside the editor** (Kevin, 2026-12-29): find and import
+  openly licensed fonts from one or more online sources, so nobody has to
+  know what a font file is. Until then, File → Import… takes a file.
 - Video (cutscenes): its own decision; it would reuse Symphonia's container
   readers and the streaming design (ADR 0012's open questions)
 - Projector: the player with a game appended, as one executable (Linux

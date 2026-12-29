@@ -5,8 +5,8 @@
 //! Double-click (or Enter on) a composition to edit it; the one being
 //! edited is highlighted. Drag one onto the stage to place it there. F2
 //! renames one. Click a material to show it in
-//! Properties. + adds either, and Delete removes an unused one. Other items
-//! are listed but can't be opened yet. Last come the project's code files,
+//! Properties. + adds either. Delete removes an unused one, or an unused
+//! bitmap or font. Bitmaps, fonts, and sounds can't be opened yet. Last come the project's code files,
 //! which open in the user's code editor.
 
 use crate::code_files::{self, CodeFiles, CodeId};
@@ -308,6 +308,8 @@ pub enum LibraryOutput {
     RemoveComposition(CompId),
     NewMaterial,
     RemoveMaterial(MaterialId),
+    /// Remove this bitmap or font.
+    RemoveAsset(AssetId),
     /// Open this file in the user's code editor.
     OpenCode(CodeId),
     /// Open the right-click menu for this, at this point of the window.
@@ -501,7 +503,8 @@ impl SimpleComponent for Library {
                 let _ = match self.model.rows.get(i).map(|r| r.item) {
                     Some(Item::Material(id)) => sender.output(LibraryOutput::RemoveMaterial(id)),
                     Some(Item::Composition(id)) => sender.output(LibraryOutput::RemoveComposition(id)),
-                    Some(Item::Asset(_) | Item::Sound(_) | Item::Code(_)) | None => Ok(()),
+                    Some(Item::Asset(id)) => sender.output(LibraryOutput::RemoveAsset(id)),
+                    Some(Item::Sound(_) | Item::Code(_)) | None => Ok(()),
                 };
             }
             LibraryMsg::Removing(item) => {
@@ -576,6 +579,8 @@ impl SimpleComponent for Library {
                 name.set_ellipsize(gtk::pango::EllipsizeMode::End);
                 let detail = gtk::Label::new(Some(&row.detail));
                 detail.add_css_class("dim-label");
+                // A long file name leaves the item's own name some room.
+                detail.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
                 line.append(&name);
                 line.append(&detail);
                 match row.item {
@@ -586,7 +591,12 @@ impl SimpleComponent for Library {
                         "Click to edit in Properties; Delete removes it if nothing uses it",
                     )),
                     Item::Code(_) => line.set_tooltip_text(Some("Double-click to open in your code editor")),
-                    Item::Asset(_) | Item::Sound(_) => {}
+                    // Fonts' names are often too long for the panel.
+                    Item::Asset(_) => line.set_tooltip_text(Some(&format!(
+                        "{}\nDelete removes it if nothing uses it",
+                        row.name
+                    ))),
+                    Item::Sound(_) => {}
                 }
                 w.list.append(&line);
             }
