@@ -201,10 +201,9 @@ What the runtime does is in the specs: [game runtime](docs/specs/game-runtime.md
   `backstage_script::subset` over `src/`, so game code keeps to the subset.
   The brick breaker's code is in `samples/brick_breaker.bs2d/src/`, the only
   copy, since that's a complete project that builds from a copy anywhere: it
-  depends on nothing else here, and names the engine by a commit on GitHub (the
+  depends on nothing else here, and names the engine by GitHub's `main` (the
   root `Cargo.toml` patches in this checkout's). `games/brick_breaker` draws its
-  art and holds its tests. After an engine change its code needs, merge that
-  first, then move both `rev`s in its `Cargo.toml` to a commit on `main`.
+  art and holds its tests.
 - `games/starter` isn't a template: it's the code File → Add Game Code copies
   into a project (`backstage_tools/src/starter.rs`), kept as a crate so it's
   compiled and tested. Everything in its `src/` ends up in people's games, and

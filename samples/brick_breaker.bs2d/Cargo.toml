@@ -8,9 +8,10 @@ license = "MIT OR Apache-2.0"
 publish = false
 
 [dependencies]
-# The engine. Both lines need the same `rev`. In the engine's own repository
-# its Cargo.toml puts the crates there in their place.
-backstage_core = { git = "https://github.com/unFocus/Backstage2D", rev = "2240984307cc29315cfae6ff6d1b28d33104449c" }
-backstage_player = { git = "https://github.com/unFocus/Backstage2D", rev = "2240984307cc29315cfae6ff6d1b28d33104449c" }
+# The engine, at its latest when this is first built: Cargo.lock keeps that
+# version until `cargo update`. In the engine's own repository, its Cargo.toml
+# puts the crates there in their place.
+backstage_core = { git = "https://github.com/unFocus/Backstage2D", branch = "main" }
+backstage_player = { git = "https://github.com/unFocus/Backstage2D", branch = "main" }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }

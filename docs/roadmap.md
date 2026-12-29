@@ -590,11 +590,6 @@ its milestone or "Later".
   opens it in Terminal, and without a signature Gatekeeper blocks a
   downloaded one. Done: Publish makes an `.app` there, with an icon, and the
   docs say what signing it takes.
-- **Nothing checks that the brick breaker sample builds with the engine it
-  names** (noted 2026-12-29; `samples/brick_breaker.bs2d/Cargo.toml`): our
-  builds and tests patch in the checkout's engine, so if the sample's code
-  comes to need a newer one, only a copy elsewhere fails. Done: the weekly
-  CI builds a copy as it is, from GitHub.
 - **An imported file nothing uses can't be removed** (noted 2026-12-27,
   `backstage_tools/src/imports.rs`): deleting an imported composition leaves
   its SVG in Imports as "unused". Done: Delete there removes a file nothing
@@ -1061,7 +1056,8 @@ taken so far are in it.
   gap. Check that the stage doesn't get its own Dock icon. Ad-hoc signed
   for now; Developer ID signing and notarization come later.
 - [ ] **Releases on tags:** pushing `v*` builds all four packages, plus the
-  web player once (shared by them). Each package is smoke-tested by
+  web player once (shared by them). In a release, the brick breaker
+  sample's `Cargo.toml` names the engine by the release's tag, not `main`. Each package is smoke-tested by
   starting the editor from it, then uploaded to a draft GitHub Release.
   Hosted macOS runners have no Metal GPU, so there the smoke test starts
   the editor without a stage or project (proving the relocated GTK, its

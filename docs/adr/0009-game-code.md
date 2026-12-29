@@ -179,9 +179,13 @@ the addendum first put the manifest and the code in `scripts/`.) Rejected:
   in the bundle, can still replace the git dependency.
 - **The brick breaker sample is a complete project** (2026-12-29), with the
   only copy of its game code in its `src/`, so that people can copy it to
-  start from. It names the engine as Add Game Code does for others, by a
-  commit on GitHub, and a `[patch]` in our root `Cargo.toml` swaps in the
-  checkout's crates, so our builds and tests always use the current engine.
+  start from. It names the engine by GitHub's `main`, and a `[patch]` in our
+  root `Cargo.toml` swaps in the checkout's crates. So the sample and the
+  engine on `main` are always a pair that CI has tested together. A commit, as
+  Add Game Code names, would have to be moved by hand after each engine change
+  the sample needs, with no test failing until then. The cost: a copy first
+  built long after it was made gets a newer engine than it was tested with, so
+  a release's sample should name that release's tag.
   `games/brick_breaker`, which makes its art and holds its tests, depends on
   it. Rejected: a script that writes a standalone copy, since the folder in
   the repository would still not be one.
