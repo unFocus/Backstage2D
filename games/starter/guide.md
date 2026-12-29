@@ -35,6 +35,11 @@ cargo run -- --record play.ron    # record the input; --replay play.ron plays it
 Play in the editor (Ctrl+Enter) builds and runs the same code, with unsaved
 edits. `eprintln!` shows in the terminal.
 
+Publish in the editor (Shift+F12) makes a folder to give to players: the
+program, built with `--release`, and `game.bs2m`, the project it plays. The
+project's folder isn't there then, so a file the code needs while it runs has
+to be built in, with `include_str!` or `include_bytes!`.
+
 The engine is the crate `backstage_core`. `cargo doc --no-deps -p backstage_core`
 builds its reference: `Cx` has everything below.
 

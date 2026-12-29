@@ -1,9 +1,9 @@
-//! Play's builds of game code, with the real cargo on a program with no
+//! Play's and Publish's builds of game code, with the real cargo on a program with no
 //! dependencies.
 
 mod common;
 
-use backstage_tools::game_build::{BuildEvent, BuildFailure, BuiltGame, GameBuilds, find_cargo};
+use backstage_tools::game_build::{BuildEvent, BuildFailure, BuiltGame, GameBuilds, Purpose, find_cargo};
 use backstage_tools::starter;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
@@ -37,7 +37,7 @@ fn start_with(
             drop(tx.send((build, result)));
         }
     };
-    (builds.start(cargo, dir, target, ended).unwrap(), rx)
+    (builds.start(cargo, dir, target, Purpose::Play, ended).unwrap(), rx)
 }
 
 #[test]
@@ -65,6 +65,24 @@ fn a_build_gives_the_program_and_stays_out_of_the_project() {
         assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "it runs");
         assert!(builds.finish(build));
         assert!(!builds.finish(build), "only once");
+    }
+}
+
+#[test]
+fn publishing_builds_an_optimized_program() {
+    let (dir, target) = project("published", "fn main() { println!(\"{}\", cfg!(debug_assertions)); }");
+    let mut builds = GameBuilds::default();
+    for (purpose, debug) in [(Purpose::Play, "true"), (Purpose::Publish, "false")] {
+        let (tx, rx) = channel();
+        let ended = move |_, event| {
+            if let BuildEvent::Ended(result) = event {
+                drop(tx.send(result));
+            }
+        };
+        builds.start(Path::new(env!("CARGO")), &dir, &target, purpose, ended).unwrap();
+        let game = rx.recv_timeout(TIMEOUT).unwrap().unwrap();
+        let output = game.command().output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), debug, "{purpose:?}");
     }
 }
 
@@ -146,8 +164,8 @@ fn a_build_says_what_it_compiles() {
     let mut builds = GameBuilds::default();
     let (tx, rx) = channel();
     let cargo = Path::new(env!("CARGO"));
-    let build =
-        builds.start(cargo, &dir, &target, move |build, event| drop(tx.send((build, event)))).unwrap();
+    let emit = move |build, event| drop(tx.send((build, event)));
+    let build = builds.start(cargo, &dir, &target, Purpose::Play, emit).unwrap();
     assert_eq!(rx.recv_timeout(TIMEOUT).unwrap(), (build, BuildEvent::Compiling("tiny_game".into())));
     assert!(matches!(rx.recv_timeout(TIMEOUT).unwrap(), (_, BuildEvent::Ended(Ok(_)))));
 }

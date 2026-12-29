@@ -558,10 +558,22 @@ its milestone or "Later".
   process group of its own, so that all of it can be stopped, and the
   terminal's Ctrl+C reaches only the editor's. Quitting the editor any other
   way stops them. Done: the editor stops them on SIGINT and SIGTERM too.
-- **Publish leaves game code out without saying so** (noted 2026-12-28;
-  `publish` and `publish_web` in `backstage_tools/src/app.rs`): a project with
-  code publishes a movie that plays without it. Done: "Publish makes a game
-  that runs" is built, or until then Publish says the code isn't included.
+- **A published game leaves out shared libraries its crates build** (noted
+  2026-12-28; `Destination::write` in `backstage_tools/src/game_publish.rs`):
+  Play finds them in the build folder (`BuiltGame::libraries`), but Publish
+  copies only the program, so a game with a crate that bundles an SDK, say,
+  won't start elsewhere. Crates that link statically, which is most, are
+  fine. Done: the libraries the program needs go in the folder, and it finds
+  them there.
+- **A published game contains its author's folder names** (noted 2026-12-28;
+  `games/starter/src/main.rs`): `env!("CARGO_MANIFEST_DIR")` puts the
+  project's full path, which often has the user's name, in the program, and
+  the compiler adds source paths for panic messages. Done: neither is in a
+  program that Publish made.
+- **On macOS a published game is a plain program** (noted 2026-12-28): Finder
+  opens it in Terminal, and without a signature Gatekeeper blocks a
+  downloaded one. Done: Publish makes an `.app` there, with an icon, and the
+  docs say what signing it takes.
 - **The brick breaker sample doesn't build from a copy** (noted 2026-12-28;
   `samples/brick_breaker.bs2d/Cargo.toml`): it names the engine and
   `games/brick_breaker` by paths inside the repository. Done: it names the
@@ -828,8 +840,7 @@ to run game code. In order, each planned on its own:
   - [x] **Place one from the Library,** by dragging it or from its menu (EP-3).
   - [x] **Make one from the selection,** with an instance in its place (EP-31).
   - [x] **Choose what an instance plays,** in Properties (EP-32).
-- [ ] **Play with game code** (PB-14). Publish leaves game code out
-  today. Early, because it's the least proven part. The project folder is a
+- [x] **Play with game code** (PB-14). Early, because it's the least proven part. The project folder is a
   Rust project, with the code in `src/`
   ([ADR 0009's addendum](adr/0009-game-code.md#addendum-game-code-lives-in-the-project-2026-12-27)).
   What it needs from a downloaded editor is under "Game code from a
@@ -858,8 +869,8 @@ to run game code. In order, each planned on its own:
     clips, clocks, sounds, actions). It flags names used twice in
     a composition, since `Cx::find` sees only the first. The code is regular
     Rust, with no subset imposed.
-  - [ ] **Publish makes a game that runs,** on the platform it was
-    published on.
+  - [x] **Publish makes a game that runs,** on the platform it was
+    published on: a folder with the program and its movie.
 - [ ] **Text and fonts:** import a font, place text, and edit its words,
   font, size, weight, colour, and alignment.
 - [ ] **The rest of the game's data:** new scenes and their transitions,

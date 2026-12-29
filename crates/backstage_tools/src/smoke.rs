@@ -27,6 +27,8 @@
 //!   stage, then Play again on code that doesn't compile, whose errors open
 //!   in a window and are copied whole. A click on the first one's place in the
 //!   code opens it in the code editor. Save As then closes the window.
+//! - `BACKSTAGE_SMOKE=publish` publishes a project with game code, and passes
+//!   once the game is written.
 //! - `BACKSTAGE_SMOKE=norust` plays a project with game code where there's no
 //!   cargo, and passes once the editor says that it's missing.
 //! - `BACKSTAGE_SMOKE=editcode` double-clicks a code file in the Library,
@@ -234,6 +236,8 @@ pub enum SmokeStep {
     Close,
     /// Play (Ctrl+Enter).
     Play,
+    /// File → Publish.
+    Publish,
     /// File → Add Game Code.
     AddGameCode,
     /// Play again, as the File menu does: the player's window has the
@@ -325,6 +329,10 @@ enum Phase {
     AwaitErrorOpened,
     /// Saved in another folder; waiting for the errors' window to go.
     AwaitReportGone,
+    /// Publish mode: waiting for the startup project to load.
+    PublishStartup,
+    /// Asked for File → Publish; waiting for the game.
+    AwaitPublished,
     /// No Rust mode: waiting for the startup project to load.
     NoRustStartup,
     /// Pressed Play; waiting to be told that Rust is missing.
@@ -419,6 +427,10 @@ impl SmokeTest {
         Self { first_session: None, phase: Phase::BuildStartup, stage_clicks: false }
     }
 
+    fn publish() -> Self {
+        Self { first_session: None, phase: Phase::PublishStartup, stage_clicks: false }
+    }
+
     fn no_rust() -> Self {
         Self { first_session: None, phase: Phase::NoRustStartup, stage_clicks: false }
     }
@@ -449,6 +461,7 @@ impl SmokeTest {
             "play" => Some(Self::play()),
             "code" => Some(Self::code()),
             "build" => Some(Self::build()),
+            "publish" => Some(Self::publish()),
             "norust" => Some(Self::no_rust()),
             "editcode" => Some(Self::edit_code()),
             "import" => Some(Self::import()),
@@ -618,6 +631,16 @@ impl SmokeTest {
             return Some(SmokeStep::Fail(format!("report gone: {gone}, in phase {:?}", self.phase)));
         }
         eprintln!("smoke: Save As closed the errors' window, passed");
+        self.phase = Phase::Done;
+        Some(SmokeStep::Pass)
+    }
+
+    /// Publish wrote a game.
+    pub fn game_published(&mut self) -> Option<SmokeStep> {
+        if self.phase != Phase::AwaitPublished {
+            return Some(SmokeStep::Fail(format!("a game was published in phase {:?}", self.phase)));
+        }
+        eprintln!("smoke: the game is published, passed");
         self.phase = Phase::Done;
         Some(SmokeStep::Pass)
     }
@@ -882,6 +905,10 @@ impl SmokeTest {
                 self.phase = Phase::AwaitCompiling;
                 return Some(SmokeStep::Play);
             }
+            Phase::PublishStartup if fresh && !untitled => {
+                self.phase = Phase::AwaitPublished;
+                return Some(SmokeStep::Publish);
+            }
             Phase::NoRustStartup if fresh && !untitled => {
                 self.phase = Phase::AwaitNoRust;
                 return Some(SmokeStep::Play);
@@ -895,6 +922,7 @@ impl SmokeTest {
             | Phase::CodeStartup
             | Phase::EditCodeStartup
             | Phase::BuildStartup
+            | Phase::PublishStartup
             | Phase::NoRustStartup
             | Phase::AwaitBlank
             | Phase::AwaitReopen
@@ -1171,6 +1199,14 @@ mod tests {
         assert_eq!(smoke.code_opened(), Some(SmokeStep::SaveAs));
         assert_eq!(smoke.report_gone(true), Some(SmokeStep::Pass));
         assert!(matches!(SmokeTest::play().build_failed(), Some(SmokeStep::Fail(_))), "outside build mode");
+    }
+
+    #[test]
+    fn publish_mode_waits_for_the_game() {
+        let mut smoke = SmokeTest::publish();
+        assert_eq!(smoke.loaded(1, ok(0)), Some(SmokeStep::Publish));
+        assert_eq!(smoke.game_published(), Some(SmokeStep::Pass));
+        assert!(matches!(SmokeTest::play().game_published(), Some(SmokeStep::Fail(_))));
     }
 
     #[test]

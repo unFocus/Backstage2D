@@ -2565,7 +2565,7 @@ impl SimpleComponent for Properties {
         commit_entry(&publish_title, |t| PropertiesMsg::PublishEdited { title: Some(t), output: None });
         let movie_file = gtk::Entry::new();
         movie_file.set_tooltip_text(Some(
-            "Where File → Publish (Shift+F12) writes the game (a .bs2m movie), relative to the folder holding the project",
+            "Where File → Publish (Shift+F12) writes the game (a .bs2m movie, or for a project with code a folder named after it), relative to the folder holding the project",
         ));
         commit_entry(&movie_file, |o| PropertiesMsg::PublishEdited { title: None, output: Some(o) });
         for (row, (key, widget)) in [

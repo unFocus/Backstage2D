@@ -65,7 +65,7 @@ scripts/check.sh                 # everything CI checks (see docs/testing.md)
 Editor keys: **Ctrl+N** / **Ctrl+O** / **Ctrl+S** / **Ctrl+Shift+S** /
 **Ctrl+W** / **Ctrl+Q** new, open, save, save as, close, and quit;
 **Ctrl+Enter** plays the project in the player; **Shift+F12** publishes a
-movie; **Ctrl+Z** / **Ctrl+Shift+Z** undo and redo; **Enter** plays or pauses
+movie, or a game if the project has code; **Ctrl+Z** / **Ctrl+Shift+Z** undo and redo; **Enter** plays or pauses
 the timeline; **Escape** cancels a drag or clears the selection; the
 **arrow keys** nudge the selection (Shift for 10 px); **Ctrl+'** toggles grid
 snapping; **F2** renames the selected layer. Double-click a composition in the

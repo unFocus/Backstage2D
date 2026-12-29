@@ -164,6 +164,10 @@ fn manifest(name: &str, engine: &Engine) -> String {
          [profile.dev.package.symphonia-opus]\n\
          opt-level = 2\n\
          \n\
+         # What Publish builds: a smaller program, without its debug symbols.\n\
+         [profile.release]\n\
+         strip = true\n\
+         \n\
          # Not part of a Rust project in a folder above.\n\
          [workspace]\n",
         name = quoted(name),

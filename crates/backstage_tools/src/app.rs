@@ -7,7 +7,8 @@ use crate::code_editor::{self, CodeEditor, Target};
 use crate::code_files::{CodeId, CodeWatch};
 use crate::context_menu::{self, Do};
 use crate::delete_key::DeleteKey;
-use crate::game_build::{self, BuildEvent, BuildFailure, BuiltGame, GameBuilds};
+use crate::game_build::{self, BuildEvent, BuildFailure, BuiltGame, GameBuilds, Purpose};
+use crate::game_publish::Destination;
 use crate::health::{AfterExit, StageHealth};
 use crate::import;
 use crate::imports::{Imports, ImportsModel, ImportsMsg};
@@ -250,6 +251,8 @@ pub struct App {
     player: Player,
     /// The build of the project's game code that Play is waiting for.
     builds: GameBuilds,
+    /// What the running build is for, if it's Publish: Play otherwise.
+    publishing: Option<Publishing>,
     /// The project's code files, as the Library lists them.
     code: CodeWatch,
     /// The project the user chose to open single files of, without trusting
@@ -363,6 +366,21 @@ pub struct App {
     banner: Option<String>,
     frames_this_second: u32,
     fps: u32,
+}
+
+/// A game to publish once its program is built.
+struct Publishing {
+    to: Destination,
+    /// The project as it was when Publish was pressed.
+    movie: Vec<u8>,
+}
+
+/// What the user asks for when they want a build for `purpose`.
+fn asked_for(purpose: Purpose) -> AppMsg {
+    match purpose {
+        Purpose::Play => AppMsg::Play,
+        Purpose::Publish => AppMsg::Publish,
+    }
 }
 
 #[derive(Debug)]
@@ -491,10 +509,10 @@ pub enum AppMsg {
     AddGameCode,
     /// File → Play (Ctrl+Enter): run the edited project in the player.
     Play,
-    /// The user lets Play build and run the code of the project in this
-    /// folder.
-    TrustCode(PathBuf),
-    /// Play's build of the game got further, or ended.
+    /// The user lets Play and Publish build and run the code of the project
+    /// in this folder. Then does what it was asked for.
+    TrustCode(PathBuf, Purpose),
+    /// The build of the game got further, or ended.
     Build {
         build: u64,
         event: BuildEvent,
@@ -517,7 +535,8 @@ pub enum AppMsg {
     SmokeErrorsCopied(String),
     /// Build smoke test: whether Save As closed the report, and freed it.
     SmokeReportGone(bool),
-    /// File → Publish: write the movie where the publish settings say.
+    /// File → Publish: write the movie where the publish settings say, or
+    /// build the game of a project with code.
     Publish,
     /// The user picked where to publish an untitled project.
     PublishTo(PathBuf),
@@ -527,6 +546,8 @@ pub enum AppMsg {
     ImportPath(PathBuf),
     /// File → Publish for Web…: write a static WebGPU/WASM folder.
     PublishWeb,
+    /// The same, once the user knows that game code is left out.
+    PublishWebWithoutCode,
     /// The user picked the output folder for Publish for Web.
     PublishWebTo {
         runtime: PathBuf,
@@ -944,6 +965,7 @@ impl SimpleComponent for App {
             supervisor: Supervisor::new(stage_binary),
             player: Player::new(player_binary),
             builds: GameBuilds::default(),
+            publishing: None,
             code: {
                 let s = sender.clone();
                 CodeWatch::new(move || s.input(AppMsg::CodeChanged))
@@ -1305,7 +1327,7 @@ impl SimpleComponent for App {
             },
             AppMsg::Play => self.play(&sender),
             AppMsg::AddGameCode => self.add_game_code(&sender),
-            AppMsg::TrustCode(dir) => self.trust_code(&dir, &sender),
+            AppMsg::TrustCode(dir, purpose) => self.trust_code(&dir, purpose, &sender),
             AppMsg::Build { build, event: BuildEvent::Compiling(name) } => {
                 if self.builds.current() == Some(build) {
                     self.build_strip.compiling(name);
@@ -1363,6 +1385,7 @@ impl SimpleComponent for App {
             AppMsg::Import => self.import(&sender),
             AppMsg::ImportPath(path) => self.import_path(&path),
             AppMsg::PublishWeb => self.publish_web(&sender),
+            AppMsg::PublishWebWithoutCode => self.choose_web_folder(&sender),
             AppMsg::PublishWebTo { runtime, output } => self.publish_web_to(&runtime, &output),
             AppMsg::OpenPath { path, discard } => self.open_path(&path, discard, &sender),
             AppMsg::CloseRequested => self.check_unsaved(Then::Quit, &sender),
@@ -3052,9 +3075,13 @@ impl App {
     }
 
     /// File → Publish: the movie goes where the publish settings say, or,
-    /// for an untitled project, where the user picks.
+    /// for an untitled project, where the user picks. A project with game
+    /// code becomes a game instead.
     fn publish(&mut self, sender: &ComponentSender<Self>) {
         let Some(copy) = self.document.copy() else { return };
+        if let Some(dir) = copy.path().filter(|dir| game_build::has_code(dir)).map(Path::to_owned) {
+            return self.publish_game(&dir, sender);
+        }
         if let Some(path) = backstage_core::movie_path(copy.path(), &copy.document().project().publish) {
             return self.publish_to(&path);
         }
@@ -3069,6 +3096,47 @@ impl App {
                 s.input(AppMsg::PublishTo(path));
             }
         });
+    }
+
+    /// Publishes the project in `dir`, unsaved edits included, as a game: a
+    /// folder with its program and its movie. Builds the program first, once
+    /// the user has said its code may run. [`Self::game_built`] carries on.
+    fn publish_game(&mut self, dir: &Path, sender: &ComponentSender<Self>) {
+        self.stop_build();
+        let Some(copy) = self.document.copy() else { return };
+        if !Trust::open().is_ok_and(|trust| trust.is_trusted(dir)) {
+            return self.ask_to_trust(dir.to_owned(), Purpose::Publish, sender);
+        }
+        // Now, not after a build of some minutes: this is what was asked for.
+        let project = copy.document().project();
+        let movie = match backstage_core::publish(project, copy.assets()) {
+            Ok(movie) => movie,
+            Err(e) => return self.alert("Could not publish", &e.to_string()),
+        };
+        // The command line's path may be relative, and have no name (`.`).
+        let to = std::path::absolute(dir).ok().and_then(|dir| Destination::of(&dir, &project.publish));
+        let Some(to) = to else {
+            return self.alert("Could not publish", "The project's folder has no name to give the game.");
+        };
+        if let Err(e) = to.check() {
+            return self.alert("Could not publish", &e.to_string());
+        }
+        self.close_build_report();
+        self.build_game(dir, Some(Publishing { to, movie }), sender);
+    }
+
+    /// Writes the game that was built to publish it.
+    fn write_game(&mut self, game: &BuiltGame, publishing: &Publishing, sender: &ComponentSender<Self>) {
+        let Publishing { to, movie } = publishing;
+        if let Err(e) = to.write(&game.program, movie) {
+            self.status = "The game wasn't published".into();
+            return self.alert("Could not publish", &e.to_string());
+        }
+        eprintln!("published the game {}", to.folder.display());
+        let name = to.folder.file_name().unwrap_or(to.folder.as_os_str()).to_string_lossy();
+        self.status = format!("Published {name}");
+        let step = self.smoke.as_mut().and_then(SmokeTest::game_published);
+        self.run_smoke_step(step, sender);
     }
 
     /// Play: publishes the editor's copy, unsaved edits included, to a
@@ -3086,7 +3154,7 @@ impl App {
         if let Some(dir) = &code
             && !Trust::open().is_ok_and(|trust| trust.is_trusted(dir))
         {
-            return self.ask_to_trust(dir.clone(), sender);
+            return self.ask_to_trust(dir.clone(), Purpose::Play, sender);
         }
         let movie = match backstage_protocol::runtime_dir() {
             Ok(dir) => crate::play::movie_path(&dir, std::process::id()),
@@ -3097,7 +3165,7 @@ impl App {
         }
         self.close_build_report();
         match code {
-            Some(dir) => self.build_game(&dir, sender),
+            Some(dir) => self.build_game(&dir, None, sender),
             None => self.start_player(None, &movie, sender),
         }
     }
@@ -3135,11 +3203,12 @@ impl App {
         }
     }
 
-    /// Stops the build Play is waiting for, if any, and stops saying that
+    /// Stops the build Play or Publish is waiting for, if any, and stops saying that
     /// it's building.
     fn stop_build(&mut self) {
         if self.builds.current().is_some() {
             self.builds.stop();
+            self.publishing = None;
             self.build_strip.hide();
             self.status = "Build stopped".into();
         }
@@ -3152,7 +3221,7 @@ impl App {
     }
 
     /// Building needs Rust, and there's none: says how to get it.
-    fn rust_is_missing(&mut self, sender: &ComponentSender<Self>) {
+    fn rust_is_missing(&mut self, purpose: Purpose, sender: &ComponentSender<Self>) {
         eprintln!("cargo wasn't found");
         let dialog = gtk::AlertDialog::builder()
             .message("This project needs Rust")
@@ -3174,25 +3243,36 @@ impl App {
                     }
                 },
             ),
-            Ok(2) => s.input(AppMsg::Play),
+            Ok(2) => s.input(asked_for(purpose)),
             _ => {}
         });
         let step = self.smoke.as_mut().and_then(SmokeTest::rust_missing);
         self.run_smoke_step(step, sender);
     }
 
-    /// Asks whether Play may build and run the code of the project in `dir`.
-    fn ask_to_trust(&mut self, dir: PathBuf, sender: &ComponentSender<Self>) {
+    /// Asks whether Play and Publish may build and run the code of the
+    /// project in `dir`.
+    fn ask_to_trust(&mut self, dir: PathBuf, purpose: Purpose, sender: &ComponentSender<Self>) {
         // The command line's path may be relative: say which folder it is.
         let full = std::path::absolute(&dir).unwrap_or_else(|_| dir.clone());
+        let (message, does, button) = match purpose {
+            Purpose::Play => (
+                "Build and run this project's code?",
+                "Playing this project builds and runs the Rust code in its folder, which can do anything your \
+                 account can.",
+                "Build and Run",
+            ),
+            Purpose::Publish => (
+                "Build this project's code?",
+                "Publishing this project builds the Rust code in its folder. Code can run while it's built, \
+                 and can do anything your account can. Play will run it without asking again.",
+                "Build and Publish",
+            ),
+        };
         let dialog = gtk::AlertDialog::builder()
-            .message("Build and run this project's code?")
-            .detail(format!(
-                "Playing this project builds and runs the Rust code in its folder, which can do anything \
-                 your account can. Go on only if you wrote it or trust who did.\n\n{}",
-                full.display()
-            ))
-            .buttons(["Cancel", "Build and Run"])
+            .message(message)
+            .detail(format!("{does} Go on only if you wrote it or trust who did.\n\n{}", full.display()))
+            .buttons(["Cancel", button])
             .cancel_button(0)
             .default_button(0)
             .modal(true)
@@ -3200,27 +3280,30 @@ impl App {
         let s = sender.clone();
         dialog.choose(Some(&self.window), None::<&gio::Cancellable>, move |answer| {
             if matches!(answer, Ok(1)) {
-                s.input(AppMsg::TrustCode(dir));
+                s.input(AppMsg::TrustCode(dir, purpose));
             }
         });
     }
 
-    /// The user trusts the project in `dir`: remembers it, and plays.
-    fn trust_code(&mut self, dir: &Path, sender: &ComponentSender<Self>) {
+    /// The user trusts the project in `dir`: remembers it, and plays or
+    /// publishes.
+    fn trust_code(&mut self, dir: &Path, purpose: Purpose, sender: &ComponentSender<Self>) {
         if self.document.copy().and_then(|c| c.path()) != Some(dir) {
             return; // Another project opened meanwhile.
         }
         match Trust::open().and_then(|trust| trust.set(dir, true)) {
-            Ok(()) => self.play(sender),
-            Err(e) => self.alert("Could not play", &format!("remembering that you trust this project: {e}")),
+            Ok(()) => sender.input(asked_for(purpose)),
+            Err(e) => self
+                .alert("Could not build the game", &format!("remembering that you trust this project: {e}")),
         }
     }
 
-    /// Builds the game of the project in `dir`, whose movie is written.
-    /// [`Self::game_built`] carries on.
-    fn build_game(&mut self, dir: &Path, sender: &ComponentSender<Self>) {
+    /// Builds the game of the project in `dir`: to publish it, or to play
+    /// the movie that's written. [`Self::game_built`] carries on.
+    fn build_game(&mut self, dir: &Path, publishing: Option<Publishing>, sender: &ComponentSender<Self>) {
+        let purpose = if publishing.is_some() { Purpose::Publish } else { Purpose::Play };
         let Some(cargo) = game_build::find_cargo() else {
-            return self.rust_is_missing(sender);
+            return self.rust_is_missing(purpose, sender);
         };
         let folders =
             backstage_protocol::dirs::cache_dir().and_then(|cache| Ok((cache, dir.canonicalize()?)));
@@ -3229,13 +3312,14 @@ impl App {
             Err(e) => return self.alert("Could not build the game", &e.to_string()),
         };
         let s = sender.input_sender().clone();
-        let started = self.builds.start(&cargo, dir, &target, move |build, event| {
+        let started = self.builds.start(&cargo, dir, &target, purpose, move |build, event| {
             // The window may have closed meanwhile.
             let _ = s.send(AppMsg::Build { build, event });
         });
         match started {
             Ok(build) => {
                 eprintln!("building {} (build {build}) in {}", dir.display(), target.display());
+                self.publishing = publishing;
                 self.status = "Building the game…".into();
                 self.build_strip.show();
             }
@@ -3253,13 +3337,16 @@ impl App {
             return; // Stopped or replaced.
         }
         self.build_strip.hide();
+        let publishing = self.publishing.take();
+        let purpose = if publishing.is_some() { Purpose::Publish } else { Purpose::Play };
         match result {
-            Ok(game) => match backstage_protocol::runtime_dir() {
-                Ok(dir) => {
+            Ok(game) => match (publishing, backstage_protocol::runtime_dir()) {
+                (Some(publishing), _) => self.write_game(&game, &publishing, sender),
+                (None, Ok(dir)) => {
                     let movie = crate::play::movie_path(&dir, std::process::id());
                     self.start_player(Some(&game), &movie, sender);
                 }
-                Err(e) => self.alert("Could not play", &e.to_string()),
+                (None, Err(e)) => self.alert("Could not play", &e.to_string()),
             },
             Err(why) => {
                 self.status = "The game didn't build".into();
@@ -3268,13 +3355,13 @@ impl App {
                 let folder = self.document.copy().and_then(|c| c.path()).unwrap_or(Path::new(""));
                 let folder = std::path::absolute(folder).unwrap_or_else(|_| folder.to_owned());
                 let (open, again) = (sender.clone(), sender.clone());
-                let report = Report::new(folder, why);
+                let report = Report::new(folder, purpose, why);
                 self.close_build_report();
                 self.build_report = Some(build_view::show_report(
                     &self.window,
                     report,
                     move |file, line| open.input(AppMsg::OpenCodeAt(file.to_owned(), line)),
-                    move || again.input(AppMsg::Play),
+                    move || again.input(asked_for(purpose)),
                 ));
                 let step = self.smoke.as_mut().and_then(SmokeTest::build_failed);
                 self.run_smoke_step(step, sender);
@@ -3321,9 +3408,35 @@ impl App {
         }
     }
 
-    /// File → Publish for Web…: verifies the prebuilt web player runtime exists,
-    /// then asks where to write the static WebGPU/WASM bundle folder.
+    /// File → Publish for Web…: goes on at once, or, since the web version of
+    /// a project with game code plays without it, once the user agrees.
     fn publish_web(&mut self, sender: &ComponentSender<Self>) {
+        let Some(copy) = self.document.copy() else { return };
+        if !copy.path().is_some_and(game_build::has_code) {
+            return self.choose_web_folder(sender);
+        }
+        let dialog = gtk::AlertDialog::builder()
+            .message("Publish without the game code?")
+            .detail(
+                "Publish for Web can't include a project's game code yet. The web version will show its \
+                 scenes and animations, but nothing the code does.",
+            )
+            .buttons(["Cancel", "Publish Without Code"])
+            .cancel_button(0)
+            .default_button(0)
+            .modal(true)
+            .build();
+        let s = sender.clone();
+        dialog.choose(Some(&self.window), None::<&gio::Cancellable>, move |answer| {
+            if matches!(answer, Ok(1)) {
+                s.input(AppMsg::PublishWebWithoutCode);
+            }
+        });
+    }
+
+    /// Verifies the prebuilt web player runtime exists,
+    /// then asks where to write the static WebGPU/WASM bundle folder.
+    fn choose_web_folder(&mut self, sender: &ComponentSender<Self>) {
         let Some(copy) = self.document.copy() else { return };
         let exe = std::env::current_exe().unwrap_or_default();
         let env_dir = std::env::var_os(web_publish::RUNTIME_ENV).map(PathBuf::from);
@@ -3455,6 +3568,7 @@ impl App {
             Some(SmokeStep::New) => self.smoke_shortcut("n", AppMsg::New, sender),
             Some(SmokeStep::Close) => self.smoke_shortcut("w", AppMsg::Close, sender),
             Some(SmokeStep::Play) => self.smoke_shortcut("enter", AppMsg::Play, sender),
+            Some(SmokeStep::Publish) => sender.input(AppMsg::Publish),
             Some(SmokeStep::AddGameCode) => {
                 // As its menu item does, if that's enabled.
                 if gtk::prelude::WidgetExt::activate_action(&self.window, "win.add-game-code", None).is_err()
