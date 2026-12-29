@@ -75,7 +75,8 @@ jobs:
           if grep -E '/opt/homebrew|/usr/local/(lib|opt)' editor.log; then
             echo "::error::the editor uses files outside the app"; exit 1
           fi
-          if grep -iE 'critical|schema|failed to load' editor.log; then
+          # Not the list of libraries: one of macOS's own has a name like that.
+          if grep -v '^dyld' editor.log | grep -iE 'critical|schema|failed to load'; then
             echo "::error::GTK is missing something"; exit 1
           fi
 
