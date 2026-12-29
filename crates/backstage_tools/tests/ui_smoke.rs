@@ -299,6 +299,43 @@ fn play_builds_and_runs_the_projects_own_code() {
     assert!(!in_project, "built inside the project");
 }
 
+/// File → Publish on a project with code makes a folder that needs nothing
+/// else: the game in it runs once it's moved and the project is gone.
+/// (`games/starter/tests/smoke.rs` has the player find its movie there.)
+#[test]
+#[ignore = "needs cage; run with --ignored"]
+fn a_published_game_runs_without_its_project() {
+    if Command::new("cage").arg("-v").output().is_err() {
+        eprintln!("skipping: cage is not installed");
+        return;
+    }
+    let (state, project_dir, shots) = code_project(
+        "publish-code",
+        r#"fn main() {
+            let movie = std::env::current_exe().unwrap().with_file_name("game.bs2m");
+            assert!(!cfg!(debug_assertions), "not optimized");
+            assert!(!std::path::Path::new(env!("CARGO_MANIFEST_DIR")).exists(), "the project is there");
+            std::io::Write::write_all(&mut std::io::stdout(), &std::fs::read(movie).unwrap()).unwrap();
+        }"#,
+    );
+    let cache = state.join("cache");
+    let env = [("XDG_CACHE_HOME", cache.to_str().unwrap()), ("CARGO_NET_OFFLINE", "true")];
+    let (passed, log) = run_editor_with_env("publish", &state, &project_dir, &shots, &env);
+    assert!(passed, "publish smoke test failed:\n{log}");
+    assert!(!state.join("code.bs2m").exists(), "a movie without the code");
+
+    let moved = state.join("moved");
+    std::fs::rename(state.join(format!("code-{}", std::env::consts::OS)), &moved).unwrap();
+    std::fs::remove_dir_all(&project_dir).unwrap();
+    std::fs::remove_dir_all(&cache).unwrap();
+    let output = Command::new(moved.join("code")).output().unwrap();
+    let played = backstage_core::read_movie(&output.stdout);
+    let _ = std::fs::remove_dir_all(&state);
+    assert!(output.status.success(), "{output:?}");
+    let sample = backstage_core::movie::strip_for_publishing(&backstage_core::sample::bounce());
+    assert_eq!(played.unwrap().project, sample);
+}
+
 /// File → Add Game Code, then Play, which builds and runs it without asking.
 /// The cargo is a stand-in: the real one would compile the engine
 /// (`game_build.rs` does).

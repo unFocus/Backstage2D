@@ -1,4 +1,4 @@
-//! Building a project's game code for Play (ADR 0009's addendum, PB-14).
+//! Building a project's game code for Play and Publish (ADR 0009's addendum, PB-14).
 //!
 //! A project with game code is a Rust project: its folder has a
 //! `Cargo.toml`, and `cargo build` there makes the player with that code
@@ -169,7 +169,7 @@ fn built_game(messages: &str, target: &Path) -> Result<BuiltGame, String> {
         n => {
             let names: Vec<_> =
                 programs.iter().filter_map(|p| p.file_stem()).map(|n| n.to_string_lossy()).collect();
-            Err(format!("The project's code makes {n} programs ({}); Play needs just one.", names.join(", ")))
+            Err(format!("The project's code makes {n} programs ({}); it needs just one.", names.join(", ")))
         }
     }
 }
@@ -248,7 +248,26 @@ struct Run {
     child: Mutex<Option<Child>>,
 }
 
-/// The build Play waits for: at most one.
+/// What a build is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Purpose {
+    /// Quick to build again after a change.
+    Play,
+    /// Optimized, to give to others.
+    Publish,
+}
+
+impl Purpose {
+    /// The arguments of its `cargo` command.
+    pub fn cargo_args(self) -> &'static [&'static str] {
+        match self {
+            Self::Play => &["build"],
+            Self::Publish => &["build", "--release"],
+        }
+    }
+}
+
+/// The build Play or Publish waits for: at most one.
 #[derive(Default)]
 pub struct GameBuilds {
     current: Option<(u64, Arc<Run>)>,
@@ -262,7 +281,7 @@ impl GameBuilds {
     }
 
     /// Stops any running build and builds the project in `project` with
-    /// `cargo`, into `target`. `emit` is called from a background thread
+    /// `cargo`, into `target`, `purpose` deciding how. `emit` is called from a background thread
     /// with the build's number and what happens to it. A build that was
     /// stopped says nothing of its end.
     pub fn start(
@@ -270,14 +289,16 @@ impl GameBuilds {
         cargo: &Path,
         project: &Path,
         target: &Path,
+        purpose: Purpose,
         emit: impl Fn(u64, BuildEvent) + Send + Sync + 'static,
     ) -> io::Result<u64> {
         self.stop();
         let mut command = Command::new(cargo);
         command
+            .args(purpose.cargo_args())
             // No colour codes, which the report would show, whatever the user's
             // own settings.
-            .args(["build", "--color=never", "--message-format=json-render-diagnostics", "--target-dir"])
+            .args(["--color=never", "--message-format=json-render-diagnostics", "--target-dir"])
             .arg(target)
             // For its `.cargo/config.toml` and `rust-toolchain.toml` too.
             .current_dir(project)
@@ -351,7 +372,7 @@ impl GameBuilds {
         Ok(build)
     }
 
-    /// Whether `build` is the one Play waits for, which it then no longer
+    /// Whether `build` is the one waited for, which it then no longer
     /// is. A result that arrives after its build was stopped or replaced
     /// isn't.
     pub fn finish(&mut self, build: u64) -> bool {

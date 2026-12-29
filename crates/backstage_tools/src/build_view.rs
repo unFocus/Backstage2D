@@ -1,8 +1,8 @@
-//! What Play shows of a build of game code (PB-14, EP-34): a strip over the
+//! What Play and Publish show of a build of game code (PB-14, EP-34): a strip over the
 //! stage while it runs, a window with everything cargo said when it fails,
 //! and what to do when there's no Rust to build with.
 
-use crate::game_build::BuildFailure;
+use crate::game_build::{BuildFailure, Purpose};
 use relm4::gtk;
 use relm4::gtk::prelude::*;
 use relm4::gtk::{gdk, glib};
@@ -117,16 +117,18 @@ pub struct Report {
     pub folder: PathBuf,
     /// Everything cargo said.
     pub output: String,
+    /// What the build was for.
+    purpose: Purpose,
     /// The folder its paths start from.
     workspace: PathBuf,
 }
 
 impl Report {
-    pub fn new(folder: PathBuf, failure: BuildFailure) -> Self {
+    pub fn new(folder: PathBuf, purpose: Purpose, failure: BuildFailure) -> Self {
         // As the text shown has them: GTK starts a line at each of these.
         let output = failure.output.replace("\r\n", "\n").replace(['\r', '\u{2029}'], "\n");
         let workspace = failure.workspace.unwrap_or_else(|| folder.clone());
-        Self { folder, output, workspace }
+        Self { folder, output, purpose, workspace }
     }
 
     /// The line of the first error, from 0: the later ones, and cargo's
@@ -159,8 +161,9 @@ impl Report {
     /// What Copy All copies: enough for a coding agent to start from.
     fn to_copy(&self) -> String {
         format!(
-            "The game code of the Backstage2D project in this folder doesn't build:\n{}\n\n$ cargo build\n{}\n",
+            "The game code of the Backstage2D project in this folder doesn't build:\n{}\n\n$ cargo {}\n{}\n",
             self.folder.display(),
+            self.purpose.cargo_args().join(" "),
             self.output.trim_end()
         )
     }
@@ -261,7 +264,7 @@ fn scroll_once_laid_out(text: &gtk::TextView, mark: gtk::TextMark) {
 
 /// Opens a window with `report`. It isn't modal, so the code can be fixed
 /// with it in view. `on_open` is called with a file and its line when a link
-/// to it is clicked, and `on_again` for Play Again.
+/// to it is clicked, and `on_again` for Play Again (or Publish Again).
 pub fn show_report(
     parent: &gtk::ApplicationWindow,
     report: Report,
@@ -295,14 +298,17 @@ pub fn show_report(
         scroll_once_laid_out(&text, mark);
     }
 
+    let again = gtk::Button::with_label(match report.purpose {
+        Purpose::Play => "Play Again",
+        Purpose::Publish => "Publish Again",
+    });
+    again.connect_clicked(move |_| on_again());
     let copy = gtk::Button::with_label("Copy All");
     copy.set_tooltip_text(Some("Copy the errors and the project's folder, for a coding agent"));
     copy.connect_clicked(move |button| {
         button.clipboard().set_text(&report.to_copy());
         button.set_label("Copied");
     });
-    let again = gtk::Button::with_label("Play Again");
-    again.connect_clicked(move |_| on_again());
     let close = gtk::Button::with_label("Close");
     // Weak, here and below: the window owns what would keep it.
     let win = window.downgrade();
@@ -362,7 +368,7 @@ mod tests {
 
     fn report(output: &str) -> Report {
         let failure = BuildFailure { output: output.into(), workspace: None };
-        Report::new("/home/me/my game.bs2d".into(), failure)
+        Report::new("/home/me/my game.bs2d".into(), Purpose::Play, failure)
     }
 
     #[test]
@@ -379,6 +385,8 @@ mod tests {
         let copied = report("error: one\nerror: two\n").to_copy();
         assert!(copied.contains("\n/home/me/my game.bs2d\n"), "{copied}");
         assert!(copied.ends_with("$ cargo build\nerror: one\nerror: two\n"), "{copied}");
+        let published = Report { purpose: Purpose::Publish, ..report("error: one") }.to_copy();
+        assert!(published.ends_with("$ cargo build --release\nerror: one\n"), "{published}");
     }
 
     #[test]
@@ -413,7 +421,7 @@ mod tests {
         let (main, build) = (folder.join("src/main.rs"), folder.join("build.rs"));
         let links = |workspace: &Path, output: String| {
             let failure = BuildFailure { output, workspace: Some(workspace.to_owned()) };
-            let links = Report::new(folder.clone(), failure).links();
+            let links = Report::new(folder.clone(), Purpose::Play, failure).links();
             links.into_iter().map(|l| (l.row, l.file, l.line)).collect::<Vec<_>>()
         };
         let own = links(

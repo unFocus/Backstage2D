@@ -35,6 +35,18 @@ cargo run -- --record play.ron    # record the input; --replay play.ron plays it
 Play in the editor (Ctrl+Enter) builds and runs the same code, with unsaved
 edits. `eprintln!` shows in the terminal.
 
+Publish in the editor (Shift+F12) makes a folder to give to players: the
+program, built with `--release`, and `game.bs2m`, the project it plays. The
+project's folder isn't there then, so a file the code needs while it runs has
+to be built in, with `include_str!` or `include_bytes!`.
+
+The game runs only on the kind of system it was published on, and needs two
+things from a player's machine that Publish doesn't check. On Windows, that's
+Microsoft's Visual C++ runtime (the "x64 Redistributable"), which not every PC
+has: an installer for the game should install it. On Linux, it's a glibc at
+least as new as the one it was built with (`ldd --version`), so publish on the
+oldest distribution it should run on.
+
 The engine is the crate `backstage_core`. `cargo doc --no-deps -p backstage_core`
 builds its reference: `Cx` has everything below.
 

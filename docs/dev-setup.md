@@ -246,7 +246,9 @@ starts, the files of any owner whose lock is free (a process that died).
   replacing a running one.
 - **Shift+F12:** Publish the movie, with no dialog, to `<name>.bs2m` beside
   the project (or the file set in the Properties panel's document view). An
-  untitled project asks where.
+  untitled project asks where. A project with game code becomes a folder
+  instead, `<name>-linux` (or `-macos`, `-windows`): its program, in a release
+  build, and `game.bs2m`.
 - **Ctrl+Z / Ctrl+Shift+Z** (`⌘Z` / `⇧⌘Z` on macOS): undo and redo (or the header buttons).
 - **Enter:** play or pause the timeline. Dragging on the timeline scrubs,
   or moves a key if that's what was pressed; Shift+click picks several keys.

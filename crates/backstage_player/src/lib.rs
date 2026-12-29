@@ -31,6 +31,8 @@
 use anyhow::bail;
 use anyhow::{Context, Result};
 use backstage_audio::{Bank, Feed, Message, Output, OutputError};
+#[cfg(not(target_arch = "wasm32"))]
+use backstage_core::GAME_MOVIE;
 use backstage_core::input::Key as GameKey;
 use backstage_core::replay::{InputLog, Playback};
 use backstage_core::{
@@ -200,10 +202,48 @@ pub fn run_project<G: Game + 'static>(game: G, project: Project, files: AssetFil
 /// Plays the project folder `dir` with `game` as its code: what a project's
 /// own `main.rs` calls, with its `CARGO_MANIFEST_DIR`, so `cargo run` there
 /// plays the project as last saved. A movie or project named on the command
-/// line wins, which is how the editor's Play passes unsaved edits.
+/// line wins, which is how the editor's Play passes unsaved edits. Then comes
+/// the movie beside the program ([`GAME_MOVIE`]), which is how File → Publish
+/// ships a game: its project's folder isn't there.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run_folder<G: Game + 'static>(game: G, dir: impl AsRef<Path>) -> Result<()> {
     play(game, None, Some(dir.as_ref()))
+}
+
+/// What a project's own game plays.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, PartialEq)]
+struct Source {
+    path: PathBuf,
+    /// The window's title, if the project doesn't set one.
+    title: Option<String>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Source {
+    /// What the command line named (`given`), else the movie beside `program`
+    /// (a published game), else the project in `dir`.
+    fn of_a_game(given: Option<&Path>, program: Option<&Path>, dir: &Path) -> Result<Self> {
+        if let Some(given) = given {
+            return Ok(Self { path: given.to_owned(), title: None });
+        }
+        if let Some(program) = program {
+            // macOS names the link a program was started by, not the program.
+            let program = program.canonicalize().unwrap_or_else(|_| program.to_owned());
+            let movie = program.with_file_name(GAME_MOVIE);
+            if movie.is_file() {
+                // As it was published, or as the player renamed it. Only
+                // Windows' programs have an extension: `v1.2` is a whole name.
+                let name = if cfg!(windows) { program.file_stem() } else { program.file_name() };
+                let title = name.map(|name| name.to_string_lossy().into_owned());
+                return Ok(Self { path: movie, title });
+            }
+        }
+        if !dir.is_dir() {
+            bail!("{GAME_MOVIE} is missing: it belongs in the same folder as this program");
+        }
+        Ok(Self { path: dir.to_owned(), title: None })
+    }
 }
 
 /// Options for starting the player in a web page (`wasm32`).
@@ -274,14 +314,49 @@ fn install_web_panic_hook() {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn play<G: Game>(game: G, built_in: Option<Movie>, folder: Option<&Path>) -> Result<()> {
+    let result = play_until_closed(game, built_in, folder);
+    #[cfg(windows)]
+    if let Err(error) = &result {
+        show_without_console(error);
+    }
+    result
+}
+
+/// Shows `error` in a message box if there's nowhere to print it: a published
+/// game has no console on Windows. One started with its output captured (by
+/// the editor, or a test) has somewhere, and mustn't wait for a click.
+#[cfg(windows)]
+fn show_without_console(error: &anyhow::Error) {
+    use std::os::windows::io::AsRawHandle;
+    if !std::io::stderr().as_raw_handle().is_null() {
+        return;
+    }
+    let program = std::env::current_exe().ok();
+    let name = program.as_deref().and_then(Path::file_stem).map(|name| name.to_string_lossy().into_owned());
+    rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Error)
+        .set_title(name.unwrap_or_else(|| "Backstage2D".into()))
+        .set_description(format!("{error:#}"))
+        .show();
+}
+
+/// `folder` is the project's, for a project's own game.
+#[cfg(not(target_arch = "wasm32"))]
+fn play_until_closed<G: Game>(game: G, built_in: Option<Movie>, folder: Option<&Path>) -> Result<()> {
     let mut args = parse_args(std::env::args().skip(1))?;
-    args.path = args.path.or_else(|| folder.map(Path::to_owned));
+    let mut own_title = None;
+    if let Some(folder) = folder {
+        let program = std::env::current_exe().ok();
+        let source = Source::of_a_game(args.path.as_deref(), program.as_deref(), folder)?;
+        (args.path, own_title) = (Some(source.path), source.title);
+    }
     let Movie { project, files } = match (&args.path, built_in) {
         (Some(path), _) => open(path)?,
         (None, Some(movie)) => movie,
         (None, None) => Movie { project: backstage_core::sample::bounce(), files: AssetFiles::new() },
     };
-    let title = title(args.path.as_deref(), &project);
+    let own_title = own_title.filter(|_| project.publish.title.trim().is_empty());
+    let title = own_title.unwrap_or_else(|| title(args.path.as_deref(), &project));
     let mut inputs = Inputs::default();
     if let Some(path) = &args.replay {
         let log = InputLog::load(path).with_context(|| format!("replaying {}", path.display()))?;
@@ -1267,6 +1342,35 @@ mod tests {
         assert_eq!(logs.record, Some(PathBuf::from("out.ron")));
         assert_eq!(logs.replay, Some(PathBuf::from("in.ron")));
         assert!(args(&["--dev-keys"]).unwrap().dev_keys);
+    }
+
+    #[test]
+    fn a_game_plays_the_movie_beside_it_or_else_its_project() {
+        let root = std::env::temp_dir().join(format!("backstage-player-source-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (bin, project) = (root.join("bin"), root.join("game.bs2d"));
+        std::fs::create_dir_all(&bin).unwrap();
+        let program = bin.join(format!("My Game 1.2{}", std::env::consts::EXE_SUFFIX));
+        let source = || Source::of_a_game(None, Some(&program), &project);
+        let given = Path::new("other.bs2m");
+        let named = Source { path: given.into(), title: None };
+        assert_eq!(Source::of_a_game(Some(given), Some(&program), &project).unwrap(), named);
+        assert!(source().unwrap_err().to_string().contains(GAME_MOVIE), "neither is there");
+        std::fs::create_dir_all(&project).unwrap();
+        assert_eq!(source().unwrap(), Source { path: project.clone(), title: None });
+        std::fs::write(bin.join(GAME_MOVIE), "").unwrap();
+        std::fs::write(&program, "").unwrap();
+        let movie = bin.canonicalize().unwrap().join(GAME_MOVIE);
+        let published = Source { path: movie.clone(), title: Some("My Game 1.2".into()) };
+        assert_eq!(source().unwrap(), published);
+        assert_eq!(Source::of_a_game(Some(given), Some(&program), &project).unwrap(), named);
+        #[cfg(unix)]
+        {
+            let link = root.join("link");
+            std::os::unix::fs::symlink(&program, &link).unwrap();
+            assert_eq!(Source::of_a_game(None, Some(&link), &project).unwrap(), published);
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

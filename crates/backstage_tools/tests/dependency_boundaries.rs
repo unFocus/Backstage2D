@@ -547,8 +547,12 @@ const LAVAPIPE_GOLDEN_TESTS: &[(&str, &str)] =
 const AUDIO_GOLDEN_FILTERED_TESTS: &[(&str, &str)] = &[("backstage_audio", "golden")];
 
 /// Ignored Wayland `cage` smoke harnesses run only by `scripts/check.sh smoke`.
-const IGNORED_CAGE_SMOKE_TESTS: &[(&str, &str)] =
-    &[("backstage_player", "player_smoke"), ("backstage_tools", "ui_smoke"), ("brick_breaker", "smoke")];
+const IGNORED_CAGE_SMOKE_TESTS: &[(&str, &str)] = &[
+    ("backstage_player", "player_smoke"),
+    ("backstage_tools", "ui_smoke"),
+    ("brick_breaker", "smoke"),
+    ("starter", "smoke"),
+];
 
 /// Real-stage GPU integration tests that run on Linux (lavapipe) and Windows
 /// (DX12 WARP), but not on hosted macOS VMs (which have no Metal adapter).

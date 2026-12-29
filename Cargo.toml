@@ -56,6 +56,9 @@ syn = { version = "2.0.119", default-features = false, features = ["full", "visi
 proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
 wgpu = "30.0.1"
 # Wayland only on Linux (docs/platforms.md): no X11 backend.
+# A message box, on Windows only: a published game has no console there to
+# print an error to (backstage_player). MIT.
+rfd = { version = "0.18.0", default-features = false }
 winit = { version = "0.30.13", default-features = false, features = ["wayland", "wayland-dlopen", "wayland-csd-adwaita", "rwh_06"] }
 
 # Audio (ADR 0012), player only. WAV (Apache-2.0); Symphonia's Ogg reader

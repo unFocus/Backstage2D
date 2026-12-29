@@ -158,6 +158,15 @@ the addendum first put the manifest and the code in `scripts/`.) Rejected:
   in cargo's home aside): they can name a compiler to run, and may have come
   with the project, so Play asks.
 - **Published movies never contain the source.**
+- **A published game is a folder: its program, and its movie beside it**
+  (decided 2026-12-28), `game.bs2m`, which `run_folder` looks for before the
+  project's folder. So a project's `main.rs` is the same for Play, `cargo run`,
+  and Publish. Rejected for now: one file, with the movie appended to the
+  program. macOS and Windows sign programs, and bytes added after signing
+  break that, or have to go in before it. The single file stays under "Later"
+  (PB-23). Also rejected: compiling the movie in, which would need a build
+  script in people's projects. The program does hold the path of its project's
+  folder, from the `CARGO_MANIFEST_DIR` in `main.rs`.
 - **Add Game Code pins the engine to the editor's own version** (decided
   2026-12-28), so the game reads the movies that editor writes. An editor
   built for other machines has its commit compiled in

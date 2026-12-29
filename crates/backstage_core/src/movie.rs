@@ -44,6 +44,9 @@ use std::path::{Path, PathBuf};
 
 /// The file extension of published movies.
 pub const MOVIE_EXTENSION: &str = "bs2m";
+/// The movie of a published game with code of its own, in the folder of its
+/// program.
+pub const GAME_MOVIE: &str = "game.bs2m";
 /// The movie version this build writes. It reads this one and older ones.
 pub const MOVIE_VERSION: u16 = 2;
 
