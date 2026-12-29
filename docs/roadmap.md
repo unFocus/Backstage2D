@@ -996,9 +996,10 @@ zip on a GitHub pre-release. It leaves out About, Publish for Web, and a DMG.
   `Contents/Resources` by starting itself again with GTK's variables set
   (`backstage_tools/src/bundle.rs`), and gives cargo, games, and code editors
   the user's own back. `--version`, and the app ID below.
-- [ ] **A script makes the app,** with an icon and licence notices, and a
-  GitHub job started by hand runs it and starts the editor with Homebrew out
-  of reach. Then it's tried on a Mac with a GPU.
+- [x] **A script makes the app** (`scripts/bundle-macos.sh`), with an icon and
+  licence notices, and a GitHub job started by hand (`macos-app.yml`) runs it
+  and starts the editor with Homebrew out of reach.
+- [ ] **It's tried on a Mac with a GPU:** the stage, Play, and Publish.
 - [ ] **A simple update notice:** the update check below, shown as a line in
   the window. It asks first, and only opens the download page.
 

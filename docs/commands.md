@@ -18,6 +18,7 @@ cargo run -p backstage_player -- samples/remade.bs2d       # the game's paddle a
 scripts/build-web.sh player [out-dir] [--movie samples/bounce.bs2m]  # generic .bs2m WebGPU web player bundle
 scripts/build-web.sh game brick_breaker [out-dir]                    # static WebGPU web bundle for a Rust game crate
 powershell -ExecutionPolicy Bypass -File scripts/bundle-windows.ps1  # Windows x64 editor + stage + player bundle (target/windows/editor)
+scripts/bundle-macos.sh                            # Backstage2D.app and its zip, for Apple Silicon (in target/macos; needs brew's adwaita-icon-theme and librsvg too)
 (cd samples/brick_breaker.bs2d && cargo run)              # the brick breaker as a project with code (its own workspace; also Play in the editor)
 cargo run -p brick_breaker                                # the M6 template game (arrows or pointer; Enter/Up launches)
 BACKSTAGE_BLESS=1 cargo test -p brick_breaker checked_in  # rewrite samples/brick_breaker.bs2d from its code

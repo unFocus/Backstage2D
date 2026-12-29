@@ -1,0 +1,82 @@
+name: macOS app
+
+# Makes the unsigned Mac preview (scripts/bundle-macos.sh) and starts it with
+# Homebrew out of reach. Started by hand, and by pull requests that change how
+# it's made. Hosted Macs have no Metal GPU: try the app's stage and player on a
+# real one before giving it to anyone.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - scripts/bundle-macos.sh
+      - scripts/notices.py
+      - crates/backstage_tools/src/bundle.rs
+      - assets/icon/**
+      - .github/workflows/macos-app.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    name: "macOS: app"
+    # The oldest macOS the app should run on: Homebrew's libraries here are
+    # built for it.
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: always
+      BACKSTAGE_AUDIO: off
+    steps:
+      - name: Install system packages
+        run: brew update --quiet && brew install gtk4 pkgconf adwaita-icon-theme librsvg
+
+      - uses: actions/checkout@v7
+        with:
+          # The commit itself, not GitHub's merge of it: the app's new games
+          # name it, so it must be one that stays.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Install Rust (toolchain from rust-toolchain.toml)
+        run: rustup toolchain install stable --profile minimal
+
+      - name: Make the app
+        run: |
+          scripts/bundle-macos.sh "$RUNNER_TEMP/app" | tee "$RUNNER_TEMP/log.txt"
+          echo "ZIP=$(tail -1 "$RUNNER_TEMP/log.txt")" >> "$GITHUB_ENV"
+
+      - name: Start it without Homebrew
+        run: |
+          mkdir "$RUNNER_TEMP/try" && cd "$RUNNER_TEMP/try"
+          ditto -x -k "$ZIP" .
+          sudo mv /opt/homebrew /opt/homebrew-away
+          editor=Backstage2D.app/Contents/MacOS/backstage_tools
+          "$editor" --version
+          # As from Finder: none of the shell's variables.
+          env -i HOME="$HOME" TMPDIR="$TMPDIR" PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+            DYLD_PRINT_LIBRARIES=1 "$editor" > editor.log 2>&1 &
+          pid=$!
+          sleep 20
+          screencapture -x window.png || true
+          alive=no; kill -0 $pid && alive=yes
+          kill $pid || true
+          grep -v '^dyld' editor.log || true
+          [ $alive = yes ] || { echo "::error::the editor stopped by itself"; exit 1; }
+          ! grep -E '/opt/homebrew|/usr/local/(lib|opt)' editor.log
+          ! grep -iE 'critical|schema|failed to load' editor.log
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: window
+          path: ${{ runner.temp }}/try/window.png
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Backstage2D-macos-arm64
+          path: ${{ env.ZIP }}
