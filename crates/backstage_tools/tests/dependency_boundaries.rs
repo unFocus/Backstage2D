@@ -549,6 +549,7 @@ const AUDIO_GOLDEN_FILTERED_TESTS: &[(&str, &str)] = &[("backstage_audio", "gold
 /// Ignored Wayland `cage` smoke harnesses run only by `scripts/check.sh smoke`.
 const IGNORED_CAGE_SMOKE_TESTS: &[(&str, &str)] = &[
     ("backstage_player", "player_smoke"),
+    ("backstage_tools", "smoke"),
     ("backstage_tools", "ui_smoke"),
     ("brick_breaker", "smoke"),
     ("starter", "smoke"),

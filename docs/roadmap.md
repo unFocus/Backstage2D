@@ -590,6 +590,10 @@ its milestone or "Later".
   opens it in Terminal, and without a signature Gatekeeper blocks a
   downloaded one. Done: Publish makes an `.app` there, with an icon, and the
   docs say what signing it takes.
+- **The editor's fields smoke test fails on a busy machine** (noted
+  2026-12-29; `SmokeCheckField` in `backstage_tools/src/app.rs`): it checks
+  each input after a fixed wait, and failed once in CI while another test was
+  compiling. Done: it waits for the edit it expects, up to a limit.
 - **An imported file nothing uses can't be removed** (noted 2026-12-27,
   `backstage_tools/src/imports.rs`): deleting an imported composition leaves
   its SVG in Imports as "unused". Done: Delete there removes a file nothing
