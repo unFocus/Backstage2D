@@ -565,16 +565,18 @@ its milestone or "Later".
   won't start elsewhere. Crates that link statically, which is most, are
   fine. Done: the libraries the program needs go in the folder, and it finds
   them there.
-- **A published game doesn't say what a player's machine needs** (noted
-  2026-12-28; documented in `games/starter/guide.md` and PB-14). On Windows
-  it's the Visual C++ runtime (`VCRUNTIME140.dll`). The plan is that game
-  makers' installers bring it; still to discuss: shipping it with the game,
-  or linking it in (`-C target-feature=+crt-static`), and what Microsoft's
-  license asks for each. On Linux it's a glibc as new as the author's (2.44
-  from Fedora 45; Debian 13 has 2.41). To decide with the Linux packages:
-  building against an older glibc, or a runtime that brings its own (Flatpak,
-  Snap, Steam's Linux Runtime). Done: both are decided, and a game published
-  that way starts on a clean Windows PC and an older distribution.
+- **A game published on a recent Linux won't start on an older one** (noted
+  2026-12-28; documented in `games/starter/guide.md` and PB-14): it needs a
+  glibc as new as its author's (2.44 from Fedora 45; Debian 13 has 2.41).
+  Decided 2026-12-29: build against an older glibc. Publish builds with the
+  author's own cargo and linker, so an older image in our CI doesn't cover it.
+  To settle with the Linux packages: how Publish links against an older one
+  (a linker that can target a version, or a container), where the older
+  libasound to link with comes from, and which version. Done: a game published
+  on Fedora starts on the oldest distribution we name.
+  (Windows' counterpart, the Visual C++ runtime, is left to game makers'
+  installers and only documented, decided 2026-12-29: Publish neither ships
+  it nor links it in.)
 - **A published game that panics closes without a word on Windows** (noted
   2026-12-28; `show_without_console` in `backstage_player/src/lib.rs`): the
   message box is for errors the player returns, and a panic, in game code
