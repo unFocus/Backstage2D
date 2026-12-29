@@ -167,6 +167,11 @@ the addendum first put the manifest and the code in `scripts/`.) Rejected:
   (PB-23). Also rejected: compiling the movie in, which would need a build
   script in people's projects. The program does hold the path of its project's
   folder, from the `CARGO_MANIFEST_DIR` in `main.rs`.
+- **What a published game needs from a player's system** (decided 2026-12-29).
+  On Windows, the Visual C++ runtime is left to the game maker's installer, as
+  is usual there, and documented: Publish neither ships it nor links it in,
+  which would make every game bigger. On Linux, Publish will build against an
+  older glibc, with what that takes included in the editor's Flatpak.
 - **Add Game Code pins the engine to the editor's own version** (decided
   2026-12-28), so the game reads the movies that editor writes. An editor
   built for other machines has its commit compiled in

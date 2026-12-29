@@ -570,13 +570,20 @@ its milestone or "Later".
   glibc as new as its author's (2.44 from Fedora 45; Debian 13 has 2.41).
   Decided 2026-12-29: build against an older glibc. Publish builds with the
   author's own cargo and linker, so an older image in our CI doesn't cover it.
-  To settle with the Linux packages: how Publish links against an older one
-  (a linker that can target a version, or a container), where the older
-  libasound to link with comes from, and which version. Done: a game published
+  The Flatpak's runtime is no older (glibc 2.42 or 2.44), so building inside it
+  isn't enough: the Flatpak includes the linker and the older libraries
+  (decided 2026-12-29). To settle then: which linker (try Zig's first, which
+  can target a glibc version, untried so far), where the older libasound to
+  link with comes from, and which version. Done: a game published
   on Fedora starts on the oldest distribution we name.
   (Windows' counterpart, the Visual C++ runtime, is left to game makers'
   installers and only documented, decided 2026-12-29: Publish neither ships
   it nor links it in.)
+- **Nobody has published a game by hand on Windows or macOS** (noted
+  2026-12-29): CI builds and tests the code there, but opens no window. Done:
+  `samples/brick_breaker.bs2d` is copied, published, and played on a Windows
+  laptop and the Mac, and on Windows the message box is seen once (run the
+  game without its `game.bs2m`).
 - **A published game that panics closes without a word on Windows** (noted
   2026-12-28; `show_without_console` in `backstage_player/src/lib.rs`): the
   message box is for errors the player returns, and a panic, in game code
@@ -976,15 +983,15 @@ taken so far are in it.
   else bundled that isn't a binary) is found through one lookup:
   `web-player/` beside the executable in the Windows zip,
   `Contents/Resources/` in the macOS app (codesign rejects data in
-  `Contents/MacOS/`), `usr/share/backstage2d/` in the AppImage, and
-  `/app/share/backstage2d/` in the Flatpak, else the repo's
+  `Contents/MacOS/`), and `/app/share/backstage2d/`
+  in the Flatpak, else the repo's
   `target/web/player` when run through cargo. Today
   `web_publish::find_runtime_dir` knows only the flat and repo layouts.
 - [ ] **Help → About Backstage2D:** version, license (per ADR 0014), and the
   third-party notices. `cargo-about` covers every shipped binary's crates
   (editor, stage, player, and the web player's `backstage_web`), plus what
   Cargo doesn't see: the Atkinson Hyperlegible Next font (OFL), the bundled
-  Adwaita icons, and the C libraries. The Windows zip, AppImage, and DMG
+  Adwaita icons, and the C libraries. The Windows zip and the DMG
   redistribute the whole LGPL C stack (GLib, Pango, Cairo, HarfBuzz,
   gdk-pixbuf, librsvg, GTK), so each release offers the exact source of
   the versions it bundles, not just links upstream. The Flatpak's GNOME
@@ -1022,22 +1029,18 @@ taken so far are in it.
   Windows bundle on a clean machine" loose end. An installer (Inno Setup;
   MSIX needs signing) only if file associations or a Start menu entry
   become worth it. Unsigned for now: SmartScreen warns.
-- [ ] **Linux: an AppImage** built in CI's Fedora 45 container, with GTK,
-  its loaders, schemas, and icons bundled, and Mesa, the Vulkan loader,
-  libasound, and the Wayland libraries left to the host. It targets current
-  distros only (decided 2026-12-17; revisit if users ask). An older build
-  image is fine only if it costs nothing. The variables `AppRun` sets for
-  the bundled libraries (`LD_LIBRARY_PATH`, `GSETTINGS_SCHEMA_DIR`,
-  `GIO_MODULE_DIR`, …) must not leak into host programs the editor starts
-  (`cargo`, a browser): links go through the portal, and spawned host
-  commands get the original environment back. Also plan an **`aarch64`
-  Linux** build alongside `x86_64` (using GitHub's free `ubuntu-24.04-arm`
-  runners and a multi-arch Fedora CI container) for ARM laptops.
-  This AppImage won't start on Googlebooks: Apps Lab is Debian 13, with
-  glibc 2.41, and what the Fedora 45 container builds needs 2.44 (its GTK
-  needs 2.43). They get the Flatpak instead.
 - [ ] **Linux: a Flatpak** on the GNOME runtime (GTK 4 included), for
-  Flathub. Check that the editor, stage, and player work together in one
+  Flathub: the first Linux package, and the only one for now (decided
+  2026-12-29), since it's the usual way to ship a GTK app and brings GTK and
+  glibc whatever the distribution. We use nothing newer than GTK 4.14, so any
+  supported runtime will do: 49 has GTK 4.20 and glibc 2.42, 50 has 4.22 and
+  2.42, 51 has 4.24 and 2.44 (looked up 2026-12-29). Take the newest, and
+  move on about once a year, when it goes out of support. Build it with
+  GitHub's free `ubuntu-24.04-arm` runners for `aarch64`.
+  It also carries what Publish needs, so that game makers install nothing
+  more: Rust (its SDK extension) and the means to build games for an older
+  glibc (see "A game published on a recent Linux" under Loose ends).
+  Check that the editor, stage, and player work together in one
   sandbox (runtime files, shared memory, the loopback listener, which needs
   no network permission), and that projects open through the portal
   (packed files make this easy, while folders need the portal's folder
@@ -1059,7 +1062,7 @@ taken so far are in it.
   have `/opt/homebrew` paths built in: a Mac with Homebrew would hide the
   gap. Check that the stage doesn't get its own Dock icon. Ad-hoc signed
   for now; Developer ID signing and notarization come later.
-- [ ] **Releases on tags:** pushing `v*` builds all four packages, plus the
+- [ ] **Releases on tags:** pushing `v*` builds all three packages, plus the
   web player once (shared by them). In a release, the brick breaker
   sample's `Cargo.toml` names the engine by the release's tag, not `main`. Each package is smoke-tested by
   starting the editor from it, then uploaded to a draft GitHub Release.
@@ -1086,9 +1089,7 @@ taken so far are in it.
   The check runs at most once a day, sends nothing but the request, can be
   turned off in the editor's prefs (and is asked about on first run), and
   stays quiet when offline. Packages with their own updates turn it off:
-  the Flatpak (Flathub updates it). An AppImage could later carry update
-  information for in-place updates (`gh-releases-zsync`), which would
-  replace the check there.
+  the Flatpak (Flathub updates it).
 - [ ] **Game code from a downloaded editor:** part of the first release
   (decided 2026-12-27), planned with "Play with game code" above. Making a
   project and publishing a movie without code still need no Rust. To build
@@ -1109,7 +1110,8 @@ taken so far are in it.
     `wasm-bindgen-cli` at exactly `Cargo.lock`'s `wasm-bindgen` version
     (`scripts/build-web.sh` checks it).
   - the Flatpak can't see the host's toolchain: it uses the Rust SDK
-    extension or `flatpak-spawn --host`.
+    extension (`flatpak-spawn --host` is the fallback), so its users needn't
+    install Rust.
 
 ### M7: dynamic content → the falling-block template
 - [ ] Spawning and destroying instances from game code; timers. Spawning
@@ -1208,6 +1210,14 @@ rustc as the referee against a checker of our own
   native, gives the same replay results
 
 ## Later
+- **Linux: an AppImage,** if people ask for one (moved here 2026-12-29: the
+  Flatpak comes first). It would bundle GTK, its loaders, schemas, and icons,
+  and leave Mesa, the Vulkan loader, libasound, and the Wayland libraries to
+  the host. It uses the host's glibc, so all of it has to be built on the
+  oldest distribution it should run on, GTK included (Fedora 45's needs glibc
+  2.43). The variables `AppRun` sets for the bundled libraries
+  (`LD_LIBRARY_PATH`, `GSETTINGS_SCHEMA_DIR`, `GIO_MODULE_DIR`, …) must not
+  leak into host programs the editor starts (`cargo`, a browser).
 - A point-and-click template (whenever convenient; UI uses the same
   listeners)
 - Sequences: multitrack timelines that drive instances, the camera, audio,

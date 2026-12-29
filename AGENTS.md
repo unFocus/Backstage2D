@@ -323,6 +323,10 @@ What the runtime does is in the specs: [game runtime](docs/specs/game-runtime.md
   Don't wait for those or keep re-running them; merge without macOS, say so
   in the PR, and fix what it would have caught later. A macOS job that ran
   and failed is still worth reading.
+- **Read the review comments before a merge.** Copilot reviews PRs on its own,
+  a few minutes after they open, and `gh pr checks` doesn't show it:
+  `gh api repos/unFocus/Backstage2D/pulls/<N>/comments`. Check each one
+  against the code (#101's was a real bug, found after the merge).
 - **To check interactive states (hover, clicks, drags), use a headless
   session:** `cage -- backstage_uidriver --script s.txt -- backstage_tools`.
   The script can move, click (with modifiers), press keys, and take
@@ -352,6 +356,9 @@ What the runtime does is in the specs: [game runtime](docs/specs/game-runtime.md
   `animation::Key` is a keyframe.
 - Use `relm4::gtk` rather than depending on gtk4 separately under another
   name, so the versions stay unified.
+- The editor's UI smoke tests check some results after fixed waits, and run at
+  the same time, so a test that compiles much goes in a file of its own
+  (`backstage_tools/tests/smoke.rs`): cargo runs test files one by one.
 - Cargo builds only the package it's asked for, so `backstage_stage` and
   `backstage_player` beside the editor can be stale. When cargo starts the
   editor (`CARGO` set), `cli::companions` builds both first, with the
