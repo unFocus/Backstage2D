@@ -22,6 +22,9 @@ pub enum GamePublishError {
     Io { path: PathBuf, source: io::Error },
 }
 
+/// What file managers leave in a folder and don't show.
+const HIDDEN: [&str; 3] = [".DS_Store", "Thumbs.db", "desktop.ini"];
+
 /// Where a game goes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Destination {
@@ -48,8 +51,9 @@ impl Destination {
         })
     }
 
-    /// Whether a game can be published here: the folder is missing or empty,
-    /// or has a game that this one replaces.
+    /// Whether a game can be published here: the folder is missing, has a
+    /// game that this one replaces, or is empty: of anything but what an
+    /// interrupted publish or a file manager left, which nobody would see.
     pub fn check(&self) -> Result<(), GamePublishError> {
         let io = |source| GamePublishError::Io { path: self.folder.clone(), source };
         match fs::metadata(&self.folder) {
@@ -58,24 +62,35 @@ impl Destination {
             Ok(meta) if !meta.is_dir() => return Err(GamePublishError::NotAFolder(self.folder.clone())),
             Ok(_) => {}
         }
-        let is_game = self.folder.join(GAME_MOVIE).is_file();
-        if is_game || fs::read_dir(&self.folder).map_err(io)?.next().is_none() {
-            Ok(())
-        } else {
-            Err(GamePublishError::InTheWay(self.folder.clone()))
+        if self.folder.join(GAME_MOVIE).is_file() {
+            return Ok(());
         }
+        let ours = [&*self.program, GAME_MOVIE].map(|name| [temporary(name), aside(name)]).concat();
+        for entry in fs::read_dir(&self.folder).map_err(io)? {
+            let name = entry.map_err(io)?.file_name();
+            if !HIDDEN.iter().any(|hidden| name == *hidden) && !ours.iter().any(|ours| name == **ours) {
+                return Err(GamePublishError::InTheWay(self.folder.clone()));
+            }
+        }
+        Ok(())
     }
 
     /// Writes the game: a copy of `program`, and `movie`. Other files in the
     /// folder stay. Both are written in full before either replaces an older
-    /// one, and nothing is left behind if that fails.
+    /// one, and if that fails the folder is as it was.
     pub fn write(&self, program: &Path, movie: &[u8]) -> Result<(), GamePublishError> {
         self.check()?;
+        self.replace(program, movie)
+    }
+
+    fn replace(&self, program: &Path, movie: &[u8]) -> Result<(), GamePublishError> {
         let is_new = !self.folder.exists();
         fs::create_dir_all(&self.folder)
             .map_err(|source| GamePublishError::Io { path: self.folder.clone(), source })?;
-        let temporary = |name: &str| self.folder.join(format!(".{name}.tmp-{}", std::process::id()));
-        let (new_program, new_movie) = (temporary(&self.program), temporary(GAME_MOVIE));
+        let to_program = self.folder.join(&self.program);
+        let old_program = self.folder.join(aside(&self.program));
+        let new_program = self.folder.join(temporary(&self.program));
+        let new_movie = self.folder.join(temporary(GAME_MOVIE));
         let written = (|| {
             let at = |path: &Path| {
                 let path = path.to_owned();
@@ -84,23 +99,42 @@ impl Destination {
             // This keeps it executable.
             fs::copy(program, &new_program).map_err(at(&new_program))?;
             fs::write(&new_movie, movie).map_err(at(&new_movie))?;
+            let had_program = to_program.exists();
+            if had_program {
+                fs::copy(&to_program, &old_program).map_err(at(&old_program))?;
+            }
             // The program first: Windows refuses to replace one that's
             // running, and then the old game is still whole.
-            let to = self.folder.join(&self.program);
-            fs::rename(&new_program, &to).map_err(at(&to))?;
+            fs::rename(&new_program, &to_program).map_err(at(&to_program))?;
             let to = self.folder.join(GAME_MOVIE);
-            fs::rename(&new_movie, &to).map_err(at(&to))
+            fs::rename(&new_movie, &to).map_err(|source| {
+                let _ = if had_program {
+                    fs::rename(&old_program, &to_program)
+                } else {
+                    fs::remove_file(&to_program)
+                };
+                GamePublishError::Io { path: to.clone(), source }
+            })
         })();
-        if written.is_err() {
-            let _ = fs::remove_file(&new_program);
-            let _ = fs::remove_file(&new_movie);
-            if is_new {
-                let _ = fs::remove_file(self.folder.join(&self.program));
-                let _ = fs::remove_dir(&self.folder);
-            }
+        for path in [&new_program, &new_movie, &old_program] {
+            let _ = fs::remove_file(path);
+        }
+        if written.is_err() && is_new {
+            let _ = fs::remove_dir(&self.folder);
         }
         written
     }
+}
+
+/// The new `name` until it's whole. Always the same, so that the next publish
+/// clears up after one that was interrupted.
+fn temporary(name: &str) -> String {
+    format!(".{name}.new")
+}
+
+/// A copy of the old `name`, to put back if the rest can't be replaced.
+fn aside(name: &str) -> String {
+    format!(".{name}.old")
 }
 
 #[cfg(test)]
@@ -173,6 +207,39 @@ mod tests {
         let to = Destination { folder: root.join("game-linux"), program: "game".into() };
         assert!(matches!(to.write(&root.join("gone"), b""), Err(GamePublishError::Io { .. })));
         assert_eq!(files(&root), Vec::<String>::new());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_movie_that_cant_be_replaced_keeps_the_old_program() {
+        let root = scratch("half");
+        let built = root.join("built");
+        fs::write(&built, "two").unwrap();
+        let to = Destination { folder: root.join("game-linux"), program: "game".into() };
+        // A folder in the movie's place can't be replaced by a file.
+        fs::create_dir_all(to.folder.join(GAME_MOVIE).join("in it")).unwrap();
+        assert!(matches!(to.replace(&built, b""), Err(GamePublishError::Io { .. })));
+        assert_eq!(files(&to.folder), [GAME_MOVIE], "there was no program");
+        fs::write(to.folder.join("game"), "one").unwrap();
+        assert!(matches!(to.replace(&built, b""), Err(GamePublishError::Io { .. })));
+        assert_eq!(files(&to.folder), ["game", GAME_MOVIE]);
+        assert_eq!(fs::read(to.folder.join("game")).unwrap(), b"one");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_folder_that_looks_empty_is() {
+        let root = scratch("leftovers");
+        let built = root.join("built");
+        fs::write(&built, "game").unwrap();
+        let to = Destination { folder: root.join("game-linux"), program: "game".into() };
+        fs::create_dir(&to.folder).unwrap();
+        for name in [".DS_Store", ".game.new", ".game.old", ".game.bs2m.new"] {
+            fs::write(to.folder.join(name), "left").unwrap();
+        }
+        to.write(&built, b"movie").unwrap();
+        assert_eq!(files(&to.folder), [".DS_Store", "game", GAME_MOVIE]);
+        assert_eq!(fs::read(to.folder.join("game")).unwrap(), b"game");
         fs::remove_dir_all(root).unwrap();
     }
 }
