@@ -11,6 +11,7 @@ pub mod app;
 pub mod appearance;
 mod arrange;
 pub mod build_view;
+pub mod bundle;
 pub mod cli;
 pub mod code_editor;
 pub mod code_files;

@@ -20,6 +20,11 @@ const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
 /// engine in the checkout it was built in.
 const ENGINE_REV: Option<&str> = option_env!("BACKSTAGE_ENGINE_REV");
 
+/// The engine commit that new games name, or `None` for a checkout.
+pub fn engine_rev() -> Option<&'static str> {
+    ENGINE_REV.filter(|rev| !rev.is_empty())
+}
+
 /// The versions the engine is tested with. Cargo drops what a game doesn't
 /// use the first time it builds.
 const LOCK: &str = include_str!("../../../Cargo.lock");
@@ -46,7 +51,7 @@ impl Engine {
     /// The engine this editor was built with. Fails if that's a checkout
     /// which is gone.
     pub fn of_this_editor() -> Result<Self, AddCodeError> {
-        if let Some(rev) = ENGINE_REV.filter(|rev| !rev.is_empty()) {
+        if let Some(rev) = engine_rev() {
             return Ok(Self::Commit(rev.to_owned()));
         }
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap_or(Path::new(""));
