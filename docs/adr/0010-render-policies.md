@@ -195,8 +195,8 @@ settings**. Lighting settings were project-wide, so:
 - `evaluate` emits `DrawContent::Text { text, string }`, the string a
   `Cow` (borrowed from the node, owned when game code set one), so
   `evaluate`'s signature didn't change.
-- Not yet: editing text in the editor (a text tool, and a command to change
-  the string), several lines, and bitmap fonts.
+- Not yet: a text tool in the editor (Properties edits a text's fields, with
+  `SetNodeKind`), several lines, and bitmap fonts.
 
 ## Consequences
 - `Scene` items gain a policy, a layer, a material, and channel data, and the

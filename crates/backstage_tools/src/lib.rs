@@ -43,6 +43,7 @@ pub mod stage_view;
 pub mod starter;
 pub mod stderr_tail;
 pub mod supervisor;
+pub mod text;
 pub mod timeline;
 pub mod tool_options;
 pub mod tools;

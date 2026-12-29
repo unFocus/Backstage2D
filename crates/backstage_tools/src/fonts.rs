@@ -47,6 +47,14 @@ pub fn read(bytes: &[u8]) -> Result<FontInfo, String> {
     Ok(FontInfo { name: name(&font), restriction })
 }
 
+/// The lightest and heaviest weight the font file `bytes` can draw. `None`
+/// if it has only one, or can't be read.
+pub fn weights(bytes: &[u8]) -> Option<(f32, f32)> {
+    let axis = Font::new(bytes.to_vec(), 0)?.axes().get_by_tag(Tag::new(b"wght"))?;
+    let (lightest, heaviest) = (axis.min_value(), axis.max_value());
+    (lightest < heaviest).then_some((lightest, heaviest))
+}
+
 /// Whether any character draws something.
 fn draws(font: &Font) -> bool {
     struct Any(bool);
@@ -178,6 +186,13 @@ pub(crate) mod tests {
         // The table directory is whole, but the outlines are cut off.
         let (glyf, _) = table(ATKINSON, b"glyf");
         assert!(why(&ATKINSON[..glyf.min(2000)]).contains("damaged"));
+    }
+
+    #[test]
+    fn only_a_variable_font_has_a_range_of_weights() {
+        assert_eq!(weights(ATKINSON), Some((200.0, 800.0)));
+        assert_eq!(weights(&styled("Regular", false)), None);
+        assert_eq!(weights(b"no font"), None);
     }
 
     #[test]
