@@ -20,7 +20,9 @@ const KEPT: &str = "BACKSTAGE_HOST_";
 const SCHEMAS: &str = "GSETTINGS_SCHEMA_DIR";
 const DATA: &str = "XDG_DATA_DIRS";
 const LOADERS: &str = "GDK_PIXBUF_MODULE_FILE";
-const VARIABLES: [&str; 3] = [SCHEMAS, DATA, LOADERS];
+/// GLib's plug-ins. We bring none, but Homebrew's would load a second GLib.
+const MODULES: &str = "GIO_MODULE_DIR";
+const VARIABLES: [&str; 4] = [SCHEMAS, DATA, LOADERS, MODULES];
 
 /// The app's resource folder, if `exe` is in a macOS app that brings GTK's
 /// files along.
@@ -47,6 +49,7 @@ fn settings(resources: &Path, own: impl Fn(&str) -> Option<OsString>) -> Vec<(St
     }
     set.push((SCHEMAS.into(), share.join("glib-2.0/schemas").into()));
     set.push((DATA.into(), data));
+    set.push((MODULES.into(), resources.join("lib/gio/modules").into()));
     let loaders = resources.join("lib/gdk-pixbuf-2.0/loaders.cache");
     if loaders.is_file() {
         set.push((LOADERS.into(), loaders.into()));
@@ -62,12 +65,15 @@ pub fn relaunch(exe: &Path) -> std::io::Result<()> {
     if std::env::var_os(DONE).as_deref() == Some(resources.as_os_str()) {
         return Ok(());
     }
-    #[cfg(unix)]
-    {
-        let mut again = Command::new(exe);
-        again.args(std::env::args_os().skip(1)).envs(settings(&resources, |name| std::env::var_os(name)));
-        Err(std::os::unix::process::CommandExt::exec(&mut again))
+    // GLib splits its lists of folders there. (Finder shows it as `/`.)
+    if resources.to_string_lossy().contains(':') {
+        let why = format!("{} has a \":\" in its path: move the app to another folder", resources.display());
+        return Err(std::io::Error::other(why));
     }
+    let mut again = Command::new(exe);
+    again.args(std::env::args_os().skip(1)).envs(settings(&resources, |name| std::env::var_os(name)));
+    #[cfg(unix)]
+    return Err(std::os::unix::process::CommandExt::exec(&mut again));
     #[cfg(not(unix))]
     Ok(())
 }
@@ -127,6 +133,8 @@ mod tests {
         let set: HashMap<_, _> = settings(&dir, |_| None).into_iter().collect();
         assert_eq!(set[SCHEMAS], dir.join("share/glib-2.0/schemas"));
         assert_eq!(set[DATA], dir.join("share"));
+        // Never Homebrew's, even with none of our own.
+        assert_eq!(set[MODULES], dir.join("lib/gio/modules"));
         // Naming a file that isn't there would lose GTK its built-in loaders.
         assert!(!set.contains_key(LOADERS));
 

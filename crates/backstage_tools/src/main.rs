@@ -18,6 +18,10 @@ fn main() {
     };
     let project = cli::startup_project(project, std::env::var_os(PROJECT_ENV).map(Into::into));
     let exe = std::env::current_exe().expect("cannot locate own executable");
+    // Not a symlink to it: the stage, the player, and an app's files are beside
+    // the real one. (On Windows this would give a `\\?\` path.)
+    #[cfg(unix)]
+    let exe = exe.canonicalize().unwrap_or(exe);
     if let Err(e) = bundle::relaunch(&exe) {
         eprintln!("Couldn't start again with the app's own GTK files: {e}");
     }
