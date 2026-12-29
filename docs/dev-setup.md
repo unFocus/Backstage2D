@@ -239,7 +239,7 @@ starts, the files of any owner whose lock is free (a process that died).
   **Alt+F / E / V / H** open its menus.
 - **Ctrl+R** (`⌘R` on macOS): File → Import…: an SVG becomes a composition
   in the Library plus an instance of it on the edited composition, in one
-  undoable step.
+  undoable step. A font (`.ttf` or `.otf`) goes in the Library.
 - **F11:** View → Full Screen (macOS uses its own View menu).
 - **Ctrl+Enter** (`⌘Return` on macOS): Play: publish the edited project (unsaved edits included)
   to a temporary movie and run `backstage_player` on it, or the project's own game if it has code,

@@ -16,6 +16,7 @@ pub mod code_editor;
 pub mod code_files;
 mod context_menu;
 pub mod delete_key;
+pub mod fonts;
 pub mod game_build;
 pub mod game_publish;
 pub mod health;

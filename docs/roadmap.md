@@ -898,6 +898,11 @@ to run game code. In order, each planned on its own:
     `samples/brick_breaker.bs2d` opens, plays, and publishes anywhere.
 - [ ] **Text and fonts:** import a font, place text, and edit its words,
   font, size, weight, colour, and alignment.
+  - [x] File → Import… takes a font into the Library, and Delete removes an
+    unused one.
+  - [ ] A text's words, font, size, weight, colour, alignment, and digits in
+    Properties.
+  - [ ] A Text tool, which brings a font to a project without one.
 - [ ] **The rest of the game's data:** new scenes and their transitions,
   input actions, clocks, and synths and songs. With each, and with text, take it
   out of what `games/starter/guide.md` says the editor can't make yet.
@@ -1226,6 +1231,9 @@ rustc as the referee against a checker of our own
   times are measured: first decode music lazily when a scene needs it,
   then stream it (a worker thread natively, decoding ahead each frame on
   the web), with `LOOPSTART`/`LOOPLENGTH` loop points
+- **Free fonts from inside the editor** (Kevin, 2026-12-29): find and import
+  openly licensed fonts from one or more online sources, so nobody has to
+  know what a font file is. Until then, File → Import… takes a file.
 - Video (cutscenes): its own decision; it would reuse Symphonia's container
   readers and the streaming design (ADR 0012's open questions)
 - Projector: the player with a game appended, as one executable (Linux

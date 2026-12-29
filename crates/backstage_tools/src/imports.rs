@@ -5,6 +5,7 @@
 //! sounds) are the Library's ([`crate::library`]).
 
 use backstage_core::{AssetFiles, AssetId, AssetKind, NodeKind, Project, SoundSource};
+use backstage_edit::{Command, Entry};
 use gtk::prelude::*;
 use relm4::prelude::*;
 
@@ -75,6 +76,17 @@ fn users(project: &Project, asset: AssetId) -> Vec<String> {
     users.sort();
     users.dedup();
     users
+}
+
+/// Removes asset `id`, or explains why it can't: it's missing, or something
+/// uses it.
+pub fn remove_asset(project: &Project, id: AssetId) -> Result<Entry, String> {
+    let asset = project.assets.get(&id).ok_or("That file is gone")?;
+    match users(project, id).as_slice() {
+        [] => Ok(Entry::Do(Command::RemoveAsset(id))),
+        [one] => Err(format!("“{}” is used by {one}", asset.name)),
+        [one, more @ ..] => Err(format!("“{}” is used by {one} and {} more", asset.name, more.len())),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -224,6 +236,32 @@ mod tests {
                 ("sources/blinker.svg", "SVG · 2.1 KB · source · Blinker (composition)".to_owned()),
             ]
         );
+    }
+
+    #[test]
+    fn a_file_is_removed_only_once_nothing_uses_it() {
+        use backstage_core::{Color, Node, NodeId, Text};
+        let mut project = sample::bounce();
+        let font = AssetId::from_raw(0xf0);
+        let path = "assets/fonts/display.ttf".into();
+        let asset = Asset { name: "Display".into(), path, kind: AssetKind::Font };
+        assert!(remove_asset(&project, font).is_err());
+        project.assets.insert(font, asset);
+        let unused = project.clone();
+        for (n, name) in ["Score", "Title"].into_iter().enumerate() {
+            let id = NodeId::from_raw(0xe0 + n as u64);
+            let text = Text::new("12", font, 20.0, Color::BLACK);
+            let stage = project.compositions.get_mut(&STAGE).unwrap();
+            stage.nodes.insert(id, Node::new(name, NodeKind::Text(text)));
+            stage.nodes.get_mut(&STAGE_ROOT).unwrap().children.push(id);
+            let why = remove_asset(&project, font).unwrap_err();
+            assert_eq!(why.contains("and 1 more"), n == 1, "{why}");
+            assert!(why.contains("“Display”") && why.contains("Score in Stage"), "{why}");
+        }
+        let Entry::Do(command) = remove_asset(&unused, font).unwrap() else { panic!() };
+        let mut removed = unused;
+        command.apply(&mut removed).unwrap();
+        assert!(removed.assets.is_empty());
     }
 
     #[test]
