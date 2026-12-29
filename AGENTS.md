@@ -5,46 +5,8 @@ as a Flash Pro–style animation tool; see `docs/vision.md`). Read
 `docs/roadmap.md` for where things stand, `docs/specs/` for what a
 capability should do, and the ADRs in `docs/adr/` before
 changing anything architectural.
-- ADR 0001: GTK 4 + Relm4.
-- ADR 0002: the stage and tools process split.
-- ADR 0003: the document model, the evaluated scene, and time.
-- ADR 0004: edit commands, the document log, and document authority.
-- ADR 0005: edit state (selection, playhead) lives in the editor; the
-  stage mirrors it.
-- ADR 0006: on-stage drags are stage gestures. They preview on a copy, and
-  the stage commits one command. Animated properties get keys at the
-  playhead, and so do edits in Properties. The Points tool's drags work the same way; the points selected
-  are stage state (its 2026-12-22 addendum).
-- ADR 0007: published movies (`.bs2m`) are deflated RON in a versioned
-  container, without editor-only data. Revisit before shipping output.
-- ADR 0008: a 2D game engine: compositions are templates; a world of
-  instances named by generational handles; `step` on a fixed tick,
-  `evaluate` pure; a director of scenes; controllers; code parity; named
-  clocks; four genre templates.
-- ADR 0009: game code is Rust compiled by rustc. Our template games keep to
-  a value-semantics subset (borrows only as parameters, no lifetimes,
-  handles for sharing); people's projects are regular Rust, with no subset
-  imposed. Whether to interpret it in development is undecided. A project
-  with code is a Rust project: `Cargo.toml` in its folder, code in `src/`.
-  Play builds and runs it, asking once per folder (its 2026-12-27 addendum).
-- ADR 0010 (proposed): render policies (live vector, cached, baked, bitmap),
-  render layers, named channels and channel layers, materials, lighting and a
-  final remapping pass, and text.
-- ADR 0011 (proposed): art with relief: draw flat, sculpt depth as a height
-  field, paint materials; no 3D models. Its editing
-  decisions (2026-12-10 and 2026-12-18: separate shapes combined on request,
-  paths in groups as storage, channel layers) steer the editor work.
-- ADR 0012: audio. WAV, Opus, and Vorbis files; synths (sound as math)
-  baked at load; sequences whose tempo follows a clock. Sounds are named
-  project data; `step` emits one-shots as events, and music is world state.
-  Our own mixer on cpal, in the player only.
-- ADR 0013 (proposed): the authoring graph is compiled at publish into a
-  runtime graph: identity opt-in, static subtrees fold, features expand.
-  Games never get renderer APIs for performance.
-- ADR 0014: split licensing (`MIT OR Apache-2.0` for runtime crates, games,
-  samples, and test tooling; `GPL-3.0-only` for editor crates
-  `backstage_tools`, `backstage_stage`, `backstage_svg`) and a path-scoped
-  inbound CLA (Harmony's HA-CLA-I, verbatim) for editor contributions only.
+`docs/README.md` sums up each ADR in a few lines; start there to find the
+one you need. ADRs 0010, 0011, and 0013 are still proposed.
 
 ## Environment
 - **Dev host:** Bazzite (immutable Fedora 45), KDE on Wayland, AMD RX 6800.
@@ -69,54 +31,21 @@ changing anything architectural.
   4.24 now; either can move first).
   Keep gtk4-rs's `v4_14` feature; don't raise it without revisiting
   `docs/dev-setup.md`.
-- **Keeping system packages & CI in sync:** when adding or bumping a crate that
-  needs system libraries or external tools, or moving to a new Fedora release,
-  update all matching places in the same PR (`dependency_boundaries.rs` checks
-  the Fedora release, `gvsbuild` version, `wasm-bindgen` CLI version, and the
-  `wasm32` crate list automatically):
-  - **Linux CI packages & Fedora release:** `.github/ci-container/install.sh`
-    and `.github/ci-container/Dockerfile` (`ci.yml` hash-tags and rebuilds the
-    GHCR image automatically when either file or `rust-toolchain.toml` changes,
-    and derives its `rust-cache` key from `FROM fedora:<N>`).
-  - **Local dev setup:** `docs/dev-setup.md` (Homebrew formulas on Linux/macOS,
-    `gvsbuild` version on Windows, `wasm-bindgen-cli` version) and `AGENTS.md`.
-  - **macOS & Windows CI / bundling:** `.github/workflows/macos.yml`,
-    `.github/workflows/windows.yml` (`gvsbuild==...` and `GTK_CACHE_KEY`), and
-    `scripts/bundle-windows.ps1`.
+- **Adding or bumping a crate that needs system libraries or tools, or moving
+  to a new Fedora release:** update CI, the docs, and the bundles in the same PR.
+  The places are in `docs/dev-setup.md#keeping-system-packages-and-ci-in-sync`.
 
 ## Commands
 ```sh
 scripts/check.sh                                   # everything CI runs; must pass before committing
 scripts/check.sh lint|test|smoke                   # one part of it (CI runs the three in parallel)
 scripts/check.sh random                            # the random tests with many more cases (about 10 minutes; CI runs it weekly)
-scripts/kani.sh [--install]                        # prove the time and rate maths for every input (about a minute; CI runs it weekly; needs Kani)
-scripts/fuzz.sh [target] [seconds]                 # fuzz the loaders (about 30 minutes; CI runs it weekly; needs cargo-fuzz)
 cargo run -p backstage_tools [-- project.bs2d]     # editor (builds, then starts, backstage_stage and backstage_player)
 cargo run -p backstage_player -- samples/bounce.bs2m      # a movie, or a project folder
-cargo run -p backstage_player -- samples/scenes.bs2d --input-log   # the director: Enter or click starts; back after 10 s
-cargo run -p backstage_player -- samples/lit.bs2d          # lighting: glowing balls, relief, bloom, glass panes (also opens in the editor)
-cargo run -p backstage_player -- samples/remade.bs2d       # the game's paddle and stone brick, remade in the editor
-scripts/build-web.sh player [out-dir] [--movie samples/bounce.bs2m]  # generic .bs2m WebGPU web player bundle
-scripts/build-web.sh game brick_breaker [out-dir]                    # static WebGPU web bundle for a Rust game crate
-powershell -ExecutionPolicy Bypass -File scripts/bundle-windows.ps1  # Windows x64 editor + stage + player bundle (target/windows/editor)
-(cd samples/brick_breaker.bs2d && cargo run)              # the brick breaker as a project with code (its own workspace; also Play in the editor)
-cargo run -p brick_breaker                                # the M6 template game (arrows or pointer; Enter/Up launches)
-BACKSTAGE_BLESS=1 cargo test -p brick_breaker checked_in  # rewrite samples/brick_breaker.bs2d from its code
-cargo run -p brick_breaker -- --record out.ron             # record play as an input log (also --replay in.ron)
-cargo run -p brick_breaker --example autopilot -- clear games/brick_breaker/tests/replays/clear.ron   # or lose
-BACKSTAGE_BLESS=1 cargo test -p brick_breaker --test replay --test replay_frames   # re-bless replay expectations and frames (look first)
-cargo run -p backstage_core --example scene_dump -- samples/bounce.bs2d 0.5s [--crossfade squash@1s/0.2s]
-BACKSTAGE_BLESS=1 cargo test -p backstage_render --test golden        # re-bless golden images
-BACKSTAGE_BLESS=1 cargo test -p backstage_svg --test render brick_golden   # re-bless the SVG import golden (BACKSTAGE_SVG_KEEP=1 keeps ours and resvg's images)
-BACKSTAGE_BLESS=1 cargo test -p backstage_core sample_matches        # re-bless the sample projects and movie
-BACKSTAGE_BLESS=1 cargo test -p backstage_audio --test golden         # re-bless golden audio (listen first)
-OPUS_TESTVECTORS_DIR=<unpacked RFC 8251 vectors> cargo test -p backstage_audio --lib rfc8251 -- --ignored   # Opus conformance (CI runs it)
-cargo test -p backstage_stage --test stage_protocol -- --ignored --nocapture latency
-cargo run --release -p backstage_core --example world_bench -- 500   # evaluate over ~1,500 world instances
-cargo run --release -p backstage_render --example lit_vectors    # ADR 0010's experiment; also --shot out.png, --bench N
-cargo run --release -p backstage_render --example lit_vectors -- --scene character    # with a matching normal map; also --export-normals out.png, --normals in.png
-# lit_vectors keys: I stats overlay (FPS, CPU/GPU ms per pass, memory), P vsync; --low-power picks the integrated GPU
 ```
+The rest are in `docs/commands.md`: samples, recording and replaying play, web and
+Windows bundles, proofs, fuzzing, benchmarks, and re-blessing goldens,
+samples, and replays (`BACKSTAGE_BLESS=1`; look first).
 - `BACKSTAGE_WGPU_FALLBACK=1` forces the software renderer (lavapipe on Linux,
   DX12 WARP on Windows); macOS ignores it because Metal has no software
   adapter. `BACKSTAGE_AUDIO=off`
@@ -195,23 +124,8 @@ What the runtime does is in the specs: [game runtime](docs/specs/game-runtime.md
 - **Collision** (`backstage_core::collide`): resolve motion by sweeping,
   moving to the hit, and sweeping the rest, a bounded number of times a
   tick, never by substeps. Keep it to `+ - * /` and `sqrt`.
-- **Games live in `games/`**, one crate each: a library (code and a project
-  built in code) plus a binary calling `backstage_player::run_project`
-  (`run_web` on `wasm32`). Nothing depends on a game. Their tests run
-  `backstage_script::subset` over `src/`, so game code keeps to the subset.
-  The brick breaker's code is in `samples/brick_breaker.bs2d/src/`, the only
-  copy, since that's a complete project that builds from a copy anywhere: it
-  depends on nothing else here, and is a workspace of its own, and names
-  the engine by GitHub's `main` (`.cargo/config.toml` patches in this
-  checkout's). `games/brick_breaker` draws its
-  art and holds its tests.
-- `games/starter` isn't a template: it's the code File → Add Game Code copies
-  into a project (`backstage_tools/src/starter.rs`), kept as a crate so it's
-  compiled and tested. Everything in its `src/` ends up in people's games, and
-  `guide.md` as their `AGENTS.md`: a new or changed `Cx` method goes in it
-  (`tests/guide.rs` checks, and holds its examples).
-- Templates are original games in each genre (our own names, art, and
-  levels), not copies of existing games.
+- **Before changing a game,** `samples/brick_breaker.bs2d`, or a `Cx` method,
+  read `games/AGENTS.md`.
 
 ## Model conventions (ADR 0003)
 - **Time is `Time` in flicks, never frames.** A 2 s tween takes 2 s at any
@@ -263,21 +177,9 @@ What the runtime does is in the specs: [game runtime](docs/specs/game-runtime.md
   whole projects), lookups before any change, and a case in the
   random-edit proptest picker (`backstage_edit/src/test_util.rs`).
 
-## Editor panels (M3; roles in `docs/specs/editor-panels.md`)
-- The timeline holds the outliner (`layers.rs`, a child component of
-  `timeline.rs`); there's no Layers panel. The Library lists production
-  items (compositions, materials, bitmaps, fonts, sounds), and Imports
-  (`imports.rs`) the files behind them. Put new UI in one of these roles
-  before adding a panel.
-- Each panel is a relm4 component in `backstage_tools` with a **pure model
-  built from the project** (unit-tested without GTK) and a thin GTK part.
-  The app rebuilds every model in `refresh_panels()` after each commit,
-  selection change, or document swap.
-- Panel edits go through pure helpers that return `Option<Entry>`, with
-  `None` when nothing would change, so refreshing widgets never submits an
-  edit (`properties::settings_edit`, `layers::flags_edit`, …).
-- Panels work on the **edited composition** (the end of the breadcrumb,
-  `App::edited()`), never on `project.home()` directly.
+## Editor panels
+Read `crates/backstage_tools/AGENTS.md` before changing the editor's panels:
+their roles, pure models, and how they submit edits.
 
 ## How we work
 - **Prefer adding a capability** (a format, an option) to making authors
