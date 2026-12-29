@@ -12,7 +12,7 @@ use std::process::Command;
 use std::time::Duration;
 
 /// A copy of the brick breaker sample outside this repository is a whole
-/// project: it builds, and what's published from it plays with the copy gone.
+/// project, even in the folder of another Rust project: it builds, and what's published from it plays with the copy gone.
 /// The editor's own part is `ui_smoke.rs`'s
 /// `a_published_game_runs_without_its_project`.
 /// Here the build is Play's, which shares the tests' build folder, since a
@@ -32,7 +32,10 @@ fn a_copy_of_the_brick_breaker_publishes() {
     // The copy as it is, but with this checkout's engine for GitHub's, and
     // the crates it's tested with. Cargo reads the folders above a project's.
     let manifest = std::fs::read_to_string(copy.join("Cargo.toml")).unwrap();
-    assert!(!manifest.contains("path =") && !manifest.contains("workspace"), "tied to this repository");
+    assert!(
+        !manifest.contains("path =") && !manifest.contains("workspace = true"),
+        "tied to this repository"
+    );
     let patch = |name: &str| format!("{name} = {{ path = {:?} }}\n", repo.join("crates").join(name));
     let config = format!(
         "[patch.{:?}]\n{}{}",
@@ -40,6 +43,7 @@ fn a_copy_of_the_brick_breaker_publishes() {
         patch("backstage_core"),
         patch("backstage_player")
     );
+    std::fs::write(state.join("Cargo.toml"), "[workspace]\n").unwrap();
     std::fs::create_dir(state.join(".cargo")).unwrap();
     std::fs::write(state.join(".cargo/config.toml"), config).unwrap();
     std::fs::copy(repo.join("Cargo.lock"), copy.join("Cargo.lock")).unwrap();

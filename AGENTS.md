@@ -99,7 +99,7 @@ cargo run -p backstage_player -- samples/remade.bs2d       # the game's paddle a
 scripts/build-web.sh player [out-dir] [--movie samples/bounce.bs2m]  # generic .bs2m WebGPU web player bundle
 scripts/build-web.sh game brick_breaker [out-dir]                    # static WebGPU web bundle for a Rust game crate
 powershell -ExecutionPolicy Bypass -File scripts/bundle-windows.ps1  # Windows x64 editor + stage + player bundle (target/windows/editor)
-cargo run -p brick_breaker_project                        # the brick breaker as a project with code (samples/brick_breaker.bs2d; also Play in the editor)
+(cd samples/brick_breaker.bs2d && cargo run)              # the brick breaker as a project with code (its own workspace; also Play in the editor)
 cargo run -p brick_breaker                                # the M6 template game (arrows or pointer; Enter/Up launches)
 BACKSTAGE_BLESS=1 cargo test -p brick_breaker checked_in  # rewrite samples/brick_breaker.bs2d from its code
 cargo run -p brick_breaker -- --record out.ron             # record play as an input log (also --replay in.ron)
@@ -201,8 +201,9 @@ What the runtime does is in the specs: [game runtime](docs/specs/game-runtime.md
   `backstage_script::subset` over `src/`, so game code keeps to the subset.
   The brick breaker's code is in `samples/brick_breaker.bs2d/src/`, the only
   copy, since that's a complete project that builds from a copy anywhere: it
-  depends on nothing else here, and names the engine by GitHub's `main` (the
-  root `Cargo.toml` patches in this checkout's). `games/brick_breaker` draws its
+  depends on nothing else here, and is a workspace of its own, and names
+  the engine by GitHub's `main` (`.cargo/config.toml` patches in this
+  checkout's). `games/brick_breaker` draws its
   art and holds its tests.
 - `games/starter` isn't a template: it's the code File → Add Game Code copies
   into a project (`backstage_tools/src/starter.rs`), kept as a crate so it's
