@@ -11,6 +11,7 @@ description = "The brick breaker template: M6's game, as a plain Rust crate in t
 anyhow.workspace = true
 backstage_core.workspace = true
 backstage_player.workspace = true
+brick_breaker_project.workspace = true
 serde.workspace = true
 
 [dev-dependencies]

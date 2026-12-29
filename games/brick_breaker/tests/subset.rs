@@ -17,8 +17,11 @@ fn sources(dir: &Path, found: &mut Vec<PathBuf>) {
 #[test]
 fn the_game_code_keeps_to_the_subset() {
     let mut files = Vec::new();
-    sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
-    assert!(files.len() >= 3, "lib, main, and project: {files:?}");
+    for dir in ["src", "../../samples/brick_breaker.bs2d/src"] {
+        let before = files.len();
+        sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join(dir), &mut files);
+        assert!(files.len() >= before + 3, "{dir}: {files:?}");
+    }
     let mut report = String::new();
     for file in &files {
         let source = std::fs::read_to_string(file).unwrap();

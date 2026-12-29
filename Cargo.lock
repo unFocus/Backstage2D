@@ -409,6 +409,7 @@ dependencies = [
  "backstage_player",
  "backstage_render",
  "backstage_script",
+ "brick_breaker_project",
  "ron",
  "serde",
 ]
@@ -418,8 +419,9 @@ name = "brick_breaker_project"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "backstage_core",
  "backstage_player",
- "brick_breaker",
+ "serde",
 ]
 
 [[package]]

@@ -5,8 +5,8 @@ use backstage_core::input::Key;
 use backstage_core::{
     Handle, InputEvent, InputFrame, InputState, Project, Property, Value, Vec2, World, game, step,
 };
-use brick_breaker::project::Power;
 use brick_breaker::project::layout::*;
+use brick_breaker::project::{Power, brick_comp};
 use brick_breaker::*;
 
 /// A game in progress, and the input that drives it.
@@ -107,7 +107,7 @@ fn breaking(s: &Session, handle: Handle) -> bool {
 
 /// Plays the clips out: ticks past every break, so broken bricks are hidden.
 fn after_breaks(s: &mut Session) {
-    let ticks = project::bricks::BREAK_LENGTH.flicks() / s.project.tick().flicks();
+    let ticks = project::BREAK_LENGTH.flicks() / s.project.tick().flicks();
     s.ticks(ticks as u32);
     assert!(s.game.breaking.is_empty());
 }
@@ -339,7 +339,7 @@ fn a_hit_stop_on_the_play_clock_freezes_the_field() {
     let mut s = in_flight(Vec2::new(STAGE_W / 2.0, 200.0), Vec2::new(0.0, -300.0));
     s.ticks(2);
     let three_ticks = backstage_core::Time::from_flicks(s.project.tick().flicks() * 3);
-    assert!(s.world.hit_stop(project::PLAY_CLOCK.1, three_ticks));
+    assert!(s.world.hit_stop(project::PLAY_CLOCK_ID, three_ticks));
     // Game code sees it a tick later (it reads the clock's last advance).
     s.ticks(1);
     let (ball, paddle) = (s.game.ball, s.game.paddle_x);
@@ -452,7 +452,7 @@ fn text_shown(s: &Session, comp: backstage_core::CompId, name: &str) -> String {
 
 /// The string the level's `score` shows.
 fn score_shown(s: &Session) -> String {
-    text_shown(s, project::level_info(s.game.level).comp, "score")
+    text_shown(s, project::look(s.game.level).comp, "score")
 }
 
 /// A game in play with the column under brick `(row, column)` cleared, so
@@ -479,7 +479,7 @@ fn brick_at(s: &Session, row: usize, column: usize) -> Option<Brick> {
 
 /// Whether brick `handle` shows its crack `n`.
 fn cracked(s: &Session, handle: Handle, kind: project::Kind, n: u32) -> bool {
-    let comp = &s.project.compositions[&kind.comp(0)];
+    let comp = &s.project.compositions[&brick_comp(kind, 0)];
     let node = comp.node_named(&format!("crack {n}")).unwrap();
     s.world.node_override(handle, node, Property::Visible) == Some(Value::Bool(true))
 }
@@ -692,7 +692,7 @@ fn every_sound_the_game_plays_is_in_the_project_and_bakes() {
 #[test]
 fn the_theme_plays_from_the_start_across_scenes() {
     let mut s = Session::new();
-    let theme = project::THEME.1;
+    let theme = project::THEME_ID;
     let playing = |s: &Session| s.world.music().values().filter(|m| m.sound == theme).count();
     assert_eq!(playing(&s), 1, "started with the game, on the title");
     assert!(s.game.music.is_some());
@@ -708,7 +708,7 @@ fn the_theme_is_a_song_that_bakes() {
     let project = project();
     let (bank, problems) = backstage_audio::Bank::load(&project, &asset_files());
     assert!(problems.is_empty(), "{problems:?}");
-    let song = bank.sound(project::THEME.1).unwrap().song.as_ref().expect("a song");
+    let song = bank.sound(project::THEME_ID).unwrap().song.as_ref().expect("a song");
     assert_eq!(song.length, 32.0, "eight bars of four");
     assert_eq!((song.clips.len(), song.onsets.len()), (32, 184), "distinct notes baked, and notes");
 }
@@ -814,7 +814,7 @@ fn each_tech_brick_is_a_light_that_goes_out_when_it_breaks() {
 /// What brick `handle` draws now, by node name: its colour multiply and
 /// opacity.
 fn drawn(s: &Session, handle: Handle, kind: project::Kind) -> Vec<(String, f32, f32)> {
-    let comp = &s.project.compositions[&kind.comp(0)];
+    let comp = &s.project.compositions[&brick_comp(kind, 0)];
     let shown = s.world.looking_ahead(&s.project, backstage_core::Time::ZERO);
     let now = backstage_core::Time::from_flicks(s.project.tick().flicks() * s.world.ticks() as i64);
     let scene = backstage_core::evaluate(&s.project, &shown, now);
@@ -828,7 +828,8 @@ fn drawn(s: &Session, handle: Handle, kind: project::Kind) -> Vec<(String, f32, 
 
 #[test]
 fn a_broken_brick_plays_its_break_then_hides() {
-    use project::bricks::{BREAK_LENGTH, FLASH, break_clip};
+    use project::BREAK_LENGTH;
+    use project::bricks::{FLASH, break_clip};
     let (row, column) = (ROWS - 1, 3);
     let under = brick_box(row, column);
     let mut s = in_flight(Vec2::new(under.center().x, under.max.y + 40.0), Vec2::new(0.0, -300.0));
@@ -838,7 +839,7 @@ fn a_broken_brick_plays_its_break_then_hides() {
     let kind = project::level_kinds(0).into_iter().find(|&(r, c, _)| (r, c) == (row, column)).unwrap().2;
     let instance = s.world.get(gone).unwrap();
     let playing = instance.mixer.as_ref().and_then(|m| m.layers.last()).map(|l| l.animation);
-    assert_eq!(playing, Some(break_clip(kind.comp(0))), "it plays its break");
+    assert_eq!(playing, Some(break_clip(brick_comp(kind, 0))), "it plays its break");
     assert!(!hidden(&s, gone), "and still shows");
 
     // It flashes: the whole brick drawn brighter than white.

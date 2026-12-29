@@ -590,10 +590,11 @@ its milestone or "Later".
   opens it in Terminal, and without a signature Gatekeeper blocks a
   downloaded one. Done: Publish makes an `.app` there, with an icon, and the
   docs say what signing it takes.
-- **The brick breaker sample doesn't build from a copy** (noted 2026-12-28;
-  `samples/brick_breaker.bs2d/Cargo.toml`): it names the engine and
-  `games/brick_breaker` by paths inside the repository. Done: it names the
-  engine as "Add game code"'s starter does, with one copy of the game's code.
+- **Nothing checks that the brick breaker sample builds with the engine it
+  names** (noted 2026-12-29; `samples/brick_breaker.bs2d/Cargo.toml`): our
+  builds and tests patch in the checkout's engine, so if the sample's code
+  comes to need a newer one, only a copy elsewhere fails. Done: the weekly
+  CI builds a copy as it is, from GitHub.
 - **An imported file nothing uses can't be removed** (noted 2026-12-27,
   `backstage_tools/src/imports.rs`): deleting an imported composition leaves
   its SVG in Imports as "unused". Done: Delete there removes a file nothing
@@ -887,6 +888,8 @@ to run game code. In order, each planned on its own:
     Rust, with no subset imposed.
   - [x] **Publish makes a game that runs,** on the platform it was
     published on: a folder with the program and its movie.
+  - [x] **The brick breaker is a complete project,** with its code: a copy of
+    `samples/brick_breaker.bs2d` opens, plays, and publishes anywhere.
 - [ ] **Text and fonts:** import a font, place text, and edit its words,
   font, size, weight, colour, and alignment.
 - [ ] **The rest of the game's data:** new scenes and their transitions,

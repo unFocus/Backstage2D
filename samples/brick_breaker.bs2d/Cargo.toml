@@ -1,15 +1,16 @@
-# The sample's game code: a thin crate over `games/brick_breaker`, where the
-# game and its tests live, so there's one copy of it. The paths only work
-# inside this repository: a copy saved elsewhere opens, but doesn't build.
+# The brick breaker: a complete project with game code. A copy of this folder
+# opens, plays, and publishes anywhere there's Rust.
 [package]
 name = "brick_breaker_project"
-version.workspace = true
-edition.workspace = true
+version = "0.1.0"
+edition = "2024"
 license = "MIT OR Apache-2.0"
-publish.workspace = true
-repository.workspace = true
+publish = false
 
 [dependencies]
-anyhow.workspace = true
-backstage_player.workspace = true
-brick_breaker = { path = "../../games/brick_breaker" }
+# The engine. Both lines need the same `rev`. In the engine's own repository
+# its Cargo.toml puts the crates there in their place.
+backstage_core = { git = "https://github.com/unFocus/Backstage2D", rev = "2240984307cc29315cfae6ff6d1b28d33104449c" }
+backstage_player = { git = "https://github.com/unFocus/Backstage2D", rev = "2240984307cc29315cfae6ff6d1b28d33104449c" }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }

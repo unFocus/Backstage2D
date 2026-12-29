@@ -442,7 +442,8 @@ Game code runs in `step` and can move things.
   that is `backstage_player::run_project(game, project())`. A project path
   on the command line still wins. Nothing depends on a game, and a game
   ships the player but never the editor or the lint
-  (`dependency_boundaries.rs`).
+  (`dependency_boundaries.rs`). (Since 2026-12-29 the game code is in the
+  sample's own `src/`: ADR 0009's addendum.)
 - **The brick breaker so far:**
   - The paddle moves on keys or follows the pointer.
   - The ball rides on the paddle until `launch` (the press that started
