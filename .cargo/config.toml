@@ -1,0 +1,6 @@
+# Projects with game code name the engine on GitHub. In this repository they're
+# built with this checkout's: the brick breaker sample, and any copy of it made
+# in here. (Not in the root Cargo.toml, which they aren't part of.)
+[patch."https://github.com/unFocus/Backstage2D"]
+backstage_core = { path = "crates/backstage_core" }
+backstage_player = { path = "crates/backstage_player" }

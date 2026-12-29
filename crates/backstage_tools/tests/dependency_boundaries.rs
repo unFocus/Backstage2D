@@ -10,9 +10,11 @@ use std::sync::OnceLock;
 struct Graph {
     names: HashMap<String, String>,
     licenses: HashMap<String, Option<String>>,
+    /// Our own crates: the workspace's, and the brick breaker sample, which is
+    /// a workspace of its own.
     workspace: BTreeSet<String>,
     deps: HashMap<String, Vec<String>>,
-    /// The root file of each library and binary in the workspace, with its
+    /// The root file of each library and binary of ours, with its
     /// crate's name.
     roots: Vec<(String, std::path::PathBuf)>,
 }
@@ -27,18 +29,16 @@ impl Graph {
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let meta: Value = serde_json::from_slice(&out.stdout).unwrap();
 
-        let workspace = meta["workspace_members"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|id| id.as_str().unwrap().to_owned())
-            .collect();
+        // Only a crate from elsewhere has a source.
+        let is_ours = |p: &Value| p["source"].is_null();
+        let mut workspace = BTreeSet::new();
         let mut names = HashMap::new();
         let mut licenses = HashMap::new();
         let mut roots = Vec::new();
         for p in meta["packages"].as_array().unwrap() {
             let id = p["id"].as_str().unwrap().to_owned();
-            if meta["workspace_members"].as_array().unwrap().contains(&p["id"]) {
+            if is_ours(p) {
+                workspace.insert(id.clone());
                 for target in p["targets"].as_array().unwrap() {
                     let other = ["test", "example", "bench", "custom-build"];
                     let kinds = target["kind"].as_array().unwrap();

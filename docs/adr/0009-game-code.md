@@ -180,7 +180,9 @@ the addendum first put the manifest and the code in `scripts/`.) Rejected:
 - **The brick breaker sample is a complete project** (2026-12-29), with the
   only copy of its game code in its `src/`, so that people can copy it to
   start from. It names the engine by GitHub's `main`, and a `[patch]` in our
-  root `Cargo.toml` swaps in the checkout's crates. So the sample and the
+  `.cargo/config.toml` swaps in the checkout's crates. It's a workspace of its
+  own (`[workspace]` in its `Cargo.toml`), or a copy inside another Rust
+  project, this repository included, wouldn't build; so it isn't in ours. So the sample and the
   engine on `main` are always a pair that CI has tested together. A commit, as
   Add Game Code names, would have to be moved by hand after each engine change
   the sample needs, with no test failing until then. The cost: a copy first

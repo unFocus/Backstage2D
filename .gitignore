@@ -1,1 +1,3 @@
 /target
+# Made by building the sample here. A copy elsewhere keeps its own.
+/samples/*/Cargo.lock

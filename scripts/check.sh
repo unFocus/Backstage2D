@@ -69,6 +69,8 @@ cargo fmt --all --check
 
 step "cargo clippy"
 cargo clippy --workspace --all-targets --locked -- -D warnings
+# The sample's game code is a workspace of its own.
+cargo clippy -p brick_breaker_project --locked -- -D warnings
 
 if rustup target list --installed | grep -qx wasm32-unknown-unknown; then
     step "cargo clippy (wasm32-unknown-unknown)"
