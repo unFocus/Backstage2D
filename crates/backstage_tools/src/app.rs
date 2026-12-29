@@ -3,6 +3,8 @@
 use crate::animation_menu::AnimationAsk;
 use crate::arrange::{self, Arrange, Clipboard};
 use crate::build_view::{self, BuildStrip, Report};
+use crate::code_editor::{self, CodeEditor, Target};
+use crate::code_files::{CodeId, CodeWatch};
 use crate::context_menu::{self, Do};
 use crate::delete_key::DeleteKey;
 use crate::game_build::{self, BuildEvent, BuiltGame, GameBuilds};
@@ -248,6 +250,11 @@ pub struct App {
     player: Player,
     /// The build of the project's game code that Play is waiting for.
     builds: GameBuilds,
+    /// The project's code files, as the Library lists them.
+    code: CodeWatch,
+    /// The project the user chose to open single files of, without trusting
+    /// it, until the editor quits.
+    opened_alone: Option<PathBuf>,
     /// What it's doing, over the stage.
     build_strip: BuildStrip,
     /// The window with the last build's errors, until the next one starts.
@@ -553,6 +560,20 @@ pub enum AppMsg {
     OpenPreferences,
     /// A setting changed in the Preferences dialog.
     PreferencesChanged(Preferences),
+    /// Files of the project's code may have come, gone, or moved.
+    CodeChanged,
+    /// Open this code file in the user's code editor.
+    OpenCode(CodeId),
+    /// Whether the user trusts the project in `dir`, whose `file` they opened.
+    OpenAnswer {
+        dir: PathBuf,
+        file: PathBuf,
+        trust: bool,
+    },
+    /// The user chose what this file opens in.
+    CodeEditorChosen(CodeEditor, Target),
+    /// The code editor didn't start, and why.
+    CodeEditorFailed(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -920,6 +941,11 @@ impl SimpleComponent for App {
             supervisor: Supervisor::new(stage_binary),
             player: Player::new(player_binary),
             builds: GameBuilds::default(),
+            code: {
+                let s = sender.clone();
+                CodeWatch::new(move || s.input(AppMsg::CodeChanged))
+            },
+            opened_alone: None,
             build_strip: BuildStrip::new({
                 let s = sender.clone();
                 move || s.input(AppMsg::StopBuild)
@@ -1351,6 +1377,22 @@ impl SimpleComponent for App {
             }
             AppMsg::OpenPreferences => self.open_preferences(&sender),
             AppMsg::PreferencesChanged(next) => self.apply_preferences(next),
+            AppMsg::CodeChanged => {
+                self.sync_add_game_code();
+                if self.code.refresh() {
+                    // Only the Library: another panel's field may be in use.
+                    self.refresh_library();
+                }
+            }
+            AppMsg::OpenCode(file) => self.open_code(file, &sender),
+            AppMsg::OpenAnswer { dir, file, trust } => self.open_answer(dir, file, trust, &sender),
+            AppMsg::CodeEditorChosen(editor, target) => {
+                if let Some(next) = self.prefs.with_code_editor(Some(editor)) {
+                    self.apply_preferences(next);
+                }
+                self.open_target(target, &sender);
+            }
+            AppMsg::CodeEditorFailed(why) => self.code_editor_failed(&why, &sender),
             AppMsg::FocusMoved => {}
             AppMsg::Tick => {
                 self.fps = std::mem::take(&mut self.frames_this_second);
@@ -1731,6 +1773,7 @@ impl App {
     /// a selection whose node is gone.
     fn refresh_panels(&mut self) {
         self.sync_add_game_code();
+        self.code.show(self.document.copy().and_then(|c| c.path()));
         // With no project, the document view, the timeline's grid, and the
         // Library's + have nothing to edit.
         self.properties.widget().set_sensitive(self.document.is_open());
@@ -1801,10 +1844,17 @@ impl App {
         self.timeline.emit(TimelineMsg::SetModel(timeline));
         self.properties.emit(PropertiesMsg::SetModel(Box::new(properties)));
         self.timeline.emit(TimelineMsg::SetLayers(layers));
-        self.library.emit(LibraryMsg::SetModel(LibraryModel::build(project, comp, inspected)));
+        self.refresh_library();
         self.imports.emit(ImportsMsg::SetModel(ImportsModel::build(project, copy.assets())));
         self.show_playhead();
         self.show_crumbs();
+    }
+
+    /// Rebuilds the Library's list from the document and the code files.
+    fn refresh_library(&self) {
+        let Some((copy, comp)) = self.document.copy().zip(self.edited()) else { return };
+        let model = LibraryModel::build(copy.document().project(), comp, self.inspected);
+        self.library.emit(LibraryMsg::SetModel(model.with_code(self.code.files())));
     }
 
     /// Every group of the edited composition starts expanded.
@@ -1961,6 +2011,8 @@ impl App {
             Do::RemoveComposition(comp) => self.on_library(LibraryOutput::RemoveComposition(comp)),
             Do::NewMaterial => self.on_library(LibraryOutput::NewMaterial),
             Do::RemoveMaterial(id) => self.on_library(LibraryOutput::RemoveMaterial(id)),
+            Do::OpenCode(file) => self.on_library(LibraryOutput::OpenCode(file)),
+            Do::ShowCode(file) => self.show_code(file),
         }
     }
 
@@ -2015,6 +2067,7 @@ impl App {
                 }
                 Err(why) => self.status = why,
             },
+            LibraryOutput::OpenCode(file) => self.input.emit(AppMsg::OpenCode(file)),
             LibraryOutput::Menu(item, at) => {
                 let menu = context_menu::library_menu(
                     project,
@@ -2027,6 +2080,151 @@ impl App {
                 self.show_menu(at, &menu);
             }
         }
+    }
+
+    /// The code file `id`, by its full path, with the project's folder.
+    /// `None`, and the status says so, if it's gone.
+    fn code_file(&mut self, id: CodeId) -> Option<(PathBuf, PathBuf)> {
+        let dir = self.document.copy()?.path()?;
+        // The command line's path may be relative.
+        let dir = std::path::absolute(dir).unwrap_or_else(|_| dir.to_owned());
+        let file = self.code.files().get(id).map(|file| dir.join(&file.path)).filter(|file| file.is_file());
+        if file.is_none() {
+            self.status = "That file isn't there any more".into();
+        }
+        Some((dir, file?))
+    }
+
+    /// Opens a code file in the user's code editor, with the project's folder
+    /// if they trust it.
+    fn open_code(&mut self, id: CodeId, sender: &ComponentSender<Self>) {
+        let Some((dir, file)) = self.code_file(id) else { return };
+        if Trust::open().is_ok_and(|trust| trust.is_trusted(&dir)) {
+            self.open_target(Target { folder: Some(dir), file, line: None }, sender);
+        } else if self.opened_alone.as_ref() == Some(&dir) {
+            self.open_target(Target { folder: None, file, line: None }, sender);
+        } else {
+            self.ask_to_open(dir, file, sender);
+        }
+    }
+
+    /// Asks whether to trust the project in `dir` before opening `file` of it:
+    /// code editors look for the project around a file, and may build it.
+    fn ask_to_open(&mut self, dir: PathBuf, file: PathBuf, sender: &ComponentSender<Self>) {
+        let dialog = gtk::AlertDialog::builder()
+            .message("Do you trust this project?")
+            .detail(format!(
+                "A code editor may build the project of a file it opens, which runs the project's code, and \
+                 that can do anything your account can. Trust it only if you wrote it or trust who did. Play \
+                 then won't ask.\n\nYou can open only the file, but some code editors find the project by \
+                 themselves.\n\n{}",
+                dir.display()
+            ))
+            .buttons(["Cancel", "Only the File", "Trust and Open"])
+            .cancel_button(0)
+            .default_button(0)
+            .modal(true)
+            .build();
+        let s = sender.input_sender().clone();
+        dialog.choose(Some(&self.window), None::<&gio::Cancellable>, move |answer| {
+            if let Ok(answer @ 1..=2) = answer {
+                s.emit(AppMsg::OpenAnswer { dir, file, trust: answer == 2 });
+            }
+        });
+    }
+
+    fn open_answer(&mut self, dir: PathBuf, file: PathBuf, trust: bool, sender: &ComponentSender<Self>) {
+        if !trust {
+            self.opened_alone = Some(dir);
+            return self.open_target(Target { folder: None, file, line: None }, sender);
+        }
+        match Trust::open().and_then(|list| list.set(&dir, true)) {
+            Ok(()) => self.open_target(Target { folder: Some(dir), file, line: None }, sender),
+            Err(e) => self
+                .alert("Could not open the file", &format!("remembering that you trust this project: {e}")),
+        }
+    }
+
+    /// Opens `target`, first asking in what if the user hasn't said yet.
+    fn open_target(&mut self, target: Target, sender: &ComponentSender<Self>) {
+        let s = sender.input_sender().clone();
+        let Some(editor) = &self.prefs.code_editor else {
+            code_editor::ask(&self.window, move |editor| {
+                s.emit(AppMsg::CodeEditorChosen(editor, target.clone()));
+            });
+            return;
+        };
+        let launch = match editor.launch(&target, &code_editor::Places::here()) {
+            Ok(launch) => launch,
+            Err(why) => return self.code_editor_failed(&why, sender),
+        };
+        let Some(launch) = launch else {
+            let file = gio::File::for_path(&target.file);
+            let launcher = gtk::FileLauncher::new(Some(&file));
+            // Or a sandboxed app could only read it.
+            launcher.set_writable(true);
+            launcher.launch(Some(&self.window), None::<&gio::Cancellable>, move |opened| {
+                // Dismissed: the system asked what to open it with.
+                if let Err(e) = opened
+                    && !e.matches(gtk::DialogError::Dismissed)
+                {
+                    s.emit(AppMsg::CodeEditorFailed(e.message().to_owned()));
+                }
+            });
+            return;
+        };
+        let started = code_editor::start(&launch, move |why| {
+            // The window may have closed meanwhile.
+            let _ = s.send(AppMsg::CodeEditorFailed(why));
+        });
+        if let Err(e) = started {
+            let why = format!("{}: {e}", launch.program.display());
+            return self.code_editor_failed(&why, sender);
+        }
+        eprintln!("opened {} with {}", target.file.display(), launch.program.display());
+        let name = target.file.file_name().unwrap_or_default().to_string_lossy();
+        self.status = match target.folder {
+            Some(_) => format!("Opened {name} in your code editor"),
+            None => format!("Opened {name} alone (project not trusted)"),
+        };
+        let step = self.smoke.as_mut().and_then(SmokeTest::code_opened);
+        self.run_smoke_step(step, sender);
+    }
+
+    /// Says why the code editor didn't start, and offers to choose another.
+    fn code_editor_failed(&mut self, why: &str, sender: &ComponentSender<Self>) {
+        eprintln!("could not open the file: {why}");
+        let dialog = gtk::AlertDialog::builder()
+            .message("Could not open the file")
+            .detail(format!("{why}\n\nYou can choose another code editor in Preferences."))
+            .buttons(["Cancel", "Preferences"])
+            .cancel_button(0)
+            .default_button(1)
+            .modal(true)
+            .build();
+        let s = sender.input_sender().clone();
+        dialog.choose(Some(&self.window), None::<&gio::Cancellable>, move |answer| {
+            if matches!(answer, Ok(1)) {
+                s.emit(AppMsg::OpenPreferences);
+            }
+        });
+    }
+
+    /// Shows a code file in the system's file manager.
+    fn show_code(&mut self, id: CodeId) {
+        let Some((_, file)) = self.code_file(id) else { return };
+        let window = self.window.clone();
+        gtk::FileLauncher::new(Some(&gio::File::for_path(&file))).open_containing_folder(
+            Some(&self.window),
+            None::<&gio::Cancellable>,
+            move |shown| {
+                if let Err(e) = shown {
+                    eprintln!("showing {}: {e}", file.display());
+                    let dialog = gtk::AlertDialog::builder().message("Could not show the file").modal(true);
+                    dialog.detail(e.message()).build().show(Some(&window));
+                }
+            },
+        );
     }
 
     /// The composition that instance `node` of `comp` shows.
@@ -2819,6 +3017,8 @@ impl App {
             if from.as_deref() != Some(dir) {
                 self.stop_build();
                 self.close_build_report();
+                // The Library lists the code in the new one.
+                self.refresh_panels();
             }
             if let Some(then) = then {
                 self.proceed(then, false, sender);
@@ -3266,6 +3466,20 @@ impl App {
                 glib::timeout_add_local_once(Duration::from_millis(500), move || {
                     let gone = report.is_some_and(|w| w.upgrade().is_none());
                     s.input(AppMsg::SmokeReportGone(gone));
+                });
+            }
+            Some(SmokeStep::OpenCode) => {
+                // The code comes last in the Library.
+                let rows = self.document.copy().zip(self.edited()).map(|(copy, comp)| {
+                    let model = LibraryModel::build(copy.document().project(), comp, None);
+                    model.with_code(self.code.files()).rows.len()
+                });
+                self.library.emit(LibraryMsg::DoubleClicked(rows.unwrap_or(0).saturating_sub(1)));
+            }
+            Some(SmokeStep::ShowCode) => {
+                let s = sender.clone();
+                glib::timeout_add_local_once(Duration::from_millis(500), move || {
+                    s.input(AppMsg::SmokeShot("code", Some(SmokeStep::Pass)))
                 });
             }
             Some(SmokeStep::ShowMissingRust) => {

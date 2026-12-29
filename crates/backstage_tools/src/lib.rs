@@ -12,6 +12,8 @@ pub mod appearance;
 mod arrange;
 pub mod build_view;
 pub mod cli;
+pub mod code_editor;
+pub mod code_files;
 mod context_menu;
 pub mod delete_key;
 pub mod game_build;

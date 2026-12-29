@@ -174,7 +174,28 @@ the addendum first put the manifest and the code in `scripts/`.) Rejected:
   would then break the build, and code would mix with files that aren't
   its author's. The guide for agents is written once, and is the user's
   from then on.
+- **There's no code editor in ours** (decided 2026-12-28). The Library lists
+  the files in `src/`, and one opens in the user's own code editor, chosen
+  once and kept in the preferences. We had planned a small one, on
+  GtkSourceView, for quick changes. Against it:
+  - Whoever has game code has installed Rust, and most have an editor or a
+    coding agent too. Ours would lack rust-analyzer, so it would be the worse
+    place to write Rust, even for small changes.
+  - Code open in two editors needs answers for unsaved text and for files that
+    change underneath it, in Play, Save As, and closing. With none of ours, the
+    files on disk are simply the truth: Play builds what was last saved in the
+    code editor.
+  - It's a native library more to package on three systems.
 
-Still open:
-- What the script editor (EP-33) is built on. Leaning to GtkSourceView
-  (LGPL), once its packaging on Windows and macOS is checked.
+  The cost: changing one number means leaving the app, and someone without a
+  code editor has to get one. If the first release's proof, or people starting
+  out, get stuck on that, this is worth another look.
+- **Opening code asks for the same trust as Play.** A code editor may run a
+  project's code as soon as it opens a file of it: rust-analyzer runs build
+  scripts, as a build does. Trusting the project gives the code editor the
+  folder too, so it finds the whole crate. The other answer, only the file, is
+  for reading code to decide, and holds until the editor quits. It's no
+  guarantee, and the dialog says so: some code editors (Kate, for one) look for
+  a `Cargo.toml` above the file by themselves.
+- **The system's default app gets only kinds of files that are shown,** such
+  as `.rs` and `.toml`: Windows and macOS would run some others.

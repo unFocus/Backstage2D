@@ -6,8 +6,10 @@
 //! whether to show a Windows/KDE-style top menu bar (and plain title bar)
 //! instead of the header-bar layout, and (on macOS only, where the native OS
 //! menu bar always exposes every menu) whether to also show the header bar's
-//! hamburger menu button when the top menu bar is off.
+//! hamburger menu button when the top menu bar is off, and the code editor
+//! that game code opens in.
 
+use crate::code_editor::{CodeEditor, EditorPicker};
 use backstage_protocol::dirs::{self, Platform};
 use gtk::{gdk, glib, prelude::*};
 use serde::{Deserialize, Serialize};
@@ -36,6 +38,9 @@ pub struct Preferences {
     /// button is always shown whenever `show_menu_bar` is off.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub show_hamburger_menu: Option<bool>,
+    /// What game code opens in. Asked for when it's first needed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code_editor: Option<CodeEditor>,
 }
 
 /// Platform and desktop environment facts that determine default menu layout.
@@ -229,6 +234,11 @@ impl Preferences {
         Some(next)
     }
 
+    /// Returns a copy with `code_editor` set, or `None` if it's that already.
+    pub fn with_code_editor(&self, editor: Option<CodeEditor>) -> Option<Self> {
+        (self.code_editor != editor).then(|| Self { code_editor: editor, ..self.clone() })
+    }
+
     /// Resets all preferences to platform/desktop defaults, or `None` if
     /// already at defaults.
     pub fn reset(&self) -> Option<Self> {
@@ -243,6 +253,7 @@ pub struct PreferencesDialog {
     menu_bar_switch: gtk::Switch,
     hamburger: Option<(gtk::Box, gtk::Switch)>,
     restart_note: gtk::Label,
+    code_editor: EditorPicker,
     reset_button: gtk::Button,
     env: DesktopEnv,
     started_native_titlebar: bool,
@@ -315,6 +326,33 @@ impl PreferencesDialog {
         restart_note.set_visible(false);
         root.append(&restart_note);
 
+        let on_change: Rc<dyn Fn(Preferences)> = Rc::new(on_change);
+        let current = Rc::new(RefCell::new(initial.clone()));
+        let heading = gtk::Label::new(Some("Game Code"));
+        heading.set_halign(gtk::Align::Start);
+        heading.add_css_class("heading");
+        root.append(&heading);
+        let editor_label = gtk::Label::new(Some("Code editor"));
+        editor_label.set_hexpand(true);
+        editor_label.set_xalign(0.0);
+        editor_label.set_valign(gtk::Align::Start);
+        editor_label.set_margin_top(6);
+        let code_editor = {
+            let (current, on_change) = (current.clone(), on_change.clone());
+            EditorPicker::new(true, move |editor| {
+                let next = current.borrow().with_code_editor(editor);
+                if let Some(next) = next {
+                    *current.borrow_mut() = next.clone();
+                    on_change(next);
+                }
+            })
+        };
+        code_editor.widget().set_size_request(260, -1);
+        let editor_row = gtk::Box::new(gtk::Orientation::Horizontal, 16);
+        editor_row.append(&editor_label);
+        editor_row.append(code_editor.widget());
+        root.append(&editor_row);
+
         let footer = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         footer.set_margin_top(6);
         let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -327,9 +365,7 @@ impl PreferencesDialog {
 
         window.set_child(Some(&root));
 
-        let current = Rc::new(RefCell::new(initial.clone()));
         let syncing = Rc::new(Cell::new(false));
-        let on_change: Rc<dyn Fn(Preferences)> = Rc::new(on_change);
 
         {
             let current = current.clone();
@@ -380,6 +416,7 @@ impl PreferencesDialog {
             menu_bar_switch,
             hamburger,
             restart_note,
+            code_editor,
             reset_button,
             env,
             started_native_titlebar,
@@ -395,6 +432,8 @@ impl PreferencesDialog {
     }
 
     pub fn present(&self) {
+        // One may have been installed since.
+        self.code_editor.look(self.current.borrow().code_editor.as_ref());
         self.window.present();
     }
 
@@ -416,6 +455,7 @@ impl PreferencesDialog {
         self.restart_note.set_visible(
             resolved.needs_restart_for_titlebar(self.env.platform, self.started_native_titlebar),
         );
+        self.code_editor.set(prefs.code_editor.as_ref());
         self.reset_button.set_sensitive(!prefs.is_default());
     }
 }
@@ -506,7 +546,11 @@ mod tests {
         // Even if preferences.ron has show_hamburger_menu: Some(false),
         // Linux and Windows always show the hamburger button when the top
         // menu bar is off so menus and Preferences remain reachable.
-        let saved = Preferences { show_menu_bar: Some(false), show_hamburger_menu: Some(false) };
+        let saved = Preferences {
+            show_menu_bar: Some(false),
+            show_hamburger_menu: Some(false),
+            ..Default::default()
+        };
         for env in [LINUX_KDE, LINUX_GNOME, WINDOWS] {
             let resolved = saved.resolved(env);
             assert!(!resolved.show_menu_bar);
@@ -535,7 +579,8 @@ mod tests {
 
     #[test]
     fn toggling_menu_bar_preserves_hamburger_preference_on_macos() {
-        let prefs = Preferences { show_menu_bar: Some(false), show_hamburger_menu: Some(true) };
+        let prefs =
+            Preferences { show_menu_bar: Some(false), show_hamburger_menu: Some(true), ..Default::default() };
         let with_bar = prefs.with_menu_bar(MACOS, true).unwrap();
         assert_eq!(with_bar.show_hamburger_menu, Some(true));
         assert!(!with_bar.resolved(MACOS).hamburger_visible());
@@ -554,6 +599,10 @@ mod tests {
 
         let changed = prefs.with_menu_bar(LINUX_KDE, false).unwrap();
         assert_eq!(changed.reset(), Some(Preferences::default()));
+
+        let chosen = prefs.with_code_editor(Some(CodeEditor::System)).unwrap();
+        assert_eq!(chosen.with_code_editor(Some(CodeEditor::System)), None);
+        assert_eq!(chosen.with_code_editor(None), Some(prefs));
     }
 
     #[test]
@@ -590,7 +639,11 @@ mod tests {
         assert_eq!(Preferences::load_from(&path), Preferences::default());
 
         // Round-trip non-default values.
-        let prefs = Preferences { show_menu_bar: Some(true), show_hamburger_menu: Some(false) };
+        let prefs = Preferences {
+            show_menu_bar: Some(true),
+            show_hamburger_menu: Some(false),
+            code_editor: Some(CodeEditor::Command("ed '{file}'".into())),
+        };
         prefs.save_to(&path).unwrap();
         let text = fs::read_to_string(&path).unwrap();
         assert!(!text.contains('\r'), "canonical LF line endings");

@@ -176,7 +176,7 @@ fn built_game(messages: &str, target: &Path) -> Result<BuiltGame, String> {
 
 /// `RUSTUP_TOOLCHAIN` is set, with `CARGO`, when cargo started the editor:
 /// that toolchain would win over the project's own choice.
-fn use_the_projects_toolchain(command: &mut Command) {
+pub(crate) fn use_the_projects_toolchain(command: &mut Command) {
     if std::env::var_os("CARGO").is_some() {
         command.env_remove("RUSTUP_TOOLCHAIN");
     }

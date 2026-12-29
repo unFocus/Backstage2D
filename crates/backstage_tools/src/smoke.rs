@@ -28,6 +28,8 @@
 //!   in a window and are copied whole. Save As then closes the window.
 //! - `BACKSTAGE_SMOKE=norust` plays a project with game code where there's no
 //!   cargo, and passes once the editor says that it's missing.
+//! - `BACKSTAGE_SMOKE=editcode` double-clicks a code file in the Library,
+//!   and passes once the code editor from the preferences has started.
 //! - `BACKSTAGE_SMOKE=import` checks File → Import: once the startup
 //!   project has loaded, it imports the SVG at `BACKSTAGE_SMOKE_IMPORT`
 //!   (as picking it in the dialog does), checks the commit added the
@@ -247,6 +249,10 @@ pub enum SmokeStep {
     SaveAs,
     /// Wait a moment for the dialog, take a screenshot, and pass.
     ShowMissingRust,
+    /// Double-click the last code file in the Library.
+    OpenCode,
+    /// Take a screenshot, and pass.
+    ShowCode,
     /// Import the file `BACKSTAGE_SMOKE_IMPORT` names.
     Import,
     /// Check what the import's commit left: the composition, and the
@@ -318,6 +324,10 @@ enum Phase {
     NoRustStartup,
     /// Pressed Play; waiting to be told that Rust is missing.
     AwaitNoRust,
+    /// Edit code mode: waiting for the startup project to load.
+    EditCodeStartup,
+    /// Double-clicked a code file; waiting for the code editor.
+    AwaitCodeEditor,
     /// Play mode: waiting for the startup project to load.
     PlayStartup,
     /// Pressed Play; waiting for a player to start.
@@ -408,6 +418,10 @@ impl SmokeTest {
         Self { first_session: None, phase: Phase::NoRustStartup, stage_clicks: false }
     }
 
+    fn edit_code() -> Self {
+        Self { first_session: None, phase: Phase::EditCodeStartup, stage_clicks: false }
+    }
+
     fn import() -> Self {
         Self { first_session: None, phase: Phase::ImportStartup, stage_clicks: false }
     }
@@ -431,6 +445,7 @@ impl SmokeTest {
             "code" => Some(Self::code()),
             "build" => Some(Self::build()),
             "norust" => Some(Self::no_rust()),
+            "editcode" => Some(Self::edit_code()),
             "import" => Some(Self::import()),
             "fields" => Some(Self::fields()),
             "menubar" => Some(Self::menubar()),
@@ -610,6 +625,16 @@ impl SmokeTest {
         eprintln!("smoke: told that Rust is missing, passed");
         self.phase = Phase::Done;
         Some(SmokeStep::ShowMissingRust)
+    }
+
+    /// The user's code editor started.
+    pub fn code_opened(&mut self) -> Option<SmokeStep> {
+        if self.phase != Phase::AwaitCodeEditor {
+            return Some(SmokeStep::Fail(format!("a code editor started in phase {:?}", self.phase)));
+        }
+        eprintln!("smoke: the code editor started, passed");
+        self.phase = Phase::Done;
+        Some(SmokeStep::ShowCode)
     }
 
     /// The editor found unsaved edits from a crashed run.
@@ -851,8 +876,14 @@ impl SmokeTest {
                 self.phase = Phase::AwaitNoRust;
                 return Some(SmokeStep::Play);
             }
+            Phase::EditCodeStartup if fresh && !untitled => {
+                eprintln!("smoke: the startup project loaded, opening its code");
+                self.phase = Phase::AwaitCodeEditor;
+                return Some(SmokeStep::OpenCode);
+            }
             Phase::FilesStartup
             | Phase::CodeStartup
+            | Phase::EditCodeStartup
             | Phase::BuildStartup
             | Phase::NoRustStartup
             | Phase::AwaitBlank
@@ -1106,6 +1137,14 @@ mod tests {
         assert_eq!(smoke.code_added(), Some(SmokeStep::Play));
         assert_eq!(smoke.played(7, true), Some(SmokeStep::PlayAgain));
         assert!(matches!(SmokeTest::play().code_added(), Some(SmokeStep::Fail(_))), "outside code mode");
+    }
+
+    #[test]
+    fn edit_code_mode_waits_for_the_code_editor() {
+        let mut smoke = SmokeTest::edit_code();
+        assert_eq!(smoke.loaded(1, ok(0)), Some(SmokeStep::OpenCode));
+        assert_eq!(smoke.code_opened(), Some(SmokeStep::ShowCode));
+        assert!(matches!(SmokeTest::play().code_opened(), Some(SmokeStep::Fail(_))));
     }
 
     #[test]
