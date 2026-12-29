@@ -273,7 +273,7 @@ fn words(text: &str) -> Option<Vec<String>> {
 }
 
 /// `word` with `{file}`, `{line}`, and `{folder}` filled in, or `None` if it
-/// names a folder there isn't.
+/// names a folder that can't be given.
 fn filled(word: &str, target: &Target) -> Option<OsString> {
     let mut out = OsString::new();
     let mut rest = word;
@@ -298,17 +298,49 @@ fn filled(word: &str, target: &Target) -> Option<OsString> {
     Some(out)
 }
 
+/// Kinds of files that every system's default app shows. What isn't listed may
+/// be run instead: Windows starts a `.bat` or `.js`, and macOS a `.command`.
+const SHOWN: [&str; 14] =
+    ["rs", "toml", "ron", "json", "md", "txt", "csv", "tsv", "yaml", "yml", "wgsl", "glsl", "xml", "lock"];
+
+/// Whether the system may be asked to open `file`.
+fn system_shows(file: &Path) -> bool {
+    let kind = file.extension().and_then(|kind| kind.to_str());
+    kind.is_some_and(|kind| SHOWN.iter().any(|shown| kind.eq_ignore_ascii_case(shown)))
+}
+
+/// `launch`, let into `target`'s folder or file if it's a Flatpak: its sandbox
+/// may have only the home folder, or none of it.
+fn through_flatpak(launch: Launch, target: &Target) -> Launch {
+    let Some(id) = launch
+        .program
+        .file_name()
+        .filter(|_| launch.program.parent().is_some_and(|dir| dir.ends_with("flatpak/exports/bin")))
+    else {
+        return launch;
+    };
+    let path = target.folder.as_ref().unwrap_or(&target.file).to_string_lossy();
+    // A `:` would start its options.
+    let path = path.replace('\\', r"\\").replace(':', r"\:");
+    let mut args = vec!["run".into(), format!("--filesystem={path}").into(), id.to_owned()];
+    args.extend(launch.args);
+    Launch { program: "flatpak".into(), args }
+}
+
 /// The user's own command line, filled in for `target`. It's split into
 /// words here and never goes through a shell, so a file's name can't be
-/// taken for part of the command. Without `{file}`, the file goes last. An
-/// argument with `{folder}` is left out when there's none to give, and
-/// `{line}` is 1 when there's no other.
+/// taken for part of the command. Without `{file}`, the file goes last. One
+/// with `{folder}` is refused when there's none to give: what's left without
+/// it could mean something else. `{line}` is 1 when there's no other.
 fn custom_command(text: &str, target: &Target) -> Result<Launch, String> {
     let words = words(text).ok_or("The command has a quote that isn't closed.")?;
     let (program, args) =
         words.split_first().filter(|(p, _)| !p.is_empty()).ok_or("The command is empty.")?;
     let names_file = args.iter().any(|arg| arg.contains("{file}"));
-    let mut args: Vec<_> = args.iter().filter_map(|arg| filled(arg, target)).collect();
+    let args: Option<Vec<_>> = args.iter().map(|arg| filled(arg, target)).collect();
+    let mut args = args.ok_or(
+        "Your command needs the project's folder, which a code editor gets only if you trust the project.",
+    )?;
     if !names_file {
         args.push(target.file.clone().into());
     }
@@ -319,18 +351,24 @@ impl CodeEditor {
     /// What's wrong with it, if the user has to correct it.
     fn problem(&self) -> Option<String> {
         let Self::Command(text) = self else { return None };
-        let target = Target { folder: None, file: PathBuf::new(), line: None };
+        let target = Target { folder: Some(PathBuf::new()), file: PathBuf::new(), line: None };
         custom_command(text, &target).err()
     }
 
     /// The program that opens `target`: `None` if the system knows it.
     pub fn launch(&self, target: &Target, places: &Places) -> Result<Option<Launch>, String> {
         match self {
-            Self::System => Ok(None),
+            Self::System if system_shows(&target.file) => Ok(None),
+            Self::System => {
+                let name = target.file.file_name().unwrap_or_default().to_string_lossy();
+                Err(format!(
+                    "The system might run {name} rather than show it. A code editor of your own can open it."
+                ))
+            }
             Self::Command(text) => custom_command(text, target).map(Some),
             Self::App(app) => {
                 let program = app.find(places).ok_or_else(|| format!("{} wasn't found.", app.name()))?;
-                Ok(Some(Launch { program, args: app.arguments(target) }))
+                Ok(Some(through_flatpak(Launch { program, args: app.arguments(target) }, target)))
             }
         }
     }
@@ -662,7 +700,11 @@ mod tests {
         assert_eq!(launch.program, Path::new(r"C:\My Apps\ed.exe"));
         assert_eq!(launch.args, ["-n", FOLDER, FILE_12, "{other}"], "spaces in a path don't split it");
 
-        assert_eq!(run("ed --at={line} {folder} {file}", &target(false, None)).args, ["--at=1", FILE]);
+        assert_eq!(run("ed --at={line} {file}", &target(false, None)).args, ["--at=1", FILE]);
+        for needs_folder in ["ed --workdir {folder} -e vi {file}", "ed --open={folder}:{file}"] {
+            assert!(custom_command(needs_folder, &target(false, None)).is_err(), "{needs_folder}");
+            assert_eq!(CodeEditor::Command(needs_folder.into()).problem(), None, "it's fine for others");
+        }
         assert_eq!(run("ed -w", &target(true, None)).args, ["-w", FILE], "the file goes last");
         assert_eq!(run("ed ''", &target(true, None)).args, ["", FILE]);
 
@@ -673,6 +715,40 @@ mod tests {
         for bad in ["", "  ", "''", "ed '{file}"] {
             assert!(custom_command(bad, &target(true, None)).is_err(), "{bad:?}");
             assert!(CodeEditor::Command(bad.into()).problem().is_some(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_flatpak_is_let_into_what_it_opens() {
+        let program = PathBuf::from("/var/lib/flatpak/exports/bin/dev.zed.Zed");
+        let launch = |folder| {
+            let target = target(folder, None);
+            through_flatpak(Launch { program: program.clone(), args: App::Zed.arguments(&target) }, &target)
+        };
+        assert_eq!(launch(true).program, Path::new("flatpak"));
+        let whole = ["run", "--filesystem=/my games/a.bs2d", "dev.zed.Zed", FOLDER, FILE];
+        assert_eq!(launch(true).args, whole);
+        let alone = ["run", "--filesystem=/my games/a.bs2d/src/game.rs", "dev.zed.Zed", FILE];
+        assert_eq!(launch(false).args, alone);
+
+        let odd = Target { folder: None, file: "/a:ro".into(), line: None };
+        let launch = through_flatpak(Launch { program, args: vec![] }, &odd);
+        assert_eq!(launch.args[1], r"--filesystem=/a\:ro");
+        let own = Launch { program: "/usr/bin/kate".into(), args: vec![] };
+        assert_eq!(through_flatpak(own.clone(), &odd), own);
+    }
+
+    #[test]
+    fn the_system_is_never_asked_to_open_what_it_might_run() {
+        let here = places(Platform::Windows, Path::new("/nowhere"), &[]);
+        let ask = |file: &str| {
+            CodeEditor::System.launch(&Target { file: file.into(), ..target(true, None) }, &here)
+        };
+        for shown in ["game.rs", "LEVELS.JSON", "a.b.toml"] {
+            assert_eq!(ask(shown), Ok(None), "{shown}");
+        }
+        for run in ["setup.bat", "a.rs.exe", "a.js", "a.command", "setup", ".rs"] {
+            assert!(ask(run).is_err(), "{run}");
         }
     }
 

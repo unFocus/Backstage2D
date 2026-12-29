@@ -18,6 +18,10 @@ pub const FOLDER: &str = "src";
 /// How long to wait for more changes before listing the files again.
 const SETTLE: Duration = Duration::from_millis(200);
 
+/// How often to start over when folders come and go while they're listed. The
+/// changes after that are told of too.
+const WATCH_TRIES: u32 = 5;
+
 /// A code file, by a hash of its path in `src/`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CodeId(u64);
@@ -121,22 +125,29 @@ impl CodeWatch {
     pub fn show(&mut self, dir: Option<&Path>) {
         if self.project.as_deref() != dir {
             self.project = dir.map(Path::to_owned);
-            self.relist(true);
+            self.relist();
         }
     }
 
     /// Lists the files again. Returns whether they're others than before.
     pub fn refresh(&mut self) -> bool {
-        self.relist(false)
+        self.relist()
     }
 
-    fn relist(&mut self, moved: bool) -> bool {
+    fn relist(&mut self) -> bool {
         let list = |project: &Option<PathBuf>| project.as_deref().map(CodeFiles::list).unwrap_or_default();
         let mut files = list(&self.project);
-        if moved || files.folders != self.files.folders {
+        // Again even for the same folders: one may be another by the same name,
+        // which the old watch doesn't see on every system. What changed before
+        // the watch began is found by listing again, and a new folder watched.
+        for _ in 0..WATCH_TRIES {
             self.watch(&files.folders);
-            // For what changed before the watch began.
-            files = list(&self.project);
+            let now = list(&self.project);
+            let watched = now.folders == files.folders;
+            files = now;
+            if watched {
+                break;
+            }
         }
         let changed = files != self.files;
         self.files = files;

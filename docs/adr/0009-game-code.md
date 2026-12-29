@@ -190,8 +190,12 @@ the addendum first put the manifest and the code in `scripts/`.) Rejected:
   The cost: changing one number means leaving the app, and someone without a
   code editor has to get one. If the first release's proof, or people starting
   out, get stuck on that, this is worth another look.
-- **A code editor gets the project's folder only if the project is trusted**
-  for Play. With the folder, it can find the whole crate, but may also run what's
-  in it: rust-analyzer runs build scripts, as a build does. Otherwise it gets
-  the file alone. Opening a file doesn't ask for trust: reading code is how one
-  decides.
+- **Opening code asks for the same trust as Play.** A code editor may run a
+  project's code as soon as it opens a file of it: rust-analyzer runs build
+  scripts, as a build does. Trusting the project gives the code editor the
+  folder too, so it finds the whole crate. The other answer, only the file, is
+  for reading code to decide, and holds until the editor quits. It's no
+  guarantee, and the dialog says so: some code editors (Kate, for one) look for
+  a `Cargo.toml` above the file by themselves.
+- **The system's default app gets only kinds of files that are shown,** such
+  as `.rs` and `.toml`: Windows and macOS would run some others.

@@ -196,6 +196,14 @@ impl LibraryModel {
         LibraryModel { rows, editing: Some(editing), inspected }
     }
 
+    /// Whether `other` has the same rows but for the code files.
+    fn only_code_differs(&self, other: &Self) -> bool {
+        let rows = |model: &Self| -> Vec<LibraryRow> {
+            model.rows.iter().filter(|r| r.section != Section::Code).cloned().collect()
+        };
+        rows(self) == rows(other)
+    }
+
     /// With the project's code files after everything else, in their order.
     pub fn with_code(mut self, code: &CodeFiles) -> Self {
         self.rows.extend(code.files.iter().map(|file| LibraryRow {
@@ -261,6 +269,8 @@ pub struct Library {
     quiet: Rc<Cell<bool>>,
     /// The composition whose name is being edited.
     renaming: Option<CompId>,
+    /// A model with other code files, for when the renaming ends.
+    waiting: Option<LibraryModel>,
     /// The item to unselect in the next view.
     unselect: Cell<Option<Item>>,
     /// Those being removed, until they're gone.
@@ -338,6 +348,7 @@ impl SimpleComponent for Library {
             applied: Cell::default(),
             quiet: Rc::default(),
             renaming: None,
+            waiting: None,
             unselect: Cell::default(),
             removing: RefCell::default(),
         };
@@ -455,6 +466,13 @@ impl SimpleComponent for Library {
     fn update(&mut self, msg: LibraryMsg, sender: ComponentSender<Self>) {
         match msg {
             LibraryMsg::SetModel(model) => {
+                // Other programs change the code files at any time: that
+                // waits, to leave the name being typed alone.
+                self.waiting = None;
+                if self.renaming.is_some() && model.only_code_differs(&self.model) {
+                    self.waiting = Some(model);
+                    return;
+                }
                 if model.rows != self.model.rows {
                     self.renaming = None;
                 }
@@ -503,6 +521,11 @@ impl SimpleComponent for Library {
                 let item = i.and_then(|i| self.model.rows.get(i)).map(|r| r.item);
                 let _ = sender.output(LibraryOutput::Menu(item, at));
             }
+        }
+        if self.renaming.is_none()
+            && let Some(model) = self.waiting.take()
+        {
+            self.model = model;
         }
     }
 
@@ -712,6 +735,10 @@ mod tests {
         let model = without.clone().with_code(&code);
         let (before, files) = model.rows.split_at(without.rows.len());
         assert_eq!(before, without.rows);
+        assert!(model.only_code_differs(&without));
+        let mut renamed = sample::bounce();
+        renamed.compositions.get_mut(&BALL).unwrap().name = "Other".into();
+        assert!(!LibraryModel::build(&renamed, STAGE, None).only_code_differs(&model));
         let names: Vec<_> = files.iter().map(|r| (r.section.title(), r.name.as_str())).collect();
         assert_eq!(names, [("src", "main.rs"), ("src", "a/b.rs")]);
         assert_eq!(files[1].item, Item::Code(code.files[1].id));

@@ -252,6 +252,9 @@ pub struct App {
     builds: GameBuilds,
     /// The project's code files, as the Library lists them.
     code: CodeWatch,
+    /// The project the user chose to open single files of, without trusting
+    /// it, until the editor quits.
+    opened_alone: Option<PathBuf>,
     /// What it's doing, over the stage.
     build_strip: BuildStrip,
     /// The window with the last build's errors, until the next one starts.
@@ -561,6 +564,12 @@ pub enum AppMsg {
     CodeChanged,
     /// Open this code file in the user's code editor.
     OpenCode(CodeId),
+    /// Whether the user trusts the project in `dir`, whose `file` they opened.
+    OpenAnswer {
+        dir: PathBuf,
+        file: PathBuf,
+        trust: bool,
+    },
     /// The user chose what this file opens in.
     CodeEditorChosen(CodeEditor, Target),
     /// The code editor didn't start, and why.
@@ -936,6 +945,7 @@ impl SimpleComponent for App {
                 let s = sender.clone();
                 CodeWatch::new(move || s.input(AppMsg::CodeChanged))
             },
+            opened_alone: None,
             build_strip: BuildStrip::new({
                 let s = sender.clone();
                 move || s.input(AppMsg::StopBuild)
@@ -1368,13 +1378,14 @@ impl SimpleComponent for App {
             AppMsg::OpenPreferences => self.open_preferences(&sender),
             AppMsg::PreferencesChanged(next) => self.apply_preferences(next),
             AppMsg::CodeChanged => {
+                self.sync_add_game_code();
                 if self.code.refresh() {
-                    self.refresh_panels();
-                } else {
-                    self.sync_add_game_code();
+                    // Only the Library: another panel's field may be in use.
+                    self.refresh_library();
                 }
             }
             AppMsg::OpenCode(file) => self.open_code(file, &sender),
+            AppMsg::OpenAnswer { dir, file, trust } => self.open_answer(dir, file, trust, &sender),
             AppMsg::CodeEditorChosen(editor, target) => {
                 if let Some(next) = self.prefs.with_code_editor(Some(editor)) {
                     self.apply_preferences(next);
@@ -1833,11 +1844,17 @@ impl App {
         self.timeline.emit(TimelineMsg::SetModel(timeline));
         self.properties.emit(PropertiesMsg::SetModel(Box::new(properties)));
         self.timeline.emit(TimelineMsg::SetLayers(layers));
-        let library = LibraryModel::build(project, comp, inspected).with_code(self.code.files());
-        self.library.emit(LibraryMsg::SetModel(library));
+        self.refresh_library();
         self.imports.emit(ImportsMsg::SetModel(ImportsModel::build(project, copy.assets())));
         self.show_playhead();
         self.show_crumbs();
+    }
+
+    /// Rebuilds the Library's list from the document and the code files.
+    fn refresh_library(&self) {
+        let Some((copy, comp)) = self.document.copy().zip(self.edited()) else { return };
+        let model = LibraryModel::build(copy.document().project(), comp, self.inspected);
+        self.library.emit(LibraryMsg::SetModel(model.with_code(self.code.files())));
     }
 
     /// Every group of the edited composition starts expanded.
@@ -2082,8 +2099,50 @@ impl App {
     /// if they trust it.
     fn open_code(&mut self, id: CodeId, sender: &ComponentSender<Self>) {
         let Some((dir, file)) = self.code_file(id) else { return };
-        let trusted = Trust::open().is_ok_and(|trust| trust.is_trusted(&dir));
-        self.open_target(Target { folder: trusted.then_some(dir), file, line: None }, sender);
+        if Trust::open().is_ok_and(|trust| trust.is_trusted(&dir)) {
+            self.open_target(Target { folder: Some(dir), file, line: None }, sender);
+        } else if self.opened_alone.as_ref() == Some(&dir) {
+            self.open_target(Target { folder: None, file, line: None }, sender);
+        } else {
+            self.ask_to_open(dir, file, sender);
+        }
+    }
+
+    /// Asks whether to trust the project in `dir` before opening `file` of it:
+    /// code editors look for the project around a file, and may build it.
+    fn ask_to_open(&mut self, dir: PathBuf, file: PathBuf, sender: &ComponentSender<Self>) {
+        let dialog = gtk::AlertDialog::builder()
+            .message("Do you trust this project?")
+            .detail(format!(
+                "A code editor may build the project of a file it opens, which runs the project's code, and \
+                 that can do anything your account can. Trust it only if you wrote it or trust who did. Play \
+                 then won't ask.\n\nYou can open only the file, but some code editors find the project by \
+                 themselves.\n\n{}",
+                dir.display()
+            ))
+            .buttons(["Cancel", "Only the File", "Trust and Open"])
+            .cancel_button(0)
+            .default_button(0)
+            .modal(true)
+            .build();
+        let s = sender.input_sender().clone();
+        dialog.choose(Some(&self.window), None::<&gio::Cancellable>, move |answer| {
+            if let Ok(answer @ 1..=2) = answer {
+                s.emit(AppMsg::OpenAnswer { dir, file, trust: answer == 2 });
+            }
+        });
+    }
+
+    fn open_answer(&mut self, dir: PathBuf, file: PathBuf, trust: bool, sender: &ComponentSender<Self>) {
+        if !trust {
+            self.opened_alone = Some(dir);
+            return self.open_target(Target { folder: None, file, line: None }, sender);
+        }
+        match Trust::open().and_then(|list| list.set(&dir, true)) {
+            Ok(()) => self.open_target(Target { folder: Some(dir), file, line: None }, sender),
+            Err(e) => self
+                .alert("Could not open the file", &format!("remembering that you trust this project: {e}")),
+        }
     }
 
     /// Opens `target`, first asking in what if the user hasn't said yet.
@@ -2101,18 +2160,17 @@ impl App {
         };
         let Some(launch) = launch else {
             let file = gio::File::for_path(&target.file);
-            gtk::FileLauncher::new(Some(&file)).launch(
-                Some(&self.window),
-                None::<&gio::Cancellable>,
-                move |opened| {
-                    // Dismissed: the system asked what to open it with.
-                    if let Err(e) = opened
-                        && !e.matches(gtk::DialogError::Dismissed)
-                    {
-                        s.emit(AppMsg::CodeEditorFailed(e.message().to_owned()));
-                    }
-                },
-            );
+            let launcher = gtk::FileLauncher::new(Some(&file));
+            // Or a sandboxed app could only read it.
+            launcher.set_writable(true);
+            launcher.launch(Some(&self.window), None::<&gio::Cancellable>, move |opened| {
+                // Dismissed: the system asked what to open it with.
+                if let Err(e) = opened
+                    && !e.matches(gtk::DialogError::Dismissed)
+                {
+                    s.emit(AppMsg::CodeEditorFailed(e.message().to_owned()));
+                }
+            });
             return;
         };
         let started = code_editor::start(&launch, move |why| {
