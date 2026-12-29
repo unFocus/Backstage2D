@@ -28,6 +28,10 @@ jobs:
     # built for it.
     runs-on: macos-15
     timeout-minutes: 45
+    defaults:
+      run:
+        # With pipefail, which the default doesn't set.
+        shell: bash
     env:
       CARGO_TERM_COLOR: always
       BACKSTAGE_AUDIO: off
@@ -36,9 +40,6 @@ jobs:
         run: |
           brew update --quiet
           brew install gtk4 pkgconf adwaita-icon-theme librsvg
-          # Not only what was missing: the app names the source of the version
-          # of each library, which Homebrew gives for the newest.
-          brew upgrade $(brew deps --union gtk4 librsvg) gtk4 librsvg
 
       - uses: actions/checkout@v7
         with:

@@ -629,6 +629,11 @@ its milestone or "Later".
   `the_starter_builds` fails that way when `hound` isn't compiled yet. An editor
   started any other way is fine. Done: the project's own choice of toolchain is
   used for every crate.
+- **The Mac app reads Homebrew's translations of GTK** (noted 2026-12-29;
+  `scripts/bundle-macos.sh`): GTK's folder for them is built in, with no
+  setting, so on a Mac that has Homebrew's GTK its `gtk40.mo` is read. It's only
+  text, and without Homebrew GTK's own words are in English. Done: the app brings
+  the translations, and uses them.
 - **The editor's fields smoke test fails on a busy machine** (noted
   2026-12-29; `SmokeCheckField` in `backstage_tools/src/app.rs`): it checks
   each input after a fixed wait, and failed once in CI while another test was

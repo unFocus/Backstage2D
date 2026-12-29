@@ -22,11 +22,6 @@ brew=$(brew --prefix)
 for formula in gtk4 adwaita-icon-theme librsvg; do
     [[ -d "$brew/opt/$formula" ]] || fail "$formula is missing: brew install $formula"
 done
-# The notices name the source of each library, which Homebrew gives only for
-# its newest version.
-# shellcheck disable=SC2046
-outdated=$(brew outdated --formula --quiet $(brew deps --union gtk4 librsvg) gtk4 librsvg adwaita-icon-theme || true)
-[[ -z "$outdated" ]] || fail "out of date: brew upgrade $(echo "$outdated" | tr '\n' ' ')"
 
 programs=(backstage_tools backstage_stage backstage_player)
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
@@ -93,6 +88,11 @@ bundle_libraries() {
         cp "$real" "$contents/Frameworks/$name"
         chmod u+w "$contents/Frameworks/$name"
         install_name_tool -id "@executable_path/../Frameworks/$name" "$contents/Frameworks/$name" 2>/dev/null
+        # Where it was built to look for others.
+        while read -r rpath; do
+            [[ -z "$rpath" ]] ||
+                install_name_tool -delete_rpath "$rpath" "$contents/Frameworks/$name" 2>/dev/null
+        done < <(otool -l "$contents/Frameworks/$name" | awk '/LC_RPATH/ { found = 1 } found && $1 == "path" { print $2; found = 0 }')
         # /opt/homebrew/Cellar/<formula>/<version>/…
         if [[ "$real" == "$brew/Cellar/"* ]]; then
             formulas+=("$(echo "${real#"$brew/Cellar/"}" | cut -d/ -f1)")
@@ -126,8 +126,11 @@ for size in 16 32 128 256 512; do
         pixels=$((size * scale))
         name="icon_${size}x$size"
         [[ $scale == 1 ]] || name+="@2x"
-        "$brew/opt/librsvg/bin/rsvg-convert" -w $pixels -h $pixels assets/icon/backstage2d.svg \
-            -o "$iconset/$name.png"
+        # Apple's grid: the shape is 824 of 1024 wide, with a clear margin.
+        shape=$((pixels * 824 / 1024 / 2 * 2))
+        margin=$(((pixels - shape) / 2))
+        "$brew/opt/librsvg/bin/rsvg-convert" -w $shape -h $shape --page-width $pixels --page-height $pixels \
+            --left $margin --top $margin assets/icon/backstage2d.svg -o "$iconset/$name.png"
     done
 done
 iconutil -c icns "$iconset" -o "$contents/Resources/Backstage2D.icns"
@@ -167,20 +170,18 @@ scripts/notices.py "$target" > "$licenses/rust-crates.txt"
     echo "Backstage2D $version. Its source: https://github.com/unFocus/Backstage2D/tree/$BACKSTAGE_ENGINE_REV"
     echo
     echo "The libraries below are Homebrew's builds, with only the paths to each other changed."
-    echo "The source of the exact version of each:"
+    echo "The source of the exact version of each (its .rb file here is Homebrew's recipe, with any patches):"
     echo
 } > "$licenses/README.txt"
 unlicensed=()
 while read -r formula; do
     folder=$(realpath "$brew/opt/$formula")
-    brew info --json=v2 "$formula" | python3 -c '
-import json, sys
-f = json.load(sys.stdin)["formulae"][0]
-installed = sys.argv[1]
-if installed.split("_")[0] != f["versions"]["stable"]:
-    sys.exit("error: {} {} is out of date: brew upgrade {}".format(f["name"], installed, f["name"]))
-print("{} {} ({}): {}".format(f["name"], installed, f["license"], f["urls"]["stable"]["url"]))
-' "$(basename "$folder")" >> "$licenses/README.txt"
+    # Homebrew keeps the recipe that it built each library with.
+    recipe="$folder/.brew/$formula.rb"
+    url=$(sed -n 's/^ *url "\([^"]*\)".*/\1/p' "$recipe" | head -1)
+    [[ -n "$url" ]] || fail "no source address in $recipe"
+    echo "$formula $(basename "$folder"): $url" >> "$licenses/README.txt"
+    cp "$recipe" "$licenses/$formula.rb"
     found=
     while read -r file; do
         cp "$file" "$licenses/$formula-$(basename "$file")"
