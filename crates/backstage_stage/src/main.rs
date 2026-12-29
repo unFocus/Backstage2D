@@ -366,7 +366,8 @@ impl Stage {
                     self.hover = None;
                     self.dirty = true;
                     if self.pointer.is_some() {
-                        let cursor = if tool.makes() { CursorKind::Crosshair } else { CursorKind::Default };
+                        let places = tool.makes() || tool == Tool::Text;
+                        let cursor = if places { CursorKind::Crosshair } else { CursorKind::Default };
                         self.set_cursor(cursor)?;
                     }
                 }
@@ -406,7 +407,11 @@ impl Stage {
                 if let Some((pressed, comp, node)) = self.entering.take()
                     && !dragged(pressed, at)
                 {
-                    self.send(&ToTools::Enter { comp, node })?;
+                    if self.is_text(comp, node) {
+                        self.edit_text(comp, node)?;
+                    } else {
+                        self.send(&ToTools::Enter { comp, node })?;
+                    }
                 }
             }
             ToStage::Menu(at) => self.open_menu(at)?,
@@ -424,7 +429,7 @@ impl Stage {
                 self.held = true;
                 // Found now, not when the double-click is reported: by then,
                 // playback may have moved something else here.
-                self.entering = self.instance_at(at).map(|(comp, node)| (at, comp, node));
+                self.entering = self.opened_at(at).map(|(comp, node)| (at, comp, node));
                 self.hover = None;
                 let Some(hit) = self.hit(at) else { return Ok(()) };
                 if self.tool == Tool::Points {
@@ -440,6 +445,9 @@ impl Stage {
                 }
                 if self.tool == Tool::Bucket {
                     return self.pour(at);
+                }
+                if self.tool == Tool::Text {
+                    return self.press_text(&hit, at);
                 }
                 if let Some(figure) = self.tool.figure() {
                     self.gesture = self.stage_to_root(hit.comp, hit.origin).map(|into_root| {
@@ -944,6 +952,36 @@ impl Stage {
         Ok(())
     }
 
+    /// A press with the Text tool (EP-35): on a text, inside groups too, has
+    /// its words edited, and anywhere else has the editor add one there, on
+    /// the grid with snapping on.
+    fn press_text(&mut self, hit: &Hit, at: PointerAt) -> Result<()> {
+        if let Some((comp, node)) = self.text_at(at) {
+            return self.edit_text(comp, node);
+        }
+        let comp = hit.comp;
+        let Some(into_root) = self.stage_to_root(comp, hit.origin) else { return Ok(()) };
+        let on_grid = hit.origin + edit::snap(hit.point - hit.origin, snap_spacing(&self.prefs));
+        let Vec2 { x, y } = into_root.transform_point2(on_grid);
+        self.send(&ToTools::AddText { comp, x, y })
+    }
+
+    /// Selects text `node` alone, and has the editor edit its words.
+    fn edit_text(&mut self, comp: CompId, node: NodeId) -> Result<()> {
+        let Some(project) = self.host.project() else { return Ok(()) };
+        if self.selection.shown(project, comp) != [node] {
+            self.selection = selection::Selection::set(comp, vec![node]);
+            self.send(&ToTools::Picked { comp, nodes: vec![node], mode: PickMode::Replace })?;
+        }
+        self.send(&ToTools::EditText { comp, node })
+    }
+
+    fn is_text(&self, comp: CompId, node: NodeId) -> bool {
+        let comp = self.host.project().and_then(|p| p.compositions.get(&comp));
+        let node = comp.and_then(|c| c.nodes.get(&node));
+        node.is_some_and(|n| matches!(n.kind, backstage_core::NodeKind::Text(_)))
+    }
+
     /// Picks as the select tool does, and starts nothing.
     fn pick_shape(&mut self, hit: &Hit, shift: bool) -> Result<()> {
         match self.pick_on_press(hit, shift) {
@@ -1022,6 +1060,7 @@ impl Stage {
         match self.tool {
             Tool::Points if self.grab_at(at).is_some() => None,
             Tool::Bucket => self.fillable_at(at).map(|(_, node, _)| node),
+            Tool::Text => self.text_at(at).map(|(_, node)| node),
             tool if tool.makes() => None,
             _ => self.hit(at).and_then(|hit| hit.node),
         }
@@ -1065,6 +1104,10 @@ impl Stage {
                 None if self.hover.is_some() => CursorKind::Pointer,
                 None => CursorKind::Default,
             });
+        }
+        if self.tool == Tool::Text {
+            let over = self.text_at(at).is_some();
+            return self.set_cursor(if over { CursorKind::Text } else { CursorKind::Crosshair });
         }
         if self.tool == Tool::Bucket {
             let paints = self.fillable_at(at).is_some();
@@ -1112,14 +1155,21 @@ impl Stage {
         Some(Hit { comp: shown.comp, node, point, per_pixel, view: framing.view, origin })
     }
 
-    /// The instance under a press at `at` that a double-click enters, inside
-    /// groups too. None with another tool, or with Shift (which toggles the
-    /// selection).
-    fn instance_at(&self, at: PointerAt) -> Option<(CompId, NodeId)> {
+    /// What a double-click pressed at `at` opens, inside groups too: an
+    /// instance to enter, or a text whose words to edit. None with another
+    /// tool, or with Shift (which toggles the selection).
+    fn opened_at(&self, at: PointerAt) -> Option<(CompId, NodeId)> {
         if self.tool != Tool::Select || at.modifiers.shift {
             return None;
         }
-        self.any_instance_at(at)
+        self.any_instance_at(at).or_else(|| self.text_at(at))
+    }
+
+    /// The text at `at`, inside groups too, with any tool.
+    fn text_at(&self, at: PointerAt) -> Option<(CompId, NodeId)> {
+        let deep = PointerAt { modifiers: Modifiers { ctrl: true, ..at.modifiers }, ..at };
+        let hit = self.hit(deep)?;
+        hit.node.filter(|n| self.is_text(hit.comp, *n)).map(|node| (hit.comp, node))
     }
 
     /// The instance at `at`, inside groups too, with any tool.

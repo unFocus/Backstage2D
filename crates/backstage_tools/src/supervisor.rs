@@ -83,6 +83,17 @@ pub enum StageEvent {
         comp: CompId,
         node: NodeId,
     },
+    /// A text is to be added: see `ToTools::AddText`.
+    AddText {
+        comp: CompId,
+        x: f32,
+        y: f32,
+    },
+    /// A text's words are to be edited: see `ToTools::EditText`.
+    EditText {
+        comp: CompId,
+        node: NodeId,
+    },
     /// The right-click menu is to open: see `ToTools::Menu`.
     Menu {
         comp: CompId,
@@ -315,6 +326,8 @@ fn run_session(
             ToTools::Points(points) => emit(StageEvent::Points(points)),
             ToTools::Pen(pen) => emit(StageEvent::Pen(pen)),
             ToTools::Enter { comp, node } => emit(StageEvent::Enter { comp, node }),
+            ToTools::AddText { comp, x, y } => emit(StageEvent::AddText { comp, x, y }),
+            ToTools::EditText { comp, node } => emit(StageEvent::EditText { comp, node }),
             ToTools::Menu { comp, x, y, instance } => emit(StageEvent::Menu { comp, x, y, instance }),
         }
     }

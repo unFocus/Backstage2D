@@ -2,9 +2,12 @@
 //! what to call it, and what its maker lets others do with it. The renderer
 //! reads fonts with the same library, so what's accepted here draws there.
 
+use backstage_core::{AssetFiles, AssetKind, Project};
 use skrifa::raw::TableProvider;
 use skrifa::raw::types::NameId;
 use skrifa::{DrawMemory, Font, PathSink, ScalerFont, Tag};
+use std::path::Path;
+use std::{fs, io};
 
 /// The files File → Import… offers and reads as fonts. The ones we can't use
 /// are here too, so that they're refused for what they are.
@@ -113,12 +116,36 @@ fn restriction(fs_type: u16) -> Option<&'static str> {
     }
 }
 
+/// The font a project without one gets with its first text (EP-35):
+/// Atkinson Hyperlegible Next, from the editor itself.
+pub const DEFAULT: &[u8] =
+    include_bytes!("../../../assets/fonts/atkinson-hyperlegible-next/AtkinsonHyperlegibleNext-wght.ttf");
+/// What its file is called in a project.
+pub const DEFAULT_FILE: &str = "AtkinsonHyperlegibleNext-wght.ttf";
+/// The licence that goes with every copy of it (the SIL Open Font License).
+const DEFAULT_LICENCE: &str = include_str!("../../../assets/fonts/atkinson-hyperlegible-next/OFL.txt");
+
+/// Puts the default font's licence beside each copy of it that `project`
+/// saved in `dir`, unless there's a file of that name.
+pub fn write_licences(project: &Project, assets: &AssetFiles, dir: &Path) -> io::Result<()> {
+    for (id, asset) in &project.assets {
+        if asset.kind != AssetKind::Font || assets.get(*id) != Some(DEFAULT) {
+            continue;
+        }
+        let stem = asset.path.file_stem().unwrap_or_default().to_string_lossy();
+        let path = dir.join(asset.path.with_file_name(format!("{stem}-OFL.txt")));
+        if !path.exists() {
+            fs::write(path, DEFAULT_LICENCE)?;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
 
-    pub const ATKINSON: &[u8] =
-        include_bytes!("../../../assets/fonts/atkinson-hyperlegible-next/AtkinsonHyperlegibleNext-wght.ttf");
+    pub use super::DEFAULT as ATKINSON;
 
     /// Where `table`'s data starts, and its length.
     fn table(font: &[u8], table: &[u8; 4]) -> (usize, usize) {

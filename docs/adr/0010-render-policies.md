@@ -195,8 +195,12 @@ settings**. Lighting settings were project-wide, so:
 - `evaluate` emits `DrawContent::Text { text, string }`, the string a
   `Cow` (borrowed from the node, owned when game code set one), so
   `evaluate`'s signature didn't change.
-- Not yet: a text tool in the editor (Properties edits a text's fields, with
-  `SetNodeKind`), several lines, and bitmap fonts.
+- In the editor, the Text tool places a text, and Properties edits its fields
+  with `SetNodeKind` (EP-35, EP-6). A project with no font gets Atkinson
+  Hyperlegible Next with its first text, in the same entry. It's a project
+  asset like any other from then on, not a built-in, and its licence is
+  saved beside it.
+- Not yet: typing on the stage, several lines, and bitmap fonts.
 
 ## Consequences
 - `Scene` items gain a policy, a layer, a material, and channel data, and the

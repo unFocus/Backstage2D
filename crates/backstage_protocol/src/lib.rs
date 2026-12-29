@@ -38,7 +38,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
 /// Bumped on any incompatible change to the messages below.
-pub const PROTOCOL_VERSION: u32 = 27;
+pub const PROTOCOL_VERSION: u32 = 28;
 
 /// Upper bound on a single control message, to reject garbage early. Big
 /// enough for a project snapshot.
@@ -237,11 +237,14 @@ pub enum Tool {
     Pen,
     /// Give the path clicked the current fill (DE-6).
     Bucket,
+    /// Put a text where the click is, or edit the words of the one there
+    /// (EP-35).
+    Text,
 }
 
 impl Tool {
     /// In the strip's order.
-    pub const ALL: [Tool; 8] = [
+    pub const ALL: [Tool; 9] = [
         Tool::Select,
         Tool::Points,
         Tool::Rectangle,
@@ -249,6 +252,7 @@ impl Tool {
         Tool::Line,
         Tool::Pen,
         Tool::Bucket,
+        Tool::Text,
         Tool::Light,
     ];
 
@@ -258,11 +262,12 @@ impl Tool {
             Tool::Rectangle => Some(Figure::Rectangle),
             Tool::Ellipse => Some(Figure::Ellipse),
             Tool::Line => Some(Figure::Line),
-            Tool::Select | Tool::Points | Tool::Pen | Tool::Bucket | Tool::Light => None,
+            Tool::Select | Tool::Points | Tool::Pen | Tool::Bucket | Tool::Text | Tool::Light => None,
         }
     }
 
-    /// A press makes something new, and never picks what's there.
+    /// A press makes something new, and never picks what's there. (A press
+    /// with the Text tool can do either.)
     pub fn makes(self) -> bool {
         matches!(self, Tool::Light | Tool::Pen) || self.figure().is_some()
     }
@@ -441,6 +446,22 @@ pub enum ToTools {
         comp: CompId,
         node: NodeId,
     },
+    /// The Text tool was pressed at (`x`, `y`) of the space of `comp`'s root,
+    /// where there's no text: the editor adds one, with its baseline starting
+    /// there, if it still edits `comp`. The stage doesn't, since the text may
+    /// bring the project its first font.
+    AddText {
+        comp: CompId,
+        x: f32,
+        y: f32,
+    },
+    /// Text `node` of `comp`, which any `Picked` before this selected, was
+    /// pressed with the Text tool, or double-clicked: the editor has its
+    /// words ready to type over.
+    EditText {
+        comp: CompId,
+        node: NodeId,
+    },
     /// Something for the status line: what drawing a shape came to (DE-7).
     /// Follows the `Committed` and `Picked` it's about, if any.
     Notice(String),
@@ -476,6 +497,8 @@ pub enum CursorKind {
     Rotate,
     /// A press places something (the light tool).
     Crosshair,
+    /// Over a text the Text tool would edit.
+    Text,
 }
 
 /// How a pick changes the selection. Shared by the stage (its mirror) and
@@ -739,6 +762,15 @@ mod tests {
                 comp: backstage_core::CompId::from_raw(comp),
                 node: NodeId::from_raw(node),
             }),
+            (any::<u64>(), -1e6f32..1e6, -1e6f32..1e6).prop_map(|(comp, x, y)| ToTools::AddText {
+                comp: backstage_core::CompId::from_raw(comp),
+                x,
+                y,
+            }),
+            any::<(u64, u64)>().prop_map(|(comp, node)| ToTools::EditText {
+                comp: backstage_core::CompId::from_raw(comp),
+                node: NodeId::from_raw(node),
+            }),
             (any::<u64>(), -1e6f32..1e6, -1e6f32..1e6, any::<Option<u64>>()).prop_map(
                 |(comp, x, y, instance)| ToTools::Menu {
                     comp: backstage_core::CompId::from_raw(comp),
@@ -759,6 +791,7 @@ mod tests {
                 Just(CursorKind::ResizeNesw),
                 Just(CursorKind::Rotate),
                 Just(CursorKind::Crosshair),
+                Just(CursorKind::Text),
             ]
             .prop_map(ToTools::Cursor),
         ]
@@ -945,6 +978,7 @@ mod tests {
             ToStage::Tool(Tool::Line),
             ToStage::Tool(Tool::Pen),
             ToStage::Tool(Tool::Bucket),
+            ToStage::Tool(Tool::Text),
             ToStage::Pen(PenAction::Finish),
             ToStage::Pen(PenAction::Close),
             ToStage::Pen(PenAction::RemoveLast),
@@ -977,6 +1011,7 @@ mod tests {
             ToTools::Cursor(CursorKind::ResizeNwse),
             ToTools::Cursor(CursorKind::Rotate),
             ToTools::Cursor(CursorKind::Crosshair),
+            ToTools::Cursor(CursorKind::Text),
             ToTools::Points(PointsState {
                 shape: true,
                 selected: 2,
@@ -987,6 +1022,8 @@ mod tests {
             }),
             ToTools::Pen(PenState { points: 3, drawable: true }),
             ToTools::Enter { comp: ids::STAGE, node: ids::FREE_BALL },
+            ToTools::AddText { comp: ids::STAGE, x: 12.0, y: 34.5 },
+            ToTools::EditText { comp: ids::STAGE, node: ids::FREE_BALL },
             ToTools::Notice("hi".into()),
             ToTools::Synced(9),
             ToTools::Menu { comp: ids::STAGE, x: 12.0, y: 34.5, instance: Some(ids::FREE_BALL) },

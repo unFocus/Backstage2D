@@ -17,9 +17,9 @@ Backstage2D editor. The code in `src/` decides what happens.
   it to be made in the editor, if the editor can.
 
 The editor can't make these yet, so `NAMES.md` lists none in a new project: more
-scenes, input actions, clocks, sounds, and text. Do without them: read keys
+scenes, input actions, clocks, and sounds. Do without them: read keys
 directly ([Input](#input)), time things with `cx.dt()`, and make a title or a
-"game over" from instances that code shows and hides. What's said of them below
+"game over" from texts and instances that code shows and hides. What's said of them below
 is for projects that have them.
 
 ## Building and running

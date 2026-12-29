@@ -104,6 +104,7 @@ fn cursor_name(cursor: CursorKind) -> &'static str {
         CursorKind::ResizeNwse => "nwse-resize",
         CursorKind::ResizeNesw => "nesw-resize",
         CursorKind::Rotate | CursorKind::Crosshair => "crosshair",
+        CursorKind::Text => "text",
     }
 }
 
@@ -324,6 +325,14 @@ pub struct App {
     /// A request that adds nodes to a composition (an import, a paste), and
     /// those nodes: selected when the stage commits it.
     pending_select: Option<(u64, CompId, Vec<NodeId>)>,
+    /// The request adding a text whose words are to be typed over then.
+    pending_words: Option<u64>,
+    /// The last text the Text tool added, and the stage's presses: a
+    /// double-click adds one, not two.
+    added_text: Option<NodeId>,
+    presses: text::Presses,
+    /// How the next new text looks: as the last one whose look was edited.
+    text_style: Option<text::TextStyle>,
     /// The keys picked on the timeline.
     picked_keys: PickedKeys,
     /// Where they'll be once the stage commits this request, which moves them.
@@ -473,6 +482,8 @@ pub enum AppMsg {
     DrawMode(DrawMode),
     /// The primary button was clicked twice on the stage.
     DoubleClick(PointerAt),
+    /// Put the cursor in the words of this text, if it's the selection.
+    EditWords(CompId, NodeId),
     /// The secondary button on the stage: its menu (EP-25).
     RightClick(PointerAt),
     /// Picked from a right-click menu.
@@ -1005,6 +1016,10 @@ impl SimpleComponent for App {
             selection: Vec::new(),
             selection_sync: SelectionSync::default(),
             pending_select: None,
+            pending_words: None,
+            added_text: None,
+            presses: text::Presses::default(),
+            text_style: None,
             picked_keys: PickedKeys::default(),
             pending_keys: None,
             pending_animation: None,
@@ -1245,7 +1260,13 @@ impl SimpleComponent for App {
             }
             // Space+click pans: the stage never saw these.
             AppMsg::DoubleClick(_) if self.space => {}
-            AppMsg::DoubleClick(at) => self.supervisor.send(&ToStage::DoubleClick(at)),
+            // On a text, the stage picks it.
+            AppMsg::DoubleClick(at) => self.send_edit(&ToStage::DoubleClick(at)),
+            AppMsg::EditWords(comp, node) => {
+                if self.edited() == Some(comp) && self.selection == [node] {
+                    self.properties.emit(PropertiesMsg::EditWords);
+                }
+            }
             // The stage picks what's there, then answers `StageEvent::Menu`.
             AppMsg::RightClick(at) => {
                 if self.document.is_open() && !self.stage_held && self.pen.points == 0 {
@@ -1564,8 +1585,9 @@ impl App {
         }
         match p {
             PointerEvent::Leave => self.pointer = None,
-            PointerEvent::Down(_) => {
+            PointerEvent::Down(at) => {
                 self.stage_held = true;
+                self.presses.press(Vec2::new(at.x, at.y), Instant::now(), double_click());
                 // A press on the stage is a pick, even on empty space with
                 // nothing selected.
                 if self.inspected.take().is_some() {
@@ -2459,6 +2481,46 @@ impl App {
         }
     }
 
+    /// Adds a text to `comp` where the Text tool was pressed (`at`, in its
+    /// root's space), selected, with its words ready to type over (EP-35).
+    fn add_text(&mut self, comp: CompId, at: Vec2) {
+        let shown = self.edited() == Some(comp);
+        // The press this answers may still be held.
+        if let Some(why) = cant_place(self.document.is_ready(), false, false, shown) {
+            self.status = why.into();
+            return;
+        }
+        // A double-click's second press, whose first added one.
+        if let Some(added) = self.added_text.filter(|_| self.presses.again()) {
+            if self.pending_words.is_some() {
+                return; // it isn't in yet, and gets the cursor when it is
+            }
+            if self.selection == [added] {
+                self.properties.emit(PropertiesMsg::EditWords);
+                return;
+            }
+        }
+        let Some(copy) = self.document.copy() else { return };
+        let node = NodeId::new();
+        let ids = (node, AssetId::new());
+        let project = copy.document().project();
+        let weights = |id| self.weights(copy, id);
+        let Some(new) = text::new_text(project, copy.assets(), (comp, at), ids, self.text_style, weights)
+        else {
+            return;
+        };
+        if new.files.as_ref().is_some_and(|files| !self.put_assets(files)) {
+            return;
+        }
+        self.submit_and_select(comp, new.command, vec![node]);
+        self.added_text = Some(node);
+        self.pending_words = self.pending_select.as_ref().map(|(request, ..)| *request);
+        self.status = match new.files {
+            Some(_) => "Added a text, and a font for it".into(),
+            None => "Added a text".into(),
+        };
+    }
+
     /// The stage section's size, in logical pixels.
     fn stage_size(&self) -> Vec2 {
         Vec2::new(self.stage_view.width() as f32, self.stage_view.height() as f32)
@@ -2506,6 +2568,7 @@ impl App {
         self.syncing = false;
         self.waiting.clear();
         self.pending_select = None;
+        self.pending_words = None;
         self.pending_keys = None;
         self.pending_animation = None;
         self.pending_enter = None;
@@ -2624,6 +2687,7 @@ impl App {
             PropertiesOutput::EditLight { node, light } => properties::light_edit(project, comp, node, light),
         };
         if let Some(entry) = entry {
+            self.text_style = text::TextStyle::edited(project, &entry).or(self.text_style);
             self.submit(entry);
         }
     }
@@ -4332,6 +4396,9 @@ impl App {
                             self.picked_keys.stepped(&before, copy.document().project());
                         }
                         self.refresh_panels();
+                        if self.pending_words.take_if(|pending| request == Some(*pending)).is_some() {
+                            self.properties.emit(PropertiesMsg::EditWords);
+                        }
                         if let Some((_, comp)) =
                             self.pending_enter.take_if(|(pending, _)| request == Some(*pending))
                         {
@@ -4354,6 +4421,7 @@ impl App {
             }
             StageEvent::Rejected { request, reason } => {
                 self.pending_select.take_if(|(pending, ..)| *pending == request);
+                self.pending_words.take_if(|pending| *pending == request);
                 self.pending_animation.take_if(|(pending, ..)| *pending == request);
                 self.pending_enter.take_if(|(pending, _)| *pending == request);
                 if self.pending_keys.take_if(|(pending, _)| *pending == request).is_some() {
@@ -4370,6 +4438,10 @@ impl App {
                     self.on_layers(LayersOutput::Enter(shown));
                 }
             }
+            StageEvent::AddText { comp, x, y } => self.add_text(comp, Vec2::new(x, y)),
+            // Once the edit the press took the focus from is in (`waits`): its
+            // refresh would drop the words' selection.
+            StageEvent::EditText { comp, node } => sender.input(AppMsg::EditWords(comp, node)),
             StageEvent::Menu { comp, x, y, instance } => {
                 if self.edited() == Some(comp) {
                     let enters = instance.and_then(|node| self.shown_by(comp, node));
@@ -4626,6 +4698,15 @@ fn point_in(project: &Project, comp: CompId, shown: Vec2, grid: Option<f32>) -> 
     grid.map_or(to, |grid| edit::snap(to, grid))
 }
 
+/// The desktop's double-click time and distance.
+fn double_click() -> (Duration, f32) {
+    let settings = gtk::Settings::default();
+    let get = |read: fn(&gtk::Settings) -> i32, or| settings.as_ref().map_or(or, read).max(0);
+    let time = get(|s| s.gtk_double_click_time(), 400);
+    let distance = get(|s| s.gtk_double_click_distance(), 5);
+    (Duration::from_millis(time as u64), distance as f32)
+}
+
 /// Whether `msg` acts on the document or the selection as they are, so that
 /// it must wait while the stage may still change them. Escape during a drag
 /// (`held`, on the stage or of keys) is for the drag.
@@ -4643,6 +4724,7 @@ fn waits(msg: &AppMsg, held: bool) -> bool {
         | AppMsg::Points(_)
         | AppMsg::Pen(_)
         | AppMsg::RightClick(_)
+        | AppMsg::EditWords(..)
         | AppMsg::Menu(_)
         | AppMsg::Place { .. }
         | AppMsg::Enter(_)
@@ -4984,6 +5066,7 @@ fn tool_status(tool: Tool) -> &'static str {
         Tool::Line => "Line: drag (Shift 45° steps, Alt centre)",
         Tool::Pen => "Pen: click or drag, Enter to finish",
         Tool::Bucket => "Bucket: click a path to fill it",
+        Tool::Text => "Text: click to add a text, or a text to edit its words",
         Tool::Light => "Light: click to place a light, or drag to set its radius",
     }
 }
@@ -5374,6 +5457,7 @@ mod tests {
         assert_eq!(cursor_name(CursorKind::Default), "default");
         assert_eq!(cursor_name(CursorKind::ResizeNwse), "nwse-resize");
         assert_eq!(cursor_name(CursorKind::Rotate), "crosshair");
+        assert_eq!(cursor_name(CursorKind::Text), "text");
         assert_eq!(cursor_name(CursorKind::Move), "move");
     }
 
@@ -5420,6 +5504,7 @@ mod tests {
             AppMsg::Undo,
             AppMsg::Redo,
             AppMsg::Nudge(1.0, 0.0),
+            AppMsg::EditWords(dropped, backstage_core::NodeId::from_raw(1)),
             delete,
             place,
         ] {

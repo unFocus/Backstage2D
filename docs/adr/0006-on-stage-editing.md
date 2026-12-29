@@ -340,3 +340,20 @@ values go (EP-11).
 - **A keyed property's rest value has no field.** It shows only when no
   animation keys the property, so a second field for each would mostly
   confuse. ◆'s tooltip says it, and its menu sets it from the playhead.
+
+## Addendum (2026-12-29): the Text tool asks the editor
+Like the Bucket, the Text tool (EP-35) has no drag to preview. Unlike every
+other tool, its press doesn't commit on the stage (protocol v28):
+
+- **The stage says what was pressed,** `AddText` with a place or `EditText`
+  with the text there, and the editor submits the new text as it does what's
+  dropped from the Library. Only the editor has what a new text needs: the
+  look of the last one edited, and the default font's bytes, which go to the
+  stage before the entry that declares them (ADR 0004).
+- **The font and the text are one entry,** so undoing a project's first text
+  leaves it as it was. The next one uses the bytes the editor still holds.
+- **The words are typed in Properties,** which gets the focus once the stage
+  has committed the text.
+- **A double-click adds one text.** Its first press adds one, and the grid may
+  put that beside the pointer, so the editor takes a second press, by the
+  desktop's double-click time and distance, for the text just added.

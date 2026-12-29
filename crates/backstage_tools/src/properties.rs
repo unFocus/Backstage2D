@@ -817,6 +817,8 @@ pub struct Properties {
     /// Only these properties' values changed, as they do on every frame of
     /// playback: the view leaves the rest of the page alone.
     values_only: Option<BTreeSet<Property>>,
+    /// The next update puts the cursor in the text's words.
+    edit_words: Cell<bool>,
 }
 
 /// A colour field's half that changed.
@@ -866,6 +868,8 @@ pub enum PropertiesMsg {
     Relief(ReliefAsk),
     /// One of a text's fields changed.
     TextEdited(TextField),
+    /// Put the cursor in the words of the text shown, to type over them.
+    EditWords,
     /// One of a light's fields changed.
     LightEdited(LightField),
     /// The animation dropdown picked this entry.
@@ -2438,6 +2442,7 @@ impl SimpleComponent for Properties {
             chosen_paint: Default::default(),
             quiet: Rc::default(),
             values_only: None,
+            edit_words: Cell::new(false),
         };
 
         let heading = gtk::Label::new(Some("Properties"));
@@ -2948,6 +2953,7 @@ impl SimpleComponent for Properties {
                 self.relief_layer = (Some(node), then);
                 let _ = sender.output(PropertiesOutput::EditRelief { node, edit });
             }
+            PropertiesMsg::EditWords => self.edit_words.set(true),
             PropertiesMsg::TextEdited(field) => {
                 if let Some(view) = shown_node(&model)
                     && !view.locked
@@ -3063,6 +3069,12 @@ impl SimpleComponent for Properties {
             }
         }
         self.quiet.set(false);
+        if self.edit_words.take()
+            && let PropertiesModel::Node(view) = &model
+            && view.text.is_some()
+        {
+            w.text.edit_words();
+        }
     }
 }
 
