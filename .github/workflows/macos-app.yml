@@ -33,7 +33,12 @@ jobs:
       BACKSTAGE_AUDIO: off
     steps:
       - name: Install system packages
-        run: brew update --quiet && brew install gtk4 pkgconf adwaita-icon-theme librsvg
+        run: |
+          brew update --quiet
+          brew install gtk4 pkgconf adwaita-icon-theme librsvg
+          # Not only what was missing: the app names the source of the version
+          # of each library, which Homebrew gives for the newest.
+          brew upgrade $(brew deps --union gtk4 librsvg) gtk4 librsvg
 
       - uses: actions/checkout@v7
         with:
@@ -66,8 +71,12 @@ jobs:
           kill $pid || true
           grep -v '^dyld' editor.log || true
           [ $alive = yes ] || { echo "::error::the editor stopped by itself"; exit 1; }
-          ! grep -E '/opt/homebrew|/usr/local/(lib|opt)' editor.log
-          ! grep -iE 'critical|schema|failed to load' editor.log
+          if grep -E '/opt/homebrew|/usr/local/(lib|opt)' editor.log; then
+            echo "::error::the editor uses files outside the app"; exit 1
+          fi
+          if grep -iE 'critical|schema|failed to load' editor.log; then
+            echo "::error::GTK is missing something"; exit 1
+          fi
 
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}

@@ -22,6 +22,11 @@ brew=$(brew --prefix)
 for formula in gtk4 adwaita-icon-theme librsvg; do
     [[ -d "$brew/opt/$formula" ]] || fail "$formula is missing: brew install $formula"
 done
+# The notices name the source of each library, which Homebrew gives only for
+# its newest version.
+# shellcheck disable=SC2046
+outdated=$(brew outdated --formula --quiet $(brew deps --union gtk4 librsvg) gtk4 librsvg adwaita-icon-theme || true)
+[[ -z "$outdated" ]] || fail "out of date: brew upgrade $(echo "$outdated" | tr '\n' ' ')"
 
 programs=(backstage_tools backstage_stage backstage_player)
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
@@ -45,11 +50,15 @@ step "building the editor, stage, and player ($version, engine $BACKSTAGE_ENGINE
 # The paths of the bundled libraries are written over Homebrew's, and may be
 # longer.
 export CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS="-C link-arg=-Wl,-headerpad_max_install_names"
-cargo build --release --locked -p backstage_tools -p backstage_stage -p backstage_player
+# Named, so that no setting of the user's puts the programs elsewhere.
+target=aarch64-apple-darwin
+target_dir=${CARGO_TARGET_DIR:-target}
+cargo build --release --locked --target "$target" --target-dir "$target_dir" \
+    -p backstage_tools -p backstage_stage -p backstage_player
 
 mkdir -p "$contents/MacOS" "$contents/Frameworks" "$contents/Resources"
 for program in "${programs[@]}"; do
-    cp "${CARGO_TARGET_DIR:-target}/release/$program" "$contents/MacOS/"
+    cp "$target_dir/$target/release/$program" "$contents/MacOS/"
 done
 
 step "bundling libraries"
@@ -153,7 +162,7 @@ licenses="$contents/Resources/licenses"
 mkdir -p "$licenses"
 cp LICENSE LICENSE-GPL-3.0 LICENSE-MIT LICENSE-APACHE "$licenses/"
 cp assets/fonts/atkinson-hyperlegible-next/OFL.txt "$licenses/Atkinson-Hyperlegible-Next-OFL.txt"
-scripts/notices.py aarch64-apple-darwin > "$licenses/rust-crates.txt"
+scripts/notices.py "$target" > "$licenses/rust-crates.txt"
 {
     echo "Backstage2D $version. Its source: https://github.com/unFocus/Backstage2D/tree/$BACKSTAGE_ENGINE_REV"
     echo
@@ -161,6 +170,7 @@ scripts/notices.py aarch64-apple-darwin > "$licenses/rust-crates.txt"
     echo "The source of the exact version of each:"
     echo
 } > "$licenses/README.txt"
+unlicensed=()
 while read -r formula; do
     folder=$(realpath "$brew/opt/$formula")
     brew info --json=v2 "$formula" | python3 -c '
@@ -171,11 +181,16 @@ if installed.split("_")[0] != f["versions"]["stable"]:
     sys.exit("error: {} {} is out of date: brew upgrade {}".format(f["name"], installed, f["name"]))
 print("{} {} ({}): {}".format(f["name"], installed, f["license"], f["urls"]["stable"]["url"]))
 ' "$(basename "$folder")" >> "$licenses/README.txt"
+    found=
     while read -r file; do
         cp "$file" "$licenses/$formula-$(basename "$file")"
-    done < <(find "$folder" -maxdepth 1 -type f \
-        \( -iname 'copying*' -o -iname 'licen[sc]e*' -o -iname 'copyright*' -o -iname 'notice*' \))
+        found=yes
+    done < <(find -L "$folder" -maxdepth 2 -type f \( -ipath "$folder/licenses/*" -o -ipath "$folder/copying*" \
+        -o -ipath "$folder/licen[sc]e*" -o -ipath "$folder/copyright*" -o -ipath "$folder/notice*" \
+        -o -ipath "$folder/*gpl*" \))
+    [[ -n "$found" ]] || unlicensed+=("$formula")
 done < <(printf '%s\n' "${formulas[@]}" | sort -u)
+[[ ${#unlicensed[@]} -eq 0 ]] || fail "no licence text found for: ${unlicensed[*]}"
 
 step "signing (ad hoc) and checking"
 for file in "$contents"/Frameworks/* "$contents"/MacOS/backstage_{stage,player}; do
