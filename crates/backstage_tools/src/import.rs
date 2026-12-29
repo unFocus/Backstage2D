@@ -56,9 +56,7 @@ pub fn import_entry(
     let extension = file.extension().and_then(|s| s.to_str()).unwrap_or("svg").to_lowercase();
 
     let name = unique(stem, |n| project.compositions.values().any(|c| c.name == n));
-    let path_for = |n: &str| PathBuf::from(SOURCES_DIR).join(format!("{n}.{extension}"));
-    let file_stem = unique(stem, |n| project.assets.values().any(|a| a.path == path_for(n)));
-    let path = path_for(&file_stem);
+    let path = free_path(project, SOURCES_DIR, stem, &extension);
 
     let svg = backstage_svg::import(bytes, &name).map_err(|e| e.to_string())?;
     let warnings = svg.warnings.clone();
@@ -117,8 +115,7 @@ pub fn font_entry(
     let file = Path::new(file_name);
     let stem = file.file_stem().and_then(|s| s.to_str()).filter(|s| !s.is_empty()).unwrap_or("font");
     let extension = file.extension().and_then(|s| s.to_str()).unwrap_or("ttf").to_lowercase();
-    let path_for = |n: &str| PathBuf::from(FONTS_DIR).join(format!("{n}.{extension}"));
-    let path = path_for(&unique(stem, |n| project.assets.values().any(|a| a.path == path_for(n))));
+    let path = free_path(project, FONTS_DIR, stem, &extension);
 
     let name = if info.name.is_empty() { stem } else { &info.name };
     let name = unique(name, |n| project.assets.values().any(|a| a.kind == AssetKind::Font && a.name == n));
@@ -131,6 +128,18 @@ pub fn font_entry(
     let mut files = AssetFiles::new();
     files.insert(id, bytes);
     Ok(FontImport { files, entry: Entry::Do(Command::AddAsset { id, asset }), name, warning })
+}
+
+/// Where in `dir` to keep a file named `stem`: under that name, but for the
+/// characters some systems' file names can't have, and a number if another
+/// asset has it. Names that differ only in case are one file on macOS and
+/// Windows.
+fn free_path(project: &Project, dir: &str, stem: &str, extension: &str) -> PathBuf {
+    let stem = stem.replace(|c: char| c.is_control() || r#"\/:*?"<>|"#.contains(c), "-");
+    let path = |n: &str| PathBuf::from(dir).join(format!("{n}.{extension}"));
+    let folded = |p: &Path| p.to_string_lossy().to_lowercase();
+    let taken = |n: &str| project.assets.values().any(|a| folded(&a.path) == folded(&path(n)));
+    path(&unique(&stem, taken))
 }
 
 /// `name`, or `name 2`, `name 3`… : the first that isn't `taken`.
@@ -249,6 +258,17 @@ mod tests {
         assert_eq!(doc.project().compositions, original.compositions, "nothing is placed");
         doc.apply(&Entry::Undo).unwrap();
         assert_eq!(*doc.project(), original);
+    }
+
+    #[test]
+    fn files_get_names_every_system_can_keep_apart() {
+        let mut project = sample::bounce();
+        let free = |p: &Project, stem: &str| free_path(p, FONTS_DIR, stem, "ttf");
+        assert_eq!(free(&project, r"Foo: Bar\Baz?"), PathBuf::from("assets/fonts/Foo- Bar-Baz-.ttf"));
+        assert!(backstage_core::project::asset_path_is_inside(&free(&project, r"C:\a")));
+        let asset = Asset { name: "Lato".into(), path: free(&project, "Lato"), kind: AssetKind::Font };
+        project.assets.insert(AssetId::from_raw(1), asset);
+        assert_eq!(free(&project, "lato"), PathBuf::from("assets/fonts/lato 2.ttf"));
     }
 
     #[test]

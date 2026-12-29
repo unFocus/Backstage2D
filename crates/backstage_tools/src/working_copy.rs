@@ -8,12 +8,13 @@
 //! `docs/adr/0004-commands-and-document-authority.md`.
 
 use crate::game_build::has_code;
+use crate::imports::human_size;
 use crate::names;
 use crate::project_code::{CodeCopy, CopyCodeError};
 use crate::recovery::{self, Recovery, RecoveryMeta};
 use backstage_core::{AssetFiles, EditorPrefs, Project, SaveError};
 use backstage_edit::{Document, Entry};
-use backstage_protocol::{AssetBytes, Snapshot, ToStage};
+use backstage_protocol::{AssetBytes, MAX_ASSET_BYTES, Snapshot, ToStage};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -38,6 +39,12 @@ pub enum PutError {
     /// An id always names the same bytes.
     #[error("asset {0} already has other bytes")]
     Conflict(backstage_core::AssetId),
+    /// More than the stage can be sent when it starts: nothing was put.
+    #[error(
+        "the file's {} are too much for this project, whose files (and any removed since it was opened) take {} of the {} it can hold",
+        human_size(*added), human_size(*held), human_size(MAX_ASSET_BYTES)
+    )]
+    TooLarge { added: usize, held: usize },
     /// The bytes *were* put, but keeping them for recovery failed. Autosave
     /// is off from here on; `message` still has to go to the stage.
     #[error("autosave failed: {error}")]
@@ -196,6 +203,12 @@ impl WorkingCopy {
     /// never carry bytes). They're kept for recovery before anything is
     /// sent, so a logged entry never names bytes a crash lost.
     pub fn put_assets(&mut self, files: &AssetFiles) -> Result<ToStage, PutError> {
+        let added: usize =
+            files.iter().filter(|(id, _)| !self.assets.contains(*id)).map(|(_, b)| b.len()).sum();
+        let held: usize = self.assets.iter().map(|(_, b)| b.len()).sum();
+        if added > 0 && held + added > MAX_ASSET_BYTES {
+            return Err(PutError::TooLarge { added, held });
+        }
         self.assets.put(files).map_err(PutError::Conflict)?;
         let message = ToStage::PutAssets(AssetBytes::of(files));
         if let Some(recovery) = &self.recovery
@@ -414,6 +427,7 @@ pub fn publish_target(picked: &Path) -> Result<PathBuf, String> {
 mod tests {
     use super::*;
     use crate::recovery::{LOG_FILE, META_FILE, read_recovery};
+    use backstage_core::AssetId;
     use backstage_core::Props;
     use backstage_core::sample::{self, ids::*};
     use backstage_edit::Command;
@@ -851,6 +865,25 @@ mod tests {
         assert_eq!(restored.assets(), &files);
         assert!(restored.document().project().assets.contains_key(&files.iter().next().unwrap().0));
         restored.discard();
+    }
+
+    #[test]
+    fn assets_past_what_a_load_can_carry_are_refused() {
+        let (mut copy, _) = with_recovery();
+        let one = |raw, len: usize| {
+            let mut files = AssetFiles::new();
+            files.insert(AssetId::from_raw(raw), vec![0u8; len]);
+            files
+        };
+        let most = one(1, MAX_ASSET_BYTES);
+        copy.put_assets(&most).unwrap();
+        copy.put_assets(&most).expect("the same bytes again add nothing");
+        let refused = copy.put_assets(&one(2, 1));
+        assert!(matches!(refused, Err(PutError::TooLarge { added: 1, held: MAX_ASSET_BYTES })));
+        assert_eq!(copy.assets(), &most, "and nothing is kept");
+        // The most it can hold still reaches a restarted stage.
+        backstage_protocol::write_message(&mut std::io::sink(), &copy.load_message()).unwrap();
+        copy.discard();
     }
 
     #[test]

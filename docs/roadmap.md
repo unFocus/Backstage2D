@@ -423,6 +423,13 @@ its milestone or "Later".
   vertices) took over 3 GB, and 941 bytes of `use` elements that double took
   860 MB (usvg stops at a million nodes). Only the editor imports SVG. Done: the
   expanded size is estimated first, and a file past a limit is refused.
+- **A project's assets must fit in one message to the stage** (noted
+  2026-12-29; `ToStage::Load`, and `Supervisor::send`, which drops the
+  error). Importing refuses what would pass `MAX_ASSET_BYTES` (48 MiB), but
+  a project opened with more, from game code or put together by hand, gets a
+  stage that never loads. Done: assets travel in as many messages as they
+  need, with no limit of their own, and a message that can't be sent is
+  reported.
 - **Playing a hostile movie isn't fuzzed** (noted 2026-12-27, `fuzz/`): the
   targets stop once a file has loaded. Bitmaps and fonts, which the renderer
   decodes, and `step` and `evaluate` over a strange but valid project, aren't

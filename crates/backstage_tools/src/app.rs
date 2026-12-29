@@ -2972,11 +2972,11 @@ impl App {
             return;
         }
         let filters = gio::ListStore::new::<gtk::FileFilter>();
-        let (svg, fonts) = (["svg", "svgz"], ["ttf", "otf"]);
+        let (svg, fonts) = (vec!["svg", "svgz"], fonts::EXTENSIONS.to_vec());
         for (name, suffixes) in [
-            ("SVG images and fonts", [svg, fonts].concat()),
-            ("SVG images", svg.to_vec()),
-            ("Fonts", fonts.to_vec()),
+            ("SVG images and fonts", [svg.clone(), fonts.clone()].concat()),
+            ("SVG images", svg),
+            ("Fonts", fonts),
         ] {
             let filter = gtk::FileFilter::new();
             filter.set_name(Some(name));
@@ -3064,7 +3064,7 @@ impl App {
                     Some(format!("Autosave failed: {error}\nEdits from now on are only in memory."));
                 self.supervisor.send(&message);
             }
-            Err(e @ PutError::Conflict(_)) => {
+            Err(e @ (PutError::Conflict(_) | PutError::TooLarge { .. })) => {
                 self.alert("Could not import", &e.to_string());
                 return false;
             }

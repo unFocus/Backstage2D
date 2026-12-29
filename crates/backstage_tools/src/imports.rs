@@ -42,7 +42,7 @@ impl ImportRow {
     }
 }
 
-fn human_size(bytes: usize) -> String {
+pub(crate) fn human_size(bytes: usize) -> String {
     match bytes {
         b if b < 1024 => format!("{b} B"),
         b if b < 1024 * 1024 => format!("{:.1} KB", b as f64 / 1024.0),
@@ -50,8 +50,9 @@ fn human_size(bytes: usize) -> String {
     }
 }
 
-/// Everything that uses `asset`, by name, in a stable order.
-fn users(project: &Project, asset: AssetId) -> Vec<String> {
+/// Everything that uses `asset`, by name, in a stable order. Two of the same
+/// name are both there.
+fn uses(project: &Project, asset: AssetId) -> Vec<String> {
     let mut users = Vec::new();
     for c in project.compositions.values() {
         if c.source == Some(asset) {
@@ -74,7 +75,6 @@ fn users(project: &Project, asset: AssetId) -> Vec<String> {
         }
     }
     users.sort();
-    users.dedup();
     users
 }
 
@@ -82,7 +82,7 @@ fn users(project: &Project, asset: AssetId) -> Vec<String> {
 /// uses it.
 pub fn remove_asset(project: &Project, id: AssetId) -> Result<Entry, String> {
     let asset = project.assets.get(&id).ok_or("That file is gone")?;
-    match users(project, id).as_slice() {
+    match uses(project, id).as_slice() {
         [] => Ok(Entry::Do(Command::RemoveAsset(id))),
         [one] => Err(format!("“{}” is used by {one}", asset.name)),
         [one, more @ ..] => Err(format!("“{}” is used by {one} and {} more", asset.name, more.len())),
@@ -107,7 +107,11 @@ impl ImportsModel {
                 kind: a.kind,
                 size: files.get(id).map(<[u8]>::len),
                 ships: a.kind.ships(),
-                used_by: users(project, id),
+                used_by: {
+                    let mut names = uses(project, id);
+                    names.dedup();
+                    names
+                },
             })
             .collect();
         rows.sort_by(|a, b| a.path.cmp(&b.path));
@@ -248,7 +252,7 @@ mod tests {
         assert!(remove_asset(&project, font).is_err());
         project.assets.insert(font, asset);
         let unused = project.clone();
-        for (n, name) in ["Score", "Title"].into_iter().enumerate() {
+        for (n, name) in ["Score", "Score"].into_iter().enumerate() {
             let id = NodeId::from_raw(0xe0 + n as u64);
             let text = Text::new("12", font, 20.0, Color::BLACK);
             let stage = project.compositions.get_mut(&STAGE).unwrap();

@@ -4,18 +4,21 @@
 
 use skrifa::raw::TableProvider;
 use skrifa::raw::types::NameId;
-use skrifa::{DrawMemory, Font, PathSink, ScalerFont};
+use skrifa::{DrawMemory, Font, PathSink, ScalerFont, Tag};
 
-/// The files File → Import… reads as fonts. The ones we can't use are here
-/// too, so that they're refused for what they are.
+/// The files File → Import… offers and reads as fonts. The ones we can't use
+/// are here too, so that they're refused for what they are.
+pub const EXTENSIONS: [&str; 6] = ["ttf", "otf", "ttc", "otc", "woff", "woff2"];
+
 pub fn is_font_file(extension: &str) -> bool {
-    ["ttf", "otf", "ttc", "otc", "woff", "woff2"].iter().any(|e| extension.eq_ignore_ascii_case(e))
+    EXTENSIONS.iter().any(|e| extension.eq_ignore_ascii_case(e))
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct FontInfo {
-    /// Its family, with its style unless that's Regular or it's a variable
-    /// font, whose weight is picked per text: "Lato", "Lato Bold".
+    /// Its family, with its style unless that's Regular: "Lato", "Lato Bold".
+    /// A font with a range of weights isn't named for one, since each text
+    /// picks its own: "Inter", "Inter Italic".
     pub name: String,
     /// What its embedding flags say of it ("may be carried only by …"), for
     /// a font that games may not be free to carry.
@@ -77,11 +80,16 @@ fn name(font: &Font) -> String {
         })
     };
     let family = get([NameId::TYPOGRAPHIC_FAMILY_NAME, NameId::FAMILY_NAME]).unwrap_or_default();
-    let style = get([NameId::TYPOGRAPHIC_SUBFAMILY_NAME, NameId::SUBFAMILY_NAME])
-        .filter(|s| font.axes().is_empty() && !s.eq_ignore_ascii_case("regular"));
-    match style {
-        Some(style) if !family.is_empty() => format!("{family} {style}"),
-        _ => family,
+    let style = get([NameId::TYPOGRAPHIC_SUBFAMILY_NAME, NameId::SUBFAMILY_NAME]).unwrap_or_default();
+    let any_weight = font.axes().get_by_tag(Tag::new(b"wght")).is_some();
+    let slanted = |word: &&str| ["italic", "oblique"].iter().any(|s| word.eq_ignore_ascii_case(s));
+    let style: Vec<&str> = match style.split_whitespace() {
+        words if any_weight => words.filter(slanted).collect(),
+        words => words.filter(|w| !w.eq_ignore_ascii_case("regular")).collect(),
+    };
+    match family {
+        family if family.is_empty() || style.is_empty() => family,
+        family => format!("{family} {}", style.join(" ")),
     }
 }
 
@@ -89,6 +97,7 @@ fn name(font: &Font) -> String {
 /// loosest holds.
 fn restriction(fs_type: u16) -> Option<&'static str> {
     match fs_type {
+        t if t & 0x200 != 0 => Some("may be carried only as pictures of its letters"),
         t if t & 0x8 != 0 => Some("may be carried only by documents, for viewing and editing"),
         t if t & 0x4 != 0 => Some("may be carried only by documents, for viewing and printing"),
         t if t & 0x2 != 0 => Some("may not be carried by anything without its maker's permission"),
@@ -125,26 +134,35 @@ pub(crate) mod tests {
         assert_eq!(info, FontInfo { name: "Atkinson Hyperlegible Next".into(), restriction: None });
     }
 
-    #[test]
-    fn a_style_is_named_only_in_a_font_with_one_weight() {
-        // Not variable any more, and its style (name 2) says Bold.
+    /// The repository's font as another: with this style, as long as
+    /// "Regular", in place of that, and, if not `variable`, with one weight.
+    fn styled(style: &str, variable: bool) -> Vec<u8> {
         let mut font = ATKINSON.to_vec();
-        let count = u16::from_be_bytes([font[4], font[5]]) as usize;
-        for record in (0..count).map(|i| 12 + 16 * i) {
-            if &font[record..record + 4] == b"fvar" {
-                font[record..record + 4].copy_from_slice(b"fvax");
-            }
-        }
-        assert_eq!(read(&font).unwrap().name, "Atkinson Hyperlegible Next", "Regular goes without saying");
-        let regular: Vec<u8> = "Regular".encode_utf16().flat_map(u16::to_be_bytes).collect();
-        let oblique: Vec<u8> = "Oblique".encode_utf16().flat_map(u16::to_be_bytes).collect();
+        let utf16 = |s: &str| s.encode_utf16().flat_map(u16::to_be_bytes).collect::<Vec<u8>>();
+        let (regular, style) = (utf16("Regular"), utf16(style));
+        assert_eq!(regular.len(), style.len());
         let (names, len) = table(&font, b"name");
         for at in names..names + len - regular.len() {
             if font[at..].starts_with(&regular) {
-                font[at..at + regular.len()].copy_from_slice(&oblique);
+                font[at..at + style.len()].copy_from_slice(&style);
             }
         }
-        assert_eq!(read(&font).unwrap().name, "Atkinson Hyperlegible Next Oblique");
+        let count = u16::from_be_bytes([font[4], font[5]]) as usize;
+        for record in (0..count).map(|i| 12 + 16 * i) {
+            if !variable && &font[record..record + 4] == b"fvar" {
+                font[record..record + 4].copy_from_slice(b"fvax");
+            }
+        }
+        font
+    }
+
+    #[test]
+    fn a_style_is_named_but_not_a_weight_each_text_picks() {
+        let name = |style, variable| read(&styled(style, variable)).unwrap().name;
+        assert_eq!(name("Regular", false), "Atkinson Hyperlegible Next", "that goes without saying");
+        assert_eq!(name("Heavier", false), "Atkinson Hyperlegible Next Heavier");
+        assert_eq!(name("Heavier", true), "Atkinson Hyperlegible Next");
+        assert_eq!(name("Oblique", true), "Atkinson Hyperlegible Next Oblique", "a file of its own");
     }
 
     #[test]
@@ -171,6 +189,7 @@ pub(crate) mod tests {
         assert!(restriction(0x2).unwrap().contains("permission"));
         assert!(restriction(0x4).unwrap().contains("printing"));
         assert!(restriction(0x8).unwrap().contains("editing"));
+        assert!(restriction(0x200).unwrap().contains("pictures"));
         assert!(restriction(0x2 | 0x8).unwrap().contains("editing"));
     }
 }
