@@ -29,6 +29,7 @@ use crate::smoke::{self, FieldInput, MenuBarStep, SmokeStep, SmokeTest};
 use crate::stage_view::StageView;
 use crate::starter::{self, Engine};
 use crate::supervisor::{StageEvent, Supervisor};
+use crate::text;
 use crate::timeline::{Playhead, Timeline, TimelineModel, TimelineMsg, TimelineOutput, pick_animation};
 use crate::tool_options::{CurrentPaint, PaintChange, ToolOptions, ToolOptionsModel, ToolOptionsOutput};
 use crate::tools::{self, ToolState, ToolStrip, ToolStripMsg, ToolStripOutput};
@@ -51,8 +52,8 @@ use backstage_protocol::{
 use gtk::{gdk, gio, glib, prelude::*};
 use relm4::actions::{AccelsPlus, ActionName, RelmAction};
 use relm4::prelude::*;
-use std::cell::Cell;
-use std::collections::{BTreeSet, VecDeque};
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -353,6 +354,8 @@ pub struct App {
     /// pick (on the stage, in the outliner, Escape, or another Library
     /// row), or until the edited composition or the document changes.
     inspected: Option<MaterialId>,
+    /// The weights the document's fonts can draw, once read from their files.
+    font_weights: RefCell<HashMap<AssetId, Option<(f32, f32)>>>,
     imports: Controller<Imports>,
     /// Expanded tree nodes: editor session state, for the timeline's
     /// outliner and its keys.
@@ -1016,6 +1019,7 @@ impl SimpleComponent for App {
             menu: None,
             library: Library::builder().launch(()).forward(sender.input_sender(), AppMsg::Library),
             inspected: None,
+            font_weights: RefCell::default(),
             imports: Imports::builder().launch(()).detach(),
             expanded: BTreeSet::new(),
             path: Vec::new(),
@@ -1870,7 +1874,8 @@ impl App {
             primary,
             self.at(),
             inspected,
-        );
+        )
+        .with_weights(|id| self.weights(copy, id));
         if let Some(msg) = self.selection_sync.update(comp, &selection) {
             self.supervisor.send(&msg);
         }
@@ -1884,6 +1889,12 @@ impl App {
         self.imports.emit(ImportsMsg::SetModel(ImportsModel::build(project, copy.assets())));
         self.show_playhead();
         self.show_crumbs();
+    }
+
+    /// The weights font `id` of `copy` can draw.
+    fn weights(&self, copy: &WorkingCopy, id: AssetId) -> Option<(f32, f32)> {
+        let bytes = copy.assets().get(id)?;
+        *self.font_weights.borrow_mut().entry(id).or_insert_with(|| fonts::weights(bytes))
     }
 
     /// Rebuilds the Library's list from the document and the code files.
@@ -2607,6 +2618,9 @@ impl App {
             PropertiesOutput::EditPlay { node, edit } => {
                 edit::play_edit(project, comp, node, edit).map(Entry::Do)
             }
+            PropertiesOutput::EditText { node, field } => {
+                text::text_edit(project, comp, node, field, |id| self.weights(copy, id))
+            }
             PropertiesOutput::EditLight { node, light } => properties::light_edit(project, comp, node, light),
         };
         if let Some(entry) = entry {
@@ -2819,6 +2833,8 @@ impl App {
         self.playhead = Playhead::new(pick_animation(project, project.home(), None));
         self.path = vec![project.home()];
         let handover = self.document.replace(copy, discard);
+        // A font's file may have changed on disk since.
+        self.font_weights.borrow_mut().clear();
         self.forget_requests();
         self.clipboard.clear();
         self.zoom.clear();

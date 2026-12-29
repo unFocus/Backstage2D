@@ -18,10 +18,11 @@ use crate::paint::{
     STROKE_DIGITS,
 };
 use crate::relief::{Measure, ReliefEdit, ReliefKind, ReliefSlot};
+use crate::text::{self, TextField, TextSlot, TextWidgets, text_section};
 use backstage_core::{
-    AnimId, BlendMode, Bloom, Color, CompId, Composition, EditorPrefs, Glass, Light, Lighting, LineJoin,
-    Material, MaterialId, Node, NodeId, NodeKind, Project, ProjectSettings, Property, Props, PublishSettings,
-    StateId, Time, TimeMode, Value,
+    AnimId, AssetId, BlendMode, Bloom, Color, CompId, Composition, EditorPrefs, Glass, Light, Lighting,
+    LineJoin, Material, MaterialId, Node, NodeId, NodeKind, Project, ProjectSettings, Property, Props,
+    PublishSettings, StateId, Time, TimeMode, Value,
 };
 use backstage_edit::{self as edit, At, Command, Entry, PlayEdit};
 use gtk::{gdk, glib, prelude::*};
@@ -457,6 +458,8 @@ pub struct NodeView {
     pub paint: Option<PaintSlot>,
     /// A shape's relief layers; `None` for other kinds.
     pub relief: Option<ReliefSlot>,
+    /// A text's own fields; `None` for other kinds.
+    pub text: Option<TextSlot>,
     /// A light's own fields; `None` for other kinds.
     pub light: Option<LightSlot>,
     /// What an instance plays; `None` for other kinds.
@@ -649,9 +652,20 @@ impl PropertiesModel {
             material: MaterialSlot::build(project, &node.kind),
             paint: PaintSlot::build(&node.kind),
             relief: ReliefSlot::build(project, comp_id, &node.kind),
+            text: TextSlot::build(project, &node.kind, |_| None),
             light: LightSlot::build(project, comp_id, &node.kind),
             plays: PlaySlot::build(project, node),
         }))
+    }
+
+    /// With the weights each font can draw, which are in the fonts' files.
+    pub fn with_weights(mut self, weights: impl Fn(AssetId) -> Option<(f32, f32)>) -> Self {
+        if let PropertiesModel::Node(view) = &mut self
+            && let Some(slot) = &mut view.text
+        {
+            slot.fonts.iter_mut().for_each(|f| f.weights = weights(f.id));
+        }
+        self
     }
 }
 
@@ -850,6 +864,8 @@ pub enum PropertiesMsg {
     /// A relief field or button asked for this, for the chosen layer
     /// (`Add` names its own path).
     Relief(ReliefAsk),
+    /// One of a text's fields changed.
+    TextEdited(TextField),
     /// One of a light's fields changed.
     LightEdited(LightField),
     /// The animation dropdown picked this entry.
@@ -1006,6 +1022,10 @@ pub enum PropertiesOutput {
         node: NodeId,
         edit: ReliefEdit,
     },
+    EditText {
+        node: NodeId,
+        field: TextField,
+    },
     EditLight {
         node: NodeId,
         light: Light,
@@ -1040,6 +1060,7 @@ pub struct PropertiesWidgets {
     shared: MaterialFields,
     paint: PaintSection,
     relief: ReliefWidgets,
+    text: TextWidgets,
     light: LightWidgets,
     /// The material page's.
     inspected: MaterialFields,
@@ -1206,13 +1227,13 @@ impl MaterialFields {
 }
 
 /// A key label and its field, shown or hidden together.
-struct KeyRow {
-    key: gtk::Label,
-    widget: gtk::Widget,
+pub(crate) struct KeyRow {
+    pub(crate) key: gtk::Label,
+    pub(crate) widget: gtk::Widget,
 }
 
 impl KeyRow {
-    fn set_visible(&self, visible: bool) {
+    pub(crate) fn set_visible(&self, visible: bool) {
         self.key.set_visible(visible);
         self.widget.set_visible(visible);
     }
@@ -1603,7 +1624,7 @@ impl PlayWidgets {
 }
 
 /// Lists `choices` in a dropdown, if it doesn't already.
-fn show_choices(list: &gtk::StringList, choices: &[String]) {
+pub(crate) fn show_choices(list: &gtk::StringList, choices: &[String]) {
     let current: Vec<String> = (0..list.n_items()).filter_map(|i| list.string(i).map(Into::into)).collect();
     if current != choices {
         let refs: Vec<&str> = choices.iter().map(String::as_str).collect();
@@ -2107,7 +2128,7 @@ impl PaintSection {
     }
 }
 
-fn key_label(text: &str) -> gtk::Label {
+pub(crate) fn key_label(text: &str) -> gtk::Label {
     let label = gtk::Label::new(Some(text));
     label.set_xalign(1.0);
     label.add_css_class("dim-label");
@@ -2437,7 +2458,13 @@ impl SimpleComponent for Properties {
         node_grid.attach(&key_label("Kind"), 0, 1, 1, 1);
         node_grid.attach(&kind, 1, 1, 1, 1);
 
-        let plays = play_section(&node_grid, 2, &sender, &model.quiet);
+        let (s, quiet) = (sender.clone(), model.quiet.clone());
+        let text = text_section(&node_grid, 2, move |field| {
+            if !quiet.get() {
+                s.input(PropertiesMsg::TextEdited(field));
+            }
+        });
+        let plays = play_section(&node_grid, 2 + text::ROWS, &sender, &model.quiet);
         let mut rows = BTreeMap::new();
         for (i, p) in FIELDS.into_iter().enumerate() {
             let field = match p {
@@ -2499,7 +2526,7 @@ impl SimpleComponent for Properties {
             // It may have the focus already, and a switch doesn't take it.
             let s = sender.clone();
             on_press(field.widget(), move |_| s.input(PropertiesMsg::Focused(p)));
-            let row = i as i32 + 4;
+            let row = i as i32 + 4 + text::ROWS;
             node_grid.attach(&label, 0, row, 1, 1);
             node_grid.attach(field.widget(), 1, row, 1, 1);
             node_grid.attach(&key, 2, row, 1, 1);
@@ -2507,7 +2534,7 @@ impl SimpleComponent for Properties {
         }
 
         // The node's material: a dropdown of the palette, then its fields.
-        let row = FIELDS.len() as i32 + 4;
+        let row = FIELDS.len() as i32 + 4 + text::ROWS;
         let material_choices = gtk::StringList::new(&[]);
         let material = gtk::DropDown::new(Some(material_choices.clone()), None::<gtk::Expression>);
         material.set_hexpand(true);
@@ -2687,6 +2714,7 @@ impl SimpleComponent for Properties {
             shared,
             paint,
             relief,
+            text,
             light,
             inspected,
         };
@@ -2920,6 +2948,14 @@ impl SimpleComponent for Properties {
                 self.relief_layer = (Some(node), then);
                 let _ = sender.output(PropertiesOutput::EditRelief { node, edit });
             }
+            PropertiesMsg::TextEdited(field) => {
+                if let Some(view) = shown_node(&model)
+                    && !view.locked
+                    && view.text.as_ref().is_some_and(|slot| slot.with(field.clone()).is_some())
+                {
+                    let _ = sender.output(PropertiesOutput::EditText { node: view.id, field });
+                }
+            }
             PropertiesMsg::LightEdited(field) => {
                 if let Some(view) = shown_node(&model)
                     && !view.locked
@@ -3017,6 +3053,7 @@ impl SimpleComponent for Properties {
                 let relief = view.relief.as_ref();
                 let chosen = relief.map_or(0, |r| self.chosen_layer(view.id, r));
                 w.relief.show(relief, chosen, !view.locked);
+                w.text.show(view.text.as_ref(), !view.locked);
                 w.light.show(view.light.as_ref(), !view.locked);
             }
             PropertiesModel::Material(view) => {

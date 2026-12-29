@@ -430,6 +430,17 @@ its milestone or "Later".
   stage that never loads. Done: assets travel in as many messages as they
   need, with no limit of their own, and a message that can't be sent is
   reported.
+- **Two quick edits to a light can lose the first** (noted 2026-12-29 by
+  reading, not yet seen; `PropertiesMsg::LightEdited` in `properties.rs`):
+  each sends the whole light as the panel last showed it, so one made before
+  the stage answers another carries the old value of its field. Materials
+  and lighting look the same. Done: they send only the field that changed,
+  as a text's do (`text_edit`), and it's applied to what's committed.
+- **What's being typed isn't saved** (noted 2026-12-29; `App::save` and
+  `check_unsaved`): a name, number, or text's words commit when their field
+  is left, so Ctrl+S with the cursor still there saves the old value, and
+  closing the window then doesn't ask. Done: saving, closing, playing, and
+  publishing commit the field first, and wait for the stage's answer.
 - **Playing a hostile movie isn't fuzzed** (noted 2026-12-27, `fuzz/`): the
   targets stop once a file has loaded. Bitmaps and fonts, which the renderer
   decodes, and `step` and `evaluate` over a strange but valid project, aren't
@@ -907,7 +918,7 @@ to run game code. In order, each planned on its own:
   font, size, weight, colour, and alignment.
   - [x] File → Import… takes a font into the Library, and Delete removes an
     unused one.
-  - [ ] A text's words, font, size, weight, colour, alignment, and digits in
+  - [x] A text's words, font, size, weight, colour, alignment, and digits in
     Properties.
   - [ ] A Text tool, which brings a font to a project without one.
 - [ ] **The rest of the game's data:** new scenes and their transitions,
