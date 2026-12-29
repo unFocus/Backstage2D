@@ -286,8 +286,8 @@ starts, the files of any owner whose lock is free (a process that died).
   The numeric keypad's +, -, 0, and 1 work too.
   The view bar at the stage's bottom right has these too, and the preview
   light.
-- **V / A / R / O / N / P / K / L:** the tool strip at the stage's left edge:
-  Select, Points, Rectangle, Ellipse, Line, Pen, Bucket, or Light.
+- **V / A / R / O / N / P / K / T / L:** the tool strip at the stage's left edge:
+  Select, Points, Rectangle, Ellipse, Line, Pen, Bucket, Text, or Light.
 - **Delete** (or Backspace), with the stage or the timeline's outliner
   focused: deletes the selection, except locked nodes. On the stage with the
   Points tool, it deletes the selected points instead, and never the shape. After pressing
@@ -334,6 +334,10 @@ On the stage:
   dashed ring inside. With the **Light tool** (L), a click places a light
   on top of the edited composition, and a drag sets its radius; the tool
   stays until V.
+- With the **Text tool** (T), a click adds a text, with its words selected in
+  Properties to type over; a click on a text selects its words instead, as a
+  double-click does with Select. Enter goes back to the stage. In a project
+  with no font, the first text brings Atkinson Hyperlegible Next along.
 - With the **Rectangle** (R), **Ellipse** (O), and **Line** (N) tools, a drag
   draws one on top of the edited composition: Shift for a square, a circle,
   or 45° steps, Alt from the middle, Escape to cancel. The bar at the

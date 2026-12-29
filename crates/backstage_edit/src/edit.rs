@@ -17,7 +17,7 @@ use backstage_core::eval::track::sample_track;
 use backstage_core::geom::{Color, Vec2};
 use backstage_core::id::{AnimId, CompId, NodeId};
 use backstage_core::lighting::Light;
-use backstage_core::node::{Node, NodeKind, Props, Repeat};
+use backstage_core::node::{Node, NodeKind, Props, Repeat, Text};
 use backstage_core::project::{Composition, Project};
 use backstage_core::shape::{Paint, PathCmd, Shape, Stroke, ellipse_path, rect_path};
 use backstage_core::time::Time;
@@ -393,6 +393,14 @@ pub fn place_light(project: &Project, comp: CompId, id: NodeId, at: Vec2, light:
     add_on_top(project, comp, id, "Light", at, NodeKind::Light(light))
 }
 
+/// Places `text` as new node `id` of `comp` (the Text tool, EP-35): on top of
+/// the root's children, with its origin at `at` in the root's own space,
+/// named by [`new_name`]. `None` without that composition, or if `id` is
+/// taken.
+pub fn place_text(project: &Project, comp: CompId, id: NodeId, at: Vec2, text: Text) -> Option<Command> {
+    add_on_top(project, comp, id, "Text", at, NodeKind::Text(text))
+}
+
 /// Adds a node of `kind` on top of the root's children, at `at` in the
 /// root's own space, named after `what`.
 pub(crate) fn add_on_top(
@@ -718,6 +726,7 @@ mod tests {
     use super::*;
     use backstage_core::animation::Ease;
     use backstage_core::sample::{self, ids::*};
+    use backstage_core::{Asset, AssetId, AssetKind};
 
     fn at(secs: i64) -> At {
         At { anim: None, clock: Time::from_secs(secs) }
@@ -754,6 +763,21 @@ mod tests {
         assert_eq!(rest(&edited, id), Vec2::new(30.0, 40.0));
         assert_eq!(place_light(&edited, STAGE, id, Vec2::ZERO, light), None, "the id is taken");
         assert_eq!(place_light(&edited, CompId::from_raw(1), NodeId::from_raw(2), Vec2::ZERO, light), None);
+    }
+
+    #[test]
+    fn a_placed_text_goes_on_top_and_undoes_exactly() {
+        let mut project = sample::bounce();
+        let (id, font) = (NodeId::from_raw(0x7e87), AssetId::from_raw(0xf0));
+        let asset = Asset { name: "Sans".into(), path: "sans.ttf".into(), kind: AssetKind::Font };
+        project.assets.insert(font, asset);
+        let text = Text::new("Text", font, 27.0, Color::BLACK);
+        let command = place_text(&project, STAGE, id, Vec2::new(30.0, 40.0), text.clone()).unwrap();
+        let edited = applied(&project, &command);
+        let stage = &edited.compositions[&STAGE];
+        assert_eq!(stage.nodes[&stage.root].children.last(), Some(&id), "on top");
+        assert_eq!((stage.nodes[&id].name.as_str(), &stage.nodes[&id].kind), ("Text", &NodeKind::Text(text)));
+        assert_eq!(rest(&edited, id), Vec2::new(30.0, 40.0));
     }
 
     #[test]

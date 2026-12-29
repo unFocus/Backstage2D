@@ -9,6 +9,8 @@
 //! - Rectangle (R), Ellipse (O), and Line (N): a drag draws one (DE-2),
 //!   painted with the fill and stroke in the tool's bar.
 //! - Pen (P): clicks and drags place a path's points (DE-2).
+//! - Text (T): a click adds a text, or edits the words of the one there
+//!   (EP-35).
 //! - Light (L): a click places a light, a drag sets its radius (DE-40).
 
 use backstage_edit::Figure;
@@ -43,6 +45,8 @@ pub enum Icon {
     Nib,
     /// A tipped paint bucket and a drop.
     Bucket,
+    /// A capital T with serifs.
+    Letter,
 }
 
 /// The strip's tools, top to bottom.
@@ -61,6 +65,7 @@ pub fn info(tool: Tool) -> ToolInfo {
         Tool::Line => ToolInfo { tool, name: "Line", key: "n", icon: Icon::Figure(Figure::Line) },
         Tool::Pen => ToolInfo { tool, name: "Pen", key: "p", icon: Icon::Nib },
         Tool::Bucket => ToolInfo { tool, name: "Bucket", key: "k", icon: Icon::Bucket },
+        Tool::Text => ToolInfo { tool, name: "Text", key: "t", icon: Icon::Letter },
         Tool::Light => {
             ToolInfo { tool, name: "Light", key: "l", icon: Icon::Named("display-brightness-symbolic") }
         }
@@ -146,6 +151,7 @@ impl SimpleComponent for ToolStrip {
                 Icon::Figure(figure) => button.set_child(Some(&figure_icon(figure))),
                 Icon::Nib => button.set_child(Some(&nib_icon())),
                 Icon::Bucket => button.set_child(Some(&bucket_icon())),
+                Icon::Letter => button.set_child(Some(&letter_icon())),
             }
             button.set_tooltip_text(Some(&tooltip(&info)));
             button.update_property(&[gtk::accessible::Property::Label(info.name)]);
@@ -293,6 +299,29 @@ fn bucket_icon() -> gtk::DrawingArea {
         cr.curve_to(15.0, 11.4, 15.6, 12.2, 15.6, 13.2);
         cr.curve_to(15.6, 15.4, 12.4, 15.4, 12.4, 13.2);
         cr.curve_to(12.4, 12.2, 13.0, 11.4, 14.0, 9.4);
+        let _ = cr.fill();
+    });
+    area
+}
+
+/// A 16 px capital T with serifs, in the theme's foreground colour.
+fn letter_icon() -> gtk::DrawingArea {
+    let area = gtk::DrawingArea::new();
+    area.set_content_width(16);
+    area.set_content_height(16);
+    area.set_draw_func(move |area, cr, _, _| {
+        let c = area.color();
+        cr.set_source_rgba(c.red() as f64, c.green() as f64, c.blue() as f64, c.alpha() as f64);
+        // The bar and the serifs at its ends, the stem, and its foot.
+        for (x, y, w, h) in [
+            (2.0, 2.0, 12.0, 1.8),
+            (2.0, 2.0, 1.3, 4.0),
+            (12.7, 2.0, 1.3, 4.0),
+            (7.0, 2.0, 2.0, 12.0),
+            (5.0, 12.8, 6.0, 1.2),
+        ] {
+            cr.rectangle(x, y, w, h);
+        }
         let _ = cr.fill();
     });
     area

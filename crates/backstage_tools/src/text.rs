@@ -1,15 +1,21 @@
 //! A text's fields in Properties: its words, font, size, weight, colour,
-//! alignment, and digits. Each edit is one `SetNodeKind`.
+//! alignment, and digits. Each edit is one `SetNodeKind`. And the texts the
+//! Text tool adds (EP-35).
 
+use crate::fonts;
+use crate::import::{self, FontImport};
 use crate::properties::{
     KeyRow, commit_on_leave, from_rgba, key_label, moved, show_choices, show_color, show_number, spin,
 };
-use backstage_core::{Align, AssetId, AssetKind, Color, CompId, Figures, NodeId, NodeKind, Project, Text};
-use backstage_edit::{Command, Entry};
+use backstage_core::{
+    Align, AssetFiles, AssetId, AssetKind, Color, CompId, Figures, NodeId, NodeKind, Project, Text, Vec2,
+};
+use backstage_edit::{self as edit, Command, Entry};
 use gtk::prelude::*;
 use relm4::gtk;
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 /// Decimals the size shows.
 pub const SIZE_DIGITS: u32 = 1;
@@ -126,6 +132,118 @@ pub fn text_edit(
     Some(Entry::Do(Command::SetNodeKind { comp, node, kind: Box::new(NodeKind::Text(text)) }))
 }
 
+/// What a new text says until it's typed over.
+const NEW_WORDS: &str = "Text";
+
+/// How a new text looks: as the last one whose look was edited.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TextStyle {
+    pub font: AssetId,
+    pub size: f32,
+    pub weight: f32,
+    pub color: Color,
+}
+
+impl TextStyle {
+    pub fn of(text: &Text) -> Self {
+        TextStyle { font: text.font, size: text.size, weight: text.weight, color: text.color }
+    }
+
+    /// The style `entry` gives a text of `project`, if it changes that text's.
+    pub fn edited(project: &Project, entry: &Entry) -> Option<Self> {
+        let Entry::Do(Command::SetNodeKind { comp, node, kind }) = entry else { return None };
+        let NodeKind::Text(new) = &**kind else { return None };
+        let NodeKind::Text(old) = &project.compositions.get(comp)?.nodes.get(node)?.kind else { return None };
+        (Self::of(old) != Self::of(new)).then(|| Self::of(new))
+    }
+}
+
+/// The presses on the stage, to tell a double-click's second: the first may
+/// have added a text, which the grid may have put beside the pointer.
+#[derive(Debug, Default)]
+pub struct Presses {
+    last: Option<(Vec2, Instant)>,
+    again: bool,
+}
+
+impl Presses {
+    /// The button went down at `at` of the stage section, `now`. `within` is
+    /// the desktop's double-click time and distance.
+    pub fn press(&mut self, at: Vec2, now: Instant, within: (Duration, f32)) {
+        let (time, distance) = within;
+        self.again = self.last.is_some_and(|(before, when)| {
+            let by = (at - before).abs();
+            now.duration_since(when) <= time && by.max_element() <= distance
+        });
+        self.last = Some((at, now));
+    }
+
+    /// Whether the last press was a double-click's second (or later).
+    pub fn again(&self) -> bool {
+        self.again
+    }
+}
+
+/// A text about to be added.
+pub struct NewText {
+    /// The default font's bytes, to send before the entry, if this brings it.
+    pub files: Option<AssetFiles>,
+    pub command: Command,
+}
+
+/// A new text `node` in `comp` with its baseline starting at `at`, in the
+/// space of `comp`'s root. It looks like `style`, and without one is a
+/// fifteenth of the stage's height, in black or white, whichever shows on
+/// the background. `style`'s font may be another project's: then it has this
+/// project's first, by name. A project with no font gets the default one in
+/// the same entry, as `asset` unless `assets` has it already (an undone text
+/// brought it).
+pub fn new_text(
+    project: &Project,
+    assets: &AssetFiles,
+    (comp, at): (CompId, Vec2),
+    (node, asset): (NodeId, AssetId),
+    style: Option<TextStyle>,
+    weights: impl Fn(AssetId) -> Option<(f32, f32)>,
+) -> Option<NewText> {
+    let settings = &project.settings;
+    let style = style.unwrap_or_else(|| {
+        let Color { r, g, b, .. } = settings.background;
+        let light = 0.299 * r + 0.587 * g + 0.114 * b > 0.5;
+        TextStyle {
+            font: asset,
+            size: (settings.stage_height as f32 / 15.0).round().max(8.0),
+            weight: Text::REGULAR,
+            color: if light { Color::BLACK } else { Color::WHITE },
+        }
+    });
+    let fonts = || project.assets.iter().filter(|(_, a)| a.kind == AssetKind::Font);
+    let first = fonts().min_by_key(|(id, a)| (a.name.to_lowercase(), **id)).map(|(&id, _)| id);
+    let had = fonts().any(|(id, _)| *id == style.font).then_some(style.font).or(first);
+    let (font, range, brought) = match had {
+        Some(font) => (font, weights(font), None),
+        None => {
+            let held = assets
+                .iter()
+                .find(|(id, bytes)| *bytes == fonts::DEFAULT && !project.assets.contains_key(id));
+            let id = held.map_or(asset, |(id, _)| id);
+            // Its bytes are the only thing that could refuse it.
+            let import = import::font_entry(project, assets, fonts::DEFAULT, fonts::DEFAULT_FILE, id).ok()?;
+            (id, fonts::weights(fonts::DEFAULT), Some(import))
+        }
+    };
+    let weight = range.map_or(style.weight, |(lightest, heaviest)| style.weight.clamp(lightest, heaviest));
+    let text = Text { weight, ..Text::new(NEW_WORDS, font, style.size, style.color) };
+    let command = edit::place_text(project, comp, node, at, text)?;
+    Some(match brought {
+        None => NewText { files: None, command },
+        Some(FontImport { files, entry: Entry::Do(font), .. }) => {
+            NewText { files: Some(files), command: Command::Batch(vec![font, command]) }
+        }
+        Some(_) => return None,
+    })
+}
+
 /// A text's fields, under its name and kind.
 pub(crate) struct TextWidgets {
     rows: Vec<KeyRow>,
@@ -218,6 +336,12 @@ pub(crate) fn text_section(
 }
 
 impl TextWidgets {
+    /// Puts the cursor in the words, all of them selected to type over.
+    pub(crate) fn edit_words(&self) {
+        self.words.grab_focus();
+        self.words.select_region(0, -1);
+    }
+
     pub(crate) fn show(&self, slot: Option<&TextSlot>, editable: bool) {
         for row in &self.rows {
             row.set_visible(slot.is_some());
@@ -356,6 +480,76 @@ mod tests {
         }
         let text = slot(doc.project()).text;
         assert_eq!((text.text.as_str(), text.size, text.align), ("Best", 30.0, Align::End));
+    }
+
+    #[test]
+    fn the_first_text_brings_its_font_in_one_entry() {
+        let p = sample::bounce();
+        let (at, spot) = (Vec2::new(30.0, 40.0), |v| (STAGE, v));
+        let first = AssetId::from_raw(0xaa);
+        let new = new_text(&p, &AssetFiles::new(), spot(at), (LABEL, first), None, |_| None).unwrap();
+        let files = new.files.unwrap();
+        assert_eq!(files.get(first), Some(fonts::DEFAULT));
+        let mut doc = Document::new(p.clone());
+        doc.apply(&Entry::Do(new.command)).unwrap();
+        doc.project().validate().unwrap();
+        assert_eq!(doc.project().assets[&first].name, "Atkinson Hyperlegible Next");
+        let node = &doc.project().compositions[&STAGE].nodes[&LABEL];
+        assert_eq!(node.rest.transform.position, at);
+        let NodeKind::Text(text) = &node.kind else { panic!("{node:?}") };
+        // The stage is 400 px high, and white.
+        assert_eq!(*text, Text::new("Text", first, 27.0, Color::BLACK));
+
+        doc.apply(&Entry::Undo).unwrap();
+        assert_eq!(doc.project(), &p, "the font goes with it");
+        // The editor still holds its bytes, under that ID.
+        let other = AssetId::from_raw(0xbb);
+        let again = new_text(&p, &files, spot(at), (LABEL, other), None, |_| None).unwrap();
+        assert_eq!(again.files, Some(files));
+    }
+
+    #[test]
+    fn a_second_press_soon_and_near_is_a_double_clicks() {
+        let start = Instant::now();
+        let slow = (Duration::from_millis(900), 5.0);
+        let after = |by: Vec2, ms, within| {
+            let mut presses = Presses::default();
+            presses.press(Vec2::splat(50.0), start, within);
+            assert!(!presses.again());
+            presses.press(Vec2::splat(50.0) + by, start + Duration::from_millis(ms), within);
+            presses.again()
+        };
+        assert!(after(Vec2::new(5.0, -5.0), 700, slow));
+        assert!(!after(Vec2::ZERO, 700, (Duration::from_millis(400), 5.0)), "the desktop's time counts");
+        assert!(!after(Vec2::new(6.0, 0.0), 100, slow), "somewhere else");
+    }
+
+    #[test]
+    fn a_new_text_looks_like_the_last_one_edited() {
+        let mut p = project();
+        let blue = Color::rgb8(0, 0, 255);
+        let id = NodeId::from_raw(0x7f);
+        let add = |p: &Project, style| {
+            let ids = (id, AssetId::from_raw(1));
+            let heavy = |id| (id == BOLD).then_some((600.0, 900.0));
+            let new = new_text(p, &AssetFiles::new(), (STAGE, Vec2::ZERO), ids, style, heavy).unwrap();
+            assert!(new.files.is_none(), "it has fonts");
+            let mut doc = Document::new(p.clone());
+            doc.apply(&Entry::Do(new.command)).unwrap();
+            let NodeKind::Text(text) = &doc.project().compositions[&STAGE].nodes[&id].kind else { panic!() };
+            text.clone()
+        };
+        let style = TextStyle { font: SANS, size: 50.0, weight: 300.0, color: blue };
+        assert_eq!(add(&p, Some(style)), Text { weight: 300.0, ..Text::new("Text", SANS, 50.0, blue) });
+        // Another project's font: this one's first, at a weight it has.
+        let gone = add(&p, Some(TextStyle { font: AssetId::from_raw(9), ..style }));
+        assert_eq!((gone.font, gone.weight, gone.size), (BOLD, 600.0, 50.0));
+        p.settings.background = Color::rgb8(0x10, 0x18, 0x30);
+        assert_eq!(add(&p, None).color, Color::WHITE, "on a dark stage");
+
+        let edited = |field| TextStyle::edited(&p, &text_edit(&p, STAGE, LABEL, field, |_| None).unwrap());
+        assert_eq!(edited(TextField::Size(30.0)).map(|s| (s.font, s.size)), Some((SANS, 30.0)));
+        assert_eq!(edited(TextField::Words("Best".into())), None, "only the words");
     }
 
     #[test]

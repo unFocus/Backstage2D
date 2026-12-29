@@ -7,6 +7,7 @@
 //! the project and marks the recovery log as saved. See
 //! `docs/adr/0004-commands-and-document-authority.md`.
 
+use crate::fonts;
 use crate::game_build::has_code;
 use crate::imports::human_size;
 use crate::names;
@@ -289,6 +290,9 @@ impl WorkingCopy {
         // file that isn't there yet.
         backstage_core::save_asset_files(self.doc.project(), &self.assets, dir)?;
         backstage_core::save_with_prefs(self.doc.project(), &self.prefs, dir)?;
+        if let Err(e) = fonts::write_licences(self.doc.project(), &self.assets, dir) {
+            eprintln!("writing the font's licence in {}: {e}", dir.display());
+        }
         code.keep();
         self.path = Some(dir.to_owned());
         self.saved = self.doc.project().clone();
@@ -921,6 +925,32 @@ mod tests {
         copy.discard();
         fs::remove_dir_all(target.parent().unwrap()).unwrap();
         fs::remove_dir_all(elsewhere.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn the_default_fonts_licence_is_saved_beside_it_once() {
+        let (mut copy, _) = with_recovery();
+        let (Entry::Do(Command::AddAsset { id, asset }), other) = add_font() else { panic!() };
+        copy.put_assets(&other).unwrap();
+        copy.committed(1, &Entry::Do(Command::AddAsset { id, asset: asset.clone() })).unwrap();
+        let dir = tempdir().join("licensed.bs2d");
+        copy.save_to(&dir).unwrap();
+        assert!(!dir.join("assets/g-OFL.txt").exists(), "another font's licence isn't ours to say");
+
+        let id = AssetId::from_raw(0xa7);
+        let mut files = AssetFiles::new();
+        files.insert(id, fonts::DEFAULT);
+        copy.put_assets(&files).unwrap();
+        let asset = backstage_core::Asset { path: "assets/fonts/next.ttf".into(), ..asset };
+        copy.committed(2, &Entry::Do(Command::AddAsset { id, asset })).unwrap();
+        copy.save_to(&dir).unwrap();
+        let licence = dir.join("assets/fonts/next-OFL.txt");
+        assert!(fs::read_to_string(&licence).unwrap().contains("SIL OPEN FONT LICENSE"));
+        fs::write(&licence, "mine").unwrap();
+        copy.save_to(&dir).unwrap();
+        assert_eq!(fs::read_to_string(&licence).unwrap(), "mine", "what's there stays");
+        copy.discard();
+        fs::remove_dir_all(dir.parent().unwrap()).unwrap();
     }
 
     #[test]

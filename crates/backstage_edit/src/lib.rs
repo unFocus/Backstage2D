@@ -40,8 +40,8 @@ pub use document::{Document, Entry, EntryError, ReplayError};
 pub use draw_into::{DrawMode, Drawn, draw_into};
 pub use edit::{
     At, DrawPaint, Figure, PenPoint, draw_path, draw_shape, edit_points, fill_path, move_nodes, new_light,
-    new_name, pen_path, place_light, remove_nodes, rotate_node, scale_node, set_values, snap, snapped_move,
-    transform_nodes,
+    new_name, pen_path, place_light, place_text, remove_nodes, rotate_node, scale_node, set_values, snap,
+    snapped_move, transform_nodes,
 };
 pub use instances::{PlayEdit, play_edit, rest_offset};
 pub use keys::{

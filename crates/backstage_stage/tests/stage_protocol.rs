@@ -1528,6 +1528,65 @@ fn the_light_tool_places_a_light_and_selects_it() {
     assert!(matches!(stage.submit(1, Entry::Undo), ToTools::Committed { .. }), "one entry, undone");
 }
 
+/// The Text tool (EP-35): a press where there's no text asks the editor to
+/// add one, and on one selects it and asks to edit its words, which a
+/// double-click with the Select tool does too.
+#[test]
+fn the_text_tool_asks_for_a_new_text_or_the_words_of_one() {
+    use backstage_core::{EditorPrefs, Vec2};
+    use backstage_protocol::{CursorKind, Modifiers, PickMode, Tool};
+    let plain = Modifiers::default();
+    let asked = |stage: &mut StageHarness| {
+        stage.send(&ToStage::Sync(77));
+        let mut seen = Vec::new();
+        stage.recv_until(|m| match m {
+            ToTools::AddText { .. } | ToTools::EditText { .. } | ToTools::Picked { .. } => {
+                seen.push(m.clone());
+                None
+            }
+            ToTools::Committed { .. } => panic!("the stage adds nothing itself: {m:?}"),
+            ToTools::Synced(77) => Some(()),
+            _ => None,
+        });
+        seen
+    };
+    let mut stage = ready_to_click();
+    let (bytes, entry) = add_text();
+    stage.send(&ToStage::PutAssets(bytes));
+    assert!(matches!(stage.submit(1, entry), ToTools::Committed { .. }));
+    let label = NodeId::from_raw(0xf0_1000);
+    // On its left edge, and clear of it.
+    let (on, off) = (Vec2::new(24.0, 200.0), Vec2::new(503.0, 42.0));
+    let edit = ToTools::EditText { comp: ids::STAGE, node: label };
+    let pick = picked(vec![label], PickMode::Replace).remove(0);
+
+    stage.send(&ToStage::Tool(Tool::Text));
+    let prefs = EditorPrefs { spatial_snap: true, spatial_grid: 10.0, ..Default::default() };
+    stage.send(&ToStage::Prefs { prefs });
+    let (x, y) = stage_to_view(VIEW, off);
+    stage.send(&move_to(x, y));
+    stage.recv_until(|m| matches!(m, ToTools::Cursor(CursorKind::Crosshair)).then_some(()));
+    click(&mut stage, off, plain);
+    let added = asked(&mut stage);
+    let [ToTools::AddText { comp: ids::STAGE, x, y }] = added[..] else { panic!("{added:?}") };
+    assert!(Vec2::new(x, y).abs_diff_eq(Vec2::new(500.0, 40.0), 1e-3), "on the grid: {x}, {y}");
+
+    let (x, y) = stage_to_view(VIEW, on);
+    stage.send(&move_to(x, y));
+    stage.recv_until(|m| matches!(m, ToTools::Cursor(CursorKind::Text)).then_some(()));
+    click(&mut stage, on, plain);
+    assert_eq!(asked(&mut stage), [pick.clone(), edit.clone()]);
+    click(&mut stage, on, plain);
+    assert_eq!(asked(&mut stage), std::slice::from_ref(&edit), "selected already");
+    stage.send(&ToStage::Tool(Tool::Select));
+    stage.send(&ToStage::Selection { comp: ids::STAGE, nodes: vec![] });
+    click(&mut stage, on, plain);
+    click(&mut stage, on, plain);
+    let (x, y) = stage_to_view(VIEW, on);
+    stage.send(&ToStage::DoubleClick(PointerAt::new(x, y)));
+    assert_eq!(asked(&mut stage), [pick, edit]);
+}
+
 /// The one shape `edits` drew in `comp`, which must then be selected: its
 /// name, position, and only path.
 fn drawn(

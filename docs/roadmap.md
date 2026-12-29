@@ -245,8 +245,8 @@ map under warm and cool lights; see
     `assets/fonts/`), a one-line text node, `Cx::set_text`, glyph outlines
     shaped with harfrust and drawn from skrifa, picking on the stage, and the
     brick breaker's score (7/5/3/1 a brick by row) and title.
-  - Later: a text tool and editing a text's string in the editor (it needs
-    a command), several lines, and a glyph atlas for small text.
+  - Later: typing on the stage itself, several lines, and a glyph atlas for
+    small text.
 - [x] **Audio** ([ADR 0012](adr/0012-audio.md), proposed):
   - [x] Sound files play: WAV and Opus (assets already travel in movies), the mixer,
     `play_sound` and music as world state, clocks followed by resampling.
@@ -404,6 +404,12 @@ its milestone or "Later".
   editor's engine in the project's `Cargo.toml`, and a newer editor doesn't
   notice an older pin. Its movies may then be too new for the game to read.
   Done: Play says when the two differ and offers to update the pin.
+- **A published game carries its fonts' licences only inside the font files**
+  (noted 2026-12-29; `game_publish.rs`, `web_publish.rs`): saving puts the
+  default font's OFL beside it in the project, but publishing copies no
+  licence, and the one in the font's own data is packed in the movie, where a
+  player can't easily read it. Done: the published folder has the licences of
+  the fonts it carries.
 - **A damaged Vorbis file can stop the web player** (noted 2026-12-27; `ogg` in
   `backstage_audio/src/decode.rs`): Symphonia 0.6.1 panics on some damaged
   files (`lookup1_values` in both its Ogg and Vorbis crates,
@@ -914,15 +920,15 @@ to run game code. In order, each planned on its own:
     published on: a folder with the program and its movie.
   - [x] **The brick breaker is a complete project,** with its code: a copy of
     `samples/brick_breaker.bs2d` opens, plays, and publishes anywhere.
-- [ ] **Text and fonts:** import a font, place text, and edit its words,
+- [x] **Text and fonts:** import a font, place text, and edit its words,
   font, size, weight, colour, and alignment.
   - [x] File → Import… takes a font into the Library, and Delete removes an
     unused one.
   - [x] A text's words, font, size, weight, colour, alignment, and digits in
     Properties.
-  - [ ] A Text tool, which brings a font to a project without one.
+  - [x] A Text tool (T), which brings a font to a project without one.
 - [ ] **The rest of the game's data:** new scenes and their transitions,
-  input actions, clocks, and synths and songs. With each, and with text, take it
+  input actions, clocks, and synths and songs. With each, take it
   out of what `games/starter/guide.md` says the editor can't make yet.
 - [ ] **Level layouts:** a grid painter that places and names instances,
   brought forward from M9's tile painter for the brick breaker's levels. Game
