@@ -32,14 +32,21 @@ containers or `rpm-ostree` layering.
 - A Vulkan 1.3 driver (Linux; Mesa RADV works) or Metal (macOS); wgpu picks
   the GPU itself. On Windows wgpu uses Vulkan or DX12.
 
-> **Keeping CI and dev setup in sync:** Linux CI's system packages and Fedora
-> release live in `.github/ci-container/install.sh` and
-> `.github/ci-container/Dockerfile`; macOS CI's Homebrew packages live in
-> `.github/workflows/macos.yml`; Windows CI's `gvsbuild` version and cache key
-> live in `.github/workflows/windows.yml` (with runtime DLL bundling in
-> `scripts/bundle-windows.ps1`). When adding or bumping a system-backed
-> dependency, update this guide and those files together (`dependency_boundaries.rs`
-> checks the pinned versions and `wasm32` crate coverage).
+### Keeping system packages and CI in sync
+When adding or bumping a crate that
+needs system libraries or external tools, or moving to a new Fedora release,
+update all matching places in the same PR (`dependency_boundaries.rs` checks
+the Fedora release, `gvsbuild` version, `wasm-bindgen` CLI version, and the
+`wasm32` crate list automatically):
+- **Linux CI packages & Fedora release:** `.github/ci-container/install.sh`
+  and `.github/ci-container/Dockerfile` (`ci.yml` hash-tags and rebuilds the
+  GHCR image automatically when either file or `rust-toolchain.toml` changes,
+  and derives its `rust-cache` key from `FROM fedora:<N>`).
+- **Local dev setup:** `docs/dev-setup.md` (Homebrew formulas on Linux/macOS,
+  `gvsbuild` version on Windows, `wasm-bindgen-cli` version) and `AGENTS.md`.
+- **macOS & Windows CI / bundling:** `.github/workflows/macos.yml`,
+  `.github/workflows/windows.yml` (`gvsbuild==...` and `GTK_CACHE_KEY`), and
+  `scripts/bundle-windows.ps1`.
 
 ## Install
 
