@@ -8,7 +8,7 @@
 //! - **Tech**: a dark glossy panel inscribed in ogham (the old Irish
 //!   script) with a self-lit inlay, carrying a small light of its own,
 //!   which goes out with it. Each level has its own, inscribed with its
-//!   word ([`Level::word`]); the inlay and light are white, coloured by the
+//!   word ([`Look::word`]); the inlay and light are white, coloured by the
 //!   level's tint on the brick.
 //! - **Bomb**: a riveted casket of dark iron with an ember triskele (the
 //!   old triple spiral) burning in it and a warm light. Breaking, it bursts
@@ -140,9 +140,6 @@ pub fn scroll() -> Vec<Vec2> {
     points
 }
 
-/// How long a brick's `break` clip lasts. The game hides the brick after
-/// it.
-pub const BREAK_LENGTH: Time = Time::from_flicks(backstage_core::FLICKS_PER_SECOND / 2);
 /// How long a break flashes, before the shards take over.
 pub const FLASH: Time = Time::from_flicks(backstage_core::FLICKS_PER_SECOND / 15);
 /// How bright the flash is: a colour multiply past 1, so it glows.
@@ -376,7 +373,7 @@ pub fn break_clip(comp: CompId) -> AnimId {
 /// group; for tech, its light; and the hidden `shards` its `break` clip
 /// plays.
 pub fn brick(kind: Kind, level: usize) -> Composition {
-    let comp = kind.comp(level);
+    let comp = brick_comp(kind, level);
     let (w, h) = (BRICK_W / 2.0, BRICK_H / 2.0);
     let rect = rect_path(Vec2::new(-w, -h), Vec2::new(BRICK_W, BRICK_H));
     let (name, fill, material) = match kind {
@@ -430,7 +427,7 @@ pub fn brick(kind: Kind, level: usize) -> Composition {
             // inlay, and a small light of its own.
             body.relief.push(ReliefLayer::Soft { path: rect.clone(), lift: 3.0, width: 2.5 });
             let mut path = Vec::new();
-            for (a, b) in ogham(&level_info(level).word) {
+            for (a, b) in ogham(&look(level).word) {
                 body.relief.push(ReliefLayer::Line { points: vec![a, b], width: 1.2, amount: -1.5 });
                 path.push(PathCmd::MoveTo(a));
                 path.push(PathCmd::LineTo(b));
@@ -807,7 +804,7 @@ mod tests {
         let (w, h) = (BRICK_W / 2.0, BRICK_H / 2.0);
         let tick = project.tick();
         for kind in KINDS {
-            let comp = kind.comp(0);
+            let comp = brick_comp(kind, 0);
             let c = &project.compositions[&comp];
             let shards = &c.nodes[&c.node_named("shards").unwrap()].children;
             let mut seen = 0;
@@ -854,7 +851,7 @@ mod tests {
     #[test]
     fn a_bombs_blast_flares_wide_then_goes() {
         let project = super::super::project();
-        let comp = Kind::Bomb.comp(0);
+        let comp = brick_comp(Kind::Bomb, 0);
         let c = &project.compositions[&comp];
         let whole = &c.nodes[&c.node_named("whole").unwrap()];
         assert!(whole.children.contains(&c.node_named("light").unwrap()), "it goes with the brick");
@@ -879,15 +876,15 @@ mod tests {
     #[test]
     fn each_level_inscribes_its_tech_bricks_with_its_word() {
         let mut comps = Vec::new();
-        for (level, l) in levels().iter().enumerate() {
+        for (level, l) in looks().iter().enumerate() {
             let c = brick(Kind::Tech, level);
-            assert!(!comps.contains(&c.id), "{}", l.name);
+            assert!(!comps.contains(&c.id), "{}", l.word);
             comps.push(c.id);
             assert_eq!(c.animation_named("break"), Some(break_clip(c.id)));
             let inlay = &c.nodes[&c.node_named("inlay").unwrap()];
             let NodeKind::Shape(shape) = &inlay.kind else { panic!() };
             let strokes = shape.paths[0].path.iter().filter(|p| matches!(p, PathCmd::MoveTo(_))).count();
-            assert_eq!(strokes, ogham(&l.word).len(), "{}", l.name);
+            assert_eq!(strokes, ogham(&l.word).len(), "{}", l.word);
             assert!(
                 !ogham(&l.word).is_empty() && l.word.chars().all(|c| ogham_letter(c).is_some()),
                 "{}",
@@ -896,7 +893,7 @@ mod tests {
         }
         // The other kinds are the same in every level.
         for kind in [Kind::Glass, Kind::Stone, Kind::Bronze] {
-            assert!((0..LEVEL_COUNT).all(|level| kind.comp(level) == kind.comp(0)));
+            assert!((0..LEVEL_COUNT).all(|level| brick_comp(kind, level) == brick_comp(kind, 0)));
         }
     }
 }

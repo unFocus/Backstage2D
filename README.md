@@ -39,8 +39,8 @@ the [`archive`](https://github.com/unFocus/Backstage2D/tree/archive) branch.
 | `crates/backstage_player` | Standalone player: plays a published movie (or a project folder) in its own window (winit + wgpu). A library too: a game binary is `run_project(game, project)`. |
 | `crates/backstage_tools` | Editor GUI (GTK 4 + Relm4). Starts and supervises the stage. (editor side) |
 | `crates/backstage_uidriver` | Test-only: drives an app in a headless compositor with real input and takes screenshots. |
-| `games/brick_breaker` | The M6 template game: game code against the engine API, and its project. |
-| `samples/` | Sample projects. `bounce.bs2d` is also the file-format snapshot. |
+| `games/brick_breaker` | The brick breaker's art and tests, and the game as one program. Its code is in its project, `samples/brick_breaker.bs2d`. |
+| `samples/` | Sample projects. `bounce.bs2d` is also the file-format snapshot. `brick_breaker.bs2d` is a whole game: a copy of it builds and publishes anywhere. |
 | `scripts/check.sh` | Every check CI runs: fmt, clippy, tests, and headless smoke tests. |
 | `docs/` | Vision, architecture, decision records, roadmap, dev setup, and testing. |
 

@@ -20,7 +20,14 @@ repository = "https://github.com/unFocus/Backstage2D"
 # - `wgpu` / `wayland-*`: `.github/ci-container/install.sh` (`mesa-vulkan-drivers`,
 #   `vulkan-loader`, `cage`, `xorg-x11-server-Xwayland`).
 # - `wasm-bindgen`: `docs/dev-setup.md` (`wasm-bindgen-cli@<ver>`).
+# The brick breaker sample names the engine as a copy of it elsewhere needs it,
+# on GitHub. Here it's built with this checkout's.
+[patch."https://github.com/unFocus/Backstage2D"]
+backstage_core = { path = "crates/backstage_core" }
+backstage_player = { path = "crates/backstage_player" }
+
 [workspace.dependencies]
+brick_breaker_project = { path = "samples/brick_breaker.bs2d" }
 backstage_audio = { path = "crates/backstage_audio" }
 backstage_core = { path = "crates/backstage_core" }
 backstage_edit = { path = "crates/backstage_edit" }

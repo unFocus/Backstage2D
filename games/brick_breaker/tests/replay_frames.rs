@@ -203,7 +203,7 @@ fn the_bricks_up_close() {
 fn the_bricks_breaking_up_close() {
     use backstage_core::{InputFrame, Property, Value, Vec2};
     use brick_breaker::project::bricks::break_clip;
-    use brick_breaker::project::{Kind, brick_position};
+    use brick_breaker::project::{Kind, brick_comp, brick_position};
     let mut replay = in_play();
     let project = replay.project.clone();
     let broken = [
@@ -215,9 +215,9 @@ fn the_bricks_breaking_up_close() {
     ];
     for (row, column, kind) in broken {
         let handle = replay.game.handles.bricks[row * COLUMNS + column];
-        assert!(replay.world.play(handle, break_clip(kind.comp(0))), "{kind:?}");
+        assert!(replay.world.play(handle, break_clip(brick_comp(kind, 0))), "{kind:?}");
         if kind == Kind::Tech {
-            let light = project.compositions[&kind.comp(0)].node_named("light").unwrap();
+            let light = project.compositions[&brick_comp(kind, 0)].node_named("light").unwrap();
             replay.world.set_node(&project, handle, light, Property::Visible, Value::Bool(false));
         }
     }

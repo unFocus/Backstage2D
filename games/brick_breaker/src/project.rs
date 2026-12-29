@@ -42,43 +42,15 @@ use backstage_core::{
     Value, Vec2, Vibrato, Voice, Wave,
 };
 use backstage_core::{ProjectSettings, PublishSettings, Time};
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+/// What the game code needs to know of the project too: where things are, the
+/// bricks' kinds, and the levels' bricks.
+pub use brick_breaker_project::board::*;
+use layout::*;
 
 pub mod backdrop;
 pub mod bricks;
-
-/// Where things are, shared with the game code.
-pub mod layout {
-    pub const STAGE_W: f32 = 550.0;
-    pub const STAGE_H: f32 = 400.0;
-    /// The walls' inner edges: the field the ball moves in.
-    pub const LEFT: f32 = 10.0;
-    pub const RIGHT: f32 = 540.0;
-    pub const TOP: f32 = 10.0;
-    pub const PADDLE_Y: f32 = 370.0;
-    pub const PADDLE_HALF_W: f32 = 40.0;
-    /// The paddle's half-width while a caught drop widens it.
-    pub const WIDE_HALF_W: f32 = 64.0;
-    pub const PADDLE_HALF_H: f32 = 6.0;
-    pub const BALL_R: f32 = 7.0;
-    pub const BRICK_W: f32 = 50.0;
-    pub const BRICK_H: f32 = 18.0;
-    pub const ROWS: usize = 5;
-    pub const COLUMNS: usize = 10;
-    pub const LIVES: u32 = 3;
-    /// A drop: a small capsule, a piece of paddle.
-    pub const DROP_HALF_W: f32 = 14.0;
-    pub const DROP_HALF_H: f32 = 5.0;
-    /// How many drops of each power a level can show falling at once: its
-    /// pools.
-    pub const DROPS: usize = 3;
-    /// How many balls a level can have in play besides its own: a multi
-    /// drop's pool. At most `1 + EXTRA_BALLS` balls are in play.
-    pub const EXTRA_BALLS: usize = 2;
-}
-
-use layout::*;
 
 pub mod ids {
     use super::*;
@@ -147,16 +119,8 @@ pub mod ids {
     pub const FONT: AssetId = AssetId::from_raw(0xbb00_4001);
 }
 
-/// The clock everything in play runs on: the game code moves the paddle
-/// and ball by its advance, so a hit-stop on it freezes the field.
-pub const PLAY_CLOCK: (&str, ClockId) = ("play", ClockId::from_raw(0xbb00_6001));
-
-/// How long the fibres' `surge` clips last.
-pub const SURGE_LENGTH: Time = Time::from_flicks(backstage_core::FLICKS_PER_SECOND * 6 / 5);
-
-/// How long a cleared level stays on screen, the last brick breaking and
-/// the `cleared` sound playing, before the game raises `cleared`.
-pub const CLEAR_HOLD: Time = Time::from_flicks(backstage_core::FLICKS_PER_SECOND * 3 / 2);
+/// [`PLAY_CLOCK`]'s ID.
+pub const PLAY_CLOCK_ID: ClockId = ClockId::from_raw(0xbb00_6001);
 
 /// How long the Over scene stays before going back to the title.
 pub const OVER_FOR: Time = Time::from_secs(6);
@@ -176,129 +140,35 @@ pub const SOUNDS: [(&str, SoundId); 10] = [
     ("catch", SoundId::from_raw(0xbb00_500a)),
 ];
 
-/// A bomb's ceremony: the field (the `play` clock) holds this long while the
-/// screen shakes on real time, so the shake carries the freeze.
-pub const HEAVY_STOP: Time = Time::from_flicks(backstage_core::FLICKS_PER_SECOND / 10);
-/// How far the screen shakes for one bomb, in px, and how much more for
-/// each further bomb it sets off.
-pub const SHAKE: f32 = 6.0;
-pub const SHAKE_PER_CHAIN: f32 = 2.0;
-/// How long the shake takes to die away.
-pub const SHAKE_FOR: Time = Time::from_flicks(backstage_core::FLICKS_PER_SECOND * 2 / 5);
-
-/// How long a caught drop keeps the paddle wide, on the `play` clock.
-pub const WIDE_FOR: Time = Time::from_secs(12);
-
-/// What a brick is made of, which sets how many hits it takes, what it
-/// scores, and what breaking it does. Each kind is its own composition
-/// ([`Kind::comp`]); tech has one per level, for its inscription.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Kind {
-    /// Breaks at a touch.
-    Glass,
-    /// Cracks, then breaks.
-    Stone,
-    /// Takes three hits, cracking twice.
-    Bronze,
-    /// Breaks at a touch, scores the most, and sets off a surge.
-    Tech,
-    /// Breaks at a touch and blows up, breaking the bricks around it
-    /// outright, and setting off any bombs among them.
-    Bomb,
-}
-
-impl Kind {
-    pub const ALL: [Kind; 5] = [Kind::Glass, Kind::Stone, Kind::Bronze, Kind::Tech, Kind::Bomb];
-
-    /// How many hits it takes to break.
-    pub fn hits(self) -> u32 {
-        match self {
-            Kind::Glass | Kind::Tech | Kind::Bomb => 1,
-            Kind::Stone => 2,
-            Kind::Bronze => 3,
-        }
-    }
-
-    /// What breaking it scores.
-    pub fn points(self) -> u32 {
-        match self {
-            Kind::Glass => 1,
-            Kind::Stone => 3,
-            Kind::Bronze => 5,
-            Kind::Tech => 7,
-            Kind::Bomb => 5,
-        }
-    }
-
-    /// The kind a [`Level::layout`] character names: `g`, `s`, `b`, `t`,
-    /// or `x`, in either case (capitals carry a drop).
-    pub fn from_char(c: char) -> Option<Kind> {
-        match c.to_ascii_lowercase() {
-            'g' => Some(Kind::Glass),
-            's' => Some(Kind::Stone),
-            'b' => Some(Kind::Bronze),
-            't' => Some(Kind::Tech),
-            'x' => Some(Kind::Bomb),
-            _ => None,
-        }
-    }
-
-    /// Its composition in level `level` (only tech's differs by level).
-    pub fn comp(self, level: usize) -> CompId {
-        match self {
-            Kind::Glass => GLASS,
-            Kind::Stone => STONE,
-            Kind::Bronze => BRONZE,
-            Kind::Tech => [TECH, TECH_MUIR, TECH_TINE][level],
-            Kind::Bomb => BOMB,
-        }
-    }
-}
-
-/// What a drop does when the paddle catches it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Power {
-    /// Widens the paddle for a while ([`WIDE_FOR`]).
-    Wide,
-    /// Splits the ball into three.
-    Multi,
-}
-
-impl Power {
-    /// Its drop's composition.
-    pub fn comp(self) -> CompId {
-        match self {
-            Power::Wide => DROP,
-            Power::Multi => MULTI_DROP,
-        }
-    }
-
-    /// The name its pool's instances share, before their number.
-    pub fn pool(self) -> String {
-        match self {
-            Power::Wide => "drop".into(),
-            Power::Multi => "multi drop".into(),
-        }
-    }
-}
-
-/// A level: its scene, its bricks, and its colour story.
+/// How a level looks: its scene, its composition, and its colour story.
+/// The game code's [`Level`] has its bricks.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Level {
-    /// Its scene's name (and its composition's).
-    pub name: String,
+pub struct Look {
     pub scene: StateId,
     pub comp: CompId,
-    /// A row of characters a row of bricks: `g`lass, `s`tone, `b`ronze,
-    /// `t`ech, a bomb (`x`), or `.` for none. A capital letter is a brick
-    /// that lets fall a drop when it breaks. Mirrored left to right.
-    pub layout: Vec<String>,
-    /// What each drop does, in the layout's reading order (top row first,
-    /// left to right): one for each capital.
-    pub powers: Vec<Power>,
     /// What its tech bricks are inscribed with, in ogham.
     pub word: String,
     pub palette: Palette,
+}
+
+/// The composition of a brick of `kind` in level `level` (only tech's
+/// differs by level, for its inscription).
+pub fn brick_comp(kind: Kind, level: usize) -> CompId {
+    match kind {
+        Kind::Glass => GLASS,
+        Kind::Stone => STONE,
+        Kind::Bronze => BRONZE,
+        Kind::Tech => [TECH, TECH_MUIR, TECH_TINE][level],
+        Kind::Bomb => BOMB,
+    }
+}
+
+/// The composition of `power`'s drop.
+pub fn drop_comp(power: Power) -> CompId {
+    match power {
+        Power::Wide => DROP,
+        Power::Multi => MULTI_DROP,
+    }
 }
 
 /// A level's colour story, told like stage lighting: its lighting
@@ -333,12 +203,8 @@ pub struct StageLight {
     pub height: f32,
 }
 
-/// How many levels there are.
-pub const LEVEL_COUNT: usize = 3;
-
-/// The levels, played in turn.
-pub fn levels() -> Vec<Level> {
-    let layout = |rows: [&str; ROWS]| rows.iter().map(|r| r.to_string()).collect::<Vec<String>>();
+/// How each of the [`levels`] looks, in turn.
+pub fn looks() -> Vec<Look> {
     let light = |name: &str, color, at: Vec2, intensity, radius, height| StageLight {
         name: name.into(),
         color,
@@ -349,14 +215,10 @@ pub fn levels() -> Vec<Level> {
     };
     vec![
         // Light: a slate dusk, cyan and magenta threads, a warm ball.
-        Level {
-            name: "Solas".into(),
+        Look {
             scene: PLAY_SCENE,
             comp: PLAY,
-            // The bottom row all glass, an easy start.
-            layout: layout(["bsstbbtssb", "sbxgssgxbs", "gstgssgtsg", "gGsggggsGg", "gggggggggg"]),
             word: "SOLAS".into(),
-            powers: vec![Power::Wide, Power::Multi],
             palette: Palette {
                 ambient: 0x9a98a8,
                 exposure: 1.0,
@@ -371,14 +233,10 @@ pub fn levels() -> Vec<Level> {
         },
         // The sea: a deep blue-green, aqua and pale gold threads, a cool
         // ball, and a teal wash from the left.
-        Level {
-            name: "Muir".into(),
+        Look {
             scene: MUIR_SCENE,
             comp: MUIR,
-            // A gate: an open arch, quick to clear, with gaps to get behind.
-            layout: layout(["tbsbbbbsbt", "s.gg..gg.s", "s.tx..xt.s", "b.Gg..gG.b", "g.gg..gg.g"]),
             word: "MUIR".into(),
-            powers: vec![Power::Wide, Power::Multi],
             palette: Palette {
                 ambient: 0x5e8296,
                 exposure: 1.05,
@@ -393,14 +251,10 @@ pub fn levels() -> Vec<Level> {
         },
         // Fire: a dark ember, orange and violet threads, an amber ball, and
         // a forge's red glow from below.
-        Level {
-            name: "Tine".into(),
+        Look {
             scene: TINE_SCENE,
             comp: TINE,
-            // A crown: dense and bronze-heavy, the hardest.
-            layout: layout(["tbbsbbsbbt", "bsttssttsb", "sbGbggbGbs", "bsxsttsxsb", "gggggggggg"]),
             word: "TINE".into(),
-            powers: vec![Power::Wide, Power::Multi],
             palette: Palette {
                 ambient: 0x7a5c54,
                 exposure: 1.1,
@@ -419,19 +273,14 @@ pub fn levels() -> Vec<Level> {
     ]
 }
 
-/// Level `n`, of [`levels`].
-pub fn level_info(n: usize) -> Level {
-    levels().swap_remove(n)
-}
-
-/// The level whose scene is named `name`, by index.
-pub fn level_named(name: &str) -> Option<usize> {
-    levels().iter().position(|l| l.name == name)
+/// How level `n` looks, of [`looks`].
+pub fn look(n: usize) -> Look {
+    looks().swap_remove(n)
 }
 
 /// Level `level`'s lighting: its scene's, in place of the project's.
 pub fn level_lighting(level: usize) -> Lighting {
-    let p = level_info(level).palette;
+    let p = look(level).palette;
     Lighting {
         exposure: p.exposure,
         bloom: Some(Bloom { threshold: 1.0, strength: p.bloom, radius: 20.0 }),
@@ -445,37 +294,8 @@ pub fn tint(rgb_: u32) -> backstage_core::ColorTransform {
     backstage_core::ColorTransform { multiply: [c.r, c.g, c.b, 1.0], add: [0.0; 4] }
 }
 
-/// Level `level`'s bricks, `(row, column, kind)`, top row first.
-pub fn level_kinds(level: usize) -> Vec<(usize, usize, Kind)> {
-    let mut bricks = Vec::new();
-    for (row, line) in level_info(level).layout.iter().enumerate() {
-        for (column, c) in line.chars().enumerate() {
-            if let Some(kind) = Kind::from_char(c) {
-                bricks.push((row, column, kind));
-            }
-        }
-    }
-    bricks
-}
-
-/// The bricks in level `level` that let fall a drop when they break, and
-/// what each drop does, `(row, column, power)`, top row first: its layout's
-/// capitals, with its [`Level::powers`] in turn.
-pub fn level_drops(level: usize) -> Vec<(usize, usize, Power)> {
-    let info = level_info(level);
-    let mut drops = Vec::new();
-    for (row, line) in info.layout.iter().enumerate() {
-        for (column, c) in line.chars().enumerate() {
-            if c.is_ascii_uppercase() && Kind::from_char(c).is_some() {
-                drops.push((row, column, info.powers[drops.len()]));
-            }
-        }
-    }
-    drops
-}
-
 /// The music: [`theme`], looping on the music bus.
-pub const THEME: (&str, SoundId) = ("theme", SoundId::from_raw(0xbb00_5101));
+pub const THEME_ID: SoundId = SoundId::from_raw(0xbb00_5101);
 
 /// An original loop in A minor at 132 beats a minute, eight bars (about
 /// 15 s): a triangle bass, a square lead, and drums (a falling sine kick,
@@ -717,16 +537,6 @@ pub fn asset_files() -> AssetFiles {
     files
 }
 
-/// The score as the play scene shows it.
-pub fn score_text(score: u32) -> String {
-    format!("Score {score}")
-}
-
-/// The Over scene's headline: whether the board was cleared.
-pub fn headline_text(cleared: bool) -> String {
-    if cleared { "Cleared!".into() } else { "Game over".into() }
-}
-
 use ids::*;
 
 /// Node IDs: the composition's prefix, then a number.
@@ -772,9 +582,9 @@ pub fn project() -> Project {
     let event = |from, to, name: &str| Transition { from: Some(from), to, on: Trigger::Event(name.into()) };
     let mut transitions =
         vec![Transition { from: Some(TITLE_SCENE), to: PLAY_SCENE, on: Trigger::Action("start".into()) }];
-    let all = levels();
+    let all = looks();
     for (n, l) in all.iter().enumerate() {
-        states.insert(l.scene, scene(&l.name, l.comp).lit(level_lighting(n)));
+        states.insert(l.scene, scene(&level_info(n).name, l.comp).lit(level_lighting(n)));
         let next = all.get(n + 1).map_or(OVER_SCENE, |next| next.scene);
         transitions.push(event(l.scene, OVER_SCENE, "lost"));
         transitions.push(event(l.scene, next, "cleared"));
@@ -811,7 +621,7 @@ pub fn project() -> Project {
         sounds.insert(id, sound);
     }
     // Under the effects: about 0.14 RMS, peaking near 0.65.
-    sounds.insert(THEME.1, Sound { volume: 0.5, ..Sound::song(THEME.0, theme()) });
+    sounds.insert(THEME_ID, Sound { volume: 0.5, ..Sound::song(THEME, theme()) });
     Project {
         settings: ProjectSettings {
             stage_width: STAGE_W as u32,
@@ -825,7 +635,7 @@ pub fn project() -> Project {
         director,
         compositions,
         assets,
-        clocks: BTreeMap::from([(PLAY_CLOCK.1, ClockDef::new(PLAY_CLOCK.0))]),
+        clocks: BTreeMap::from([(PLAY_CLOCK_ID, ClockDef::new(PLAY_CLOCK))]),
         actions,
         sounds,
         materials: BTreeMap::from([
@@ -1022,14 +832,14 @@ fn backdrop_nodes(comp: CompId, first: u64, palette: &Palette) -> Vec<(NodeId, N
 
 /// A brick of `kind` at `at`, in level `level`'s tints.
 fn brick_node(name: String, kind: Kind, level: usize, at: Vec2) -> Node {
-    let palette = level_info(level).palette;
+    let palette = look(level).palette;
     let mut rest = Props::at(at.x, at.y);
     rest.color = match kind {
         Kind::Glass => tint(palette.glass),
         Kind::Tech => tint(palette.inlay),
         Kind::Stone | Kind::Bronze | Kind::Bomb => backstage_core::ColorTransform::default(),
     };
-    instance(name, kind.comp(level), None, rest)
+    instance(name, brick_comp(kind, level), None, rest)
 }
 
 /// The ball at `rest`, tinted by `palette` (its light too).
@@ -1068,16 +878,10 @@ fn splitmix(state: &mut u64) -> u64 {
     z ^ (z >> 31)
 }
 
-/// Where brick `(row, column)` sits: centred columns 2 px apart, from y = 60.
-pub fn brick_position(row: usize, column: usize) -> Vec2 {
-    let pitch = BRICK_W + 2.0;
-    let left = (STAGE_W - pitch * COLUMNS as f32 + 2.0) / 2.0 + BRICK_W / 2.0;
-    Vec2::new(left + pitch * column as f32, 60.0 + (BRICK_H + 4.0) * row as f32)
-}
-
 /// Level `n`'s composition (its scene's root).
 fn level(n: usize) -> Composition {
-    let Level { name, comp, palette, .. } = level_info(n);
+    let name = level_info(n).name;
+    let Look { comp, palette, .. } = look(n);
     // Polished slate, softly bevelled.
     let wall = |name: &str, origin: Vec2, size: Vec2| {
         let rect = backstage_core::shape::rect_path(origin, size);
@@ -1113,7 +917,10 @@ fn level(n: usize) -> Composition {
     for (p, power) in [Power::Wide, Power::Multi].into_iter().enumerate() {
         for k in 0..DROPS {
             let id = node(comp, 0x30 + (p * DROPS + k) as u64);
-            nodes.push((id, instance(format!("{} {}", power.pool(), k + 1), power.comp(), None, hidden())));
+            nodes.push((
+                id,
+                instance(format!("{} {}", power.pool(), k + 1), drop_comp(power), None, hidden()),
+            ));
         }
     }
     let serve_y = PADDLE_Y - PADDLE_HALF_H - BALL_R;
@@ -1146,7 +953,7 @@ fn level(n: usize) -> Composition {
 
 fn over() -> Composition {
     let middle = STAGE_W / 2.0;
-    let mut nodes = backdrop_nodes(OVER, 4, &level_info(0).palette);
+    let mut nodes = backdrop_nodes(OVER, 4, &look(0).palette);
     nodes.extend([
         (
             node(OVER, 1),
@@ -1160,7 +967,7 @@ fn over() -> Composition {
 }
 
 fn title() -> Composition {
-    let mut nodes = backdrop_nodes(TITLE, 5, &level_info(0).palette);
+    let mut nodes = backdrop_nodes(TITLE, 5, &look(0).palette);
     for (row, column, kind) in glass_first(level_kinds(0)) {
         if row < 3 && (2..8).contains(&column) {
             let n = node(TITLE, 0x100 + (row * COLUMNS + column) as u64);
@@ -1173,7 +980,7 @@ fn title() -> Composition {
     nodes.push((node(TITLE, 1), instance("paddle", PADDLE, None, big)));
     let mut ball = Props::at(STAGE_W / 2.0, 300.0 - 1.5 * PADDLE_HALF_H - 1.5 * BALL_R);
     ball.transform.scale = Vec2::splat(1.5);
-    nodes.push((node(TITLE, 2), ball_node(Some(BALL_HOP), ball, &level_info(0).palette)));
+    nodes.push((node(TITLE, 2), ball_node(Some(BALL_HOP), ball, &look(0).palette)));
     let middle = STAGE_W / 2.0;
     nodes.push((
         node(TITLE, 3),
@@ -1244,12 +1051,12 @@ mod tests {
     fn each_level_is_a_scene_with_its_own_lighting() {
         let project = project();
         let mut seen = Vec::new();
-        assert_eq!(levels().len(), LEVEL_COUNT);
-        for (n, level) in levels().iter().enumerate() {
+        assert_eq!((levels().len(), looks().len()), (LEVEL_COUNT, LEVEL_COUNT));
+        for (n, level) in looks().iter().enumerate() {
             let scene = &project.director.states[&level.scene];
-            assert_eq!((scene.name.as_str(), scene.comp), (level.name.as_str(), level.comp));
+            assert_eq!((&scene.name, scene.comp), (&level_info(n).name, level.comp));
             let lighting = scene.lighting.expect("lit");
-            assert!(!seen.contains(&lighting), "{}: its own lighting", level.name);
+            assert!(!seen.contains(&lighting), "{}: its own lighting", scene.name);
             seen.push(lighting);
             assert_eq!(project.lighting_for(Some(level.scene), level.comp), Some(lighting));
             let to = |event: &str| {
@@ -1258,7 +1065,7 @@ mod tests {
                 })
             };
             assert_eq!(to("lost"), Some(OVER_SCENE));
-            assert_eq!(to("cleared"), Some(levels().get(n + 1).map_or(OVER_SCENE, |l| l.scene)));
+            assert_eq!(to("cleared"), Some(looks().get(n + 1).map_or(OVER_SCENE, |l| l.scene)));
         }
         assert_eq!(project.settings.lighting, Some(level_lighting(0)), "the title and Over, lit as Solas");
     }
@@ -1268,7 +1075,7 @@ mod tests {
     fn each_brick_has_a_crack_for_each_hit_it_survives() {
         let project = project();
         for kind in Kind::ALL {
-            let comp = &project.compositions[&kind.comp(0)];
+            let comp = &project.compositions[&brick_comp(kind, 0)];
             for n in 1..=3 {
                 let crack = comp.node_named(&format!("crack {n}"));
                 assert_eq!(crack.is_some(), n < kind.hits(), "{kind:?} crack {n}");

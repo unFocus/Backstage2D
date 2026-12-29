@@ -590,10 +590,10 @@ its milestone or "Later".
   opens it in Terminal, and without a signature Gatekeeper blocks a
   downloaded one. Done: Publish makes an `.app` there, with an icon, and the
   docs say what signing it takes.
-- **The brick breaker sample doesn't build from a copy** (noted 2026-12-28;
-  `samples/brick_breaker.bs2d/Cargo.toml`): it names the engine and
-  `games/brick_breaker` by paths inside the repository. Done: it names the
-  engine as "Add game code"'s starter does, with one copy of the game's code.
+- **The editor's fields smoke test fails on a busy machine** (noted
+  2026-12-29; `SmokeCheckField` in `backstage_tools/src/app.rs`): it checks
+  each input after a fixed wait, and failed once in CI while another test was
+  compiling. Done: it waits for the edit it expects, up to a limit.
 - **An imported file nothing uses can't be removed** (noted 2026-12-27,
   `backstage_tools/src/imports.rs`): deleting an imported composition leaves
   its SVG in Imports as "unused". Done: Delete there removes a file nothing
@@ -887,6 +887,8 @@ to run game code. In order, each planned on its own:
     Rust, with no subset imposed.
   - [x] **Publish makes a game that runs,** on the platform it was
     published on: a folder with the program and its movie.
+  - [x] **The brick breaker is a complete project,** with its code: a copy of
+    `samples/brick_breaker.bs2d` opens, plays, and publishes anywhere.
 - [ ] **Text and fonts:** import a font, place text, and edit its words,
   font, size, weight, colour, and alignment.
 - [ ] **The rest of the game's data:** new scenes and their transitions,
@@ -1058,7 +1060,8 @@ taken so far are in it.
   gap. Check that the stage doesn't get its own Dock icon. Ad-hoc signed
   for now; Developer ID signing and notarization come later.
 - [ ] **Releases on tags:** pushing `v*` builds all four packages, plus the
-  web player once (shared by them). Each package is smoke-tested by
+  web player once (shared by them). In a release, the brick breaker
+  sample's `Cargo.toml` names the engine by the release's tag, not `main`. Each package is smoke-tested by
   starting the editor from it, then uploaded to a draft GitHub Release.
   Hosted macOS runners have no Metal GPU, so there the smoke test starts
   the editor without a stage or project (proving the relocated GTK, its
