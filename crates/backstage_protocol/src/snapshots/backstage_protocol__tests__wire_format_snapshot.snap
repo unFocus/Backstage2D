@@ -2,8 +2,8 @@
 source: crates/backstage_protocol/src/lib.rs
 expression: out
 ---
-PROTOCOL_VERSION = 32
-Hello { version: 32 } => 0020
+PROTOCOL_VERSION = 33
+Hello { version: 33 } => 0021
 Resize { width: 1920, height: 1080, scale: 1.25 } => 01800fb808000000000000f43f
 Pointer(Move(PointerAt { x: 10.5, y: 20.0, modifiers: Modifiers { shift: false, ctrl: false, alt: false } })) => 0200000028410000a041000000
 Pointer(Down(PointerAt { x: 1.0, y: 2.0, modifiers: Modifiers { shift: true, ctrl: false, alt: true } })) => 02010000803f00000040010001
@@ -47,7 +47,9 @@ Menu(PointerAt { x: 12.0, y: 34.5, modifiers: Modifiers { shift: false, ctrl: fa
 Listen(Some(Sound(sound_0000000000007))) => 14010013736f756e645f30303030303030303030303037
 Listen(Some(Note { song: sound_0000000000007, instrument: 1, note: Note(60) })) => 14010113736f756e645f3030303030303030303030303701024334
 Listen(None) => 1400
-Hello { version: 32, pid: 4242, adapter: "gpu" } => 0020922103677075
+ShareFrames { modifiers: [0, 144115188084250115] } => 15020083ac80848080808002
+Release { generation: 2, slot: 1 } => 160201
+Hello { version: 33, pid: 4242, adapter: "gpu" } => 0021922103677075
 Surface { generation: 2, path: "/run/x", width: 640, height: 480, stride: 2560 } => 0102062f72756e2f788005e0038014
 FrameReady { generation: 2, slot: 1, seq: 300 } => 020201ac02
 Log("hi") => 03026869
@@ -75,3 +77,4 @@ Listening(Some(sound_0000000000007)) => 110113736f756e645f3030303030303030303030
 Listening(None) => 1100
 Synced(9) => 1209
 Menu { comp: comp_0000001bme001, x: 12.0, y: 34.5, instance: Some(node_0000001bme402) } => 1312636f6d705f30303030303031626d653030310000404100000a4201126e6f64655f30303030303031626d65343032
+Shared { generation: 3, width: 640, height: 480, slots: 4, modifier: 144115188084250115, offset: 0, stride: 2560 } => 14038005e0030483ac80848080808002008014

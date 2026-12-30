@@ -355,6 +355,60 @@ refuse a texture only after a resize, say), without restarting the
 stage. The log says which way frames travel and why it
 fell back, and a variable forces the ring, for tests and bug reports.
 
+### Option C on Linux: measured and started (2026-12-30)
+Kevin moved this forward from 0.8.0: Linux, then Windows, then macOS.
+
+**What it can save.** Median ms a frame while playing `samples/bounce.bs2d`, on
+the RX 6800 and Ryzen 5700X, GTK on Vulkan, release builds, in a hidden KWin:
+
+| | 1400x900 window | Maximized, 2560x1440 | Maximized, 4K at 200% |
+|---|---|---|---|
+| Stage's view, in pixels | 714x589 | 1675x1129 | 2735x1849 |
+| Stage: drawing and reading back | 0.40 | 0.74 | 1.37 |
+| Stage: writing to the ring | 0.16 | 0.72 | 2.39 |
+| Editor: reading the ring | 0.15 | 0.94 | 4.19 |
+| Editor: GTK's painting | 1.47 | 3.38 | 8.27 |
+| GTK's painting without our frame's upload | 1.05 | 1.91 | 1.98 |
+
+The last row shows two frames that GTK already has, in turn. So copying costs 0.7,
+3.1, and 12.9 ms of those totals. The editor kept 60 frames a second at every
+size here: this gains response, and room for faster screens, on this computer.
+
+**The throwaway worked** (commit 0fd0851, `scratch/dmabuf`): frames from one
+process in another's GTK window, right in GTK's Vulkan, OpenGL, and Cairo
+renderers, while resizing without pause, and after killing the stage. It also
+works on lavapipe, in cage with the pixman renderer, which is what our UI tests run in.
+
+**How it works:**
+- **`backstage_share` makes the textures.** wgpu can't make one to export, so
+  it calls Vulkan (`ash`, which wgpu already uses) and gives the image to wgpu.
+  It's a crate of its own because it needs wgpu, which `backstage_protocol`
+  can't link: the editor links that. The two `unsafe` calls that give a texture to
+  GTK will need a second crate for the same reason (GTK never links to the
+  stage's side). This replaces the plan above to put both in `backstage_protocol`.
+- **The stage waits for the GPU** before it says a frame is ready, as it did to
+  read it back. So no fences go between the processes.
+- **Four textures a size.** The stage doesn't draw into one until the editor
+  sends its `Release`. With none free it skips drawing, and draws as soon as one is.
+- **The descriptors** go over a Unix socket pair, which the stage gets as its
+  standard input (`backstage_protocol::fds`, no `unsafe`): no path, and no
+  other process can connect. Everything else stays on the TCP link: `ShareFrames`,
+  `Shared`, and `Release`.
+- **Falling back:** the stage uses the ring if it can't share, and says why
+  in the log. The editor can ask for either at any time. After a failure the
+  stage copies until it's asked to share again.
+- **Two GPUs:** the editor offers the texture layouts ("modifiers") that GTK
+  reads. If plain rows are the only one both sides have, we take it that
+  they're on different GPUs, and copy. Two GPUs of one model would pass, and
+  that should work, more slowly.
+
+**Left out on purpose:**
+- **Layouts with compression data** (more than one plane). Vulkan wants an image handed over
+  formally to another process (a queue family transfer to `FOREIGN`), when a
+  driver may have to write that data out. wgpu can't do it. Layouts with one plane mostly have none
+  to write, but newest GPUs (Intel's Arc, AMD's RX 9000) have some that do, and nothing
+  but AMD's RADV and lavapipe is tested. It's a loose end in the roadmap.
+
 ### Transport (2026-12-11)
 The link started as a Unix domain socket in the runtime directory. That
 kept the editor off Windows (`std::os::unix`), and cost us socket files,

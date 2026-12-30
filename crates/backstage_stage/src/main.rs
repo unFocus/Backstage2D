@@ -16,6 +16,7 @@ mod pen;
 mod pick;
 mod points;
 mod selection;
+mod target;
 mod transport;
 mod view;
 
@@ -24,23 +25,22 @@ use backstage_core::{Color, CompId, EditorPrefs, NodeId, Project, Scene, Vec2, e
 use backstage_edit::outline::PointEdit;
 use backstage_edit::{self as edit, At, Command, DrawMode, DrawPaint, Entry, Figure};
 use backstage_protocol::{
-    CursorKind, DocumentHost, FRAME_SLOTS, FrameRing, Modifiers, PROTOCOL_VERSION, PenAction, PenState,
-    PickMode, PointerAt, PointerEvent, PointsState, TOKEN_ENV, ToStage, ToTools, Token, Tool, Zoom,
-    read_message, write_message,
+    CursorKind, DocumentHost, Modifiers, PROTOCOL_VERSION, PenAction, PenState, PickMode, PointerAt,
+    PointerEvent, PointsState, TOKEN_ENV, ToStage, ToTools, Token, Tool, Zoom, read_message, write_message,
 };
 use backstage_render::pick::Rect;
 use backstage_render::{
-    Frame, Framing, HOVER, HeadlessGpu, LIGHT_MARKER_RADIUS, MARQUEE, OFFSCREEN_FORMAT, OffscreenTarget,
-    Overlay, Presentation, Renderer, SELECTION, STAGE_MARGIN, frame_stage,
+    Frame, Framing, HOVER, HeadlessGpu, LIGHT_MARKER_RADIUS, MARQUEE, OFFSCREEN_FORMAT, Overlay,
+    Presentation, Renderer, SELECTION, STAGE_MARGIN, frame_stage,
 };
 use draw::{Drawing, Sketch};
 use handles::{Grip, Handles};
 use pen::{Aim, On, Pen};
 use points::{Grab, PointDrag, Selected, Target as Points};
 use std::net::{SocketAddr, TcpStream};
-use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
+use target::Target;
 
 const FRAME_INTERVAL: Duration = Duration::from_nanos(1_000_000_000 / 60);
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(1);
@@ -81,7 +81,7 @@ fn is_disconnect(e: &anyhow::Error) -> bool {
 }
 
 fn run() -> Result<()> {
-    let Args { connect } = parse_args(std::env::args().skip(1))?;
+    let Args { connect, share_frames } = parse_args(std::env::args().skip(1))?;
     let token = std::env::var(TOKEN_ENV)
         .ok()
         .and_then(|hex| Token::from_hex(&hex))
@@ -103,7 +103,7 @@ fn run() -> Result<()> {
         },
     )?;
 
-    let mut stage = Stage::new(gpu, socket);
+    let mut stage = Stage::new(gpu, socket, target::Sharing::new(share_frames)?);
     let mut next_tick = Instant::now();
     let mut next_heartbeat = Instant::now();
 
@@ -174,6 +174,8 @@ struct Stage {
     host: DocumentHost,
     renderer: Renderer,
     target: Option<Target>,
+    /// Whether frames go out in shared textures.
+    sharing: target::Sharing,
     generation: u64,
     seq: u64,
     scale: f64,
@@ -228,7 +230,7 @@ struct Stage {
 }
 
 impl Stage {
-    fn new(gpu: HeadlessGpu, socket: TcpStream) -> Self {
+    fn new(gpu: HeadlessGpu, socket: TcpStream, sharing: target::Sharing) -> Self {
         let renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
         Self {
             gpu,
@@ -236,6 +238,7 @@ impl Stage {
             host: DocumentHost::default(),
             renderer,
             target: None,
+            sharing,
             generation: 0,
             seq: 0,
             scale: 1.0,
@@ -268,6 +271,19 @@ impl Stage {
         Ok(write_message(&mut self.socket, msg)?)
     }
 
+    /// Starts a new generation of frames of `size`, and draws one.
+    fn new_target(&mut self, size: (u32, u32)) -> Result<()> {
+        self.generation += 1;
+        let (target, problem) = Target::new(&self.gpu.device, size, self.generation, &mut self.sharing)?;
+        if let Some(why) = problem {
+            self.send(&ToTools::Log(format!("copying frames: {why}")))?;
+        }
+        self.send(&target.announcement())?;
+        self.target = Some(target);
+        self.dirty = true;
+        Ok(())
+    }
+
     fn handle(&mut self, msg: ToStage) -> Result<Flow> {
         match msg {
             ToStage::Hello { version } if version != PROTOCOL_VERSION => {
@@ -281,20 +297,21 @@ impl Stage {
                     self.target = None;
                     return Ok(Flow::Continue);
                 }
-                if self.target.as_ref().is_some_and(|t| t.offscreen.size() == (width, height)) {
+                if self.target.as_ref().is_some_and(|t| t.size() == (width, height)) {
                     return Ok(Flow::Continue);
                 }
-                self.generation += 1;
-                let t = Target::new(&self.gpu.device, (width, height), self.generation)?;
-                let surface = ToTools::Surface {
-                    generation: self.generation,
-                    path: t.ring_path.display().to_string(),
-                    width,
-                    height,
-                    stride: t.offscreen.stride(),
-                };
-                self.send(&surface)?;
-                self.target = Some(t);
+                self.new_target((width, height))?;
+            }
+            ToStage::ShareFrames { modifiers } => {
+                self.sharing.offer(modifiers);
+                if let Some(size) = self.target.as_ref().map(Target::size) {
+                    self.new_target(size)?;
+                }
+            }
+            ToStage::Release { generation, slot } => {
+                if let Some(target) = self.target.as_mut().filter(|t| t.generation() == generation) {
+                    target.release(slot);
+                }
             }
             ToStage::Pointer(event) => self.on_pointer(event)?,
             ToStage::CancelGesture => {
@@ -1279,7 +1296,7 @@ impl Stage {
 
     /// Where the stage sits in the current surface.
     fn framing(&self, project: &Project) -> Option<Framing> {
-        let size = self.target.as_ref()?.offscreen.size();
+        let size = self.target.as_ref()?.size();
         let s = &project.settings;
         let stage = (s.stage_width as f32, s.stage_height as f32);
         let scale = self.scale as f32;
@@ -1318,10 +1335,14 @@ impl Stage {
         Some((shown.comp, (art.min + art.max) / 2.0, zoom.clamp(Zoom::MIN, Zoom::MAX)))
     }
 
-    /// Draws a frame into the ring and announces it. Nothing to show until
-    /// there's both a surface and a document; it stays dirty until then.
+    /// Draws a frame and announces it. Nothing to show until there's a
+    /// surface, a document, and a texture that the editor isn't using; it
+    /// stays dirty until then.
     fn draw(&mut self) -> Result<()> {
-        let size = self.target.as_ref().map(|t| t.offscreen.size());
+        if self.target.as_ref().is_some_and(|t| t.free_slot(self.seq + 1).is_none()) {
+            return Ok(());
+        }
+        let size = self.target.as_ref().map(Target::size);
         if let (Zoom::Fit, Some(project), Some(size)) = (self.zoom, self.host.project(), size) {
             self.fitted = self.fit_art(project, size);
         }
@@ -1450,7 +1471,7 @@ impl Stage {
                 .prefs
                 .preview_light
                 .then(|| {
-                    let size = t.offscreen.size();
+                    let size = t.size();
                     let rest = Vec2::new(size.0 as f32, size.1 as f32) * LIGHT_REST;
                     // With no light of its own, the composition would go
                     // dark whenever the pointer left.
@@ -1461,9 +1482,9 @@ impl Stage {
                 .map(|p| view.inverse().transform_point2(p)),
         };
         self.seq += 1;
-        let slot = (self.seq % FRAME_SLOTS as u64) as u32;
-        t.render_into_ring(&self.gpu, &mut self.renderer, &frame, slot, self.seq)?;
-        let ready = ToTools::FrameReady { generation: t.generation, slot, seq: self.seq };
+        let slot = t.free_slot(self.seq).context("no texture to draw into")?;
+        t.draw(&self.gpu, &mut self.renderer, &frame, slot, self.seq)?;
+        let ready = ToTools::FrameReady { generation: t.generation(), slot, seq: self.seq };
         self.dirty = false;
         self.send(&ready)
     }
@@ -1840,16 +1861,23 @@ impl<'p> Shown<'p> {
 }
 
 /// Command-line arguments: `--connect <addr>`, the tools process's loopback
-/// listener.
+/// listener, and `--share-frames` if standard input is the socket to send
+/// shared textures over (`backstage_protocol::fds`).
 #[derive(Debug, PartialEq)]
 struct Args {
     connect: SocketAddr,
+    share_frames: bool,
 }
 
 fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args> {
-    let usage = "usage: backstage_stage --connect <addr>";
+    let usage = "usage: backstage_stage --connect <addr> [--share-frames]";
     let mut connect = None;
+    let mut share_frames = false;
     while let Some(flag) = args.next() {
+        if flag == "--share-frames" && !share_frames {
+            share_frames = true;
+            continue;
+        }
         if flag != "--connect" {
             bail!("unknown argument {flag:?}; {usage}");
         }
@@ -1860,7 +1888,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args> {
             bail!("{flag} given twice; {usage}");
         }
     }
-    Ok(Args { connect: connect.context(usage)? })
+    Ok(Args { connect: connect.context(usage)?, share_frames })
 }
 
 /// Forwards incoming messages to the main loop. The channel disconnects when
@@ -1875,51 +1903,6 @@ fn spawn_reader(mut socket: TcpStream) -> mpsc::Receiver<ToStage> {
         }
     });
     rx
-}
-
-/// The offscreen target plus the shared-memory ring its frames are
-/// published through. Recreated on every resize.
-struct Target {
-    generation: u64,
-    offscreen: OffscreenTarget,
-    ring: FrameRing,
-    ring_path: PathBuf,
-}
-
-impl Target {
-    fn new(device: &wgpu::Device, size: (u32, u32), generation: u64) -> Result<Self> {
-        let offscreen = OffscreenTarget::new(device, size);
-        let ring_path = ring_path(generation)?;
-        let ring = FrameRing::create(&ring_path, offscreen.stride(), size.1)?;
-        Ok(Self { generation, offscreen, ring, ring_path })
-    }
-
-    fn render_into_ring(
-        &mut self,
-        gpu: &HeadlessGpu,
-        renderer: &mut Renderer,
-        frame: &Frame,
-        slot: u32,
-        seq: u64,
-    ) -> Result<()> {
-        let ring = &mut self.ring;
-        self.offscreen
-            .render_and_read(gpu, renderer, frame, |pixels| ring.write(slot, seq, pixels))
-            .map_err(|e| anyhow::anyhow!("rendering frame: {e}"))
-    }
-}
-
-impl Drop for Target {
-    /// Unlinks the ring file. Tools keeps any mapping it already has, so an
-    /// in-flight frame from the previous generation still reads correctly.
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.ring_path);
-    }
-}
-
-fn ring_path(generation: u64) -> Result<PathBuf> {
-    let dir = backstage_protocol::runtime_dir()?;
-    Ok(dir.join(format!("stage-{}-{generation}.frames", std::process::id())))
 }
 
 #[cfg(test)]
@@ -1963,8 +1946,9 @@ mod tests {
     fn parses_connect() {
         assert_eq!(
             parse_args(args(&["--connect", "127.0.0.1:4321"])).unwrap(),
-            Args { connect: "127.0.0.1:4321".parse().unwrap() }
+            Args { connect: "127.0.0.1:4321".parse().unwrap(), share_frames: false }
         );
+        assert!(parse_args(args(&["--share-frames", "--connect", "127.0.0.1:4321"])).unwrap().share_frames);
     }
 
     #[test]
@@ -1978,6 +1962,8 @@ mod tests {
             &["--project", "p", "--connect", "127.0.0.1:1"],
             &["--connect", "127.0.0.1:1", "--connect", "127.0.0.1:2"],
             &["--socket", "/x"],
+            &["--share-frames"],
+            &["--connect", "127.0.0.1:1", "--share-frames", "--share-frames"],
         ] {
             assert!(parse_args(args(bad)).is_err(), "{bad:?}");
         }

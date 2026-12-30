@@ -11,7 +11,7 @@ use backstage_protocol::{
 use std::io;
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
@@ -51,6 +51,11 @@ pub struct StageHarness {
     pub stream: Option<TcpStream>,
     launch: Launch,
     surface: Option<(u64, FrameRing, u32, u32, u32)>,
+    /// Our end of the socket for shared textures, and the current ones.
+    #[cfg(target_os = "linux")]
+    sharing: Option<std::os::fd::OwnedFd>,
+    #[cfg(target_os = "linux")]
+    pub shared: Option<SharedFrames>,
     /// The latest `ToTools::Points`. The stage sends one only when it
     /// changes, so a test waiting for something else mustn't lose it.
     pub points: Option<PointsState>,
@@ -65,10 +70,32 @@ impl StageHarness {
     }
 
     pub fn spawn_with_fallback(fallback: bool) -> Self {
-        let launch = Launch::new(fallback, Some(&TOKEN.to_hex()));
+        Self::start(Launch::new(fallback, Some(&TOKEN.to_hex())))
+    }
+
+    /// Starts the stage on the software adapter, able to share textures.
+    #[cfg(target_os = "linux")]
+    pub fn spawn_sharing() -> Self {
+        let (ours, theirs) = backstage_protocol::fds::pair().unwrap();
+        let mut stage = Self::start(Launch::with(true, Some(&TOKEN.to_hex()), Some(theirs.into())));
+        stage.sharing = Some(ours);
+        stage
+    }
+
+    fn start(launch: Launch) -> Self {
         let stream = link::accept(&launch.listener, &TOKEN, TIMEOUT).expect("stage did not connect");
         stream.set_read_timeout(Some(TIMEOUT)).unwrap();
-        Self { stream: Some(stream), launch, surface: None, points: None, pen: PenState::default() }
+        Self {
+            stream: Some(stream),
+            launch,
+            surface: None,
+            #[cfg(target_os = "linux")]
+            sharing: None,
+            #[cfg(target_os = "linux")]
+            shared: None,
+            points: None,
+            pen: PenState::default(),
+        }
     }
 
     fn stream(&mut self) -> &mut TcpStream {
@@ -136,6 +163,13 @@ impl StageHarness {
             if let ToTools::Surface { generation, path, width, height, stride } = &msg {
                 let ring = FrameRing::open(Path::new(path), *stride, *height).unwrap();
                 self.surface = Some((*generation, ring, *width, *height, *stride));
+            }
+            #[cfg(target_os = "linux")]
+            if let ToTools::Shared { generation, width, height, slots, modifier, offset, stride } = msg {
+                let socket = self.sharing.as_ref().expect("shared without a socket");
+                let fds = backstage_protocol::fds::receive(socket, generation, slots as usize).unwrap();
+                assert_eq!(modifier, 0, "only plain rows can be read here");
+                self.shared = Some(SharedFrames { generation, fds, width, height, offset, stride });
             }
             if let ToTools::Points(state) = &msg {
                 self.points = Some(*state);
@@ -232,6 +266,42 @@ impl StageHarness {
     }
 }
 
+/// Whether software drawing can share textures here: lavapipe needs
+/// `/dev/udmabuf`, which a container may not have. CI must.
+#[cfg(target_os = "linux")]
+pub fn can_share() -> bool {
+    let there = std::fs::File::options().read(true).write(true).open("/dev/udmabuf");
+    if let Err(e) = &there {
+        assert!(std::env::var_os("CI").is_none(), "/dev/udmabuf: {e}");
+        eprintln!("skipped: /dev/udmabuf: {e}");
+    }
+    there.is_ok()
+}
+
+/// The textures a stage shares, in plain rows.
+#[cfg(target_os = "linux")]
+pub struct SharedFrames {
+    pub generation: u64,
+    fds: Vec<std::os::fd::OwnedFd>,
+    width: u32,
+    height: u32,
+    offset: u32,
+    stride: u32,
+}
+
+#[cfg(target_os = "linux")]
+impl SharedFrames {
+    /// Copies the frame in `slot`.
+    pub fn read(&self, slot: u32) -> Frame {
+        let len = self.stride as usize * self.height as usize;
+        let mut options = memmap2::MmapOptions::new();
+        // SAFETY: the stage doesn't draw into a texture until we release it.
+        let map = unsafe { options.len(self.offset as usize + len).map(&self.fds[slot as usize]) }.unwrap();
+        let pixels = map[self.offset as usize..].to_vec();
+        Frame { pixels, width: self.width, height: self.height, stride: self.stride }
+    }
+}
+
 /// A stage started against a loopback listener, before anything is accepted.
 pub struct Launch {
     pub listener: TcpListener,
@@ -242,6 +312,11 @@ pub struct Launch {
 impl Launch {
     /// Starts the stage with `token` (hex) in its environment, or none.
     pub fn new(fallback: bool, token: Option<&str>) -> Self {
+        Self::with(fallback, token, None)
+    }
+
+    /// `new`, with the socket for shared textures as its standard input.
+    pub fn with(fallback: bool, token: Option<&str>, sharing: Option<Stdio>) -> Self {
         static COUNTER: AtomicU32 = AtomicU32::new(0);
         let runtime_dir = std::env::temp_dir().join(format!(
             "backstage-stage-it-{}-{}",
@@ -263,6 +338,9 @@ impl Launch {
         }
         if fallback {
             cmd.env(backstage_render::FALLBACK_ENV, "1");
+        }
+        if let Some(socket) = sharing {
+            cmd.arg("--share-frames").stdin(socket);
         }
         let child = cmd.spawn().unwrap();
         Self { listener, child, runtime_dir }

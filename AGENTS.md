@@ -54,7 +54,7 @@ samples, and replays (`BACKSTAGE_BLESS=1`; look first).
 - **Editor behaviour and keys** (File menu, shortcuts, clicking on the
   stage, the player's keys): `docs/dev-setup.md`. Panels:
   `docs/specs/editor-panels.md`. The stage protocol (`Transport`,
-  `Selection`, `Tool`, `Points`, `Paint`, `DrawMode`, `Pen`, `Zoom`, `Pointer`, `DoubleClick`, `Menu`, `Listen`, `Picked`, `Enter`, `AddText`, `EditText`, `Framing`, `Cursor`, `Notice`, `Sync`, gesture commits):
+  `Selection`, `Tool`, `Points`, `Paint`, `DrawMode`, `Pen`, `Zoom`, `Pointer`, `DoubleClick`, `Menu`, `Listen`, `Picked`, `Enter`, `AddText`, `EditText`, `Framing`, `Cursor`, `Notice`, `Sync`, `ShareFrames`, `Shared`, `Release`, gesture commits):
   ADRs 0002, 0005, and 0006.
 
 ## Architecture rules (enforced by `dependency_boundaries.rs`)
@@ -70,7 +70,8 @@ samples, and replays (`BACKSTAGE_BLESS=1`; look first).
   crates never do.
 - Nothing depends on `backstage_uidriver`, the test-only input and
   screenshot tool. Tests start it as a binary.
-- Only `backstage_protocol` and `backstage_uidriver` may use `unsafe`. Every
+- Only `backstage_protocol`, `backstage_share` (textures shared between
+  processes; only the stage links it), and `backstage_uidriver` may use `unsafe`. Every
   other crate, games included, has `#![forbid(unsafe_code)]` in its `lib.rs`
   and `main.rs`; a new crate needs it too.
 - The renderer draws `evaluate`'s `Scene`. It never samples animations
@@ -154,7 +155,7 @@ What the runtime does is in the specs: [game runtime](docs/specs/game-runtime.md
   folder), after the payload in movies, in `ToStage::Load`, in the
   renderer's `Frame.assets`, and in the editor's `WorkingCopy`.
 - Protocol changes show up in the insta wire snapshot. Bump
-  `PROTOCOL_VERSION` (now 32) with them.
+  `PROTOCOL_VERSION` (now 33) with them.
 - Core types never go through postcard directly: they skip default fields,
   which postcard can't read back. In protocol messages, document data uses
   `#[serde(with = "ron_text")]` or a `Snapshot` (the project's files).

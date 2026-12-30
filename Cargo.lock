@@ -234,6 +234,7 @@ dependencies = [
  "memmap2",
  "postcard",
  "proptest",
+ "rustix 1.1.5",
  "serde",
  "windows-sys 0.61.2",
 ]
@@ -265,6 +266,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "backstage_share"
+version = "0.1.0"
+dependencies = [
+ "ash",
+ "pollster",
+ "wgpu",
+]
+
+[[package]]
 name = "backstage_stage"
 version = "0.1.0"
 dependencies = [
@@ -274,7 +284,9 @@ dependencies = [
  "backstage_edit",
  "backstage_protocol",
  "backstage_render",
+ "backstage_share",
  "glam",
+ "memmap2",
  "pollster",
  "wgpu",
 ]
