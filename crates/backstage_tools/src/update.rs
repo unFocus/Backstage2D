@@ -17,7 +17,7 @@ use std::{fs, io, thread};
 
 /// Names the newest build. Every editor that's out there keeps asking for
 /// this address.
-const LATEST: &str = "https://www.backstage2d.org/releases/latest.json";
+const LATEST: &str = "https://backstage2d.org/releases/latest.json";
 
 /// Reads this address in its place, and turns the check on in a build that
 /// has none. For trying it out.

@@ -795,7 +795,7 @@ planned the day before is dropped, and the Mac build comes with 0.1.0).
   the file goes on the site with 0.1.0): at most once a day, and only if the user agreed
   (a checkbox on the welcome screen and in Preferences, off until it's
   ticked), the editor reads a small file on our own site,
-  `https://www.backstage2d.org/releases/latest.json` (the newest version and
+  `https://backstage2d.org/releases/latest.json` (the newest version and
   its page), and shows a button that opens that page. It never downloads or
   installs anything, sends nothing but the request, and stays quiet offline.
   Our site rather than GitHub's API (decided 2026-12-30): the address is built
