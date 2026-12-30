@@ -125,13 +125,26 @@ fn write_atomic(path: &Path, contents: &str) -> Result<(), SaveError> {
     fs::rename(&tmp, path).map_err(io_err)
 }
 
-/// A file a save changes: `path` in the project folder, and its text before
-/// (`None` if there was none) and after.
+/// A file a save changes: `path` in the project folder, with `/` separators
+/// on every system, and its text before (`None` if there was none) and after.
 #[derive(Serialize, Deserialize)]
 struct Change {
-    path: PathBuf,
+    path: String,
     was: Option<String>,
     now: String,
+}
+
+impl Change {
+    /// Whether saves write the file. A list can come with someone else's
+    /// project, so it mustn't name any other: finishing it would write there.
+    fn is_saved(&self) -> bool {
+        self.path == PROJECT_FILE
+            || self
+                .path
+                .strip_prefix(COMPOSITIONS_DIR)
+                .and_then(|name| name.strip_prefix('/')?.strip_suffix(".ron"))
+                .is_some_and(|id| id.parse::<CompId>().is_ok_and(|parsed| parsed.to_string() == id))
+    }
 }
 
 /// The files a save is changing, kept in [`UNFINISHED_FILE`] until all are
@@ -145,6 +158,9 @@ impl Unfinished {
     /// and some weren't. With all or none of them written, the folder is a
     /// whole project as it is; with any other text in one, it has been
     /// changed since, and isn't this save's to touch.
+    ///
+    /// A list whose files are all written is removed, so that it can't
+    /// speak up later, when one of them is put back to its old text.
     fn read(dir: &Path) -> Self {
         let Some(found) = fs::read_to_string(dir.join(UNFINISHED_FILE))
             .ok()
@@ -152,6 +168,9 @@ impl Unfinished {
         else {
             return Self::default();
         };
+        if !found.0.iter().all(Change::is_saved) {
+            return Self::default();
+        }
         let (mut before, mut after) = (false, false);
         for change in &found.0 {
             let text = fs::read_to_string(dir.join(&change.path)).ok();
@@ -163,7 +182,19 @@ impl Unfinished {
                 return Self::default();
             }
         }
+        if after && !before {
+            // The folder may be read-only, and loads all the same.
+            let _ = Self::remove(dir);
+        }
         if before && after { found } else { Self::default() }
+    }
+
+    fn remove(dir: &Path) -> Result<(), SaveError> {
+        let path = dir.join(UNFINISHED_FILE);
+        match fs::remove_file(&path) {
+            Err(source) if source.kind() != io::ErrorKind::NotFound => Err(SaveError::Io { path, source }),
+            _ => Ok(()),
+        }
     }
 
     /// The text of the file at `path` in `dir` once the save is finished.
@@ -238,24 +269,28 @@ fn save_in_steps(project: &Project, prefs: &EditorPrefs, dir: &Path, cut: Cut) -
 
     // Should this save be cut off too, what it started from must be whole.
     Unfinished::read(dir).write(dir, cut)?;
-    let changes: Vec<Change> = files
+    let changes = files
         .into_iter()
-        .map(|(path, now)| Change { was: fs::read_to_string(dir.join(&path)).ok(), path, now })
+        .map(|(path, now)| {
+            let names: Vec<_> = path.iter().map(|name| name.to_string_lossy()).collect();
+            Change { was: fs::read_to_string(dir.join(&path)).ok(), path: names.join("/"), now }
+        })
         .filter(|change| change.was.as_ref() != Some(&change.now))
         .collect();
     let changes = Unfinished(changes);
-    let unfinished = dir.join(UNFINISHED_FILE);
-    if changes.0.len() > 1 {
-        cut()?;
-        write_atomic(&unfinished, &to_ron(&changes, UNFINISHED_FILE)?)?;
-        // Its name must be on the disk before the first file changes. Not
-        // every system can say so for a folder.
-        let _ = fs::File::open(dir).and_then(|dir| dir.sync_all());
-    }
-    changes.write(dir, cut)?;
-    // All are written, so one left behind says nothing.
     cut()?;
-    let _ = fs::remove_file(&unfinished);
+    if changes.0.len() > 1 {
+        write_atomic(&dir.join(UNFINISHED_FILE), &to_ron(&changes, UNFINISHED_FILE)?)?;
+    } else {
+        // An earlier save's list would mix its files with this one's.
+        Unfinished::remove(dir)?;
+    }
+    // That must be on the disk before the first file changes. Not every
+    // system can say so for a folder.
+    let _ = fs::File::open(dir).and_then(|dir| dir.sync_all());
+    changes.write(dir, cut)?;
+    cut()?;
+    Unfinished::remove(dir)?;
     // Only now, when no `project.ron` lists them. The project is saved, and
     // one left behind is never read: the next save tries again.
     for entry in fs::read_dir(&comps_dir).into_iter().flatten().flatten() {
@@ -595,6 +630,90 @@ mod tests {
             fs::write(dir.join(path), text).unwrap();
         }
         assert_eq!(load(&dir).unwrap(), third);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_cut_off_saves_list_names_only_the_projects_files() {
+        let [first, second, _] = unmixable();
+        let dir = tempdir("cut-off-outside");
+        let project = dir.join("project");
+        let outside = dir.join("outside.ron");
+        let absolute = outside.to_str().unwrap();
+        for path in [
+            "../outside.ron",
+            absolute,
+            "compositions/../../outside.ron",
+            "compositions\\..\\..\\outside.ron",
+            "Cargo.toml",
+            "compositions/notes.ron",
+        ] {
+            save(&first, &project).unwrap();
+            // Half done: `project.ron` is written, and the other isn't.
+            let now = fs::read_to_string(project.join(PROJECT_FILE)).unwrap();
+            let list = Unfinished(vec![
+                Change { path: PROJECT_FILE.into(), was: None, now },
+                Change { path: path.into(), was: None, now: "planted".into() },
+            ]);
+            fs::write(project.join(UNFINISHED_FILE), to_ron(&list, UNFINISHED_FILE).unwrap()).unwrap();
+            assert_eq!(load(&project).unwrap(), first);
+            save(&second, &project).unwrap();
+            assert!(!outside.exists() && !project.join(path).exists(), "{path}");
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_cut_off_saves_list_has_the_same_paths_on_every_system() {
+        let [first, second, _] = unmixable();
+        let dir = tempdir("cut-off-paths");
+        save(&first, &dir).unwrap();
+        assert!(cut_off(&second, &dir, 2));
+        let list: Unfinished =
+            ron::from_str(&fs::read_to_string(dir.join(UNFINISHED_FILE)).unwrap()).unwrap();
+        assert!(list.0.iter().all(Change::is_saved));
+        assert!(list.0.iter().any(|change| change.path.starts_with("compositions/comp_")));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_finished_saves_list_says_nothing_later() {
+        let [first, second, _] = unmixable();
+        let dir = tempdir("cut-off-finished");
+        save(&first, &dir).unwrap();
+        let mut titled = second.clone();
+        titled.publish.title = "New".into();
+        save(&second, &dir).unwrap();
+        let old = fs::read_to_string(dir.join(PROJECT_FILE)).unwrap();
+        // Another file changes too, so there's a list, left behind.
+        let comp = titled.compositions.values_mut().next().unwrap();
+        comp.name = "renamed".into();
+        assert!(cut_off(&titled, &dir, 3));
+        assert!(dir.join(UNFINISHED_FILE).exists());
+        assert_eq!(load(&dir).unwrap(), titled);
+        // As from version control.
+        fs::write(dir.join(PROJECT_FILE), old).unwrap();
+        assert_eq!(load(&dir).unwrap().publish.title, second.publish.title);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_save_of_one_file_drops_an_earlier_saves_list() {
+        let [_, first, _] = unmixable();
+        let mut both = first.clone();
+        both.publish.title = "Undone".into();
+        both.compositions.values_mut().next().unwrap().name = "renamed".into();
+        let mut one = both.clone();
+        one.publish.title = first.publish.title.clone();
+        let dir = tempdir("cut-off-one-file");
+        for at in 0..4 {
+            let _ = fs::remove_dir_all(&dir);
+            save(&first, &dir).unwrap();
+            assert!(cut_off(&both, &dir, 1), "the list is written, and no file");
+            cut_off(&one, &dir, at);
+            let found = load(&dir).unwrap();
+            assert!(found == first || found == one, "cut off at {at}: {:?}", found.publish.title);
+        }
         fs::remove_dir_all(dir).unwrap();
     }
 

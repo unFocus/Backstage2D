@@ -204,6 +204,8 @@ settled.
     When some of the files have their new text and the rest their old, loading
     reads all as new, and the next save finishes them. When any has other
     text, it was changed since, and all are read as they are.
+    A list naming any file but `project.ron` and compositions is ignored:
+    it can come with someone else's project, and finishing it writes files.
 - **Published movie**: a single binary file (postcard) with a version
   header, for the player. *Changed by [ADR 0007](0007-movie-format.md):
   the payload is deflated RON, since postcard can't read back the skipped
