@@ -1190,8 +1190,8 @@ To decide in the ADR:
 - [ ] Sorting by y; room transitions (camera snaps and scene changes).
 - [ ] Persistent world state and saves.
 - [ ] Dialogue and menus (text layout, UI listeners). Several lines of text
-  are laid out with Parley ([ADR 0010](adr/0010-render-policies.md), "Several
-  lines").
+  are laid out with Parley; Taffy is a candidate for menus that resize
+  ([ADR 0010](adr/0010-render-policies.md), "Several lines").
 - [ ] A tile painter in the editor, from the brick breaker's level painter.
 - [ ] The template.
 

@@ -223,6 +223,12 @@ Blitz, which builds on it). Not built yet; checked with 0.14:
 - **Parley, skrifa, and harfrust are upgraded together** from then on, and
   Parley still makes breaking changes between releases.
 
+**Menus may want [Taffy](https://github.com/DioxusLabs/taffy)** (MIT), the
+flexbox and grid layout library Blitz also builds on. It's worth having if
+menus resize around their text or adapt to the screen; menus placed by hand
+don't need it. It added about 83 KB gzipped in the same test (0.17). Undecided
+until menus are designed (0.7.0).
+
 ## Consequences
 - `Scene` items gain a policy, a layer, a material, and channel data, and the
   renderer gains a sprite batcher and an atlas manager. Goldens cover each
