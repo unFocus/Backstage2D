@@ -1240,8 +1240,10 @@ small release.
 - [ ] **Zero-copy stage frames** (ADR 0002, option C), if the measurements say
   so: a throwaway program first, that shows a texture shared by another
   process in a GTK window. Then Linux (DMA-BUF) or Windows (Direct3D 12),
-  whichever gains more, then the other, then macOS (IOSurface). The
-  shared-memory ring stays, for when sharing doesn't work.
+  whichever gains more, then the other. The shared-memory ring stays, for when
+  sharing doesn't work. macOS (IOSurface) only if someone finds it slow: a 4K
+  copy takes about 0.6 ms on an M5 Max, against 4 to 6 ms on the x86 machines
+  (ADR 0002, "Faster frame copies").
 
 **Not planned:** the stage and GTK on different GPUs as a choice. Kevin's call
 (2026-12-30): only if moving frames between them turns out cheap, and probably
