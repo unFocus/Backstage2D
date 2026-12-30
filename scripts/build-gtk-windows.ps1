@@ -35,7 +35,7 @@ Invoke-Checked (Join-Path $Msys "usr\bin\bash.exe") @("-lc", "pacman -Sy --nocon
 
 # Vulkan's headers, and its loader (vulkan-1.dll). Graphics drivers install a
 # loader, but GTK needs one to start at all, also where there's no driver.
-$cmake = (Get-Command cmake -ErrorAction SilentlyContinue).Source
+$cmake = Get-Command cmake -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source
 if (-not $cmake) {
     $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
     $cmake = & $vswhere -products * -latest -find "Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" | Select-Object -First 1
@@ -59,7 +59,7 @@ Set-Content -Path $Glslc -Encoding ascii -Value "@`"$Msys\ucrt64\bin\glslc.exe`"
 try {
     $arguments = @("build", "--build-dir", $BuildDir, "--configuration", "release", "--extra-opts", "gtk4:-Dvulkan=enabled")
     if ($VsVer) { $arguments += @("--vs-ver", $VsVer) }
-    if ($Only) { $arguments += @("--no-deps") + $Only } else { $arguments += @("gtk4", "adwaita-icon-theme", "pkgconf") }
+    if ($Only) { $arguments += @("--no-deps", "ninja", "meson") + $Only } else { $arguments += @("gtk4", "adwaita-icon-theme", "pkgconf") }
     Invoke-Checked $Gvsbuild $arguments
 }
 finally {
