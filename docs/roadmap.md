@@ -1223,16 +1223,19 @@ small release.
   - The copies on the slowest Mac we can borrow, since we've only timed an
     M5 Max.
 
+  Speed on Windows is measured (ADR 0002). Left: battery use, the ring with
+  one copy fewer, Linux, and the Mac.
+
   Written down in ADR 0002, with what each later step could save at most. A
   step that can't save enough to notice is dropped.
 - [ ] **One GPU for the whole editor** (EP-38): the stage draws on the GPU
-  that GTK uses, instead of always asking for the fast one.
+  that GTK uses, instead of always asking for the fast one. On the Yoga on
+  Windows that's slower, on either GPU (ADR 0002): decide again before
+  building it.
 - [ ] **A GPU preference** (EP-38), for computers with more than one.
-- [ ] **Try Vulkan for GTK on Windows:** build GTK with it (gvsbuild turns it
-  off, and it needs `glslc`), and compare it with Cairo and OpenGL on both
-  GPUs: speed, black borders, and crashes. It's kept only if it's faster than
-  Cairo with nothing drawn wrongly. Then CI and the bundle get that GTK build,
-  under a new cache key.
+- [x] **Vulkan for GTK on Windows:** twice as fast as Cairo maximized (ADR
+  0002). Windows draws the title bars, and menus are flat, since Vulkan has no
+  transparency there. CI and the bundle have a GTK built with it.
 - [ ] **Zero-copy stage frames** (ADR 0002, option C), if the measurements say
   so: a throwaway program first, that shows a texture shared by another
   process in a GTK window. Then Linux (DMA-BUF) or Windows (Direct3D 12),

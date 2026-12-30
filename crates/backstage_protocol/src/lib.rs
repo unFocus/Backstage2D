@@ -19,6 +19,8 @@ pub mod runtime;
 mod seqlock;
 #[cfg(test)]
 mod seqlock_loom;
+#[cfg(windows)]
+pub mod title_bar;
 
 /// What `seqlock.rs` runs on. Its Loom test gives it Loom's instead.
 mod atomic {

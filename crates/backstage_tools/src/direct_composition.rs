@@ -2,11 +2,15 @@
 //! because it crashes on some hardware, but showing a window without it is
 //! slow: 16 to 23 fps on a 4K laptop, against 60.
 //!
-//! It also lets GTK draw with OpenGL, which was no faster there and has no
-//! transparency: windows and menus got a black border where their shadow
-//! goes. So GTK keeps the renderer it uses without it, Cairo.
+//! It also lets GTK draw with the GPU, and Vulkan is about twice as fast there
+//! as Cairo on a maximized window. A GTK built without Vulkan, or a computer
+//! without it, gets GTK's next choice, OpenGL or else Cairo. Vulkan and OpenGL
+//! have no transparency on Windows: windows and menus get a black border where
+//! their shadow goes. So Windows draws the title bars, and the menus are flat
+//! ([`opaque`]). With the editor's own header bar that border would stay, so
+//! GTK draws with Cairo then.
 //!
-//! GTK takes both from environment variables, which a running program can't
+//! GTK takes all this from environment variables, which a running program can't
 //! set safely, so the editor starts itself again with them ([`relaunch`])
 //! and waits. The first process stands for the second: it passes on its exit
 //! code, the second ends when the first does ([`end_with`]), and if Direct
@@ -40,7 +44,9 @@ const KEPT: &str = "BACKSTAGE_DIRECT_COMPOSITION_HOST_";
 
 const DEBUG: &str = "GDK_DEBUG";
 const RENDERER: &str = "GSK_RENDERER";
-const VARIABLES: [&str; 2] = [DEBUG, RENDERER];
+/// `0` has Windows draw the title bars.
+const TITLE_BARS: &str = "GTK_CSD";
+const VARIABLES: [&str; 3] = [DEBUG, RENDERER, TITLE_BARS];
 
 /// A crash this soon is blamed on Direct Composition.
 const START: Duration = Duration::from_secs(30);
@@ -64,25 +70,23 @@ fn restored(current: &impl Fn(&str) -> Option<OsString>) -> Changes {
 
 /// What to change to turn Direct Composition on, or, where it's to stay off,
 /// to undo an editor's settings this one inherited. Empty when there's
-/// nothing to do.
-fn changes(current: impl Fn(&str) -> Option<OsString>) -> Changes {
+/// nothing to do. `native_title_bar`: Windows draws the main window's.
+fn changes(current: impl Fn(&str) -> Option<OsString>, native_title_bar: bool) -> Changes {
     let mut changes = restored(&current);
     let own = |name: &str| if changes.is_empty() { current(name) } else { current(&format!("{KEPT}{name}")) };
-    let (debug, renderer) = (own(DEBUG), own(RENDERER));
+    let (debug, renderer, title_bars) = (own(DEBUG), own(RENDERER), own(TITLE_BARS));
     let named = debug.as_ref().is_some_and(|debug| {
         // With `all`, the others named are the ones left out.
         debug.to_string_lossy().split([':', ';', ',', ' ', '\t']).any(|v| v == "dcomp" || v == "all")
     });
-    let off = current(SWITCH).is_some_and(|v| v == "off");
-    // The other renderers get the black borders, unless asked for by name.
-    let other = renderer.as_ref().is_some_and(|r| r != "cairo");
-    if off || (other && !named) {
+    if current(SWITCH).is_some_and(|v| v == "off") {
         return changes;
     }
     changes.clear();
     changes.push((OURS.to_owned(), Some("1".into())));
     changes.push((format!("{KEPT}{DEBUG}"), debug.clone()));
     changes.push((format!("{KEPT}{RENDERER}"), renderer.clone()));
+    changes.push((format!("{KEPT}{TITLE_BARS}"), title_bars.clone()));
     let mut debug = debug.unwrap_or_default();
     if !named {
         if !debug.is_empty() {
@@ -91,7 +95,10 @@ fn changes(current: impl Fn(&str) -> Option<OsString>) -> Changes {
         debug.push("dcomp");
     }
     changes.push((DEBUG.to_owned(), Some(debug)));
-    changes.push((RENDERER.to_owned(), Some(renderer.unwrap_or_else(|| "cairo".into()))));
+    let renderer = renderer.unwrap_or_else(|| if native_title_bar { "vulkan" } else { "cairo" }.into());
+    let title_bars = title_bars.or_else(|| (renderer != "cairo").then(|| "0".into()));
+    changes.push((RENDERER.to_owned(), Some(renderer)));
+    changes.push((TITLE_BARS.to_owned(), title_bars));
     changes
 }
 
@@ -115,13 +122,13 @@ fn is_crash(code: i32) -> bool {
 /// On Windows, runs the same editor with Direct Composition on, waits for
 /// it, and returns its exit code. `None` when there's nothing to do. Call it
 /// before GTK starts, and not in an editor that was started again
-/// ([`started_by`]).
-pub fn relaunch(exe: &Path) -> std::io::Result<Option<i32>> {
+/// ([`started_by`]). `native_title_bar`: Windows draws the main window's.
+pub fn relaunch(exe: &Path, native_title_bar: bool) -> std::io::Result<Option<i32>> {
     if !cfg!(windows) {
         return Ok(None);
     }
     let current = |name: &str| std::env::var_os(name);
-    let changes = changes(current);
+    let changes = changes(current, native_title_bar);
     if changes.is_empty() {
         return Ok(None);
     }
@@ -175,6 +182,12 @@ fn outlived(port: u16) -> bool {
     true
 }
 
+/// Whether this editor's windows have no transparency, going by what
+/// [`relaunch`] set. (Also `true` if GTK then fell back to Cairo.)
+pub fn opaque() -> bool {
+    std::env::var_os(OURS).is_some() && std::env::var_os(RENDERER).is_some_and(|r| r != "cairo")
+}
+
 /// Gives `command` the user's own variables back, where [`relaunch`] changed
 /// them.
 pub fn restore(command: &mut Command) {
@@ -204,12 +217,19 @@ mod tests {
 
     /// The variables of an editor started again by a user with `own`.
     fn started_again(own: &Variables) -> Variables {
-        with(own.clone(), changes(|name| own.get(name).cloned()))
+        with(own.clone(), changes(|name| own.get(name).cloned(), true))
     }
 
     #[test]
-    fn turns_on_direct_composition_and_keeps_cairo() {
+    fn turns_on_direct_composition_and_vulkan() {
         let ours = started_again(&variables(&[]));
+        let expected = [(OURS, "1"), (DEBUG, "dcomp"), (RENDERER, "vulkan"), (TITLE_BARS, "0")];
+        assert_eq!(ours, variables(&expected));
+    }
+
+    #[test]
+    fn keeps_cairo_with_the_editors_own_header_bar() {
+        let ours = with(variables(&[]), changes(|_| None, false));
         assert_eq!(ours, variables(&[(OURS, "1"), (DEBUG, "dcomp"), (RENDERER, "cairo")]));
     }
 
@@ -226,11 +246,12 @@ mod tests {
     }
 
     #[test]
-    fn leaves_other_renderers_alone_unless_asked_by_name() {
-        let gl = variables(&[(RENDERER, "gl")]);
-        assert_eq!(started_again(&gl), gl);
-        let both = started_again(&variables(&[(RENDERER, "gl"), (DEBUG, "dcomp")]));
-        assert_eq!((&both[RENDERER], &both[DEBUG]), (&"gl".into(), &"dcomp".into()));
+    fn keeps_the_users_renderer_and_title_bars() {
+        let gl = started_again(&variables(&[(RENDERER, "gl")]));
+        assert_eq!((&gl[RENDERER], &gl[TITLE_BARS]), (&"gl".into(), &"0".into()));
+        let cairo = started_again(&variables(&[(RENDERER, "cairo")]));
+        assert_eq!((&cairo[RENDERER], cairo.get(TITLE_BARS)), (&"cairo".into(), None));
+        assert_eq!(started_again(&variables(&[(TITLE_BARS, "1")]))[TITLE_BARS], "1");
     }
 
     #[test]
@@ -245,7 +266,7 @@ mod tests {
         for own in [
             variables(&[]),
             variables(&[(DEBUG, "frames")]),
-            variables(&[(DEBUG, "dcomp"), (RENDERER, "cairo")]),
+            variables(&[(DEBUG, "dcomp"), (RENDERER, "cairo"), (TITLE_BARS, "1")]),
         ] {
             let ours = started_again(&own);
             assert_eq!(with(ours.clone(), restored(&|name| ours.get(name).cloned())), own);

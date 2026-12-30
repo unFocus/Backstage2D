@@ -103,20 +103,22 @@ cargo run --release -p brick_breaker
 
 To also build the editor (`backstage_tools`), compile GTK 4 from source once
 with [`gvsbuild`](https://github.com/wingtk/gvsbuild) (using Python 3.12 and
-MSYS2's build utilities while compiling natively with MSVC):
+MSYS2's build utilities while compiling natively with MSVC). The script adds
+Vulkan to it, which `gvsbuild` leaves out:
 ```powershell
 winget install --id Python.Python.3.12 -e
 winget install --id MSYS2.MSYS2 -e
-C:\msys64\usr\bin\bash.exe -lc "pacman -Sy --noconfirm --needed patch make coreutils diffutils bison flex"
 python -m venv C:\gtk-build\.venv
 C:\gtk-build\.venv\Scripts\python.exe -m pip install --upgrade pip gvsbuild==2026.10.0
-C:\gtk-build\.venv\Scripts\gvsbuild.exe build --configuration release gtk4 adwaita-icon-theme pkgconf
+powershell -ExecutionPolicy Bypass -File scripts/build-gtk-windows.ps1 -Gvsbuild C:\gtk-build\.venv\Scripts\gvsbuild.exe
 ```
 `gvsbuild` looks for Visual Studio 2022 (version 17) by default; with
-Visual Studio 2026, add `--vs-ver vs2026` (CI does).
+Visual Studio 2026, add `-VsVer vs2026` (CI does). To add Vulkan to a GTK
+built without it, add `-Only gtk4` (a few minutes). The editor also runs with
+a GTK without Vulkan, more slowly.
 Once `gvsbuild` finishes, only `C:\gtk-build\gtk\x64\release` (~140 MB) is
-needed (`C:\gtk-build\build`, `C:\gtk-build\src`, and `C:\gtk-build\tools` can
-be deleted to reclaim ~6 GB). Point your user environment variables at it,
+needed (`build`, `src`, `tools`, and `vulkan` in `C:\gtk-build` can be deleted
+to reclaim ~6 GB). Point your user environment variables at it,
 then open a new terminal:
 - Append `C:\gtk-build\gtk\x64\release\bin` to `Path` (for `pkg-config.exe`
   and runtime `.dll`s)
@@ -145,12 +147,13 @@ uses `%TEMP%\backstage2d\` for runtime files and
 
 GTK 4.24 leaves Direct Composition off on Windows because it crashes on some
 hardware. Showing the window without it is slow (16 to 23 fps on a 4K laptop,
-against 60), so the editor starts itself again with `GDK_DEBUG=dcomp`, and with
-`GSK_RENDERER=cairo`, since OpenGL draws black borders around windows and menus
-there. If it crashes within 30 seconds of starting, it starts once more without
-them. If it crashes later or draws wrongly, set
-`BACKSTAGE_DIRECT_COMPOSITION=off`. A `GSK_RENDERER` of your own other than
-`cairo` leaves both alone.
+against 60), so the editor starts itself again with `GDK_DEBUG=dcomp`,
+`GSK_RENDERER=vulkan`, and `GTK_CSD=0` (Windows draws the title bars: with
+Vulkan and OpenGL, GTK's own have a black border there). Without the top menu
+bar the editor has its own header bar, and draws with Cairo. A `GSK_RENDERER`
+or `GTK_CSD` of your own is kept. If the editor crashes within 30 seconds of
+starting, it starts once more without any of this. If it crashes later or
+draws wrongly, set `GSK_RENDERER=cairo`, or `BACKSTAGE_DIRECT_COMPOSITION=off`.
 
 ## Build time vs run time
 - **Build time:** brew's GTK (4.24 when this was written) provides the

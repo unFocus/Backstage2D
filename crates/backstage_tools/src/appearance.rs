@@ -133,7 +133,23 @@ pub fn follow_system() {
         && let Some(settings) = gtk::Settings::default()
     {
         apply_dark(&settings, true);
+        darken_title_bars();
     }
+}
+
+/// Makes the title bars Windows draws dark, which GTK leaves light: on every
+/// window opened from now on, and on the main one, which is there already.
+#[cfg(windows)]
+fn darken_title_bars() {
+    fn darken(windows: &gtk::gio::ListModel, at: u32, added: u32) {
+        for window in (at..at + added).filter_map(|i| windows.item(i).and_downcast::<gtk::Window>()) {
+            // Windows knows it once it's realized. It shows after that.
+            window.connect_realize(|_| backstage_protocol::title_bar::set_dark_title_bars(true));
+        }
+    }
+    let windows = gtk::Window::toplevels();
+    darken(&windows, 0, windows.n_items());
+    windows.connect_items_changed(|windows, at, _, added| darken(windows, at, added));
 }
 
 /// Keeps GTK's own default on platforms without portal, macOS, or Windows
