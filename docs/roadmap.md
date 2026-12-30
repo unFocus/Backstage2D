@@ -628,6 +628,10 @@ install Rust to run game code. In order, each planned on its own:
 - [ ] **The rest of the game's data:** new scenes and their transitions,
   input actions, clocks, and synths and songs. With each, take it
   out of what `games/starter/guide.md` says the editor can't make yet.
+  - [x] Input actions and clocks (EP-39, EP-40)
+  - [ ] New scenes, the start scene, and transitions
+  - [ ] Synth sound effects
+  - [ ] Songs
 - [ ] **Level layouts:** a grid painter that places and names instances,
   brought forward from 0.7.0's tile painter for the brick breaker's levels. Game
   code can read a brick's kind from the composition it's an instance of; how
@@ -807,6 +811,11 @@ planned the day before is dropped, and the Mac build comes with 0.1.0).
   samples pages.
 
 #### Loose ends
+- **Pressing a key for an action hasn't been tried on Windows or macOS**
+  (noted 2026-12-30; `pressed_key` in `backstage_tools/src/actions.rs`):
+  the tables of GTK's key numbers there come from the systems' own lists.
+  Done: a letter, an arrow, and a right-hand Shift are each named right on
+  both, and what a layout that isn't US does on Windows is known.
 - **Two ways to lose an asset's bytes or a save aren't tested** (noted
   2026-12-26; `WorkingCopy::save_to` and `restore` in
   `backstage_tools/src/working_copy.rs`). `tests/crash.rs` crashes the editor

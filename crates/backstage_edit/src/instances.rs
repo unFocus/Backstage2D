@@ -5,7 +5,7 @@ use crate::command::Command;
 use crate::edit::batch;
 use backstage_core::Time;
 use backstage_core::animation::Property;
-use backstage_core::id::{AnimId, CompId, NodeId};
+use backstage_core::id::{AnimId, ClockId, CompId, NodeId};
 use backstage_core::node::{Instance, Node, NodeKind, TimeMode};
 use backstage_core::project::Project;
 
@@ -17,6 +17,8 @@ pub enum PlayEdit {
     Animation(Option<AnimId>),
     /// Follow the parent's animation (`true`), or run on its own.
     InStep(bool),
+    /// Run on this clock, or on its parent's (`None`).
+    Clock(Option<ClockId>),
 }
 
 /// The offset a synced instance has when no animation keys it.
@@ -45,6 +47,13 @@ pub(crate) fn set_rest_offset(comp: CompId, id: NodeId, node: &Node, to: Time) -
 pub fn play_edit(project: &Project, comp: CompId, node: NodeId, edit: PlayEdit) -> Option<Command> {
     let c = project.compositions.get(&comp)?;
     let NodeKind::Instance(instance) = &c.nodes.get(&node)?.kind else { return None };
+    if let PlayEdit::Clock(clock) = edit {
+        if clock == instance.clock || clock.is_some_and(|id| !project.clocks.contains_key(&id)) {
+            return None;
+        }
+        let kind = Box::new(NodeKind::Instance(Instance { clock, ..instance.clone() }));
+        return Some(Command::SetNodeKind { comp, node, kind });
+    }
     let shown = project.compositions.get(&instance.comp)?;
     let time = match (edit, &instance.time) {
         (PlayEdit::Animation(animation), TimeMode::Free { .. }) => TimeMode::Free { animation },
@@ -104,6 +113,24 @@ mod tests {
 
     fn at(secs: i64) -> At {
         At { anim: None, clock: Time::from_secs(secs) }
+    }
+
+    #[test]
+    fn an_instance_runs_on_the_clock_it_is_given() {
+        let mut p = sample::bounce();
+        let play = ClockId::from_raw(1);
+        let on = |clock| PlayEdit::Clock(clock);
+        assert_eq!(play_edit(&p, STAGE, FREE_BALL, on(Some(play))), None, "no such clock");
+        p.clocks.insert(play, backstage_core::project::ClockDef::new("play"));
+        let set = done(&p, play_edit(&p, STAGE, FREE_BALL, on(Some(play))));
+        let NodeKind::Instance(i) = &set.compositions[&STAGE].nodes[&FREE_BALL].kind else { panic!() };
+        assert_eq!((i.clock, &i.time), (Some(play), &time(&p, FREE_BALL)));
+        assert_eq!(play_edit(&set, STAGE, FREE_BALL, on(Some(play))), None);
+        assert_eq!(done(&set, play_edit(&set, STAGE, FREE_BALL, on(None))), p);
+        // What it plays leaves its clock alone.
+        let stepped = done(&set, play_edit(&set, STAGE, FREE_BALL, PlayEdit::InStep(true)));
+        let NodeKind::Instance(i) = &stepped.compositions[&STAGE].nodes[&FREE_BALL].kind else { panic!() };
+        assert_eq!(i.clock, Some(play));
     }
 
     const OFFSET: Property = Property::TimeOffset;
