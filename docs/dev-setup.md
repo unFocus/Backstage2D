@@ -45,7 +45,8 @@ the Fedora release, `gvsbuild` version, `wasm-bindgen` CLI version, and the
 - **Local dev setup:** `docs/dev-setup.md` (Homebrew formulas on Linux/macOS,
   `gvsbuild` version on Windows, `wasm-bindgen-cli` version) and `AGENTS.md`.
 - **macOS & Windows CI / bundling:** `.github/workflows/macos.yml`,
-  `.github/workflows/windows.yml` (`gvsbuild==...` and `GTK_CACHE_KEY`), and
+  `.github/workflows/macos-app.yml`, `.github/workflows/windows.yml`
+  (`gvsbuild==...` and `GTK_CACHE_KEY`), `scripts/bundle-macos.sh`, and
   `scripts/bundle-windows.ps1`.
 
 ## Install
@@ -222,7 +223,7 @@ File → Add Game Code gives a project a starter game (`games/starter`'s code).
 Its `Cargo.toml` names the engine by the path of the checkout the editor was
 built from. `BACKSTAGE_ENGINE_REV=<commit>`, set when building the editor, makes
 that a commit on GitHub instead, for an editor that goes to other machines;
-`scripts/bundle-windows.ps1` sets it to the checkout's commit, which must be pushed.
+`scripts/bundle-windows.ps1` and `scripts/bundle-macos.sh` set it to the checkout's commit, which must be pushed.
 It also leaves a guide for coding agents (`AGENTS.md`, from
 `games/starter/guide.md`), and each save writes the names code can use to `NAMES.md`.
 
