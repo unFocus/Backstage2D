@@ -82,7 +82,7 @@ fn private_dir(state: &Path, name: &str) -> PathBuf {
 
 /// Runs the editor under the UI driver in headless cage in smoke mode
 /// `mode`, with extra environment variables `extra_env`, and returns whether
-/// it passed and its stderr. Screenshots of the stage clicks go to `shots`.
+/// it passed and its stderr. An empty `project` starts it with none. Screenshots of the stage clicks go to `shots`.
 fn run_editor_with_env(
     mode: &str,
     state: &Path,
@@ -122,11 +122,15 @@ fn run_editor_with_env(
         .env("BACKSTAGE_WGPU_FALLBACK", "1")
         .env("BACKSTAGE_SMOKE", mode)
         .env("XDG_STATE_HOME", state)
-        .env("BACKSTAGE_PROJECT", project)
         .env(
             "BACKSTAGE_SMOKE_IMPORT",
             concat!(env!("CARGO_MANIFEST_DIR"), "/../backstage_svg/tests/fixtures/brick.svg"),
         );
+    if project.as_os_str().is_empty() {
+        cmd.env_remove("BACKSTAGE_PROJECT");
+    } else {
+        cmd.env("BACKSTAGE_PROJECT", project);
+    }
     for (k, v) in extra_env {
         cmd.env(k, v);
     }
@@ -224,6 +228,37 @@ fn new_close_and_reopen_a_project_in_the_real_editor() {
         assert!(log.contains(step), "no {step:?}:\n{log}");
     }
     assert!(!log.contains("Restarting stage"), "a closed project's stage restarted:\n{log}");
+}
+
+/// With no project named, the editor starts none (no stage either) and shows
+/// the welcome screen; clicking its Open Sample opens the built-in sample,
+/// and after closing that, Enter makes a new project.
+#[test]
+#[ignore = "needs cage; run with --ignored"]
+fn the_welcome_screen_opens_the_sample_in_the_real_editor() {
+    if Command::new("cage").arg("-v").output().is_err() {
+        eprintln!("skipping: cage is not installed");
+        return;
+    }
+    common::stage_binary();
+    let state = std::env::temp_dir().join(format!("backstage-ui-welcome-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&state);
+    std::fs::create_dir_all(&state).unwrap();
+    let shots = Path::new(env!("CARGO_TARGET_TMPDIR")).join("ui-welcome-shots");
+    let _ = std::fs::remove_dir_all(&shots);
+    std::fs::create_dir_all(&shots).unwrap();
+    eprintln!("screenshots: {}", shots.display());
+
+    let (passed, log) = run_editor("welcome", &state, Path::new(""), &shots);
+    let _ = std::fs::remove_dir_all(&state);
+    assert!(passed, "welcome smoke test failed:\n{log}");
+    for step in [
+        "smoke: started with no project, opening the sample",
+        "smoke: an untitled project loaded from Open Sample",
+        "smoke: Enter on the welcome screen made a project, passed",
+    ] {
+        assert!(log.contains(step), "no {step:?}:\n{log}");
+    }
 }
 
 #[test]

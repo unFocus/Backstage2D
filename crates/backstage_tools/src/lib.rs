@@ -53,5 +53,6 @@ pub mod trust;
 pub mod ui_driver;
 pub mod view_bar;
 pub mod web_publish;
+pub mod welcome;
 pub mod working_copy;
 pub mod zoom;

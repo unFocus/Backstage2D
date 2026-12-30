@@ -1085,9 +1085,9 @@ taken so far are in it.
   Windows bundle on a clean machine" loose end. An installer (Inno Setup;
   MSIX needs signing) only if file associations or a Start menu entry
   become worth it. Unsigned for now: SmartScreen warns.
-- [ ] **Linux: a Flatpak** on the GNOME runtime (GTK 4 included), for
-  Flathub: the first Linux package, and the only one for now (decided
-  2026-12-29), since it's the usual way to ship a GTK app and brings GTK and
+- [ ] **Linux: a Flatpak** on the GNOME runtime (GTK 4 included), downloaded
+  from GitHub Releases like the other builds, with no Flathub or app stores
+  yet (decided 2026-12-29): the first Linux package, and the only one for now, since it's the usual way to ship a GTK app and brings GTK and
   glibc whatever the distribution. We use nothing newer than GTK 4.14, so any
   supported runtime will do: 49 has GTK 4.20 and glibc 2.42, 50 has 4.22 and
   2.42, 51 has 4.24 and 2.44 (looked up 2026-12-29). Take the newest, and
@@ -1131,6 +1131,10 @@ taken so far are in it.
   before publishing. Each release links the tagged source, which the GPL
   editor's downloads need (ADR 0014). Done: a tag produces a draft release
   that installs and starts on all three platforms.
+- [x] **A welcome screen** (EP-36) instead of the bounce sample when no
+  project is given: New, Open…, and Open Sample.
+- [ ] **More on the welcome screen:** recent projects, and links to the
+  samples on `backstage2d.org` once they have a page.
 - [ ] **An update check:** the editor tells you when a newer release is
   out, with a link to its page, and never downloads or installs anything
   itself. It reads a small JSON file on `backstage2d.org` (say
@@ -1145,7 +1149,7 @@ taken so far are in it.
   The check runs at most once a day, sends nothing but the request, can be
   turned off in the editor's prefs (and is asked about on first run), and
   stays quiet when offline. Packages with their own updates turn it off:
-  the Flatpak (Flathub updates it).
+  the Flatpak, once Flathub has it.
 - [ ] **Game code from a downloaded editor:** part of the first release
   (decided 2026-12-27), planned with "Play with game code" above. Making a
   project and publishing a movie without code still need no Rust. To build

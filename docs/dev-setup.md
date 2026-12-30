@@ -171,7 +171,8 @@ executable. A stage that exits before connecting, such as one built before
 a protocol change, shows its error in the banner at once. The stage logs the GPU it picked, for example
 `backstage_stage: using AMD Radeon RX 6800 (RADV NAVI21) (Vulkan)`.
 
-By default the editor opens the built-in bounce sample. To open a project
+By default the editor opens no project and shows the welcome screen (EP-36),
+whose Open Sample opens the built-in bounce sample, untitled. To open a project
 folder at startup instead, name it on the command line (or set
 `BACKSTAGE_PROJECT`; the command line wins):
 ```sh
@@ -182,7 +183,8 @@ The File menu has New (Ctrl+N, a blank untitled project), Open… (Ctrl+O),
 Save (Ctrl+S), Save As… (Ctrl+Shift+S), Import… (Ctrl+R), Play (Ctrl+Enter), Publish
 (Shift+F12), Publish for Web…, Preferences… (Ctrl+,), Close (Ctrl+W), and Quit (Ctrl+Q). New, Open,
 Close, and Quit ask to save unsaved changes first. Close leaves the window open
-with no project: the stage process stops and the panels empty until New or Open.
+with no project: the stage process stops, the panels empty, and the welcome
+screen is back until New or Open.
 
 Editor preferences (`preferences.ron`) live in `$XDG_CONFIG_HOME/backstage2d/`
 (defaulting to `~/.config/backstage2d/` on Linux,
@@ -228,8 +230,8 @@ It also leaves a guide for coding agents (`AGENTS.md`, from
 `games/starter/guide.md`), and each save writes the names code can use to `NAMES.md`.
 
 The editor sends the project to the stage every time the stage (re)starts.
-A project that fails to load at startup is shown in a banner, and no stage
-is started until one opens, the same as after Close.
+If a project fails to load at startup, the welcome screen says why, and no
+stage is started until one opens, the same as after Close.
 
 The editor and stage talk over loopback TCP (ADR 0002's "Transport"), so
 no socket file is involved. Runtime files (frame rings and Play's movie) live in

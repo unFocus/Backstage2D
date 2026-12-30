@@ -42,7 +42,7 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String
 }
 
 /// The project to open at startup: the command line's, or else
-/// `BACKSTAGE_PROJECT`'s. `None` opens the built-in sample.
+/// `BACKSTAGE_PROJECT`'s. `None` shows the welcome screen.
 pub fn startup_project(given: Option<PathBuf>, env: Option<PathBuf>) -> Option<PathBuf> {
     given.or(env)
 }

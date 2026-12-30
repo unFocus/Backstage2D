@@ -268,6 +268,13 @@ pub enum SmokeStep {
     /// Wait a moment, then check that nothing is open (no stage either,
     /// nor one restarting) and open the startup project again.
     Reopen,
+    /// Wait a moment, then check the welcome screen and click its Open
+    /// Sample.
+    OpenSample,
+    /// Check that the sample is open, and take a screenshot.
+    CheckSample,
+    /// Wait a moment, then press Enter on the welcome screen.
+    PressNew,
     /// Give a field this input, wait a moment, then check what it did.
     Field(FieldInput),
     /// Drive or leave the top menu bar, wait a moment, then check what it did.
@@ -311,6 +318,14 @@ enum Phase {
     AwaitClose,
     /// Asked to open the startup project again; waiting for it to load.
     AwaitReopen,
+    /// Welcome mode: waiting for the welcome screen.
+    WelcomeStartup,
+    /// Clicked Open Sample; waiting for it to load.
+    AwaitSample,
+    /// Asked for File → Close, with the sample open.
+    AwaitSampleClose,
+    /// Pressed Enter on the welcome screen; waiting for a blank project.
+    AwaitPressedNew,
     /// Code mode: waiting for the startup project to load.
     CodeStartup,
     /// Asked for game code; waiting for it.
@@ -414,6 +429,11 @@ impl SmokeTest {
         Self { first_session: None, phase: Phase::FilesStartup, stage_clicks: false }
     }
 
+    /// Starts with no project.
+    fn welcome() -> Self {
+        Self { first_session: None, phase: Phase::WelcomeStartup, stage_clicks: false }
+    }
+
     fn play() -> Self {
         Self { first_session: None, phase: Phase::PlayStartup, stage_clicks: false }
     }
@@ -458,6 +478,7 @@ impl SmokeTest {
             "1" => Some(Self::new(stage_clicks)),
             "restore" => Some(Self::restore()),
             "files" => Some(Self::files()),
+            "welcome" => Some(Self::welcome()),
             "play" => Some(Self::play()),
             "code" => Some(Self::code()),
             "build" => Some(Self::build()),
@@ -505,8 +526,32 @@ impl SmokeTest {
         Some(SmokeStep::Scrub(Time::from_secs(1)))
     }
 
+    /// The editor started with no project; `failed` if it couldn't open one.
+    pub fn welcomed(&mut self, failed: bool) -> Option<SmokeStep> {
+        if failed || self.phase != Phase::WelcomeStartup {
+            return Some(SmokeStep::Fail(format!(
+                "started with no project (couldn't open one: {failed}) in phase {:?}",
+                self.phase
+            )));
+        }
+        eprintln!("smoke: started with no project, opening the sample");
+        self.phase = Phase::AwaitSample;
+        Some(SmokeStep::OpenSample)
+    }
+
+    /// Open Sample opened the sample.
+    pub fn sample_checked(&mut self) -> Option<SmokeStep> {
+        self.phase = Phase::AwaitSampleClose;
+        Some(SmokeStep::Close)
+    }
+
     /// File → Close closed the project.
     pub fn closed(&mut self) -> Option<SmokeStep> {
+        if self.phase == Phase::AwaitSampleClose {
+            eprintln!("smoke: closed the sample, pressing Enter");
+            self.phase = Phase::AwaitPressedNew;
+            return Some(SmokeStep::PressNew);
+        }
         if self.phase != Phase::AwaitClose {
             return Some(SmokeStep::Fail(format!("unexpected close in phase {:?}", self.phase)));
         }
@@ -865,6 +910,15 @@ impl SmokeTest {
                 self.phase = Phase::Done;
                 return Some(SmokeStep::Pass);
             }
+            Phase::AwaitSample if fresh && untitled => {
+                eprintln!("smoke: an untitled project loaded from Open Sample");
+                return Some(SmokeStep::CheckSample);
+            }
+            Phase::AwaitPressedNew if fresh && untitled => {
+                eprintln!("smoke: Enter on the welcome screen made a project, passed");
+                self.phase = Phase::Done;
+                return Some(SmokeStep::Pass);
+            }
             Phase::ImportStartup if fresh && !untitled => {
                 eprintln!("smoke: the startup project loaded, importing");
                 self.first_session = Some(session);
@@ -926,6 +980,9 @@ impl SmokeTest {
             | Phase::NoRustStartup
             | Phase::AwaitBlank
             | Phase::AwaitReopen
+            | Phase::WelcomeStartup
+            | Phase::AwaitSample
+            | Phase::AwaitPressedNew
             | Phase::PlayStartup
             | Phase::FieldsStartup
             | Phase::MenuBarStartup
@@ -1064,6 +1121,20 @@ mod tests {
         assert!(fails(smoke.loaded(1, Loaded { untitled: true, dirty: true, ..ok(1) })), "not blank");
         let mut smoke = SmokeTest::new(false);
         assert!(fails(smoke.closed()), "outside files mode");
+    }
+
+    #[test]
+    fn welcome_mode_starts_with_nothing_and_opens_the_sample() {
+        let fails = |step: Option<SmokeStep>| matches!(step, Some(SmokeStep::Fail(_)));
+        let mut smoke = SmokeTest::welcome();
+        assert_eq!(smoke.welcomed(false), Some(SmokeStep::OpenSample));
+        assert_eq!(smoke.loaded(1, Loaded { untitled: true, ..ok(0) }), Some(SmokeStep::CheckSample));
+        assert_eq!(smoke.sample_checked(), Some(SmokeStep::Close));
+        assert_eq!(smoke.closed(), Some(SmokeStep::PressNew));
+        assert_eq!(smoke.loaded(2, Loaded { untitled: true, ..ok(0) }), Some(SmokeStep::Pass));
+        assert!(fails(SmokeTest::welcome().loaded(1, ok(0))), "a project opened at startup");
+        assert!(fails(SmokeTest::welcome().welcomed(true)), "a project failed to open");
+        assert!(fails(SmokeTest::files().welcomed(false)), "the startup project wasn't opened");
     }
 
     fn frames(smoke: &mut SmokeTest, session: u64, n: u32) -> Vec<SmokeStep> {

@@ -38,6 +38,7 @@ use crate::trust::Trust;
 use crate::ui_driver::UiDriver;
 use crate::view_bar::{ViewBar, ViewBarModel, ViewBarOutput};
 use crate::web_publish;
+use crate::welcome::{self, Start, Welcome};
 use crate::working_copy::{self, CommitError, PutError, SaveToError, WorkingCopy};
 use crate::zoom::{self, Framing, PanAction, PanBy, PanInput, Panning, TouchPress, ZoomBy, ZoomState};
 use backstage_core::{
@@ -126,7 +127,7 @@ fn pointer_at(state: gdk::ModifierType, x: f64, y: f64) -> PointerAt {
 pub const SHOTS_ENV: &str = "BACKSTAGE_UI_SHOTS";
 
 /// Project directory to open at startup, unless the command line names
-/// one; neither means the built-in sample.
+/// one; with neither, none opens.
 pub const PROJECT_ENV: &str = "BACKSTAGE_PROJECT";
 
 /// Formats a primary-modifier shortcut label (`⌘K` / `⇧⌘K` on macOS,
@@ -159,22 +160,13 @@ fn primary_accel_for(shift: bool, key: &str, macos: bool) -> String {
     }
 }
 
-/// What the stage section says while no project is open.
-fn no_project_banner() -> String {
-    format!(
-        "No project open\nFile → New ({}) or Open… ({})",
-        primary_shortcut(false, "N"),
-        primary_shortcut(false, "O")
-    )
-}
-
 /// What the editor starts with.
 pub struct Startup {
     /// Path to the `backstage_stage` binary.
     pub stage_binary: PathBuf,
     /// Path to the `backstage_player` binary, which Play runs.
     pub player_binary: PathBuf,
-    /// The project to open; `None` opens the built-in sample.
+    /// The project to open; `None` shows the welcome screen.
     pub project: Option<PathBuf>,
 }
 
@@ -218,6 +210,8 @@ pub const FOCUS_STAGE: &str = "win.focus-stage";
 pub enum Then {
     New,
     Open,
+    /// Open the built-in sample, untitled.
+    Sample,
     /// Close the project, leaving the window open with no project.
     Close,
     /// Close the window and quit.
@@ -263,6 +257,8 @@ pub struct App {
     opened_alone: Option<PathBuf>,
     /// What it's doing, over the stage.
     build_strip: BuildStrip,
+    /// Over the stage while no project is open.
+    welcome: Welcome,
     /// The window with the last build's errors, until the next one starts.
     /// The user may have closed it.
     build_report: Option<gtk::Window>,
@@ -506,6 +502,10 @@ pub enum AppMsg {
     /// Smoke test: a moment after File → Close, check nothing is open and
     /// open the startup project again.
     SmokeReopen,
+    /// Smoke test: check the welcome screen, then click Open Sample.
+    SmokeOpenSample,
+    /// Smoke test: press Enter on the welcome screen.
+    SmokePressNew,
     /// Fields smoke test: check what the last input to Properties did.
     SmokeCheckField(FieldInput),
     /// Menu bar smoke test: check what the last F10/menu input did.
@@ -516,6 +516,8 @@ pub enum AppMsg {
     GoTo(usize),
     New,
     Open,
+    /// Open the built-in sample, untitled.
+    OpenSample,
     /// File → Close: close the project, not the window.
     Close,
     Save,
@@ -924,10 +926,12 @@ impl SimpleComponent for App {
                                     set_wrap_mode: gtk::pango::WrapMode::WordChar,
                                     set_max_width_chars: 56,
                                     #[watch]
-                                    set_visible: model.banner.is_some(),
+                                    set_visible: model.banner.is_some() && model.document.is_open(),
                                     #[watch]
                                     set_label: model.banner.as_deref().unwrap_or_default(),
                                 },
+                                // Last, so it covers the rest.
+                                add_overlay: &welcome_widget,
                             },
                         },
                         set_end_child: Some(&properties_widget),
@@ -951,11 +955,11 @@ impl SimpleComponent for App {
         let header_controls = (!started_native_titlebar).then(|| build_header_controls(&hamburger, &sender));
         let Startup { stage_binary, player_binary, project } = startup;
         let opened = match &project {
-            Some(dir) => open_copy(dir),
-            None => new_copy(backstage_core::sample::bounce(), AssetFiles::new(), None),
+            Some(dir) => open_copy(dir).map(Some),
+            None => Ok(None),
         };
         let (copy, load_error) = match opened {
-            Ok(copy) => (Some(copy), None),
+            Ok(copy) => (copy, None),
             Err(e) => (None, Some(e)),
         };
         let may_close = Rc::new(Cell::new(false));
@@ -990,6 +994,19 @@ impl SimpleComponent for App {
                 let s = sender.clone();
                 move || s.input(AppMsg::StopBuild)
             }),
+            welcome: Welcome::new(
+                {
+                    let s = sender.clone();
+                    move |start| {
+                        s.input(match start {
+                            Start::New => AppMsg::New,
+                            Start::Open => AppMsg::Open,
+                            Start::Sample => AppMsg::OpenSample,
+                        })
+                    }
+                },
+                |key| primary_shortcut(false, key),
+            ),
             build_report: None,
             document: OpenDocument::new(copy),
             stage_view: StageView::default(),
@@ -1071,6 +1088,7 @@ impl SimpleComponent for App {
         let library_widget = model.library.widget().clone();
         let tool_strip_widget = model.tool_strip.widget().clone();
         let view_bar_widget = model.view_bar.widget().clone();
+        let welcome_widget = model.welcome.widget().clone();
         // Over the stage's top left: where you are, then the tool's options.
         let top_left = gtk::Box::new(gtk::Orientation::Vertical, 4);
         top_left.set_halign(gtk::Align::Start);
@@ -1125,6 +1143,9 @@ impl SimpleComponent for App {
         if uses_native_menubar(cfg!(target_os = "macos")) {
             relm4::main_application().set_menubar(Some(&menubar(true)));
         }
+        if let Some(e) = &load_error {
+            model.banner = Some(format!("Could not open the project:\n{e:#}"));
+        }
         model.path = model.document.copy().map(|c| vec![c.document().project().home()]).unwrap_or_default();
         model.expand_all();
         model.refresh_panels();
@@ -1144,12 +1165,12 @@ impl SimpleComponent for App {
                 std::process::exit(1);
             });
         }
-        match load_error {
-            None => sender.input(AppMsg::RestartStage),
-            Some(e) => {
-                model.status = "No project".into();
-                model.banner = Some(format!("Could not open the project:\n{e}"));
-            }
+        if model.document.is_open() {
+            sender.input(AppMsg::RestartStage);
+        } else {
+            model.status = "No project".into();
+            let step = model.smoke.as_mut().and_then(|s| s.welcomed(load_error.is_some()));
+            model.run_smoke_step(step, &sender);
         }
         // Once the window is up, offer the newest unsaved work a crashed
         // editor left behind. The rest wait for later launches.
@@ -1317,6 +1338,8 @@ impl SimpleComponent for App {
                 self.run_smoke_step(step, &sender);
             }
             AppMsg::SmokeReopen => self.smoke_reopen(&sender),
+            AppMsg::SmokePressNew => self.smoke_press_new(&sender),
+            AppMsg::SmokeOpenSample => self.smoke_open_sample(&sender),
             AppMsg::SmokeCheckField(input) => {
                 let result = self.smoke_check_field(input);
                 self.smoke_shot("field");
@@ -1344,6 +1367,7 @@ impl SimpleComponent for App {
             }
             AppMsg::New => self.check_unsaved(Then::New, &sender),
             AppMsg::Open => self.check_unsaved(Then::Open, &sender),
+            AppMsg::OpenSample => self.check_unsaved(Then::Sample, &sender),
             AppMsg::Close => self.check_unsaved(Then::Close, &sender),
             AppMsg::Save => self.save(None, &sender),
             AppMsg::SaveAs => self.save_as(None, &sender),
@@ -1701,6 +1725,10 @@ impl App {
                 Ok(copy) => self.replace_copy(copy, discard, sender),
                 Err(e) => self.alert("Could not create a project", &format!("{e:#}")),
             },
+            Then::Sample => match new_copy(backstage_core::sample::bounce(), AssetFiles::new(), None) {
+                Ok(copy) => self.replace_copy(copy, discard, sender),
+                Err(e) => self.alert("Could not open the sample", &format!("{e:#}")),
+            },
             Then::Close => self.close_project(discard, sender),
             Then::Open => {
                 let dialog = gtk::FileDialog::builder().title("Open Project").modal(true).build();
@@ -1836,8 +1864,10 @@ impl App {
     fn refresh_panels(&mut self) {
         self.sync_add_game_code();
         self.code.show(self.document.copy().and_then(|c| c.path()));
-        // With no project, the document view, the timeline's grid, and the
-        // Library's + have nothing to edit.
+        self.welcome.show(self.document.is_open(), self.banner.as_deref());
+        // With no project, the document view, the timeline's grid, the
+        // Library's +, and the tools have nothing to edit.
+        self.tool_strip.widget().set_sensitive(self.document.is_open());
         self.properties.widget().set_sensitive(self.document.is_open());
         self.timeline.widget().set_sensitive(self.document.is_open());
         self.library.widget().set_sensitive(self.document.is_open());
@@ -2956,7 +2986,7 @@ impl App {
         self.fps = 0;
         self.frames_this_second = 0;
         self.status = "No project".into();
-        self.banner = Some(no_project_banner());
+        self.banner = None;
         self.refresh_panels();
         let step = self.smoke.as_mut().and_then(SmokeTest::closed);
         self.run_smoke_step(step, sender);
@@ -3776,6 +3806,36 @@ impl App {
                     s.input(AppMsg::SmokeReopen)
                 });
             }
+            Some(SmokeStep::OpenSample) => {
+                // Long enough for the window to be laid out, and for a stage
+                // that shouldn't have started to start.
+                let s = sender.clone();
+                glib::timeout_add_local_once(Duration::from_millis(1500), move || {
+                    s.input(AppMsg::SmokeOpenSample)
+                });
+            }
+            Some(SmokeStep::PressNew) => {
+                // Long enough for the welcome screen to be back.
+                let s = sender.clone();
+                glib::timeout_add_local_once(Duration::from_millis(500), move || {
+                    s.input(AppMsg::SmokePressNew)
+                });
+            }
+            Some(SmokeStep::CheckSample) => {
+                let project = self.document.copy().map(|c| c.document().project());
+                let step = if project != Some(&backstage_core::sample::bounce()) {
+                    Some(SmokeStep::Fail("Open Sample opened something else".to_owned()))
+                } else if self.welcome.widget().is_visible() {
+                    Some(SmokeStep::Fail("the welcome screen covers the sample".to_owned()))
+                } else {
+                    self.smoke.as_mut().and_then(SmokeTest::sample_checked)
+                };
+                // Give the stage and GTK time to show it first.
+                let input = self.input.clone();
+                glib::timeout_add_local_once(Duration::from_millis(500), move || {
+                    input.emit(AppMsg::SmokeShot("sample", step));
+                });
+            }
             Some(SmokeStep::Import) => match std::env::var_os(smoke::SMOKE_IMPORT_ENV) {
                 // The same path as picking the file in File → Import….
                 Some(path) => self.import_path(Path::new(&path)),
@@ -3869,21 +3929,49 @@ impl App {
     /// says so. Then opens the startup project again.
     fn smoke_reopen(&mut self, sender: &ComponentSender<Self>) {
         self.smoke_shot("closed");
-        let problem = if self.document.is_open() {
-            Some("a project is still open".to_owned())
-        } else if self.supervisor.is_running() {
-            Some("a stage is running with no project".to_owned())
-        } else if self.banner.as_deref() != Some(no_project_banner().as_str()) {
-            Some(format!("the stage section says {:?}", self.banner))
-        } else {
-            None
-        };
-        if let Some(why) = problem {
+        if let Err(why) = self.smoke_check_welcome() {
             return self.run_smoke_step(Some(SmokeStep::Fail(why)), sender);
         }
         match std::env::var_os(PROJECT_ENV) {
             Some(dir) => self.open_path(Path::new(&dir), false, sender),
             None => self.run_smoke_step(Some(SmokeStep::Fail(format!("{PROJECT_ENV} is not set"))), sender),
+        }
+    }
+
+    /// Nothing is open, no stage runs, and the welcome screen is shown.
+    fn smoke_check_welcome(&self) -> Result<(), String> {
+        if self.document.is_open() {
+            Err("a project is open".to_owned())
+        } else if self.supervisor.is_running() {
+            Err("a stage is running with no project".to_owned())
+        } else if !self.welcome.widget().is_mapped() {
+            Err("the welcome screen isn't shown".to_owned())
+        } else {
+            Ok(())
+        }
+    }
+
+    /// After a start with no project: the welcome screen. Then clicks its
+    /// Open Sample.
+    fn smoke_open_sample(&mut self, sender: &ComponentSender<Self>) {
+        self.smoke_shot("welcome");
+        let clicked = self.smoke_check_welcome().and_then(|()| {
+            let button = self.welcome.button(Start::Sample).cloned().ok_or("no Open Sample")?;
+            self.smoke_click(&button)
+        });
+        if let Err(why) = clicked {
+            self.run_smoke_step(Some(SmokeStep::Fail(why)), sender);
+        }
+    }
+
+    /// After File → Close: Enter goes to New, which has the focus.
+    fn smoke_press_new(&mut self, sender: &ComponentSender<Self>) {
+        let pressed = self.smoke_check_welcome().and_then(|()| {
+            let driver = self.ui_driver.as_mut().ok_or("no UI driver")?;
+            ["key enter down", "key enter up"].iter().try_for_each(|key| driver.send(key))
+        });
+        if let Err(why) = pressed {
+            self.run_smoke_step(Some(SmokeStep::Fail(why)), sender);
         }
     }
 
@@ -3935,8 +4023,13 @@ impl App {
     fn smoke_click_stop(&mut self) -> Result<(), String> {
         let button = shown_inside::<gtk::Button>(self.build_strip.widget().upcast_ref())
             .ok_or("no Stop button while building")?;
+        self.smoke_click(&button)
+    }
+
+    /// Clicks the middle of `button`.
+    fn smoke_click(&mut self, button: &gtk::Button) -> Result<(), String> {
         let middle = gtk::graphene::Point::new(button.width() as f32 / 2.0, button.height() as f32 / 2.0);
-        let native = button.native().ok_or("the strip isn't shown")?;
+        let native = button.native().ok_or("the button isn't shown")?;
         let at = button.compute_point(&native, &middle).ok_or("the button has no position")?;
         let (sx, sy) = native.surface_transform();
         let driver = self.ui_driver.as_mut().ok_or("no UI driver")?;
@@ -4972,7 +5065,7 @@ fn popover_child_screen_centre(
 }
 
 /// Whether the focused widget needs plain keys itself: something you type
-/// into, a popover, or the in-window menu bar.
+/// into, a popover, the in-window menu bar, or a button on the welcome screen.
 fn keys_belong_to_focus(window: &gtk::Widget) -> bool {
     let Some(focus) = window.downcast_ref::<gtk::Window>().and_then(gtk::prelude::GtkWindowExt::focus) else {
         return false;
@@ -4982,6 +5075,7 @@ fn keys_belong_to_focus(window: &gtk::Widget) -> bool {
         || focus.ancestor(gtk::SpinButton::static_type()).is_some()
         || focus.ancestor(gtk::Popover::static_type()).is_some()
         || focus.ancestor(gtk::PopoverMenuBar::static_type()).is_some()
+        || welcome::holds(&focus)
 }
 
 /// Whether the editor uses the OS menu bar instead of the header bar's
@@ -5409,6 +5503,14 @@ paned.backstage-timeline-split > separator {
     min-height: 24px;
     min-width: 24px;
     padding: 0 4px;
+}
+.backstage-welcome {
+    background: @theme_bg_color;
+    padding: 16px;
+}
+.backstage-welcome button {
+    padding: 8px 14px;
+    min-width: 340px;
 }
 .backstage-stage-banner {
     background: rgba(20, 20, 24, 0.85);

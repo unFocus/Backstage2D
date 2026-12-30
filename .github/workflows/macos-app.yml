@@ -62,9 +62,10 @@ jobs:
           sudo mv /opt/homebrew /opt/homebrew-away
           editor=Backstage2D.app/Contents/MacOS/backstage_tools
           "$editor" --version
-          # As from Finder: none of the shell's variables.
+          # As from Finder: none of the shell's variables. With a project, so
+          # that the stage starts too.
           env -i HOME="$HOME" TMPDIR="$TMPDIR" PATH=/usr/bin:/bin:/usr/sbin:/sbin \
-            DYLD_PRINT_LIBRARIES=1 "$editor" > editor.log 2>&1 &
+            DYLD_PRINT_LIBRARIES=1 "$editor" "$GITHUB_WORKSPACE/samples/bounce.bs2d" > editor.log 2>&1 &
           pid=$!
           sleep 20
           screencapture -x window.png || true
