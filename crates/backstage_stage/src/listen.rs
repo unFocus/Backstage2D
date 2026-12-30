@@ -83,10 +83,10 @@ fn play(
     stopped: &mpsc::Receiver<()>,
 ) -> Result<(), String> {
     let (bank, problems) = Bank::load(project, files);
-    let seconds = bank.sound(sound).map_or(0.0, |s| s.seconds());
+    let seconds = |speed| bank.sound(sound).map_or(0.0, |s| s.seconds(speed));
     let clock = project.sounds.get(&sound).and_then(|s| s.clock);
     let speed = project.clock_speed(clock);
-    if let Some(problem) = problems.first().filter(|_| seconds == 0.0) {
+    if let Some(problem) = problems.first().filter(|_| seconds(1.0) == 0.0) {
         return Err(problem.to_string());
     }
     if speed == 0.0 {
@@ -95,13 +95,13 @@ fn play(
     if stopped.try_recv() == Err(mpsc::TryRecvError::Disconnected) {
         return Ok(());
     }
+    let rings = Duration::try_from_secs_f64(seconds(speed)).unwrap_or(Duration::MAX);
     let mut output = Output::open(Arc::new(bank), project.tick()).map_err(|e| e.to_string())?;
     output.send(Message::Frame(0));
     if let Some(clock) = clock {
         output.send(Message::Rate { tick: 0, clock, rate: speed as f32 });
     }
     output.send(Message::Play { tick: 0, sound });
-    let rings = Duration::try_from_secs_f64(seconds / speed).unwrap_or(Duration::MAX);
     let _ = stopped.recv_timeout(rings.saturating_add(TAIL));
     Ok(())
 }

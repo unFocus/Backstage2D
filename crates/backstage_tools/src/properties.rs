@@ -1429,8 +1429,8 @@ struct LightingWidgets {
 /// `old`: setting one to a value it can't show exactly isn't an edit.
 /// Compared as the text each shows (Rust rounds as GTK's printf does), so
 /// leaving a field showing 11.2 for 11.25 doesn't count as a change.
-pub(crate) fn moved(old: f32, new: f64, digits: u32) -> bool {
-    decimals(old as f64, digits) != decimals(new, digits)
+pub(crate) fn moved(old: impl Into<f64>, new: f64, digits: u32) -> bool {
+    decimals(old.into(), digits) != decimals(new, digits)
 }
 
 /// `value` with `digits` decimals, and no sign if that leaves zero: a field

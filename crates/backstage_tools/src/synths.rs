@@ -224,7 +224,7 @@ pub fn edit(synth: &mut Synth, edit: SynthEdit) -> Result<(), String> {
                 VoiceEdit::Sweep(text) => voice.sweep = Some(read_pitch(&text)?),
                 VoiceEdit::Knob(knob, value) => {
                     let (.., digits) = knob.range();
-                    if knob.of(voice).is_some_and(|old| moved(old as f32, value, digits)) {
+                    if knob.of(voice).is_some_and(|old| moved(old, value, digits)) {
                         knob.set(voice, value);
                     }
                 }
@@ -439,6 +439,13 @@ mod tests {
         }
         assert_eq!(Knob::Duty.of(&voice), None, "noise has none");
         assert_eq!(Knob::Seed.of(&blip()), None, "only noise has one");
+    }
+
+    #[test]
+    fn neighbouring_large_seeds_are_different_seeds() {
+        let old = Synth::voice(Voice { wave: Wave::Noise, seed: (1 << 24) + 1, ..blip() });
+        let new = changed(&old, VoiceEdit::Knob(Knob::Seed, (1 << 24) as f64));
+        assert_eq!(new.voices[0].seed, 1 << 24);
     }
 
     #[test]
