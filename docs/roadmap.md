@@ -1202,6 +1202,49 @@ To decide in the ADR:
   experiment.
 - [ ] **The proof:** all four templates hold 60 Hz on the target laptop.
 
+#### The editor's own drawing
+Asked for by Kevin, 2026-12-30: one GPU for the whole editor, chosen by the
+user; Vulkan for GTK; and stage frames that stay on the GPU. The design and what's
+known are in [ADR 0002](adr/0002-stage-process-isolation.md), "One GPU, and
+frames that stay on it". In this order; any of it can go out earlier, in a
+small release.
+- [ ] **Measure first,** with throwaway changes that aren't merged. On the Yoga, on Windows
+  and Linux, playing the bouncing ball and the brick breaker, at the default
+  size and maximized at 4K:
+  - Where GTK's time goes, with Cairo and with OpenGL: the stage's frame, or
+    the rest of the window. Compare playing as usual, the same frame shown
+    again and again, and the panels updating with no stage frame.
+  - The stage on each GPU: frames a second, time to draw, and to read back.
+  - Battery use while playing, on each GPU.
+  - Moving a 4K frame from one GPU to the other, against sharing it on one.
+  - The ring with one copy fewer: the GPU writes the frame straight into the
+    ring's memory (ADR 0002, "Shared memory"). On the Intel GPU and on the
+    GeForce.
+  - The copies on the slowest Mac we can borrow, since we've only timed an
+    M5 Max.
+
+  Written down in ADR 0002, with what each later step could save at most. A
+  step that can't save enough to notice is dropped.
+- [ ] **One GPU for the whole editor** (EP-38): the stage draws on the GPU
+  that GTK uses, instead of always asking for the fast one.
+- [ ] **A GPU preference** (EP-38), for computers with more than one.
+- [ ] **Try Vulkan for GTK on Windows:** build GTK with it (gvsbuild turns it
+  off, and it needs `glslc`), and compare it with Cairo and OpenGL on both
+  GPUs: speed, black borders, and crashes. It's kept only if it's faster than
+  Cairo with nothing drawn wrongly. Then CI and the bundle get that GTK build,
+  under a new cache key.
+- [ ] **Zero-copy stage frames** (ADR 0002, option C), if the measurements say
+  so: a throwaway program first, that shows a texture shared by another
+  process in a GTK window. Then Linux (DMA-BUF) or Windows (Direct3D 12),
+  whichever gains more, then the other, then macOS (IOSurface). The
+  shared-memory ring stays, for when sharing doesn't work. macOS is last
+  because an M5 Max copies a 4K frame in about 0.6 ms (ADR 0002, "Faster frame
+  copies"), but it's in: not every Mac is an M5 Max (Kevin, 2026-12-30).
+
+**Not planned:** the stage and GTK on different GPUs as a choice. Kevin's call
+(2026-12-30): only if moving frames between them turns out cheap, and probably
+not worth the work even then.
+
 #### Loose ends
 - **The editor allocates a new buffer for every stage frame** (noted
   2026-12-27; `FrameRing::read` in `backstage_protocol`, called from
@@ -1274,7 +1317,6 @@ Not needed for 1.0.
   - Properties: key animated properties at the playhead, as stage drags do
     (`edit::set_values`), instead of editing rest values
   - Restoring a choice of several crashed sessions, not just the newest
-- Zero-copy stage frames (DMA-BUF import with `GdkDmabufTexture` and `GtkGraphicsOffload`)
 - Dockable panels (libpanel)
 - Raster painting, shape tweens, masks, filters, blend modes
 - GPU compute rasterization for live vectors
