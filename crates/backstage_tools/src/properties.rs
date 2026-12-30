@@ -21,6 +21,7 @@ use crate::paint::{
     STROKE_DIGITS,
 };
 use crate::relief::{Measure, ReliefEdit, ReliefKind, ReliefSlot};
+use crate::scenes::{SceneEdit, ScenePage, SceneView};
 use crate::text::{self, TextField, TextSlot, TextWidgets, text_section};
 use backstage_core::{
     AnimId, AssetId, BlendMode, ClockId, Color, CompId, Composition, EditorPrefs, Glass, Light, Lighting,
@@ -88,6 +89,8 @@ pub enum PropertiesModel {
     Node(Box<NodeView>),
     /// A material picked in the Library.
     Material(MaterialView),
+    /// A scene picked there.
+    Scene(SceneView),
     /// An input action picked there.
     Action(ActionView),
     /// A clock picked there.
@@ -732,6 +735,7 @@ impl PropertiesModel {
     ) -> Self {
         let picked = inspected.and_then(|item| match item {
             Item::Material(id) => MaterialView::build(project, *id).map(PropertiesModel::Material),
+            Item::Scene(id) => SceneView::build(project, *id).map(PropertiesModel::Scene),
             Item::Action(name) => ActionView::build(project, name).map(PropertiesModel::Action),
             Item::Clock(id) => ClockView::build(project, *id).map(PropertiesModel::Clock),
             _ => None,
@@ -1028,6 +1032,8 @@ pub enum PropertiesMsg {
     InStep(bool),
     /// The clock dropdown picked this entry.
     ClockPicked(u32),
+    /// The scene shown changed.
+    SceneEdited(SceneEdit),
     /// The action shown changed.
     ActionEdited(ActionEdit),
     /// One of the shown clock's fields changed.
@@ -1194,6 +1200,10 @@ pub enum PropertiesOutput {
         node: NodeId,
         edit: PlayEdit,
     },
+    EditScene {
+        id: StateId,
+        edit: SceneEdit,
+    },
     EditAction {
         name: String,
         edit: ActionEdit,
@@ -1232,6 +1242,7 @@ pub struct PropertiesWidgets {
     light: LightWidgets,
     /// The material page's.
     inspected: MaterialFields,
+    scene: ScenePage,
     action: ActionPage,
     clock: ClockPage,
 }
@@ -2777,6 +2788,9 @@ impl SimpleComponent for Properties {
             material_fields(&material_grid, &mut 0, &model.model, &sender, &model.quiet, inspected_material);
 
         let s = sender.clone();
+        let scene =
+            ScenePage::new(grid(), &model.quiet, move |edit| s.input(PropertiesMsg::SceneEdited(edit)));
+        let s = sender.clone();
         let action = ActionPage::new(grid(), move |edit| s.input(PropertiesMsg::ActionEdited(edit)));
         let s = sender.clone();
         let clock =
@@ -2881,6 +2895,7 @@ impl SimpleComponent for Properties {
         stack.add_named(&doc_grid, Some("document"));
         stack.add_named(&node_grid, Some("node"));
         stack.add_named(&material_grid, Some("material"));
+        stack.add_named(&scene.grid, Some("scene"));
         stack.add_named(&action.grid, Some("action"));
         stack.add_named(&clock.grid, Some("clock"));
         let scroller = gtk::ScrolledWindow::new();
@@ -2916,6 +2931,7 @@ impl SimpleComponent for Properties {
             text,
             light,
             inspected,
+            scene,
             action,
             clock,
         };
@@ -3182,6 +3198,11 @@ impl SimpleComponent for Properties {
                     let _ = sender.output(PropertiesOutput::EditPlay { node: view.id, edit });
                 }
             }
+            PropertiesMsg::SceneEdited(edit) => {
+                if let PropertiesModel::Scene(view) = &*model {
+                    let _ = sender.output(PropertiesOutput::EditScene { id: view.id, edit });
+                }
+            }
             PropertiesMsg::ActionEdited(edit) => {
                 if let PropertiesModel::Action(view) = &*model {
                     let _ = sender.output(PropertiesOutput::EditAction { name: view.name.clone(), edit });
@@ -3269,6 +3290,11 @@ impl SimpleComponent for Properties {
                 w.stack.set_visible_child_name("material");
                 w.heading.set_label(&format!("Properties · {} (material)", view.material.name));
                 w.inspected.show(Some(view), true);
+            }
+            PropertiesModel::Scene(view) => {
+                w.stack.set_visible_child_name("scene");
+                w.heading.set_label(&format!("Properties · {} (scene)", view.name));
+                w.scene.show(view);
             }
             PropertiesModel::Action(view) => {
                 w.stack.set_visible_child_name("action");
@@ -3481,7 +3507,7 @@ mod tests {
     }
 
     #[test]
-    fn actions_and_clocks_have_pages() {
+    fn scenes_actions_and_clocks_have_pages() {
         let mut project = sample::bounce();
         let play = ClockId::from_raw(1);
         project.clocks.insert(play, backstage_core::ClockDef::new("play"));
@@ -3493,6 +3519,8 @@ mod tests {
         assert!(
             matches!(page(Item::Action("launch".into())), PropertiesModel::Action(v) if v.name == "launch")
         );
+        let start = project.director.start;
+        assert!(matches!(page(Item::Scene(start)), PropertiesModel::Scene(v) if v.id == start));
         assert!(matches!(page(Item::Clock(play)), PropertiesModel::Clock(v) if v.id == play));
         assert!(matches!(page(Item::Action("gone".into())), PropertiesModel::Node(_)));
     }

@@ -12,7 +12,10 @@ use crate::keys::{self, KeyEdit, PickedKeys};
 use crate::layers::{self, Flag};
 use crate::library;
 use crate::properties;
-use backstage_core::{AssetId, ClockId, CompId, MaterialId, NodeId, NodeKind, Project, Property, Vec2};
+use crate::scenes;
+use backstage_core::{
+    AssetId, ClockId, CompId, MaterialId, NodeId, NodeKind, Project, Property, StateId, Vec2,
+};
 use backstage_edit::{self as edit, At, Restack};
 use gtk::{gdk, gio, glib, graphene, prelude::*};
 use relm4::gtk;
@@ -48,6 +51,10 @@ pub enum Do {
     PlaceComposition(CompId),
     NewMaterial,
     RemoveMaterial(MaterialId),
+    /// Edit what this scene shows.
+    EditScene(StateId),
+    NewScene,
+    RemoveScene(StateId),
     NewAction,
     RemoveAction(String),
     NewClock,
@@ -207,6 +214,15 @@ pub fn library_menu(
             let delete = item("Delete", Do::RemoveAsset(a), ready && unused);
             vec![Item { accel: Some("Delete".into()), ..delete }]
         }
+        Some(library::Item::Scene(s)) => {
+            let comp = project.director.states.get(&s).map(|scene| scene.comp);
+            let removable = scenes::remove_scene(project, s).is_ok();
+            let delete = item("Delete", Do::RemoveScene(s), ready && removable);
+            vec![
+                item("Edit Scene", Do::EditScene(s), comp.is_some() && editing != comp),
+                Item { accel: Some("Delete".into()), ..delete },
+            ]
+        }
         Some(library::Item::Action(name)) => {
             let unused = actions::remove_action(project, &name).is_ok();
             let delete = item("Delete", Do::RemoveAction(name), ready && unused);
@@ -222,6 +238,7 @@ pub fn library_menu(
     let new = vec![
         item("New Composition", Do::NewComposition, ready),
         item("New Material", Do::NewMaterial, ready),
+        item("New Scene", Do::NewScene, ready),
         item("New Input Action", Do::NewAction, ready),
         item("New Clock", Do::NewClock, ready),
     ];
@@ -465,12 +482,13 @@ mod tests {
         project.materials.insert(material, Material::new("Stone"));
         let menu = |row, ready| library_menu(&project, Some(STAGE), AT, row, ready, false);
         let blinker = menu(Some(library::Item::Composition(BLINKER)), true);
-        let new = ["New Composition", "New Material", "New Input Action", "New Clock"];
+        let new = ["New Composition", "New Material", "New Scene", "New Input Action", "New Clock"];
         assert_eq!(
             labels(&blinker),
             [vec!["Edit Composition", "Place on Stage", "Rename", "Delete"], new.to_vec()]
         );
-        let on_blinker = ["Edit Composition", "Place on Stage", "Rename", new[0], new[1], new[2], new[3]];
+        let on_blinker =
+            ["Edit Composition", "Place on Stage", "Rename", new[0], new[1], new[2], new[3], new[4]];
         assert_eq!(on(&blinker), on_blinker, "the eyes show it");
         let drawing =
             library_menu(&project, Some(STAGE), AT, Some(library::Item::Composition(BALL)), true, true);
@@ -480,7 +498,7 @@ mod tests {
         assert!(!on(&in_ball).contains(&"Place on Stage"), "it shows the ball");
         assert_eq!(
             on(&menu(Some(library::Item::Composition(STAGE)), true)),
-            ["Rename", new[0], new[1], new[2], new[3]],
+            ["Rename", new[0], new[1], new[2], new[3], new[4]],
             "open already"
         );
         let unused = CompId::from_raw(0xc1);
@@ -492,17 +510,20 @@ mod tests {
         assert_eq!(on(&library_menu(&with_unused, None, AT, row, false, false)), ["Edit Composition"]);
         assert_eq!(
             on(&menu(Some(library::Item::Material(material)), true)),
-            ["Delete", new[0], new[1], new[2], new[3]]
+            ["Delete", new[0], new[1], new[2], new[3], new[4]]
         );
         assert_eq!(on(&menu(Some(library::Item::Material(material)), false)), [""; 0]);
         assert_eq!(labels(&menu(None, true)), [new]);
         let font = AssetId::from_raw(0xf0);
         let action = |name: &str| Some(library::Item::Action(name.into()));
         assert_eq!(on(&menu(action("gone"), true)), new);
+        let scene = Some(library::Item::Scene(project.director.start));
+        assert_eq!(labels(&menu(scene.clone(), true)), [vec!["Edit Scene", "Delete"], new.to_vec()]);
+        assert_eq!(on(&menu(scene, true)), new, "it's the start scene, and open");
         let mut with_action = project.clone();
         with_action.actions.insert("jump".into(), vec![]);
         let menu_of = library_menu(&with_action, None, AT, action("jump"), true, false);
-        assert_eq!(on(&menu_of), ["Delete", new[0], new[1], new[2], new[3]]);
+        assert_eq!(on(&menu_of), ["Delete", new[0], new[1], new[2], new[3], new[4]]);
 
         let row = Some(library::Item::Asset(font));
         assert_eq!(on(&menu(row.clone(), true)), new, "it's gone");
@@ -515,7 +536,7 @@ mod tests {
         with_font.assets.insert(font, asset);
         assert_eq!(
             on(&library_menu(&with_font, None, AT, row, true, false)),
-            ["Delete", new[0], new[1], new[2], new[3]]
+            ["Delete", new[0], new[1], new[2], new[3], new[4]]
         );
         // A code file is on disk, so it needs no stage.
         let file = code_files::CodeId::of("game.rs");

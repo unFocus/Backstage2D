@@ -63,7 +63,7 @@ never references.
 | GR-41 | At most one scene change per tick; the first matching transition wins; an action fires on its press only; `After` fires on the exact tick; each event counts once. | Built | `at_most_one_scene_change_per_tick`, `an_action_changes_scene_on_its_press_only`, `after_fires_on_the_exact_tick`, `events_fire_once` |
 | GR-42 | A scene change replaces the tree (old handles read as gone, the new root starts at zero) while the clocks run on; game code's own state carries over. | Built | `a_scene_change_replaces_the_tree_and_the_clocks_run_on` |
 | GR-43 | Format 1 projects and movies (a root composition) load as one scene. | Built | `samples/compat/`; format tests |
-| GR-44 | A director panel in the editor (scenes are authored in files or code until then). | Planned (0.5.0) | — |
+| GR-44 | Scenes and transitions are made in the editor (EP-41 in [editor panels](editor-panels.md)); a graph panel for them. | Partial (2026-12-30: a list of each scene's transitions); the graph is planned (0.5.0) | `scenes.rs` tests in `backstage_tools` |
 | GR-45 | Persistent world state and saves across scenes. | Planned (0.7.0) | — |
 
 ### Game code and the engine API

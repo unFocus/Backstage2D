@@ -27,6 +27,11 @@ pub fn seed() -> impl Strategy<Value = Seed> {
     (any::<u8>(), any::<[usize; 4]>(), -100.0f32..100.0).prop_map(|(which, n, x)| Seed { which, n, x })
 }
 
+/// One of the few scenes commands are picked for.
+fn scene_id(n: usize) -> backstage_core::StateId {
+    backstage_core::StateId::from_raw(0x05ce_0000 + n as u64 % 4)
+}
+
 /// Picks concrete commands for the current project from random
 /// numbers, so most of them refer to things that exist. Some are
 /// still invalid, which is fine: they must fail cleanly.
@@ -59,7 +64,7 @@ pub fn pick(p: &Project, seed: &Seed) -> Command {
     };
     let children = c.nodes[&other].children.len();
     let assets: Vec<_> = p.assets.keys().copied().collect();
-    match which % 26 {
+    match which % 29 {
         0 => SetRest { comp, node, rest: Props::at(x, -x) },
         1 => SetKey { comp, anim, node, property, key: Key::new(at, value, Ease::Linear) },
         2 => {
@@ -215,6 +220,31 @@ pub fn pick(p: &Project, seed: &Seed) -> Command {
                 parent: (n[1] % 2 == 1).then(|| id(n[1] / 2)),
             };
             SetClock { id: id(n[0]), clock: (n[3] % 4 != 0).then_some(clock) }
+        }
+        25 => {
+            // Few names and IDs, as for clocks; sometimes the start scene's.
+            let id = if n[0] % 5 == 0 { p.director.start } else { scene_id(n[0]) };
+            let scene = backstage_core::project::Scene::new(format!("s{}", n[2] % 6), comp);
+            SetScene { id, scene: (n[3] % 3 != 0).then_some(scene) }
+        }
+        26 => {
+            let scenes: Vec<_> = p.director.states.keys().copied().collect();
+            SetStartScene(scenes.get(nth(scenes.len() + 1, n[1])).copied().unwrap_or(scene_id(9)))
+        }
+        27 => {
+            use backstage_core::graph::{Transition, Trigger};
+            let scenes: Vec<_> = p.director.states.keys().copied().collect();
+            let one = |i: usize| {
+                let on = match (n[2] + i) % 4 {
+                    0 => Trigger::Event("go".into()),
+                    1 => Trigger::Action(p.actions.keys().next().cloned().unwrap_or("act0".into())),
+                    _ => Trigger::After(at),
+                };
+                let state = |n: usize| scenes[nth(scenes.len(), n)];
+                let from = (n[1] % 3 != 0).then(|| state(n[0] + i));
+                Transition { from, to: state(n[1] + i), on }
+            };
+            SetTransitions((0..n[3] % 4).map(one).collect())
         }
         _ => SetAnimationTiming {
             comp,

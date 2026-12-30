@@ -26,6 +26,7 @@ use crate::preferences::{DesktopEnv, Preferences, PreferencesDialog, ResolvedMen
 use crate::project_code::same_folder;
 use crate::properties::{self, Properties, PropertiesModel, PropertiesMsg, PropertiesOutput};
 use crate::recovery::{self, Candidate, Recovery};
+use crate::scenes;
 use crate::selection::{self, Deletes, SelectionSync};
 use crate::smoke::{self, FieldInput, MenuBarStep, SmokeStep, SmokeTest};
 use crate::stage_view::StageView;
@@ -46,7 +47,7 @@ use crate::working_copy::{self, CommitError, PutError, SaveToError, WorkingCopy}
 use crate::zoom::{self, Framing, PanAction, PanBy, PanInput, Panning, TouchPress, ZoomBy, ZoomState};
 use backstage_core::{
     AnimId, Animation, AssetFiles, AssetId, ClockId, CompId, EditorPrefs, MaterialId, NodeId, NodeKind,
-    Project, Time, TimeGrid, Vec2, ViewMode,
+    Project, StateId, Time, TimeGrid, Vec2, ViewMode,
 };
 use backstage_edit::{self as edit, At, Combine, CompositionError, DrawMode, Entry};
 use backstage_protocol::{
@@ -353,7 +354,7 @@ pub struct App {
     /// commits it.
     pending_animation: Option<(u64, CompId, AnimId)>,
     /// A new composition to edit once this request commits.
-    pending_enter: Option<(u64, CompId)>,
+    pending_enter: Option<(u64, LibraryOutput)>,
     /// They're held, to drag: Escape puts them back.
     keys_held: bool,
     clipboard: Clipboard,
@@ -1202,6 +1203,7 @@ impl SimpleComponent for App {
             model.banner = Some(format!("Could not open the project:\n{e:#}"));
         }
         model.path = model.document.copy().map(|c| vec![c.document().project().home()]).unwrap_or_default();
+        model.playhead.composition = model.path.first().copied();
         model.expand_all();
         model.refresh_panels();
 
@@ -1896,7 +1898,7 @@ impl App {
         }
         let comp = *path.last().expect("prune keeps the root");
         let mut playhead = Playhead::new(pick_animation(project, comp, None));
-        playhead.composition = (comp != project.home()).then_some(comp);
+        playhead.composition = Some(comp);
         self.playhead = playhead;
         self.path = path;
         self.selection.clear();
@@ -2222,6 +2224,9 @@ impl App {
             Do::RemoveComposition(comp) => self.on_library(LibraryOutput::RemoveComposition(comp)),
             Do::NewMaterial => self.on_library(LibraryOutput::NewMaterial),
             Do::RemoveMaterial(id) => self.on_library(LibraryOutput::RemoveMaterial(id)),
+            Do::EditScene(id) => self.on_library(LibraryOutput::EditScene(id)),
+            Do::NewScene => self.on_library(LibraryOutput::NewScene),
+            Do::RemoveScene(id) => self.on_library(LibraryOutput::RemoveScene(id)),
             Do::NewAction => self.on_library(LibraryOutput::NewAction),
             Do::RemoveAction(name) => self.on_library(LibraryOutput::RemoveAction(name)),
             Do::NewClock => self.on_library(LibraryOutput::NewClock),
@@ -2239,9 +2244,30 @@ impl App {
         let project = copy.document().project();
         match out {
             LibraryOutput::Edit(comp) => {
-                let root = project.home();
-                self.edit_path(path::enter(&[root], comp));
+                let path = path::open(&self.path, comp, project);
+                self.edit_path(path);
             }
+            LibraryOutput::EditScene(id) => {
+                let Some(scene) = project.director.states.get(&id) else { return };
+                let path = path::open(&self.path, scene.comp, project);
+                self.edit_path(path);
+                self.inspected = Some(library::Item::Scene(id));
+                self.refresh_panels();
+            }
+            // Edited once the stage commits it.
+            LibraryOutput::NewScene if self.document.is_ready() => {
+                let id = StateId::new();
+                let entry = scenes::add_scene(project, id, CompId::new(), NodeId::new());
+                self.pending_enter =
+                    self.request(entry).map(|request| (request, LibraryOutput::EditScene(id)));
+            }
+            LibraryOutput::RemoveScene(id) => match scenes::remove_scene(project, id) {
+                Ok(entry) => {
+                    self.submit(entry);
+                    self.library.emit(LibraryMsg::Removing(library::Item::Scene(id)));
+                }
+                Err(why) => self.status = why,
+            },
             LibraryOutput::Inspect(id) => {
                 self.inspected = id;
                 self.refresh_panels();
@@ -2250,7 +2276,8 @@ impl App {
             LibraryOutput::NewComposition => {
                 let id = CompId::new();
                 let command = edit::add_composition(project, id, NodeId::new());
-                self.pending_enter = self.request(Entry::Do(command)).map(|request| (request, id));
+                self.pending_enter =
+                    self.request(Entry::Do(command)).map(|request| (request, LibraryOutput::Edit(id)));
             }
             LibraryOutput::RenameComposition(comp, name) => {
                 match edit::rename_composition(project, comp, &name) {
@@ -2286,7 +2313,10 @@ impl App {
                 self.inspected = Some(library::Item::Clock(id));
                 self.submit(entry);
             }
-            LibraryOutput::NewMaterial | LibraryOutput::NewAction | LibraryOutput::NewClock => {}
+            LibraryOutput::NewMaterial
+            | LibraryOutput::NewScene
+            | LibraryOutput::NewAction
+            | LibraryOutput::NewClock => {}
             LibraryOutput::RemoveAction(name) => match actions::remove_action(project, &name) {
                 Ok(entry) => {
                     self.submit(entry);
@@ -2876,11 +2906,13 @@ impl App {
         }
     }
 
-    /// Goes on showing an action that `command`, just committed, undone, or
-    /// redone, renamed, and says that code may need the new name too.
-    fn follow_rename(&mut self, command: &edit::Command) {
-        let edit::Command::RenameAction { name, to } = command else { return };
-        if self.inspected == Some(library::Item::Action(name.clone())) {
+    /// Goes on showing an action just renamed from `name` to `to`, and says
+    /// that code that uses what was may need the new name too.
+    fn follow_rename(&mut self, name: String, to: String) {
+        // A scene or a clock can have an action's name.
+        let actions = self.document.copy().map(|c| &c.document().project().actions);
+        let gone = actions.is_some_and(|a| !a.contains_key(&name) && a.contains_key(&to));
+        if gone && self.inspected == Some(library::Item::Action(name.clone())) {
             self.inspected = Some(library::Item::Action(to.clone()));
         }
         if self.document.copy().and_then(|c| c.path()).is_some_and(game_build::has_code) {
@@ -2943,6 +2975,10 @@ impl App {
             PropertiesOutput::NewMaterialFor { node } => {
                 properties::assign_new_material(project, comp, node, MaterialId::new())
             }
+            PropertiesOutput::EditScene { id, edit } => match scenes::scene_edit(project, id, edit) {
+                Ok(entry) => entry,
+                Err(why) => return self.say_field(why),
+            },
             PropertiesOutput::EditAction { name, edit } => {
                 // Its new name, if it got one since the panel showed it.
                 let name = match &self.inspected {
@@ -3182,6 +3218,8 @@ impl App {
         self.close_build_report();
         let project = copy.document().project();
         self.playhead = Playhead::new(pick_animation(project, project.home(), None));
+        // Also while another scene becomes the start one.
+        self.playhead.composition = Some(project.home());
         self.path = vec![project.home()];
         let handover = self.document.replace(copy, discard);
         self.forget_typed();
@@ -4752,7 +4790,8 @@ impl App {
                 let stepped = matches!(*entry, Entry::Undo | Entry::Redo);
                 let tracks = self.picked_keys.tracks(copy.document().project()).filter(|_| stepped);
                 let tracks = tracks.map(<[_]>::to_vec);
-                let command = copy.document().command(&entry).cloned();
+                let command = copy.document().command(&entry);
+                let renamed = command.and_then(|c| renamed(copy.document().project(), c));
                 match self.document.committed(seq, &entry) {
                     Ok(false) => {} // for the document before an Open
                     Ok(true) => {
@@ -4777,17 +4816,17 @@ impl App {
                         if let (Some(before), Some(copy)) = (tracks, self.document.copy()) {
                             self.picked_keys.stepped(&before, copy.document().project());
                         }
-                        if let Some(command) = command {
-                            self.follow_rename(&command);
+                        if let Some((name, to)) = renamed {
+                            self.follow_rename(name, to);
                         }
                         self.refresh_panels();
                         if self.pending_words.take_if(|pending| request == Some(*pending)).is_some() {
                             self.properties.emit(PropertiesMsg::EditWords);
                         }
-                        if let Some((_, comp)) =
+                        if let Some((_, open)) =
                             self.pending_enter.take_if(|(pending, _)| request == Some(*pending))
                         {
-                            self.on_library(LibraryOutput::Edit(comp));
+                            self.on_library(open);
                         }
                         let step = self.smoke.as_mut().and_then(|s| s.committed(seq));
                         self.run_smoke_step(step, sender);
@@ -5733,6 +5772,21 @@ fn open_copy(dir: &Path) -> anyhow::Result<WorkingCopy> {
     let assets =
         backstage_core::load_asset_files(&project, dir).with_context(|| format!("{}", dir.display()))?;
     new_copy(project, assets, Some(dir))
+}
+
+/// What game code finds by name that `command` renames, and to what: a scene,
+/// an input action, or a clock. `project` is from before it.
+fn renamed(project: &Project, command: &edit::Command) -> Option<(String, String)> {
+    use edit::Command;
+    let (name, to) = match command {
+        // An undo's runs backwards, so it can be any of them.
+        Command::Batch(commands) => return commands.iter().find_map(|c| renamed(project, c)),
+        Command::RenameAction { name, to } => (name, to),
+        Command::SetScene { id, scene: Some(scene) } => (&project.director.states.get(id)?.name, &scene.name),
+        Command::SetClock { id, clock: Some(clock) } => (&project.clocks.get(id)?.name, &clock.name),
+        _ => return None,
+    };
+    (name != to).then(|| (name.clone(), to.clone()))
 }
 
 /// A working copy of `project` and its asset files, saved at `dir` if it

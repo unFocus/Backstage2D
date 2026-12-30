@@ -1,11 +1,11 @@
 //! The Library panel: what the project is made of, the things you place
 //! assign, or name in code: compositions, materials, bitmaps, fonts, sounds,
-//! input actions, and clocks. The files
+//! scenes, input actions, and clocks. The files
 //! they come from are the Imports panel's ([`crate::imports`]): an
 //! imported SVG is a composition here and a source file there.
 //! Double-click (or Enter on) a composition to edit it; the one being
 //! edited is highlighted. Drag one onto the stage to place it there. F2
-//! renames one. Click a material, action, or clock to show it in
+//! renames one. Click a material, scene, action, or clock to show it in
 //! Properties. + adds any of these. Delete removes an unused one, or an unused
 //! bitmap or font. Bitmaps, fonts, and sounds can't be opened yet. Last come the project's code files,
 //! which open in the user's code editor.
@@ -15,8 +15,9 @@ use crate::clocks;
 use crate::code_files::{self, CodeFiles, CodeId};
 use crate::context_menu;
 use crate::layers::rename_entry;
+use crate::scenes;
 use backstage_core::{
-    AssetId, AssetKind, ClockId, CompId, Material, MaterialId, Project, SoundId, SoundSource,
+    AssetId, AssetKind, ClockId, CompId, Material, MaterialId, Project, SoundId, SoundSource, StateId,
 };
 use gtk::{gdk, glib, prelude::*};
 use relm4::prelude::*;
@@ -31,6 +32,7 @@ pub enum Section {
     Bitmaps,
     Fonts,
     Sounds,
+    Scenes,
     Actions,
     Clocks,
     Code,
@@ -44,6 +46,7 @@ impl Section {
             Section::Bitmaps => "Bitmaps",
             Section::Fonts => "Fonts",
             Section::Sounds => "Sounds",
+            Section::Scenes => "Scenes",
             Section::Actions => "Input actions",
             Section::Clocks => "Clocks",
             Section::Code => code_files::FOLDER,
@@ -59,6 +62,7 @@ pub enum Item {
     Asset(AssetId),
     Sound(SoundId),
     Material(MaterialId),
+    Scene(StateId),
     /// An input action, which its name identifies.
     Action(String),
     Clock(ClockId),
@@ -69,12 +73,13 @@ pub enum Item {
 impl Item {
     /// Whether Properties shows it while it's picked here.
     pub fn is_inspected(&self) -> bool {
-        matches!(self, Item::Material(_) | Item::Action(_) | Item::Clock(_))
+        matches!(self, Item::Material(_) | Item::Scene(_) | Item::Action(_) | Item::Clock(_))
     }
 
     fn is_in(&self, project: &Project) -> bool {
         match self {
             Item::Material(id) => project.materials.contains_key(id),
+            Item::Scene(id) => project.director.states.contains_key(id),
             Item::Action(name) => project.actions.contains_key(name),
             Item::Clock(id) => project.clocks.contains_key(id),
             _ => false,
@@ -212,6 +217,12 @@ impl LibraryModel {
             name: m.name.clone(),
             detail: material_detail(project, id, m),
         }));
+        rows.extend(project.director.states.iter().map(|(&id, scene)| LibraryRow {
+            section: Section::Scenes,
+            item: Item::Scene(id),
+            name: scene.name.clone(),
+            detail: scenes::detail(project, id),
+        }));
         rows.extend(project.actions.iter().map(|(name, bindings)| LibraryRow {
             section: Section::Actions,
             item: Item::Action(name.clone()),
@@ -346,6 +357,10 @@ pub enum LibraryOutput {
     RemoveComposition(CompId),
     NewMaterial,
     RemoveMaterial(MaterialId),
+    /// Edit the composition this scene shows, with the scene in Properties.
+    EditScene(StateId),
+    NewScene,
+    RemoveScene(StateId),
     NewAction,
     RemoveAction(String),
     NewClock,
@@ -402,7 +417,7 @@ impl SimpleComponent for Library {
         heading.add_css_class("backstage-panel-title");
         let add = gtk::Button::from_icon_name("list-add-symbolic");
         add.add_css_class("flat");
-        add.set_tooltip_text(Some("New composition, material, action, or clock"));
+        add.set_tooltip_text(Some("New composition, material, scene, action, or clock"));
         let s = sender.clone();
         add.connect_clicked(move |b| {
             let below = context_menu::in_window(b, 0.0, b.height().into());
@@ -523,9 +538,11 @@ impl SimpleComponent for Library {
                 self.model = model;
             }
             LibraryMsg::DoubleClicked(i) => {
-                if let Some(Item::Code(file)) = self.model.rows.get(i).map(|r| &r.item) {
-                    let _ = sender.output(LibraryOutput::OpenCode(*file));
-                }
+                let _ = match self.model.rows.get(i).map(|r| &r.item) {
+                    Some(Item::Code(file)) => sender.output(LibraryOutput::OpenCode(*file)),
+                    Some(Item::Scene(scene)) => sender.output(LibraryOutput::EditScene(*scene)),
+                    _ => Ok(()),
+                };
                 // A double-click in the name being edited selects a word.
                 let comp = self.model.rows.get(i).and_then(edit_target);
                 if let Some(comp) = comp.filter(|c| self.renaming != Some(*c)) {
@@ -546,6 +563,7 @@ impl SimpleComponent for Library {
                     Some(Item::Material(id)) => sender.output(LibraryOutput::RemoveMaterial(id)),
                     Some(Item::Composition(id)) => sender.output(LibraryOutput::RemoveComposition(id)),
                     Some(Item::Asset(id)) => sender.output(LibraryOutput::RemoveAsset(id)),
+                    Some(Item::Scene(id)) => sender.output(LibraryOutput::RemoveScene(id)),
                     Some(Item::Action(name)) => sender.output(LibraryOutput::RemoveAction(name)),
                     Some(Item::Clock(id)) => sender.output(LibraryOutput::RemoveClock(id)),
                     Some(Item::Sound(_) | Item::Code(_)) | None => Ok(()),
@@ -630,6 +648,9 @@ impl SimpleComponent for Library {
                 match &row.item {
                     Item::Composition(_) => line.set_tooltip_text(Some(
                         "Drag onto the stage to place it, double-click to edit, F2 to rename",
+                    )),
+                    Item::Scene(_) => line.set_tooltip_text(Some(
+                        "Click to edit in Properties, double-click to edit what it shows",
                     )),
                     Item::Material(_) | Item::Action(_) | Item::Clock(_) => line.set_tooltip_text(Some(
                         "Click to edit in Properties; Delete removes it if nothing uses it",
@@ -770,6 +791,7 @@ mod tests {
                 (Fonts, "Display", "from display.ttf"),
                 (Sounds, "blip", "Synth"),
                 (Sounds, "Zap", "from zap.wav"),
+                (Scenes, "Stage", "Start scene"),
             ],
             "the WAV and the SVG are files: Imports lists them"
         );
@@ -875,7 +897,7 @@ mod tests {
     }
 
     #[test]
-    fn actions_and_clocks_are_listed_and_shown_in_properties() {
+    fn scenes_actions_and_clocks_are_listed_and_shown_in_properties() {
         use backstage_core::{Binding, ClockDef, input::Key};
         let mut project = sample::bounce();
         let play = ClockId::from_raw(1);
@@ -896,6 +918,9 @@ mod tests {
         );
         assert_eq!(model.highlight(), Some(launch));
         let row = |item: Item| model.rows.iter().position(|r| r.item == item).unwrap();
+        let start = Item::Scene(project.director.start);
+        assert_eq!(model.rows[row(start.clone())].detail, "Start scene");
+        assert_eq!(model.clicked(row(start.clone())), Some(Some(start)));
         assert_eq!(model.clicked(row(Item::Clock(play))), Some(Some(Item::Clock(play))));
         let gone = LibraryModel::build(&project, STAGE, Some(Item::Action("stop".into())));
         assert_eq!(gone.inspected, None);

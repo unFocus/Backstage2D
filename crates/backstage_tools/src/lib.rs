@@ -41,6 +41,7 @@ pub mod project_code;
 pub mod properties;
 pub mod recovery;
 pub mod relief;
+pub mod scenes;
 pub mod selection;
 pub mod smoke;
 pub mod stage_view;
