@@ -619,6 +619,31 @@ the release that fixes them, or "Later". One that loses work or breaks a
 published game comes first, and goes out in a small release (0.1.1, say)
 rather than waiting for the next numbered one.
 
+### Beside 0.1.0: stage frames without copies
+Moved forward from 0.8.0 (Kevin, 2026-12-30), for speed from the start, and so
+the `unsafe` code is in use early. 0.1.0 doesn't wait for it. Why, how, and the
+measurements: ADR 0002, "Option C on Linux".
+- [ ] **Linux** (DMA-BUF):
+  - [x] The stage's side: `backstage_share`, and the messages. The editor
+    doesn't use it yet.
+  - [ ] The editor's side, falling back to the ring by itself, also while
+    running. A line in the log says which way frames travel. Off unless a variable
+    turns it on.
+  - [ ] On by default, once Kevin has tried it, with a variable that forces the
+    ring.
+  - [ ] Frames at the screen's refresh rate while playing, not 60 a second
+    (`FRAME_INTERVAL` in `backstage_stage`): 120 Hz and up.
+- [ ] **Windows** (Direct3D 12), planned on its own.
+- [ ] **macOS** (IOSurface), planned on its own. Last, because an M5 Max copies
+  a 4K frame in about 0.6 ms, but it's in: not every Mac is an M5 Max.
+
+#### Loose ends
+- **Shared textures are only tested on AMD and lavapipe** (noted 2026-12-30,
+  `backstage_share/src/dmabuf.rs`). Vulkan wants a texture handed over formally to another
+  process, which wgpu can't do, and a driver that keeps compression data could
+  show wrong pixels without it. Done: `cargo test -p backstage_share --
+  --ignored` passes on an Intel GPU and an NVIDIA one, or the handover is made.
+
 ### 0.1.0: make a brick breaker
 
 #### In the editor
@@ -1258,13 +1283,7 @@ small release.
 - [x] **Vulkan for GTK on Windows:** twice as fast as Cairo maximized (ADR
   0002). Windows draws the title bars, and menus are flat, since Vulkan has no
   transparency there. CI and the bundle have a GTK built with it.
-- [ ] **Zero-copy stage frames** (ADR 0002, option C), if the measurements say
-  so: a throwaway program first, that shows a texture shared by another
-  process in a GTK window. Then Linux (DMA-BUF) or Windows (Direct3D 12),
-  whichever gains more, then the other, then macOS (IOSurface). The
-  shared-memory ring stays, for when sharing doesn't work. macOS is last
-  because an M5 Max copies a 4K frame in about 0.6 ms (ADR 0002, "Faster frame
-  copies"), but it's in: not every Mac is an M5 Max (Kevin, 2026-12-30).
+- Zero-copy stage frames moved up, to "Beside 0.1.0" (2026-12-30).
 
 **Not planned:** the stage and GTK on different GPUs as a choice. Kevin's call
 (2026-12-30): only if moving frames between them turns out cheap, and probably

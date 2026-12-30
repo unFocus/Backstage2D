@@ -293,6 +293,8 @@ fn run_session(
                     }
                 };
             }
+            // Never asked for so far (`ToStage::ShareFrames`).
+            ToTools::Shared { .. } => return "the stage shared textures unasked".into(),
             ToTools::FrameReady { generation, slot, seq } => {
                 let Some((current, ring, width, height, stride)) = &surface else { continue };
                 if *current != generation {

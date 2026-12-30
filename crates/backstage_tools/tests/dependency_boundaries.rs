@@ -123,6 +123,16 @@ fn tools_never_links_gpu_or_vm() {
 }
 
 #[test]
+fn only_the_stage_shares_textures() {
+    // ADR 0002, option C: games draw to their own window.
+    let graph = graph();
+    for root in ["backstage_core", "backstage_render", "backstage_player", "backstage_web", "backstage_tools"]
+    {
+        assert_excludes(graph, root, &["backstage_share"]);
+    }
+}
+
+#[test]
 fn nothing_ships_the_ui_test_driver() {
     // backstage_uidriver is a test tool: tests start it as a separate binary.
     let graph = graph();
@@ -240,15 +250,16 @@ fn nothing_depends_on_a_game() {
     }
 }
 
-/// The crates whose own code uses `unsafe`, both to map shared memory. The
-/// protocol crate also calls Windows for the editor.
-const UNSAFE_CRATES: &[&str] = &["backstage_protocol", "backstage_uidriver"];
+/// The crates whose own code uses `unsafe`: the protocol crate and the UI
+/// driver to map shared memory, the first also to call Windows for the editor,
+/// and `backstage_share` to call Vulkan.
+const UNSAFE_CRATES: &[&str] = &["backstage_protocol", "backstage_share", "backstage_uidriver"];
 
 /// Every other library and binary has the compiler refuse `unsafe`. The
 /// attribute is in the source, not under `[lints]`, which would cover the
 /// integration tests that need `unsafe` too.
 #[test]
-fn only_two_crates_may_use_unsafe() {
+fn only_three_crates_may_use_unsafe() {
     let roots = &graph().roots;
     for name in UNSAFE_CRATES {
         assert!(roots.iter().any(|(n, _)| n == name), "no crate {name}");
@@ -399,6 +410,7 @@ const HOST_ONLY_WORKSPACE_CRATES: &[&str] = &[
     "backstage_edit",
     "backstage_protocol",
     "backstage_script",
+    "backstage_share",
     "backstage_stage",
     "backstage_svg",
     "backstage_tools",

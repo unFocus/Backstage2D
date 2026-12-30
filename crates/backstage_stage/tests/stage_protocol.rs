@@ -336,6 +336,121 @@ fn resize_starts_a_new_generation_and_drops_the_old_ring() {
     assert!(files[0].ends_with(&format!("-{second}.frames")), "{files:?}");
 }
 
+/// Asks for shared textures (plain rows, which software drawing uses), and
+/// returns their generation.
+#[cfg(target_os = "linux")]
+fn share(stage: &mut StageHarness) -> u64 {
+    stage.send(&ToStage::ShareFrames { modifiers: vec![0] });
+    stage.recv_until(|m| match m {
+        ToTools::Shared { generation, .. } => Some(*generation),
+        ToTools::Surface { .. } => panic!("the stage didn't share its frames"),
+        _ => None,
+    })
+}
+
+/// The slot of the next frame in a shared texture.
+#[cfg(target_os = "linux")]
+fn next_shared(stage: &mut StageHarness) -> u32 {
+    let current = stage.shared.as_ref().unwrap().generation;
+    stage.recv_until(|m| match m {
+        ToTools::FrameReady { generation, slot, .. } if *generation == current => Some(*slot),
+        _ => None,
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn rows(frame: &common::Frame) -> Vec<&[u8]> {
+    let row = frame.width as usize * 4;
+    frame.pixels.chunks(frame.stride as usize).map(|r| &r[..row]).collect()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn shared_frames_are_the_ones_the_ring_carries() {
+    let mut stage = StageHarness::spawn_sharing();
+    stage.handshake();
+    stage.load_sample();
+    let first = resize(&mut stage, 333, 201);
+    transport(&mut stage, None, 0.5, false);
+    let copied = stage.next_frame();
+
+    let second = share(&mut stage);
+    assert!(second > first);
+    let slot = next_shared(&mut stage);
+    let shared = stage.shared.as_ref().unwrap().read(slot);
+    assert_eq!((shared.width, shared.height), (333, 201));
+    assert!(shared.count([1.0; 4]) > 1000, "the sample's white stage shows");
+    assert!(rows(&shared) == rows(&copied), "a shared frame differs from a copied one");
+    assert_eq!(stage.wait_for_ring_files(|f| f.is_empty()), Vec::<String>::new());
+
+    // A resize keeps sharing.
+    stage.send(&ToStage::Resize { width: 128, height: 96, scale: 1.0 });
+    let third = stage.recv_until(|m| match m {
+        ToTools::Shared { generation, width: 128, height: 96, .. } => Some(*generation),
+        ToTools::Surface { .. } => panic!("a resize ended sharing"),
+        _ => None,
+    });
+    assert!(third > second);
+    next_shared(&mut stage);
+
+    // And back to the ring, without a restart.
+    stage.send(&ToStage::ShareFrames { modifiers: vec![] });
+    stage.recv_until(|m| matches!(m, ToTools::Surface { width: 128, height: 96, .. }).then_some(()));
+    resize(&mut stage, 333, 201);
+    assert!(rows(&stage.next_frame()) == rows(&copied));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_shared_texture_is_left_alone_until_its_released() {
+    let mut stage = StageHarness::spawn_sharing();
+    stage.handshake();
+    stage.load_sample();
+    resize(&mut stage, 64, 64);
+    let generation = share(&mut stage);
+    // Playing, so it always has a frame to draw.
+    let mut held: Vec<u32> = (0..4).map(|_| next_shared(&mut stage)).collect();
+    let last = held[3];
+    held.sort();
+    assert_eq!(held, [0, 1, 2, 3], "a texture was drawn into while in use");
+    assert_eq!(stage.frames_for(Duration::from_millis(300)), 0, "nothing is free to draw into");
+
+    stage.send(&ToStage::Release { generation: generation - 1, slot: 1 });
+    stage.send(&ToStage::Release { generation, slot: 99 });
+    assert_eq!(stage.frames_for(Duration::from_millis(300)), 0, "those weren't its textures");
+
+    let slot = (last + 2) % 4;
+    stage.send(&ToStage::Release { generation, slot });
+    assert_eq!(next_shared(&mut stage), slot);
+}
+
+/// Frames go on through the ring when they can't be shared, and the log says
+/// why.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_stage_that_cannot_share_copies() {
+    let falls_back = |mut stage: StageHarness, modifiers: Vec<u64>, reason: &str| {
+        stage.handshake();
+        stage.load_sample();
+        resize(&mut stage, 64, 64);
+        stage.send(&ToStage::ShareFrames { modifiers });
+        let mut said = String::new();
+        stage.recv_until(|m| match m {
+            ToTools::Log(line) => {
+                said.clone_from(line);
+                None
+            }
+            ToTools::Shared { .. } => panic!("shared anyway"),
+            ToTools::Surface { .. } => Some(()),
+            _ => None,
+        });
+        assert!(said.starts_with("copying frames: ") && said.contains(reason), "{said:?}");
+        stage.next_frame();
+    };
+    falls_back(StageHarness::spawn_sharing(), vec![0xdead], "can't read any texture layout");
+    falls_back(StageHarness::spawn(), vec![0], "no socket");
+}
+
 #[test]
 fn same_size_resize_is_ignored() {
     let mut stage = StageHarness::spawn();

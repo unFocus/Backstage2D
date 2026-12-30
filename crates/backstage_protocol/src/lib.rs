@@ -3,7 +3,8 @@
 //! Control messages travel as length-prefixed postcard frames over a
 //! loopback TCP connection, opened with a token ([`link`]). Rendered stage
 //! frames travel through a shared-memory ring ([`FrameRing`]) so the
-//! connection only carries small notifications. See
+//! connection only carries small notifications, or as shared textures
+//! ([`ToTools::Shared`]), which aren't copied. See
 //! `docs/adr/0002-stage-process-isolation.md`.
 //!
 //! Document data (the project snapshot and log entries) travels as RON text
@@ -12,6 +13,8 @@
 //! can read back; postcard can't.
 
 pub mod dirs;
+#[cfg(target_os = "linux")]
+pub mod fds;
 mod frame_ring;
 mod host;
 pub mod link;
@@ -40,7 +43,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
 /// Bumped on any incompatible change to the messages below.
-pub const PROTOCOL_VERSION: u32 = 31;
+pub const PROTOCOL_VERSION: u32 = 32;
 
 /// Upper bound on a single control message, to reject garbage early. Big
 /// enough for a project snapshot.
@@ -203,6 +206,18 @@ pub enum ToStage {
     /// Plays this sound once, in place of one still playing, or stops that
     /// (`None`). Answered with a `Notice` if it can't be heard.
     Listen(Option<SoundId>),
+    /// Send frames in shared textures from now on, laid out in one of these
+    /// ways (DRM modifiers), which the tools process can read; or in the ring
+    /// again, if there are none. The stage answers with `Shared`, or with
+    /// `Surface` if it can't share, and says why in a `Log`.
+    ShareFrames {
+        modifiers: Vec<u64>,
+    },
+    /// The tools process is done with the frame in this shared texture.
+    Release {
+        generation: u64,
+        slot: u32,
+    },
 }
 
 /// What of the stage the stage section shows.
@@ -392,6 +407,7 @@ pub enum ToTools {
         height: u32,
         stride: u32,
     },
+    /// A frame to show, in a slot of the ring or a shared texture.
     FrameReady {
         generation: u64,
         slot: u32,
@@ -481,6 +497,22 @@ pub enum ToTools {
         x: f32,
         y: f32,
         instance: Option<NodeId>,
+    },
+    /// Frames now come in textures that both processes open (`ShareFrames`),
+    /// one for each slot, instead of the ring. Their descriptors were sent
+    /// first, in order (`fds`). Each holds R, G, B, and A bytes, at `offset`
+    /// in its memory, in rows of `stride`, arranged as `modifier` says.
+    ///
+    /// The stage doesn't draw into a texture again until it gets the
+    /// `Release` of the frame in it.
+    Shared {
+        generation: u64,
+        width: u32,
+        height: u32,
+        slots: u32,
+        modifier: u64,
+        offset: u32,
+        stride: u32,
     },
 }
 
@@ -694,6 +726,9 @@ mod tests {
                 }
             ),
             any::<u64>().prop_map(|id| ToStage::Zoom { id, zoom: Zoom::Fit }),
+            proptest::collection::vec(any::<u64>(), 0..4)
+                .prop_map(|modifiers| ToStage::ShareFrames { modifiers }),
+            (any::<u64>(), any::<u32>()).prop_map(|(generation, slot)| ToStage::Release { generation, slot }),
             (any::<u64>(), any::<(f32, f32)>(), 0.01f32..100.0)
                 .prop_map(|(id, center, scale)| ToStage::Zoom { id, zoom: Zoom::At { center, scale } }),
         ]
@@ -748,6 +783,17 @@ mod tests {
             ),
             (any::<u64>(), any::<u32>(), any::<u64>())
                 .prop_map(|(generation, slot, seq)| ToTools::FrameReady { generation, slot, seq }),
+            (any::<(u64, u64)>(), any::<(u32, u32, u32, u32, u32)>()).prop_map(
+                |((generation, modifier), (width, height, slots, offset, stride))| ToTools::Shared {
+                    generation,
+                    width,
+                    height,
+                    slots,
+                    modifier,
+                    offset,
+                    stride,
+                }
+            ),
             ".*".prop_map(ToTools::Log),
             Just(ToTools::Heartbeat),
             (any::<u64>(), any::<u64>()).prop_map(|(seq, hash)| ToTools::Loaded { seq, hash }),
@@ -998,6 +1044,8 @@ mod tests {
             ToStage::Menu(PointerAt::new(12.0, 34.5)),
             ToStage::Listen(Some(SoundId::from_raw(7))),
             ToStage::Listen(None),
+            ToStage::ShareFrames { modifiers: vec![0, 0x0200_0000_0080_1603] },
+            ToStage::Release { generation: 2, slot: 1 },
         ] {
             out += &format!("{msg:?} => {}\n", hex(&msg));
         }
@@ -1035,6 +1083,15 @@ mod tests {
             ToTools::Notice("hi".into()),
             ToTools::Synced(9),
             ToTools::Menu { comp: ids::STAGE, x: 12.0, y: 34.5, instance: Some(ids::FREE_BALL) },
+            ToTools::Shared {
+                generation: 3,
+                width: 640,
+                height: 480,
+                slots: 4,
+                modifier: 0x0200_0000_0080_1603,
+                offset: 0,
+                stride: 2560,
+            },
         ] {
             out += &format!("{msg:?} => {}\n", hex(&msg));
         }

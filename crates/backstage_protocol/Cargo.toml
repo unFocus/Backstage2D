@@ -13,6 +13,9 @@ memmap2.workspace = true
 postcard.workspace = true
 serde.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { workspace = true, features = ["net"] }
+
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true
 

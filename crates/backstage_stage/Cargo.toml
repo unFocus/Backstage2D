@@ -16,3 +16,9 @@ backstage_render.workspace = true
 glam.workspace = true
 pollster.workspace = true
 wgpu.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+backstage_share.workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+memmap2.workspace = true
