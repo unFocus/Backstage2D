@@ -112,7 +112,11 @@ fn run() -> Result<()> {
     // as it arrives instead of waiting for the tick; everything queued is
     // handled first, so a burst of pointer moves makes one frame.
     loop {
-        let wake = if stage.transport.playing() { next_tick.min(next_heartbeat) } else { next_heartbeat };
+        let mut wake = if stage.transport.playing() { next_tick.min(next_heartbeat) } else { next_heartbeat };
+        if stage.listen.is_busy() {
+            // The editor follows a song as it plays, so it's told soon.
+            wake = wake.min(Instant::now() + FRAME_INTERVAL);
+        }
         match inbox.recv_timeout(wake.saturating_duration_since(Instant::now())) {
             Ok(msg) => {
                 if stage.handle(msg)? == Flow::Exit {
@@ -145,11 +149,9 @@ fn run() -> Result<()> {
         if stage.dirty {
             stage.draw()?;
         }
-        if let Some(project) = stage.host.project() {
-            stage.listen.keep_to(project);
-        }
-        if let Some(why) = stage.listen.problem() {
-            stage.send(&ToTools::Notice(why))?;
+        let gone = stage.host.project().and_then(|p| stage.listen.keep_to(p));
+        for news in gone.into_iter().chain(stage.listen.news()) {
+            stage.send(&news)?;
         }
         if now >= next_heartbeat {
             stage.send(&ToTools::Heartbeat)?;
@@ -223,7 +225,7 @@ struct Stage {
     dirty: bool,
     /// The last `ToTools::Framing` sent, to send it again only on a change.
     framing_sent: Option<ToTools>,
-    /// The sound the editor listens to.
+    /// What the editor listens to.
     listen: listen::Listen,
 }
 
@@ -345,7 +347,9 @@ impl Stage {
                     self.zoom = Zoom::Fit;
                     self.fitted = None;
                     self.renderer.clear_cache();
-                    self.listen.stop();
+                    if let Some(over) = self.listen.stop() {
+                        self.send(&over)?;
+                    }
                     self.dirty = true;
                     self.send(&reply)?;
                 }
@@ -443,9 +447,11 @@ impl Stage {
                 }
             }
             ToStage::Menu(at) => self.open_menu(at)?,
-            ToStage::Listen(sound) => {
-                if let Some(project) = self.host.project() {
-                    self.listen.play(project, self.host.assets(), sound);
+            ToStage::Listen(what) => {
+                let project = self.host.project();
+                let over = project.and_then(|p| self.listen.play(p, self.host.assets(), what));
+                if let Some(over) = over {
+                    self.send(&over)?;
                 }
             }
             ToStage::Sync(id) => self.send(&ToTools::Synced(id))?,

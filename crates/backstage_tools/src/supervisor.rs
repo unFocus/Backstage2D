@@ -4,7 +4,7 @@
 //! their session number so the UI can ignore them after a restart.
 
 use crate::stderr_tail::{Keep, StderrTail};
-use backstage_core::{CompId, NodeId};
+use backstage_core::{CompId, NodeId, SoundId};
 use backstage_edit::Entry;
 use backstage_protocol::{
     CursorKind, FrameRing, PROTOCOL_VERSION, PenState, PickMode, PointsState, TOKEN_ENV, ToStage, ToTools,
@@ -41,6 +41,8 @@ pub enum StageEvent {
     Log(String),
     /// Something for the status line: see `ToTools::Notice`.
     Notice(String),
+    /// A sound starts to be heard, or it's over: see `ToTools::Listening`.
+    Listening(Option<SoundId>),
     /// The stage is done with all sent before: see `ToTools::Synced`.
     Synced(u64),
     /// The stage finished `Load`: see `ToTools::Loaded`.
@@ -316,6 +318,7 @@ fn run_session(
             ToTools::Heartbeat => emit(StageEvent::Alive),
             ToTools::Log(line) => emit(StageEvent::Log(line)),
             ToTools::Notice(text) => emit(StageEvent::Notice(text)),
+            ToTools::Listening(sound) => emit(StageEvent::Listening(sound)),
             ToTools::Synced(id) => emit(StageEvent::Synced(id)),
             ToTools::Loaded { seq, hash } => emit(StageEvent::Loaded { seq, hash }),
             ToTools::Committed { seq, request, entry } => {

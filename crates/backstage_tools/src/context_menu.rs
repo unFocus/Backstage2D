@@ -13,16 +13,18 @@ use crate::layers::{self, Flag};
 use crate::library;
 use crate::properties;
 use crate::scenes;
+use crate::songs::{self, Row, SongEdit};
 use backstage_core::{
     AssetId, ClockId, CompId, MaterialId, NodeId, NodeKind, Project, Property, SoundId, StateId, Vec2,
 };
 use backstage_edit::{self as edit, At, Restack};
 use gtk::{gdk, gio, glib, graphene, prelude::*};
 use relm4::gtk;
+use std::borrow::Cow;
 
 /// What an item does. All but the Library's and the keys' act on the
 /// selected nodes.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Do {
     /// Edit this composition, entered from the one being edited.
     Enter(CompId),
@@ -55,6 +57,11 @@ pub enum Do {
     EditScene(StateId),
     NewScene,
     NewSound,
+    NewSong,
+    /// Edit its notes.
+    OpenSong(SoundId),
+    /// Change this song.
+    Song(SoundId, SongEdit),
     RemoveSound(SoundId),
     /// Play it.
     Listen(SoundId),
@@ -72,7 +79,7 @@ pub enum Do {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Item {
-    pub label: &'static str,
+    pub label: Cow<'static, str>,
     pub what: Do,
     /// It would do something. Off otherwise.
     pub on: bool,
@@ -80,7 +87,8 @@ pub struct Item {
     pub accel: Option<String>,
 }
 
-fn item(label: &'static str, what: Do, on: bool) -> Item {
+fn item(label: impl Into<Cow<'static, str>>, what: Do, on: bool) -> Item {
+    let label = label.into();
     Item { label, what, on, accel: None }
 }
 
@@ -240,19 +248,56 @@ pub fn library_menu(
         Some(library::Item::Sound(s)) => {
             let there = ready && project.sounds.contains_key(&s);
             let delete = item("Delete", Do::RemoveSound(s), there);
-            vec![item("Listen", Do::Listen(s), there), Item { accel: Some("Delete".into()), ..delete }]
+            let mut items =
+                vec![item("Listen", Do::Listen(s), there), Item { accel: Some("Delete".into()), ..delete }];
+            if songs::song(project, s).is_some() {
+                items.insert(0, item("Edit Song", Do::OpenSong(s), true));
+            }
+            items
         }
-        None => vec![],
+        Some(library::Item::Instrument(..)) | None => vec![],
     };
     let new = vec![
         item("New Composition", Do::NewComposition, ready),
         item("New Material", Do::NewMaterial, ready),
         item("New Sound Effect", Do::NewSound, ready),
+        item("New Song", Do::NewSong, ready),
         item("New Scene", Do::NewScene, ready),
         item("New Input Action", Do::NewAction, ready),
         item("New Clock", Do::NewClock, ready),
     ];
     [own, new].into_iter().filter(|section| !section.is_empty()).collect()
+}
+
+/// The menu of the pattern at `block` on `row` of song `id`, or with none, the
+/// one that adds a pattern there.
+pub fn song_menu(
+    project: &Project,
+    id: SoundId,
+    row: Row,
+    block: Option<usize>,
+    ready: bool,
+) -> Vec<Vec<Item>> {
+    let Some(song) = songs::song(project, id) else { return vec![] };
+    let on = |label: &str, edit| item(label.to_owned(), Do::Song(id, edit), ready);
+    let names = song.patterns.iter().map(|p| p.name.clone());
+    // An underscore alone would mark a key for the letter after it.
+    let play = names.map(|name| on(&name.replace('_', "__"), SongEdit::Play(row, name.clone()))).collect();
+    let add = vec![vec![on("New Pattern", SongEdit::PlayNew(row))], play];
+    let Some(at) = block else { return add };
+    let played = row.part.and_then(|part| song.parts.get(part)?.patterns.get(at));
+    let Some(name) = played else { return add };
+    let remove = on("Remove from Song", SongEdit::Unplay(row, at));
+    vec![vec![
+        on("Play Again at the End", SongEdit::Play(row, name.clone())),
+        Item { accel: Some("Delete".into()), ..remove },
+    ]]
+}
+
+/// The menu of `row`'s instrument.
+pub fn instrument_menu(id: SoundId, row: Row, ready: bool) -> Vec<Vec<Item>> {
+    let remove = item("Remove Instrument", Do::Song(id, SongEdit::RemoveRow(row)), ready);
+    vec![vec![Item { accel: Some("Delete".into()), ..remove }]]
 }
 
 /// The picked keys' menu.
@@ -340,7 +385,7 @@ pub fn show(
             let (chosen, what) = (chosen.clone(), item.what.clone());
             action.connect_activate(move |_, _| chosen(what.clone()));
             actions.add_action(&action);
-            let entry = gio::MenuItem::new(Some(item.label), Some(&format!("context.{name}")));
+            let entry = gio::MenuItem::new(Some(&item.label), Some(&format!("context.{name}")));
             if let Some(accel) = &item.accel {
                 entry.set_attribute_value("accel", Some(&accel.to_variant()));
             }
@@ -397,12 +442,12 @@ mod tests {
     }
 
     fn labels(menu: &[Vec<Item>]) -> Vec<Vec<&str>> {
-        menu.iter().map(|s| s.iter().map(|i| i.label).collect()).collect()
+        menu.iter().map(|s| s.iter().map(|i| &*i.label).collect()).collect()
     }
 
     /// The labels of what's on.
     fn on(menu: &[Vec<Item>]) -> Vec<&str> {
-        menu.iter().flatten().filter(|i| i.on).map(|i| i.label).collect()
+        menu.iter().flatten().filter(|i| i.on).map(|i| &*i.label).collect()
     }
 
     fn apply(project: &mut Project, entry: Option<Entry>) {
@@ -486,6 +531,25 @@ mod tests {
     }
 
     #[test]
+    fn a_songs_menus_add_and_remove_patterns() {
+        let (mut project, id) = (sample::bounce(), SoundId::from_raw(0x50));
+        let add = songs::add_song(&project, id);
+        apply(&mut project, Some(add));
+        let row = Row { instrument: 0, part: Some(0) };
+        let name = SongEdit::Pattern("lead 1".into(), songs::PatternEdit::Rename("a_b".into()));
+        let rename = songs::song_edit(&project, id, name).unwrap();
+        apply(&mut project, rename);
+        let add = song_menu(&project, id, row, None, true);
+        assert_eq!(labels(&add), [vec!["New Pattern"], vec!["a__b"]]);
+        assert_eq!(add[1][0].what, Do::Song(id, SongEdit::Play(row, "a_b".into())));
+        let of_block = song_menu(&project, id, row, Some(0), true);
+        assert_eq!(labels(&of_block), [["Play Again at the End", "Remove from Song"]]);
+        assert!(on(&song_menu(&project, id, row, None, false)).is_empty());
+        let library = library_menu(&project, None, AT, Some(library::Item::Sound(id)), true, false);
+        assert_eq!(labels(&library)[0], ["Edit Song", "Listen", "Delete"]);
+    }
+
+    #[test]
     fn the_library_adds_and_changes_compositions_and_materials() {
         let mut project = sample::bounce();
         let material = MaterialId::from_raw(0x3a7);
@@ -496,6 +560,7 @@ mod tests {
             "New Composition",
             "New Material",
             "New Sound Effect",
+            "New Song",
             "New Scene",
             "New Input Action",
             "New Clock",
@@ -504,8 +569,18 @@ mod tests {
             labels(&blinker),
             [vec!["Edit Composition", "Place on Stage", "Rename", "Delete"], new.to_vec()]
         );
-        let on_blinker =
-            ["Edit Composition", "Place on Stage", "Rename", new[0], new[1], new[2], new[3], new[4], new[5]];
+        let on_blinker = [
+            "Edit Composition",
+            "Place on Stage",
+            "Rename",
+            new[0],
+            new[1],
+            new[2],
+            new[3],
+            new[4],
+            new[5],
+            new[6],
+        ];
         assert_eq!(on(&blinker), on_blinker, "the eyes show it");
         let drawing =
             library_menu(&project, Some(STAGE), AT, Some(library::Item::Composition(BALL)), true, true);
@@ -515,7 +590,7 @@ mod tests {
         assert!(!on(&in_ball).contains(&"Place on Stage"), "it shows the ball");
         assert_eq!(
             on(&menu(Some(library::Item::Composition(STAGE)), true)),
-            ["Rename", new[0], new[1], new[2], new[3], new[4], new[5]],
+            ["Rename", new[0], new[1], new[2], new[3], new[4], new[5], new[6]],
             "open already"
         );
         let unused = CompId::from_raw(0xc1);
@@ -527,7 +602,7 @@ mod tests {
         assert_eq!(on(&library_menu(&with_unused, None, AT, row, false, false)), ["Edit Composition"]);
         assert_eq!(
             on(&menu(Some(library::Item::Material(material)), true)),
-            ["Delete", new[0], new[1], new[2], new[3], new[4], new[5]]
+            ["Delete", new[0], new[1], new[2], new[3], new[4], new[5], new[6]]
         );
         assert_eq!(on(&menu(Some(library::Item::Material(material)), false)), [""; 0]);
         assert_eq!(labels(&menu(None, true)), [new]);
@@ -546,7 +621,7 @@ mod tests {
         let mut with_action = project.clone();
         with_action.actions.insert("jump".into(), vec![]);
         let menu_of = library_menu(&with_action, None, AT, action("jump"), true, false);
-        assert_eq!(on(&menu_of), ["Delete", new[0], new[1], new[2], new[3], new[4], new[5]]);
+        assert_eq!(on(&menu_of), ["Delete", new[0], new[1], new[2], new[3], new[4], new[5], new[6]]);
 
         let row = Some(library::Item::Asset(font));
         assert_eq!(on(&menu(row.clone(), true)), new, "it's gone");
@@ -559,7 +634,7 @@ mod tests {
         with_font.assets.insert(font, asset);
         assert_eq!(
             on(&library_menu(&with_font, None, AT, row, true, false)),
-            ["Delete", new[0], new[1], new[2], new[3], new[4], new[5]]
+            ["Delete", new[0], new[1], new[2], new[3], new[4], new[5], new[6]]
         );
         // A code file is on disk, so it needs no stage.
         let file = code_files::CodeId::of("game.rs");

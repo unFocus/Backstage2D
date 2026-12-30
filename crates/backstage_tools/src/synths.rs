@@ -1,5 +1,6 @@
 //! A synth's fields in Properties: its voices, one of them picked, and that
-//! one's wave, pitch, envelope, and filters. For a sound that is a synth.
+//! one's wave, pitch, envelope, and filters. For a sound that is a synth, or a
+//! song's instrument.
 
 use crate::properties::{ShownEntry, commit_on_leave, key_label, moved, show_choices, show_number, spin};
 use backstage_core::{Envelope, Note, Pitch, Synth, Time, Vibrato, Voice, Wave};
@@ -188,7 +189,7 @@ fn pitch_text(pitch: Pitch) -> String {
 }
 
 /// Reads "A4", "c#5", "440", or "440 Hz".
-fn read_pitch(text: &str) -> Result<Pitch, String> {
+pub(crate) fn read_pitch(text: &str) -> Result<Pitch, String> {
     let text = text.trim();
     let number = text.trim_end_matches(['h', 'H', 'z', 'Z']).trim_end();
     if let Ok(hz) = number.parse::<f32>() {
@@ -409,8 +410,25 @@ impl Fields {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// The edits that make `from`, with one voice, into `to`.
+    pub(crate) fn making(to: &Synth, from: &Synth) -> Vec<SynthEdit> {
+        assert_eq!(from.voices.len(), 1);
+        let mut edits = vec![SynthEdit::AddVoice; to.voices.len() - 1];
+        for (i, voice) in to.voices.iter().enumerate() {
+            let sweep = voice.sweep.map(pitch_text).unwrap_or_default();
+            let mut changes = vec![
+                VoiceEdit::Wave(wave_index(voice.wave)),
+                VoiceEdit::Pitch(pitch_text(voice.pitch)),
+                VoiceEdit::Sweep(sweep),
+            ];
+            changes.extend(Knob::ALL.iter().filter_map(|k| Some(VoiceEdit::Knob(*k, k.of(voice)?))));
+            edits.extend(changes.into_iter().map(|change| SynthEdit::Voice(i, change)));
+        }
+        edits
+    }
 
     fn changed(synth: &Synth, change: VoiceEdit) -> Synth {
         let mut synth = synth.clone();

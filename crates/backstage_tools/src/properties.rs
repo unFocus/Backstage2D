@@ -22,6 +22,7 @@ use crate::paint::{
 };
 use crate::relief::{Measure, ReliefEdit, ReliefKind, ReliefSlot};
 use crate::scenes::{SceneEdit, ScenePage, SceneView};
+use crate::songs::{InstrumentField, InstrumentPage, InstrumentView, SongEdit};
 use crate::sounds::{SoundAsk, SoundField, SoundPage, SoundView};
 use crate::text::{self, TextField, TextSlot, TextWidgets, text_section};
 use backstage_core::{
@@ -30,6 +31,7 @@ use backstage_core::{
     PublishSettings, SoundId, StateId, Time, TimeMode, Value,
 };
 use backstage_edit::{self as edit, At, Command, Entry, PlayEdit};
+use backstage_protocol::Heard;
 use gtk::{gdk, glib, prelude::*};
 use relm4::prelude::*;
 use std::cell::{Cell, RefCell};
@@ -92,6 +94,8 @@ pub enum PropertiesModel {
     Material(MaterialView),
     /// A sound picked there.
     Sound(Box<SoundView>),
+    /// An instrument of the open song.
+    Instrument(Box<InstrumentView>),
     /// A scene picked there.
     Scene(SceneView),
     /// An input action picked there.
@@ -741,6 +745,8 @@ impl PropertiesModel {
             Item::Sound(id) => {
                 SoundView::build(project, *id).map(|view| PropertiesModel::Sound(Box::new(view)))
             }
+            Item::Instrument(id, row) => InstrumentView::build(project, *id, *row)
+                .map(|view| PropertiesModel::Instrument(Box::new(view))),
             Item::Scene(id) => SceneView::build(project, *id).map(PropertiesModel::Scene),
             Item::Action(name) => ActionView::build(project, name).map(PropertiesModel::Action),
             Item::Clock(id) => ClockView::build(project, *id).map(PropertiesModel::Clock),
@@ -1040,6 +1046,8 @@ pub enum PropertiesMsg {
     ClockPicked(u32),
     /// The page of the sound shown asks for this.
     Sound(SoundAsk),
+    /// The instrument shown.
+    Instrument(InstrumentField),
     /// The scene shown changed.
     SceneEdited(SceneEdit),
     /// The action shown changed.
@@ -1212,8 +1220,11 @@ pub enum PropertiesOutput {
         id: SoundId,
         field: SoundField,
     },
-    /// Play this sound, or stop (`None`).
-    Listen(Option<SoundId>),
+    EditSong(SoundId, SongEdit),
+    /// Edit the notes of this song.
+    OpenSong(SoundId),
+    /// Play this, or stop (`None`).
+    Listen(Option<Heard>),
     EditScene {
         id: StateId,
         edit: SceneEdit,
@@ -1257,6 +1268,7 @@ pub struct PropertiesWidgets {
     /// The material page's.
     inspected: MaterialFields,
     sound: SoundPage,
+    instrument: InstrumentPage,
     scene: ScenePage,
     action: ActionPage,
     clock: ClockPage,
@@ -2806,6 +2818,10 @@ impl SimpleComponent for Properties {
         let sound =
             SoundPage::new(grid(), grid(), &model.quiet, move |ask| s.input(PropertiesMsg::Sound(ask)));
         let s = sender.clone();
+        let instrument = InstrumentPage::new(grid(), grid(), &model.quiet, move |field| {
+            s.input(PropertiesMsg::Instrument(field))
+        });
+        let s = sender.clone();
         let scene =
             ScenePage::new(grid(), &model.quiet, move |edit| s.input(PropertiesMsg::SceneEdited(edit)));
         let s = sender.clone();
@@ -2914,6 +2930,7 @@ impl SimpleComponent for Properties {
         stack.add_named(&node_grid, Some("node"));
         stack.add_named(&material_grid, Some("material"));
         stack.add_named(&sound.page, Some("sound"));
+        stack.add_named(&instrument.page, Some("instrument"));
         stack.add_named(&scene.grid, Some("scene"));
         stack.add_named(&action.grid, Some("action"));
         stack.add_named(&clock.grid, Some("clock"));
@@ -2952,6 +2969,7 @@ impl SimpleComponent for Properties {
             light,
             inspected,
             sound,
+            instrument,
             scene,
             action,
             clock,
@@ -3220,12 +3238,25 @@ impl SimpleComponent for Properties {
                 }
             }
             PropertiesMsg::Sound(ask) => {
+                let asked = ask.clone();
                 if let PropertiesModel::Sound(view) = &*model {
                     let id = view.id;
                     let _ = sender.output(match ask {
                         SoundAsk::Edit(field) => PropertiesOutput::EditSound { id, field },
-                        SoundAsk::Listen(on) => PropertiesOutput::Listen(on.then_some(id)),
+                        SoundAsk::Listen(on) => PropertiesOutput::Listen(on.then_some(Heard::Sound(id))),
+                        SoundAsk::Open => PropertiesOutput::OpenSong(id),
                     });
+                }
+                if let (PropertiesModel::Instrument(view), SoundAsk::Listen(on)) = (&*model, asked) {
+                    let instrument = view.row.instrument as u32;
+                    let note = Heard::Note { song: view.song, instrument, note: view.instrument.root };
+                    let _ = sender.output(PropertiesOutput::Listen(on.then_some(note)));
+                }
+            }
+            PropertiesMsg::Instrument(field) => {
+                if let PropertiesModel::Instrument(view) = &*model {
+                    let edit = SongEdit::Instrument(view.row, field);
+                    let _ = sender.output(PropertiesOutput::EditSong(view.song, edit));
                 }
             }
             PropertiesMsg::SceneEdited(edit) => {
@@ -3267,7 +3298,7 @@ impl SimpleComponent for Properties {
         // `update` sees no change and sends nothing.
         let model = self.model.borrow().clone();
         self.quiet.set(true);
-        w.sound.hear.set_visible(matches!(model, PropertiesModel::Sound(_)));
+        w.sound.hear.set_visible(matches!(model, PropertiesModel::Sound(_) | PropertiesModel::Instrument(_)));
         match &model {
             PropertiesModel::Document(DocumentView { name, settings, prefs, publish, lighting }) => {
                 w.stack.set_visible_child_name("document");
@@ -3322,9 +3353,16 @@ impl SimpleComponent for Properties {
                 w.heading.set_label(&format!("Properties · {} (material)", view.material.name));
                 w.inspected.show(Some(view), true);
             }
+            PropertiesModel::Instrument(view) => {
+                w.stack.set_visible_child_name("instrument");
+                w.heading.set_label(&format!("Properties · {} (instrument)", view.instrument.name));
+                w.sound.show_open(false);
+                w.instrument.show(view);
+            }
             PropertiesModel::Sound(view) => {
                 w.stack.set_visible_child_name("sound");
-                w.heading.set_label(&format!("Properties · {} (sound)", view.sound.name));
+                let what = if view.is_song() { "song" } else { "sound" };
+                w.heading.set_label(&format!("Properties · {} ({what})", view.sound.name));
                 w.sound.show(view);
             }
             PropertiesModel::Scene(view) => {
