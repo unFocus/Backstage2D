@@ -20,6 +20,9 @@ containers or `rpm-ostree` layering.
   into brew); on Bazzite, ALSA reaches PipeWire through its ALSA plugin.
   `ldd target/debug/backstage_player | grep asound` shows `/usr/lib64`.
   On macOS cpal uses Core Audio, so no ALSA package is needed.
+- **Linux only, for tests:** `/dev/udmabuf`, which lavapipe needs to share
+  textures between processes. Bazzite lets the logged-in user open it. Without
+  it, the tests of shared textures are skipped (they aren't in CI).
 - **Web target (optional locally, required in CI):**
   `rustup target add wasm32-unknown-unknown` lets `scripts/check.sh` verify
   the WebGPU/WASM runtime crates (`backstage_core`, `backstage_render`,
@@ -183,6 +186,12 @@ builds only the package it runs; launched any other way (a bundle,
 executable. A stage that exits before connecting, such as one built before
 a protocol change, shows its error in the banner at once. The stage logs the GPU it picked, for example
 `backstage_stage: using AMD Radeon RX 6800 (RADV NAVI21) (Vulkan)`.
+
+On Linux, the stage draws into textures that the editor shows directly, instead
+of copying each frame (ADR 0002). The log says `frames are shared` or `frames
+are copied`, and why if sharing didn't work; the editor then copies by itself.
+It also copies when GTK draws without the GPU. If the stage looks wrong, try
+`BACKSTAGE_FRAMES=copied`.
 
 By default the editor opens no project and shows the welcome screen (EP-36),
 whose Open Sample opens the built-in bounce sample, untitled. To open a project

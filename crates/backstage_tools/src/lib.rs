@@ -21,6 +21,7 @@ mod context_menu;
 pub mod delete_key;
 pub mod direct_composition;
 pub mod fonts;
+pub mod frames;
 pub mod game_build;
 pub mod game_publish;
 pub mod health;

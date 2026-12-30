@@ -34,7 +34,7 @@ use crate::songs::{self, SongEdit};
 use crate::sounds;
 use crate::stage_view::StageView;
 use crate::starter::{self, Engine};
-use crate::supervisor::{StageEvent, Supervisor};
+use crate::supervisor::{Frame, StageEvent, Supervisor};
 use crate::text;
 use crate::timeline::{Playhead, Timeline, TimelineModel, TimelineMsg, TimelineOutput, pick_animation};
 use crate::tool_options::{CurrentPaint, PaintChange, ToolOptions, ToolOptionsModel, ToolOptionsOutput};
@@ -264,6 +264,8 @@ pub struct App {
     /// Set once the window may really close; its close request asks first.
     may_close: Rc<Cell<bool>>,
     supervisor: Supervisor,
+    /// Whether the first shared frame was fine (`frames::check`).
+    checked_sharing: bool,
     /// The player Play runs the project in.
     player: Player,
     /// The build of the project's game code that Play is waiting for.
@@ -1042,7 +1044,12 @@ impl SimpleComponent for App {
             new_build: None,
             new_build_button: gtk::Button::new(),
             may_close: may_close.clone(),
-            supervisor: Supervisor::new(stage_binary),
+            supervisor: {
+                let mut supervisor = Supervisor::new(stage_binary);
+                supervisor.share_frames(crate::frames::layouts(&gtk::prelude::WidgetExt::display(&root)));
+                supervisor
+            },
+            checked_sharing: false,
             player: Player::new(player_binary),
             builds: GameBuilds::default(),
             publishing: None,
@@ -4931,6 +4938,15 @@ impl App {
         }
     }
 
+    /// Shared textures don't work here: the stage goes on through the ring,
+    /// which draws the frame again.
+    fn copy_frames(&mut self, why: &str) {
+        // Frames already on their way can fail too: say it once.
+        if self.supervisor.stop_sharing() {
+            eprintln!("copying frames: {why}");
+        }
+    }
+
     fn handle_stage_event(&mut self, event: StageEvent, sender: &ComponentSender<Self>) {
         match event {
             StageEvent::Connected { pid, adapter } => {
@@ -4960,14 +4976,22 @@ impl App {
             }
             StageEvent::FrameAvailable => {
                 if let Some(frame) = self.supervisor.take_frame() {
-                    let texture = gdk::MemoryTexture::new(
-                        frame.width as i32,
-                        frame.height as i32,
-                        gdk::MemoryFormat::R8g8b8a8,
-                        &frame.pixels,
-                        frame.stride as usize,
-                    );
-                    self.stage_view.set_frame(texture.upcast());
+                    let check = !self.checked_sharing && !matches!(frame, Frame::Copied { .. });
+                    let shown = crate::frames::texture(frame, &self.stage_view.display());
+                    let shown = shown.and_then(|texture| {
+                        if check {
+                            crate::frames::check(&texture, self.window.renderer().as_ref())?;
+                            self.checked_sharing = true;
+                        }
+                        Ok(texture)
+                    });
+                    match shown {
+                        Ok(texture) => self.stage_view.set_frame(texture),
+                        Err(why) => {
+                            self.copy_frames(&why);
+                            return;
+                        }
+                    }
                     self.frames_this_second += 1;
                     if self.playhead.is_playing() {
                         self.show_playhead();
@@ -4976,6 +5000,7 @@ impl App {
                     self.run_smoke_step(step, sender);
                 }
             }
+            StageEvent::CannotShare(why) => self.copy_frames(&why),
             StageEvent::Alive => {}
             StageEvent::Notice(text) => self.status = text,
             StageEvent::Listening(sound) => {
