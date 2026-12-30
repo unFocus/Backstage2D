@@ -145,6 +145,9 @@ fn run() -> Result<()> {
         if stage.dirty {
             stage.draw()?;
         }
+        if let Some(project) = stage.host.project() {
+            stage.listen.keep_to(project);
+        }
         if let Some(why) = stage.listen.problem() {
             stage.send(&ToTools::Notice(why))?;
         }
@@ -325,6 +328,7 @@ impl Stage {
                     self.zoom = Zoom::Fit;
                     self.fitted = None;
                     self.renderer.clear_cache();
+                    self.listen.stop();
                     self.dirty = true;
                     self.send(&reply)?;
                 }
