@@ -3,7 +3,7 @@
 //! transitions is in priority order: the first one that fires is taken.
 
 use crate::properties::{
-    ShownEntry, commit_on_leave, key_label, moved, show_choices, show_number, spare_name, spin,
+    ShownEntry, commit_on_leave, key_label, show_choices, show_number, spare_name, spin,
 };
 use backstage_core::graph::{Transition, Trigger};
 use backstage_core::project::Scene;
@@ -98,7 +98,7 @@ impl SceneView {
     }
 
     pub fn note(&self) -> String {
-        let code = format!("Game code can go to it with cx.go_to(\"{}\").", self.name);
+        let code = format!("Game code can go to it with cx.go_to({:?}).", self.name);
         let any = self.ways.iter().any(|w| w.transition.from.is_none() && w.transition.to == self.id);
         match (any, &self.from[..]) {
             (true, _) => format!("Any scene can go here. {code}"),
@@ -183,9 +183,14 @@ pub fn scene_edit(project: &Project, id: StateId, edit: SceneEdit) -> Result<Opt
     let set = |scene: Scene| Command::SetScene { id, scene: Some(scene) };
     let command = match edit {
         SceneEdit::Name(name) => {
-            let name = name.trim();
-            if name.is_empty() || name == old.name {
+            // Not even its spaces change unless it's edited.
+            let trimmed = name.trim();
+            if name == old.name || trimmed == old.name {
                 return Ok(None);
+            }
+            let name = trimmed;
+            if name.is_empty() {
+                return Err("A scene needs a name".into());
             }
             if director.states.values().any(|s| s.name == name) {
                 return Err(format!("There's already a scene named “{name}”"));
@@ -270,14 +275,18 @@ fn way_edit(
         WayEdit::On(On::After) => way.on = Trigger::After(Time::from_secs(1)),
         WayEdit::Action(action) => way.on = Trigger::Action(action),
         WayEdit::Event(event) => {
-            let event = event.trim();
-            if !event.is_empty() {
+            // As for a scene's name.
+            if way.on != Trigger::Event(event.clone()) {
+                let event = event.trim();
+                if event.is_empty() {
+                    return Err("An event needs a name".into());
+                }
                 way.on = Trigger::Event(event.to_owned());
             }
         }
         WayEdit::After(secs) => {
             let changed = match way.on {
-                Trigger::After(old) => moved(old.as_secs_f64() as f32, secs, AFTER_DIGITS),
+                Trigger::After(old) => shown_secs(old.as_secs_f64()) != shown_secs(secs),
                 _ => true,
             };
             if changed {
@@ -289,15 +298,18 @@ fn way_edit(
         WayEdit::Up => {
             let above = leaving(project, id).into_iter().rfind(|&i| i < at);
             if let Some(above) = above {
-                // The one that's this scene's own moves, so that nothing
-                // changes for the others.
-                if all[at].from.is_some() {
-                    let way = all.remove(at);
-                    all.insert(above, way);
-                } else {
-                    let way = all.remove(above);
-                    all.insert(at, way);
-                }
+                // It goes up past the other, or the other down past it:
+                // whichever changes the order for fewer other scenes.
+                let moved = |from: usize, to: usize| {
+                    let mut all = all.clone();
+                    let way = all.remove(from);
+                    all.insert(to, way);
+                    all
+                };
+                let others = || project.director.states.keys().copied().filter(|&s| s != id);
+                let changed = |new: &Vec<_>| others().filter(|&s| firing(new, s).ne(firing(all, s))).count();
+                let (up, down) = (moved(at, above), moved(above, at));
+                *all = if changed(&up) <= changed(&down) { up } else { down };
             }
         }
         WayEdit::Remove => {
@@ -305,6 +317,17 @@ fn way_edit(
         }
     }
     Ok(())
+}
+
+/// The transitions of `all` that can fire in scene `id`, in order, as
+/// `Graph::next` tries them.
+fn firing(all: &[Transition], id: StateId) -> impl Iterator<Item = &Transition> {
+    all.iter().filter(move |t| t.from.map_or(t.to != id, |from| from == id))
+}
+
+/// A wait as its field shows it.
+fn shown_secs(secs: f64) -> String {
+    format!("{secs:.*}", AFTER_DIGITS as usize)
 }
 
 /// Removes scene `id` and the transitions from it, or explains why it can't.
@@ -335,7 +358,7 @@ pub fn remove_scene(project: &Project, id: StateId) -> Result<Entry, String> {
 /// What the Library says of a scene: "Start scene · to Play", "To Over, Title".
 pub fn detail(project: &Project, id: StateId) -> String {
     let director = &project.director;
-    let to = |s: StateId| director.transitions.iter().any(|t| t.from == Some(id) && t.to == s);
+    let to = |s: StateId| firing(&director.transitions, id).any(|t| t.to == s);
     let next =
         named(director.states.iter().filter(|(s, _)| to(**s)).map(|(&s, scene)| (s, scene.name.clone())));
     let next = next.into_iter().map(|(_, name)| name).collect::<Vec<_>>().join(", ");
@@ -665,7 +688,7 @@ mod tests {
 
         let name = |name: &str| scene_edit(&p, OVER, SceneEdit::Name(name.into()));
         assert_eq!(name("Title"), Err("There's already a scene named “Title”".into()));
-        assert_eq!((name(" "), name("Over")), (Ok(None), Ok(None)));
+        assert_eq!(name("Over"), Ok(None));
         assert_eq!(scene_edit(&p, OVER, SceneEdit::Shows(scene.comp)), Ok(None));
     }
 
@@ -694,8 +717,7 @@ mod tests {
         let p = change(&p, OVER, 0, WayEdit::Event(" won ".into()));
         assert_eq!(ways(&p, OVER)[0].on, Trigger::Event("won".into()));
         let way = SceneView::build(&p, OVER).unwrap().ways[0].clone();
-        for same in [WayEdit::Event(" ".into()), WayEdit::On(On::Event), WayEdit::Up, WayEdit::FromAny(false)]
-        {
+        for same in [WayEdit::On(On::Event), WayEdit::Up, WayEdit::FromAny(false)] {
             assert_eq!(scene_edit(&p, OVER, SceneEdit::Way(way.clone(), same)), Ok(None));
         }
         let p = change(&p, OVER, 0, WayEdit::On(On::Action));
@@ -720,6 +742,27 @@ mod tests {
         let after = |secs| scene_edit(&p, PLAY_SCENE, SceneEdit::Way(way.clone(), WayEdit::After(secs)));
         assert_eq!(after(0.33), Ok(None));
         assert!(after(0.34).unwrap().is_some());
+        // The field rounds this one up, and as an `f32` it would go down.
+        p.director.transitions[1].on = Trigger::After(Time::from_ratio(1, 200));
+        let way = SceneView::build(&p, PLAY_SCENE).unwrap().ways[0].clone();
+        assert_eq!(scene_edit(&p, PLAY_SCENE, SceneEdit::Way(way, WayEdit::After(0.01))), Ok(None));
+    }
+
+    #[test]
+    fn a_name_left_alone_keeps_its_spaces_and_isnt_emptied() {
+        let mut p = three();
+        p.director.states.get_mut(&OVER).unwrap().name = " Over \"2\" ".into();
+        let ready = Trigger::Event(" ready ".into());
+        p.director.transitions = vec![Transition { from: Some(OVER), to: TITLE_SCENE, on: ready }];
+        let view = SceneView::build(&p, OVER).unwrap();
+        assert!(view.note().contains(r#"cx.go_to(" Over \"2\" ")"#), "{}", view.note());
+        let event =
+            |to: &str| scene_edit(&p, OVER, SceneEdit::Way(view.ways[0].clone(), WayEdit::Event(to.into())));
+        assert_eq!(scene_edit(&p, OVER, SceneEdit::Name(view.name.clone())), Ok(None));
+        assert_eq!(event(" ready "), Ok(None));
+        assert!(scene_edit(&p, OVER, SceneEdit::Name(" ".into())).is_err());
+        assert!(event(" ").is_err());
+        assert!(event("set ").unwrap().is_some());
     }
 
     #[test]
@@ -743,6 +786,12 @@ mod tests {
         assert_eq!((order(&q, TITLE_SCENE), order(&q, PLAY_SCENE)), ("cad".into(), "bc".into()));
         let q = change(&p, PLAY_SCENE, 0, WayEdit::FromAny(true));
         assert_eq!(order(&q, TITLE_SCENE), "abcd");
+        // Both from any scene, but one of them can't fire in Play.
+        p.director.transitions =
+            vec![t(None, OVER, "a"), t(play, TITLE_SCENE, "b"), t(None, PLAY_SCENE, "c")];
+        let q = change(&p, TITLE_SCENE, 1, WayEdit::Up);
+        assert_eq!(order(&q, TITLE_SCENE), "ca");
+        assert!(firing(&q.director.transitions, PLAY_SCENE).eq(firing(&p.director.transitions, PLAY_SCENE)));
     }
 
     #[test]

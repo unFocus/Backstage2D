@@ -105,7 +105,7 @@ impl ClockView {
             Some(users) => format!("{users} {} on it.", if self.users.is_one() { "runs" } else { "run" }),
             None => "Nothing runs on it yet: choose it as an instance's clock.".to_owned(),
         };
-        format!("{used} Game code finds it by its name, as in cx.pause_clock(\"{}\").", self.clock.name)
+        format!("{used} Game code finds it by its name, as in cx.pause_clock({:?}).", self.clock.name)
     }
 }
 
@@ -131,9 +131,13 @@ pub fn clock_edit(project: &Project, id: ClockId, field: ClockField) -> Result<O
     let mut clock = old.clone();
     match field {
         ClockField::Name(name) => {
+            // Not even its spaces change unless it's edited.
+            if name == clock.name {
+                return Ok(None);
+            }
             let name = name.trim();
             if name.is_empty() {
-                return Ok(None);
+                return Err("A clock needs a name".into());
             }
             if project.clocks.iter().any(|(&other, c)| other != id && c.name == name) {
                 return Err(format!("There's already a clock named “{name}”"));
@@ -295,7 +299,7 @@ mod tests {
         assert_eq!(detail(&p, &p.clocks[&SLOW]), "×0.5 of play");
         let none = |field| assert_eq!(clock_edit(&p, SLOW, field), Ok(None));
         none(ClockField::Name("slow".into()));
-        none(ClockField::Name(" ".into()));
+        assert!(clock_edit(&p, SLOW, ClockField::Name(" ".into())).is_err());
         none(ClockField::Speed(0.5));
         none(ClockField::RunsOn(Some(PLAY)));
         let p = edited(&p, SLOW, ClockField::RunsOn(None));

@@ -28,7 +28,7 @@ impl ActionView {
     }
 
     pub fn note(&self) -> String {
-        let code = format!("Game code finds it by its name, as in cx.pressed(\"{}\").", self.name);
+        let code = format!("Game code finds it by its name, as in cx.pressed({:?}).", self.name);
         match &self.transitions[..] {
             [] => code,
             [one] => format!("Starts the transition from {one}. {code}"),
@@ -67,9 +67,13 @@ pub fn action_edit(project: &Project, name: &str, edit: ActionEdit) -> Result<Op
     let mut bindings = old.clone();
     match edit {
         ActionEdit::Name(to) => {
-            let to = to.trim();
-            if to.is_empty() || to == name {
+            // Not even its spaces change unless it's edited.
+            if to == name || to.trim() == name {
                 return Ok(None);
+            }
+            let to = to.trim();
+            if to.is_empty() {
+                return Err("An action needs a name".into());
             }
             if project.actions.contains_key(to) {
                 return Err(format!("There's already an action named “{to}”"));
@@ -404,8 +408,11 @@ mod tests {
         let mut p = sample::bounce();
         p.actions.insert("left".into(), vec![]);
         p.actions.insert("right".into(), vec![]);
-        for name in ["", "  ", "left", " left "] {
+        for name in ["left", " left "] {
             assert_eq!(action_edit(&p, "left", ActionEdit::Name(name.into())), Ok(None), "{name:?}");
+        }
+        for blank in ["", "  "] {
+            assert!(action_edit(&p, "left", ActionEdit::Name(blank.into())).is_err());
         }
         let taken = action_edit(&p, "left", ActionEdit::Name("right".into()));
         assert_eq!(taken, Err("There's already an action named “right”".into()));

@@ -235,14 +235,14 @@ pub fn pick(p: &Project, seed: &Seed) -> Command {
             use backstage_core::graph::{Transition, Trigger};
             let scenes: Vec<_> = p.director.states.keys().copied().collect();
             let one = |i: usize| {
-                let on = match (n[2] + i) % 4 {
+                let on = match n[2].wrapping_add(i) % 4 {
                     0 => Trigger::Event("go".into()),
                     1 => Trigger::Action(p.actions.keys().next().cloned().unwrap_or("act0".into())),
                     _ => Trigger::After(at),
                 };
                 let state = |n: usize| scenes[nth(scenes.len(), n)];
-                let from = (n[1] % 3 != 0).then(|| state(n[0] + i));
-                Transition { from, to: state(n[1] + i), on }
+                let from = (n[1] % 3 != 0).then(|| state(n[0].wrapping_add(i)));
+                Transition { from, to: state(n[1].wrapping_add(i)), on }
             };
             SetTransitions((0..n[3] % 4).map(one).collect())
         }

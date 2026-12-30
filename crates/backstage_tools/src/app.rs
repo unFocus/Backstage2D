@@ -4836,8 +4836,11 @@ impl App {
                         if let Some((name, to)) = renamed {
                             self.follow_rename(name, to);
                         }
-                        let now = self.inspected_scenes();
-                        if let Some(path) = was.zip(now).and_then(|(w, n)| path::reshown(&self.path, w, n)) {
+                        let shown = was.zip(self.inspected_scenes()).zip(self.document.copy());
+                        let path = shown.and_then(|((was, now), copy)| {
+                            path::reshown(&self.path, was, now, copy.document().project())
+                        });
+                        if let Some(path) = path {
                             self.change_path(path);
                         }
                         self.refresh_panels();

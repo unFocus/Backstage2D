@@ -37,9 +37,10 @@ pub fn prune(path: &[CompId], project: &Project) -> Vec<CompId> {
 }
 
 /// The path once the scene in Properties, which showed `was`, shows `now`:
-/// what it shows, if it's the one that was open.
-pub fn reshown(path: &[CompId], was: CompId, now: CompId) -> Option<Vec<CompId>> {
-    (was != now && path.first() == Some(&was)).then(|| vec![now])
+/// what it shows, if it's the one that was open. While another scene shows
+/// `was`, that one may be.
+pub fn reshown(path: &[CompId], was: CompId, now: CompId, project: &Project) -> Option<Vec<CompId>> {
+    (was != now && path.first() == Some(&was) && !is_scenes(was, project)).then(|| vec![now])
 }
 
 /// Whether a scene shows `comp`.
@@ -103,10 +104,13 @@ mod tests {
 
     #[test]
     fn an_open_scene_stays_open_when_it_shows_something_else() {
-        assert_eq!(reshown(&[TITLE], TITLE, BALL), Some(vec![BALL]));
-        assert_eq!(reshown(&[TITLE, BLINKER], TITLE, BALL), Some(vec![BALL]));
-        assert_eq!(reshown(&[TITLE], TITLE, TITLE), None);
-        assert_eq!(reshown(&[STAGE], TITLE, BALL), None, "another scene is open");
+        let mut project = sample::scenes();
+        assert_eq!(reshown(&[TITLE], TITLE, BALL, &project), None, "another scene still shows it");
+        project.director.states.get_mut(&TITLE_SCENE).unwrap().comp = BALL;
+        assert_eq!(reshown(&[TITLE], TITLE, BALL, &project), Some(vec![BALL]));
+        assert_eq!(reshown(&[TITLE, BLINKER], TITLE, BALL, &project), Some(vec![BALL]));
+        assert_eq!(reshown(&[TITLE], TITLE, TITLE, &project), None);
+        assert_eq!(reshown(&[STAGE], TITLE, BALL, &project), None, "another scene is open");
     }
 
     #[test]
