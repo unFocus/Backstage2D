@@ -807,17 +807,6 @@ planned the day before is dropped, and the Mac build comes with 0.1.0).
   samples pages.
 
 #### Loose ends
-- **Two quick edits to a light can lose the first** (noted 2026-12-29 by
-  reading, not yet seen; `PropertiesMsg::LightEdited` in `properties.rs`):
-  each sends the whole light as the panel last showed it, so one made before
-  the stage answers another carries the old value of its field. Materials
-  and lighting look the same. Done: they send only the field that changed,
-  as a text's do (`text_edit`), and it's applied to what's committed.
-- **What's being typed isn't saved** (noted 2026-12-29; `App::save` and
-  `check_unsaved`): a name, number, or text's words commit when their field
-  is left, so Ctrl+S with the cursor still there saves the old value, and
-  closing the window then doesn't ask. Done: saving, closing, playing, and
-  publishing commit the field first, and wait for the stage's answer.
 - **A save cut off after adding a composition can leave a folder that
   doesn't open** (noted 2026-12-27; `save_with_prefs` in
   `backstage_core/src/io.rs`): compositions are written before

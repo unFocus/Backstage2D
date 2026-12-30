@@ -589,7 +589,7 @@ fn import_adds_a_composition_and_a_restarted_stage_replays_it() {
 
 /// Properties' fields under a real wheel and keyboard: scrolling over a
 /// number edits nothing, and Enter or Escape commits a field once and gives
-/// the stage the keys back.
+/// the stage the keys back. Ctrl+S commits the one being typed in, and saves it.
 #[test]
 #[ignore = "needs cage; run with --ignored"]
 fn fields_leave_the_wheel_to_the_panel_and_give_the_keys_back() {
@@ -611,7 +611,7 @@ fn fields_leave_the_wheel_to_the_panel_and_give_the_keys_back() {
     let (passed, log) = run_editor("fields", &state, &project_dir, &shots);
     let _ = std::fs::remove_dir_all(&state);
     assert!(passed, "fields smoke test failed:\n{log}");
-    for step in ["Wheel", "FocusedWheel", "Enter", "Escape", "Title"] {
+    for step in ["Wheel", "FocusedWheel", "Enter", "Escape", "Title", "Save"] {
         assert!(log.contains(&format!("smoke: field input {step} did")), "no {step:?}:\n{log}");
     }
 }

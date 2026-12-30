@@ -365,6 +365,12 @@ pub struct App {
     waiting: VecDeque<AppMsg>,
     /// `update` is running what waited, not something new.
     replaying: bool,
+    /// Saving, closing, playing, and publishing (`commits_first`), asked for
+    /// while the stage had yet to answer an edit. A stage that's gone never
+    /// will, so then they go on without it.
+    settled: VecDeque<AppMsg>,
+    /// `update` is running one of those: what was being typed is committed.
+    settling: bool,
     /// The last thing asked for was a right-click menu: it may open.
     menu_wanted: bool,
     menu: Option<context_menu::Shown>,
@@ -528,6 +534,9 @@ pub enum AppMsg {
     Enter(CompId),
     /// Go back to this depth of the breadcrumb (0 is the root).
     GoTo(usize),
+    /// What was being typed when this was asked for has been submitted. It
+    /// goes on once the stage has committed that.
+    Settled(Box<AppMsg>),
     New,
     Open,
     /// Open the built-in sample, untitled.
@@ -1071,6 +1080,8 @@ impl SimpleComponent for App {
             syncing: false,
             waiting: VecDeque::new(),
             replaying: false,
+            settled: VecDeque::new(),
+            settling: false,
             menu_wanted: false,
             menu: None,
             library: Library::builder().launch(()).forward(sender.input_sender(), AppMsg::Library),
@@ -1235,6 +1246,9 @@ impl SimpleComponent for App {
             self.waiting.push_back(msg);
             return;
         }
+        if !self.settling && commits_first(&msg) {
+            return self.commit_field_first(msg, &sender);
+        }
         match msg {
             AppMsg::Stage { session, event } if self.document.accepts(session) => {
                 self.health.saw_event(Instant::now());
@@ -1335,7 +1349,7 @@ impl SimpleComponent for App {
             // edit waits for the stage.
             AppMsg::Drop(placed, at) => match self.place_at(at) {
                 Some((into, to)) => {
-                    SimpleComponent::update(self, AppMsg::Place { placed, into, to }, sender);
+                    SimpleComponent::update(self, AppMsg::Place { placed, into, to }, sender.clone());
                 }
                 None => self.status = NOT_READY.into(),
             },
@@ -1382,6 +1396,7 @@ impl SimpleComponent for App {
                 if let Some(step) = self.smoke.as_mut().and_then(|s| s.field_checked(result)) {
                     // The next click aims at where a field is, once GTK has
                     // laid out the panel the wheel's check scrolled back.
+                    let sender = sender.clone();
                     glib::timeout_add_local_once(Duration::from_millis(200), move || {
                         sender.input(AppMsg::SmokeStep(step));
                     });
@@ -1401,6 +1416,7 @@ impl SimpleComponent for App {
                 let path = path::go_to(&self.path, depth);
                 self.edit_path(path);
             }
+            AppMsg::Settled(msg) => self.settled.push_back(*msg),
             AppMsg::New => self.check_unsaved(Then::New, &sender),
             AppMsg::Open => self.check_unsaved(Then::Open, &sender),
             AppMsg::OpenSample => self.check_unsaved(Then::Sample, &sender),
@@ -1538,6 +1554,7 @@ impl SimpleComponent for App {
                 }
             }
         }
+        self.run_settled(&sender);
         self.sync_edit_actions();
         self.sync_header_controls();
         self.show_view_bar();
@@ -2673,6 +2690,32 @@ impl App {
         }
     }
 
+    /// Commits the field being typed in, then asks for `msg` again. The edit
+    /// gets here through its panel's messages and then this one's, which all
+    /// run before anything idle does.
+    fn commit_field_first(&self, msg: AppMsg, sender: &ComponentSender<Self>) {
+        properties::commit_focused(&self.window);
+        let (sender, mut msg) = (sender.clone(), Some(msg));
+        glib::idle_add_local_full(glib::Priority::HIGH_IDLE, move || {
+            if let Some(msg) = msg.take() {
+                sender.input(AppMsg::Settled(Box::new(msg)));
+            }
+            glib::ControlFlow::Break
+        });
+    }
+
+    /// Runs what waited for the stage to answer every edit, once it has.
+    fn run_settled(&mut self, sender: &ComponentSender<Self>) {
+        while !self.syncing
+            && self.waiting.is_empty()
+            && let Some(msg) = self.settled.pop_front()
+        {
+            self.settling = true;
+            SimpleComponent::update(self, msg, sender.clone());
+            self.settling = false;
+        }
+    }
+
     /// Nothing sent so far will be answered: the stage or the document it
     /// was for is gone.
     fn forget_requests(&mut self) {
@@ -2763,13 +2806,13 @@ impl App {
             }
             PropertiesOutput::Hold(_) => unreachable!("handled above: it's no edit"),
             PropertiesOutput::Rename { node, name } => properties::rename(project, comp, node, &name),
-            PropertiesOutput::EditSettings(settings) => properties::settings_edit(project, settings),
+            PropertiesOutput::EditSettings(field) => properties::settings_edit(project, field),
             PropertiesOutput::EditGrid(_) => unreachable!("handled above: prefs aren't entries"),
             PropertiesOutput::EditPublish { title, output } => {
                 properties::publish_edit(project, title.as_deref(), output.as_deref())
             }
-            PropertiesOutput::EditLighting { owner, lighting } => {
-                properties::lighting_edit(project, &owner, lighting)
+            PropertiesOutput::EditLighting { owner, field } => {
+                properties::lighting_edit(project, &owner, field)
             }
             PropertiesOutput::OwnLighting { scene, own } => {
                 properties::scene_lighting_edit(project, scene, own)
@@ -2780,9 +2823,7 @@ impl App {
             PropertiesOutput::NewMaterialFor { node } => {
                 properties::assign_new_material(project, comp, node, MaterialId::new())
             }
-            PropertiesOutput::EditMaterial { id, material } => {
-                properties::material_edit(project, id, material)
-            }
+            PropertiesOutput::EditMaterial { id, field } => properties::material_edit(project, id, field),
             PropertiesOutput::EditRelief { node, edit } => {
                 crate::relief::relief_edit(project, comp, node, edit)
             }
@@ -2795,7 +2836,7 @@ impl App {
             PropertiesOutput::EditText { node, field } => {
                 text::text_edit(project, comp, node, field, |id| self.weights(copy, id))
             }
-            PropertiesOutput::EditLight { node, light } => properties::light_edit(project, comp, node, light),
+            PropertiesOutput::EditLight { node, field } => properties::light_edit(project, comp, node, field),
         };
         if let Some(entry) = entry {
             self.text_style = text::TextStyle::edited(project, &entry).or(self.text_style);
@@ -4060,7 +4101,9 @@ impl App {
     fn smoke_field(&mut self, input: FieldInput) -> Result<(), String> {
         let panel = self.properties.widget();
         let field: gtk::Widget = match input {
-            FieldInput::Title => shown_inside::<gtk::Entry>(panel.upcast_ref()).map(|w| w.upcast()),
+            FieldInput::Title | FieldInput::Save => {
+                shown_inside::<gtk::Entry>(panel.upcast_ref()).map(|w| w.upcast())
+            }
             _ => shown_inside::<gtk::SpinButton>(panel.upcast_ref()).map(|w| w.upcast()),
         }
         .ok_or("Properties shows no such field")?;
@@ -4091,6 +4134,12 @@ impl App {
                 driver.send(&format!("key {key} up"))?;
             }
             driver.send("key ctrl up")?;
+        }
+        if input == FieldInput::Save {
+            for command in ["key ctrl down", "key s down", "key s up", "key ctrl up"] {
+                driver.send(command)?;
+            }
+            return Ok(());
         }
         let leave = if input == FieldInput::Escape { "escape" } else { "enter" };
         driver.send(&format!("key {leave} down"))?;
@@ -4205,6 +4254,10 @@ impl App {
                 project.settings.stage_width.to_string()
             }
             FieldInput::Title => project.publish.title.clone(),
+            FieldInput::Save => {
+                let dir = self.document.copy().and_then(|c| c.path()).ok_or("the project has no folder")?;
+                backstage_core::load(dir).map_err(|e| e.to_string())?.publish.title
+            }
         };
         if shown != input.text() {
             return Err(format!("{input:?}: the project has {shown:?}, expected {:?}", input.text()));
@@ -4217,6 +4270,9 @@ impl App {
         }
         if !self.stage_view.has_focus() {
             return Err(format!("{input:?}: the field kept the focus"));
+        }
+        if input == FieldInput::Save {
+            return Ok(()); // No key was pressed after.
         }
         let key = crate::tools::info(self.tools.tool()).key;
         if !key.eq_ignore_ascii_case(input.tool_key()) {
@@ -4921,6 +4977,25 @@ fn waits(msg: &AppMsg, held: bool) -> bool {
     }
 }
 
+/// Whether `msg` saves, plays, publishes, or leaves the document, and so
+/// needs what's still being typed in a field to be in it.
+fn commits_first(msg: &AppMsg) -> bool {
+    matches!(
+        msg,
+        AppMsg::New
+            | AppMsg::Open
+            | AppMsg::OpenSample
+            | AppMsg::Close
+            | AppMsg::CloseRequested
+            | AppMsg::Save
+            | AppMsg::SaveAs
+            | AppMsg::AddGameCode
+            | AppMsg::Play
+            | AppMsg::Publish
+            | AppMsg::PublishWeb
+    )
+}
+
 /// Whether `msg` asks for a right-click menu, or for something else that a
 /// menu asked for earlier mustn't open over. `None` for the rest, a menu's own
 /// commands among them.
@@ -5606,8 +5681,8 @@ paned.backstage-timeline-split > separator {
 mod tests {
     use super::{
         AppMsg, Arrange, At, COMBINE_ITEMS, Do, LayersOutput, PointerAt, PointerEvent, PropertiesOutput,
-        TimelineOutput, asks_for_menu, cant_place, cursor_name, file_menu, file_menu_sections, frame_rate,
-        menubar, point_in, primary_accel, primary_accel_for, primary_shortcut_for, top_menubar,
+        TimelineOutput, asks_for_menu, cant_place, commits_first, cursor_name, file_menu, file_menu_sections,
+        frame_rate, menubar, point_in, primary_accel, primary_accel_for, primary_shortcut_for, top_menubar,
         uses_native_menubar, view_status, waits,
     };
     use backstage_core::{EditorPrefs, Vec2, ViewMode};
@@ -5712,6 +5787,16 @@ mod tests {
         assert!(!waits(&AppMsg::Properties(PropertiesOutput::Hold(START)), false), "playback stops at once");
         assert!(!waits(&AppMsg::RestartStage, false), "a stage that never answers can be restarted");
         assert!(!waits(&AppMsg::CloseRequested, false));
+    }
+
+    #[test]
+    fn what_needs_the_whole_document_commits_the_field_being_typed_in() {
+        for msg in [AppMsg::Save, AppMsg::SaveAs, AppMsg::CloseRequested, AppMsg::Play, AppMsg::Publish] {
+            assert!(commits_first(&msg), "{msg:?}");
+            // Waiting there would lose it with a stage that stops.
+            assert!(!waits(&msg, false), "{msg:?}");
+        }
+        assert!(!commits_first(&AppMsg::Undo), "it's the field's own, there");
     }
 
     #[test]

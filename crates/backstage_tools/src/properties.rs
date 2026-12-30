@@ -20,9 +20,9 @@ use crate::paint::{
 use crate::relief::{Measure, ReliefEdit, ReliefKind, ReliefSlot};
 use crate::text::{self, TextField, TextSlot, TextWidgets, text_section};
 use backstage_core::{
-    AnimId, AssetId, BlendMode, Bloom, Color, CompId, Composition, EditorPrefs, Glass, Light, Lighting,
-    LineJoin, Material, MaterialId, Node, NodeId, NodeKind, Project, ProjectSettings, Property, Props,
-    PublishSettings, StateId, Time, TimeMode, Value,
+    AnimId, AssetId, BlendMode, Color, CompId, Composition, EditorPrefs, Glass, Light, Lighting, LineJoin,
+    Material, MaterialId, Node, NodeId, NodeKind, Project, ProjectSettings, Property, Props, PublishSettings,
+    StateId, Time, TimeMode, Value,
 };
 use backstage_edit::{self as edit, At, Command, Entry, PlayEdit};
 use gtk::{gdk, glib, prelude::*};
@@ -226,15 +226,65 @@ pub fn add_material(project: &Project, id: MaterialId) -> Entry {
     Entry::Do(Command::SetMaterial { id, material: Some(new_material(project)) })
 }
 
-/// A `SetMaterial` replacing material `id`'s fields, or `None` if nothing
-/// changed. The name is trimmed; an empty one keeps the old name.
-pub fn material_edit(project: &Project, id: MaterialId, mut material: Material) -> Option<Entry> {
-    let current = project.materials.get(&id)?;
-    material.name = material.name.trim().to_owned();
-    if material.name.is_empty() {
-        material.name = current.name.clone();
+/// One of a material's fields, as its widget shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum MaterialField {
+    Name(String),
+    Emission(f64),
+    Gloss(f64),
+    Shininess(f64),
+    Glass(bool),
+    Refraction(f64),
+}
+
+/// `material` with `field` set, or `None` if the field already shows that.
+/// The name is trimmed, and an empty one changes nothing.
+pub fn material_with(material: &Material, field: MaterialField) -> Option<Material> {
+    let mut next = material.clone();
+    let changed = match field {
+        MaterialField::Name(name) => {
+            next.name = name.trim().to_owned();
+            !next.name.is_empty() && next.name != material.name
+        }
+        MaterialField::Emission(v) => set_number(&mut next.emission, v, MATERIAL_DIGITS.emission),
+        MaterialField::Gloss(v) => set_number(&mut next.gloss, v, MATERIAL_DIGITS.gloss),
+        MaterialField::Shininess(v) => set_number(&mut next.shininess, v, MATERIAL_DIGITS.shininess),
+        MaterialField::Glass(on) => {
+            next.glass = on.then(|| material.glass.unwrap_or_default());
+            on != material.glass.is_some()
+        }
+        MaterialField::Refraction(v) => {
+            set_number(&mut next.glass.as_mut()?.refraction, v, MATERIAL_DIGITS.refraction)
+        }
+    };
+    changed.then_some(next)
+}
+
+/// Decimals a material's fields show.
+struct MaterialDigits {
+    emission: u32,
+    gloss: u32,
+    shininess: u32,
+    refraction: u32,
+}
+
+const MATERIAL_DIGITS: MaterialDigits = MaterialDigits { emission: 2, gloss: 2, shininess: 0, refraction: 1 };
+
+/// Sets `old` to what a field with `digits` decimals has, if it shows a
+/// change (see [`moved`]): whether it did.
+fn set_number(old: &mut f32, new: f64, digits: u32) -> bool {
+    let changed = moved(*old, new, digits);
+    if changed {
+        *old = new as f32;
     }
-    (material != *current).then_some(Entry::Do(Command::SetMaterial { id, material: Some(material) }))
+    changed
+}
+
+/// A `SetMaterial` changing one of material `id`'s fields, or `None` if
+/// nothing changed.
+pub fn material_edit(project: &Project, id: MaterialId, field: MaterialField) -> Option<Entry> {
+    let material = material_with(project.materials.get(&id)?, field)?;
+    Some(Entry::Do(Command::SetMaterial { id, material: Some(material) }))
 }
 
 /// Removes material `id`, or explains why it can't: it's missing, or art
@@ -349,18 +399,62 @@ pub fn default_lighting() -> Lighting {
     Lighting::new(Color::WHITE)
 }
 
-/// An entry setting `owner`'s lighting, or `None` if it wouldn't change.
-/// A scene's own lighting can't be unlit: `None` hands it back to the
-/// project's.
-pub fn lighting_edit(project: &Project, owner: &LightingOwner, lighting: Option<Lighting>) -> Option<Entry> {
-    match *owner {
-        LightingOwner::Project => (lighting != project.settings.lighting)
-            .then_some(Entry::Do(Command::SetSettings(ProjectSettings { lighting, ..project.settings }))),
-        LightingOwner::Scene(scene) => {
-            let current = project.director.states.get(&scene)?.lighting;
-            (lighting != current).then_some(Entry::Do(Command::SetSceneLighting { scene, lighting }))
-        }
+/// One of the lighting section's fields, as its widget shows it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum LightingField {
+    Lit(bool),
+    Ambient(Color),
+    Exposure(f64),
+    Bloom(bool),
+    Threshold(f64),
+    Strength(f64),
+    Radius(f64),
+}
+
+/// `lighting` with `field` set (`Some(None)` is unlit), or `None` if the
+/// field already shows that, or there's nothing to set it on.
+fn lighting_with(lighting: Option<Lighting>, field: LightingField) -> Option<Option<Lighting>> {
+    if let LightingField::Lit(on) = field {
+        return (on != lighting.is_some()).then(|| on.then(default_lighting));
     }
+    let old = lighting?;
+    let mut next = old;
+    let changed = match field {
+        LightingField::Lit(_) => unreachable!("handled above"),
+        LightingField::Ambient(c) => {
+            next.ambient = c;
+            c != old.ambient
+        }
+        LightingField::Exposure(v) => set_number(&mut next.exposure, v, LIGHTING_DIGITS),
+        LightingField::Bloom(on) => {
+            next.bloom = on.then(|| old.bloom.unwrap_or_default());
+            on != old.bloom.is_some()
+        }
+        LightingField::Threshold(v) => set_number(&mut next.bloom.as_mut()?.threshold, v, LIGHTING_DIGITS),
+        LightingField::Strength(v) => set_number(&mut next.bloom.as_mut()?.strength, v, LIGHTING_DIGITS),
+        LightingField::Radius(v) => set_number(&mut next.bloom.as_mut()?.radius, v, BLOOM_RADIUS_DIGITS),
+    };
+    changed.then_some(Some(next))
+}
+
+/// Decimals the lighting fields show, and the glow's radius.
+const LIGHTING_DIGITS: u32 = 2;
+const BLOOM_RADIUS_DIGITS: u32 = 1;
+
+/// An entry changing one field of `owner`'s lighting, or `None` if it
+/// wouldn't change. A scene's own lighting can't be unlit: that hands it
+/// back to the project's.
+pub fn lighting_edit(project: &Project, owner: &LightingOwner, field: LightingField) -> Option<Entry> {
+    Some(Entry::Do(match *owner {
+        LightingOwner::Project => {
+            let lighting = lighting_with(project.settings.lighting, field)?;
+            Command::SetSettings(ProjectSettings { lighting, ..project.settings })
+        }
+        LightingOwner::Scene(scene) => {
+            let lighting = lighting_with(project.director.states.get(&scene)?.lighting, field)?;
+            Command::SetSceneLighting { scene, lighting }
+        }
+    }))
 }
 
 /// Gives `scene` its own lighting, starting as a copy of the project's (or
@@ -582,13 +676,12 @@ impl LightSlot {
     }
 }
 
-/// A `SetNodeKind` giving light `node` these fields, or `None` if it has
-/// them already (or isn't a light).
-pub fn light_edit(project: &Project, comp: CompId, node: NodeId, light: Light) -> Option<Entry> {
-    let current = &project.compositions.get(&comp)?.nodes.get(&node)?.kind;
-    let NodeKind::Light(old) = current else { return None };
-    (*old != light)
-        .then(|| Entry::Do(Command::SetNodeKind { comp, node, kind: Box::new(NodeKind::Light(light)) }))
+/// A `SetNodeKind` changing one of light `node`'s fields, or `None` if it
+/// has that already (or isn't a light).
+pub fn light_edit(project: &Project, comp: CompId, node: NodeId, field: LightField) -> Option<Entry> {
+    let NodeKind::Light(old) = project.compositions.get(&comp)?.nodes.get(&node)?.kind else { return None };
+    let light = light_with(old, field)?;
+    Some(Entry::Do(Command::SetNodeKind { comp, node, kind: Box::new(NodeKind::Light(light)) }))
 }
 
 impl PropertiesModel {
@@ -717,8 +810,24 @@ pub fn publish_edit(project: &Project, title: Option<&str>, output: Option<&str>
     (publish != *current).then_some(Entry::Do(Command::SetPublishSettings(publish)))
 }
 
-/// A `SetSettings`, or `None` if nothing changed.
-pub fn settings_edit(project: &Project, settings: ProjectSettings) -> Option<Entry> {
+/// One of the document's settings, as its widget shows it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SettingsField {
+    StageWidth(u32),
+    StageHeight(u32),
+    Background(Color),
+    PixelArt(bool),
+}
+
+/// A `SetSettings` changing one field, or `None` if nothing changed.
+pub fn settings_edit(project: &Project, field: SettingsField) -> Option<Entry> {
+    let mut settings = project.settings;
+    match field {
+        SettingsField::StageWidth(w) => settings.stage_width = w,
+        SettingsField::StageHeight(h) => settings.stage_height = h,
+        SettingsField::Background(c) => settings.background = c,
+        SettingsField::PixelArt(on) => settings.pixel_art = on,
+    }
     (settings != project.settings).then_some(Entry::Do(Command::SetSettings(settings)))
 }
 
@@ -844,21 +953,24 @@ pub enum PropertiesMsg {
     /// The same with the secondary button, at this point of the window.
     KeyMenu(Property, (f32, f32)),
     Renamed(String),
-    SettingsEdited(ProjectSettings),
+    /// One of the document's settings changed. This and the fields below
+    /// travel alone, to be set on the document as it is then: the panel may
+    /// not have been shown the last edit yet.
+    SettingsEdited(SettingsField),
     GridEdited(GridEdit),
     /// The publish title or movie file entry was committed.
     PublishEdited {
         title: Option<String>,
         output: Option<String>,
     },
-    /// A lighting field changed: the shown owner's whole lighting.
-    LightingEdited(Option<Lighting>),
+    /// One of the shown owner's lighting fields changed.
+    LightingEdited(LightingField),
     /// The scene's lighting choice: its own (`true`) or the project's.
     OwnLighting(bool),
     /// The node's material dropdown picked this entry.
     MaterialPicked(u32),
-    /// A material's fields changed: all of them.
-    MaterialEdited(MaterialId, Material),
+    /// One of a material's fields changed.
+    MaterialEdited(MaterialId, MaterialField),
     /// A paint field, button, or dropdown asked for this.
     Paint(PaintAsk),
     /// The relief dropdown chose this layer.
@@ -992,7 +1104,7 @@ pub enum PropertiesOutput {
         node: NodeId,
         name: String,
     },
-    EditSettings(ProjectSettings),
+    EditSettings(SettingsField),
     EditGrid(GridEdit),
     EditPublish {
         title: Option<String>,
@@ -1000,7 +1112,7 @@ pub enum PropertiesOutput {
     },
     EditLighting {
         owner: LightingOwner,
-        lighting: Option<Lighting>,
+        field: LightingField,
     },
     OwnLighting {
         scene: StateId,
@@ -1015,7 +1127,7 @@ pub enum PropertiesOutput {
     },
     EditMaterial {
         id: MaterialId,
-        material: Material,
+        field: MaterialField,
     },
     EditPaint {
         node: NodeId,
@@ -1032,7 +1144,7 @@ pub enum PropertiesOutput {
     },
     EditLight {
         node: NodeId,
-        light: Light,
+        field: LightField,
     },
     EditPlay {
         node: NodeId,
@@ -1105,13 +1217,13 @@ fn material_fields(
     let name = gtk::Entry::new();
     name.set_hexpand(true);
     let name_row = attach("Material", name.upcast_ref());
-    let emission = spin(0.0, 64.0, 0.1, 2);
+    let emission = spin(0.0, 64.0, 0.1, MATERIAL_DIGITS.emission);
     emission.set_tooltip_text(Some("Shines on its own at this many times its colour; past 1 it glows"));
     let emission_row = attach("Emission", emission.upcast_ref());
-    let gloss = spin(0.0, 16.0, 0.05, 2);
+    let gloss = spin(0.0, 16.0, 0.05, MATERIAL_DIGITS.gloss);
     gloss.set_tooltip_text(Some("How strong its highlights are (0 is matte)"));
     let gloss_row = attach("Gloss", gloss.upcast_ref());
-    let shininess = spin(0.0, 1024.0, 1.0, 0);
+    let shininess = spin(0.0, 1024.0, 1.0, MATERIAL_DIGITS.shininess);
     shininess.set_tooltip_text(Some("How tight its highlights are: higher is a smaller, sharper spot"));
     let shininess_row = attach("Shininess", shininess.upcast_ref());
     let glass = switch();
@@ -1120,7 +1232,7 @@ fn material_fields(
         "See-through: shows what's drawn behind, bent by relief and tinted by the fill",
     ));
     let glass_row = attach("Glass", glass.upcast_ref());
-    let refraction = spin(0.0, Glass::MAX_REFRACTION as f64, 0.5, 1);
+    let refraction = spin(0.0, Glass::MAX_REFRACTION as f64, 0.5, MATERIAL_DIGITS.refraction);
     refraction.set_tooltip_text(Some("How far a tilted surface bends what's behind it, in stage units"));
     let refraction_row = attach("Refraction", refraction.upcast_ref());
     let note = gtk::Label::new(None);
@@ -1136,55 +1248,27 @@ fn material_fields(
         let (model, quiet) = (model.clone(), quiet.clone());
         move || if quiet.get() { None } else { shown(&model.borrow()).cloned() }
     };
-    let edit = |f: Box<dyn Fn(Material) -> Option<Material>>| {
-        let (s, n) = (sender.clone(), now.clone());
-        move || {
-            if let Some(view) = n()
-                && let Some(changed) = f(view.material)
-            {
-                s.input(PropertiesMsg::MaterialEdited(view.id, changed));
+    // Each field sends only its own value.
+    let report = {
+        let sender = sender.clone();
+        move |field: MaterialField| {
+            if let Some(view) = now() {
+                sender.input(PropertiesMsg::MaterialEdited(view.id, field));
             }
         }
     };
-    let rename = edit(Box::new({
-        let e = name.clone();
-        move |m| {
-            let name = e.text().trim().to_owned();
-            (!name.is_empty() && name != m.name).then_some(Material { name, ..m })
-        }
-    }));
-    commit_on_leave(&name, rename);
-    let number = |w: &gtk::SpinButton, digits: u32, field: fn(&mut Material) -> &mut f32| {
-        let w2 = w.clone();
-        let f = edit(Box::new(move |mut m| {
-            let v = field(&mut m);
-            if !moved(*v, w2.value(), digits) {
-                return None;
-            }
-            *v = w2.value() as f32;
-            Some(m)
-        }));
-        w.connect_value_changed(move |_| f());
-    };
-    number(&emission, 2, |m| &mut m.emission);
-    number(&gloss, 2, |m| &mut m.gloss);
-    number(&shininess, 0, |m| &mut m.shininess);
-    let w = refraction.clone();
-    let f = edit(Box::new(move |mut m| {
-        let g = m.glass.as_mut()?;
-        if !moved(g.refraction, w.value(), 1) {
-            return None;
-        }
-        g.refraction = w.value() as f32;
-        Some(m)
-    }));
-    refraction.connect_value_changed(move |_| f());
-    let w = glass.clone();
-    let f = edit(Box::new(move |m| {
-        (w.is_active() != m.glass.is_some())
-            .then(|| Material { glass: w.is_active().then(Glass::default), ..m })
-    }));
-    glass.connect_active_notify(move |_| f());
+    let (f, e) = (report.clone(), name.clone());
+    commit_on_leave(&name, move || f(MaterialField::Name(e.text().to_string())));
+    for (w, field) in [
+        (&emission, MaterialField::Emission as fn(f64) -> MaterialField),
+        (&gloss, MaterialField::Gloss),
+        (&shininess, MaterialField::Shininess),
+        (&refraction, MaterialField::Refraction),
+    ] {
+        let f = report.clone();
+        w.connect_value_changed(move |w| f(field(w.value())));
+    }
+    glass.connect_active_notify(move |w| report(MaterialField::Glass(w.is_active())));
 
     MaterialFields {
         name_row,
@@ -1311,7 +1395,7 @@ pub(crate) fn show_color(button: &gtk::ColorDialogButton, c: Color) {
 }
 
 /// Builds the lighting section into `grid` from `row` on. Each field
-/// reports the shown owner's whole lighting with its change.
+/// reports its own value.
 fn lighting_section(
     grid: &gtk::Grid,
     mut row: i32,
@@ -1346,19 +1430,19 @@ fn lighting_section(
     ambient.set_halign(gtk::Align::Start);
     ambient.set_tooltip_text(Some("The light everything gets, wherever it is"));
     let ambient_row = attach("Ambient", ambient.upcast_ref());
-    let exposure = spin(0.0, 16.0, 0.05, 2);
+    let exposure = spin(0.0, 16.0, 0.05, LIGHTING_DIGITS);
     exposure.set_tooltip_text(Some("Scales all light before the tone map"));
     let exposure_row = attach("Exposure", exposure.upcast_ref());
     let bloom = switch();
     bloom.set_halign(gtk::Align::Start);
     bloom.set_tooltip_text(Some("A glow around what's brighter than white"));
     let bloom_row = attach("Bloom", bloom.upcast_ref());
-    let threshold = spin(0.0, 16.0, 0.05, 2);
+    let threshold = spin(0.0, 16.0, 0.05, LIGHTING_DIGITS);
     threshold.set_tooltip_text(Some("How bright light must be to glow"));
     let threshold_row = attach("Threshold", threshold.upcast_ref());
-    let strength = spin(0.0, 8.0, 0.05, 2);
+    let strength = spin(0.0, 8.0, 0.05, LIGHTING_DIGITS);
     let strength_row = attach("Strength", strength.upcast_ref());
-    let radius = spin(0.0, 256.0, 1.0, 1);
+    let radius = spin(0.0, 256.0, 1.0, BLOOM_RADIUS_DIGITS);
     radius.set_tooltip_text(Some("How far the glow spreads, in stage units"));
     let radius_row = attach("Radius", radius.upcast_ref());
 
@@ -1376,54 +1460,31 @@ fn lighting_section(
             s.input(PropertiesMsg::OwnLighting(d.selected() == 1));
         }
     });
-    let (s, n) = (sender.clone(), now.clone());
-    lit.connect_active_notify(move |w| {
-        if let Some(view) = n() {
-            let lighting = w.is_active().then(|| view.lighting.unwrap_or_else(default_lighting));
-            s.input(PropertiesMsg::LightingEdited(lighting));
-        }
-    });
-    // The rest edit a lighting there is.
-    let edit = |f: Box<dyn Fn(Lighting) -> Option<Lighting>>| {
-        let (s, n) = (sender.clone(), now.clone());
-        move || {
-            if let Some(changed) = n().and_then(|view| view.lighting).and_then(&f) {
-                s.input(PropertiesMsg::LightingEdited(Some(changed)));
+    // Each field sends only its own value.
+    let report = {
+        let sender = sender.clone();
+        move |field: LightingField| {
+            if now().is_some() {
+                sender.input(PropertiesMsg::LightingEdited(field));
             }
         }
     };
-    let f = edit(Box::new({
-        let a = ambient.clone();
-        move |l| Some(Lighting { ambient: from_rgba(a.rgba()), ..l })
-    }));
-    ambient.connect_rgba_notify(move |_| f());
-    let f = edit(Box::new({
-        let w = exposure.clone();
-        move |l| moved(l.exposure, w.value(), 2).then(|| Lighting { exposure: w.value() as f32, ..l })
-    }));
-    exposure.connect_value_changed(move |_| f());
-    let f = edit(Box::new({
-        let w = bloom.clone();
-        move |l| Some(Lighting { bloom: w.is_active().then(|| l.bloom.unwrap_or_default()), ..l })
-    }));
-    bloom.connect_active_notify(move |_| f());
-    let bloom_field = |w: &gtk::SpinButton, digits: u32, field: fn(&mut Bloom) -> &mut f32| {
-        let w = w.clone();
-        edit(Box::new(move |mut l| {
-            let v = field(l.bloom.as_mut()?);
-            if !moved(*v, w.value(), digits) {
-                return None;
-            }
-            *v = w.value() as f32;
-            Some(l)
-        }))
-    };
-    let f = bloom_field(&threshold, 2, |b| &mut b.threshold);
-    threshold.connect_value_changed(move |_| f());
-    let f = bloom_field(&strength, 2, |b| &mut b.strength);
-    strength.connect_value_changed(move |_| f());
-    let f = bloom_field(&radius, 1, |b| &mut b.radius);
-    radius.connect_value_changed(move |_| f());
+    for (w, field) in
+        [(&lit, LightingField::Lit as fn(bool) -> LightingField), (&bloom, LightingField::Bloom)]
+    {
+        let f = report.clone();
+        w.connect_active_notify(move |w| f(field(w.is_active())));
+    }
+    for (w, field) in [
+        (&exposure, LightingField::Exposure as fn(f64) -> LightingField),
+        (&threshold, LightingField::Threshold),
+        (&strength, LightingField::Strength),
+        (&radius, LightingField::Radius),
+    ] {
+        let f = report.clone();
+        w.connect_value_changed(move |w| f(field(w.value())));
+    }
+    ambient.connect_rgba_notify(move |w| report(LightingField::Ambient(from_rgba(w.rgba()))));
 
     LightingWidgets {
         owner_row,
@@ -2254,6 +2315,13 @@ pub(crate) fn commit_typing(widget: &impl IsA<gtk::Widget>) {
     }
 }
 
+/// Commits the field being typed in, wherever in `window` it is.
+pub(crate) fn commit_focused(window: &impl IsA<gtk::Root>) {
+    if let Some(focus) = window.as_ref().focus().filter(|focus| focus.is::<gtk::Text>()) {
+        leave_field(&focus);
+    }
+}
+
 /// Decimals a colour's strength shows.
 const STRENGTH_DIGITS: u32 = 2;
 
@@ -2618,44 +2686,23 @@ impl SimpleComponent for Properties {
             doc_grid.attach(widget, 1, row as i32, 1, 1);
         }
         let lighting = lighting_section(&doc_grid, 9, &model.model, &sender, &model.quiet);
-        // Each settings widget reports the whole settings with its change.
-        let settings_now = {
-            let model = model.model.clone();
-            move || match &*model.borrow() {
-                PropertiesModel::Document(doc) => Some(doc.settings),
-                _ => None,
+        // Each settings widget reports its own value, and nothing while the
+        // view shows the settings.
+        let setting = {
+            let (s, quiet) = (sender.clone(), model.quiet.clone());
+            move |field: SettingsField| {
+                if !quiet.get() {
+                    s.input(PropertiesMsg::SettingsEdited(field));
+                }
             }
         };
-        let (s, now) = (sender.clone(), settings_now.clone());
-        width.connect_value_changed(move |w| {
-            if let Some(settings) = now() {
-                let stage_width = w.value().round() as u32;
-                s.input(PropertiesMsg::SettingsEdited(ProjectSettings { stage_width, ..settings }));
-            }
-        });
-        let (s, now) = (sender.clone(), settings_now.clone());
-        height.connect_value_changed(move |w| {
-            if let Some(settings) = now() {
-                let stage_height = w.value().round() as u32;
-                s.input(PropertiesMsg::SettingsEdited(ProjectSettings { stage_height, ..settings }));
-            }
-        });
-        let (s, now) = (sender.clone(), settings_now.clone());
-        background.connect_rgba_notify(move |b| {
-            if let Some(settings) = now() {
-                let background = from_rgba(b.rgba());
-                s.input(PropertiesMsg::SettingsEdited(ProjectSettings { background, ..settings }));
-            }
-        });
-        let (s, now) = (sender.clone(), settings_now);
-        pixel_art.connect_active_notify(move |w| {
-            if let Some(settings) = now() {
-                s.input(PropertiesMsg::SettingsEdited(ProjectSettings {
-                    pixel_art: w.is_active(),
-                    ..settings
-                }));
-            }
-        });
+        let f = setting.clone();
+        width.connect_value_changed(move |w| f(SettingsField::StageWidth(w.value().round() as u32)));
+        let f = setting.clone();
+        height.connect_value_changed(move |w| f(SettingsField::StageHeight(w.value().round() as u32)));
+        let f = setting.clone();
+        background.connect_rgba_notify(move |b| f(SettingsField::Background(from_rgba(b.rgba()))));
+        pixel_art.connect_active_notify(move |w| setting(SettingsField::PixelArt(w.is_active())));
 
         // The grid's two fields are editor prefs, not settings: each reports
         // only its own field, and never while the view shows the prefs (a
@@ -2813,11 +2860,9 @@ impl SimpleComponent for Properties {
                     let _ = sender.output(PropertiesOutput::Rename { node: view.id, name });
                 }
             }
-            PropertiesMsg::SettingsEdited(settings) => {
-                if let PropertiesModel::Document(doc) = &*model
-                    && settings != doc.settings
-                {
-                    let _ = sender.output(PropertiesOutput::EditSettings(settings));
+            PropertiesMsg::SettingsEdited(field) => {
+                if matches!(&*model, PropertiesModel::Document(_)) {
+                    let _ = sender.output(PropertiesOutput::EditSettings(field));
                 }
             }
             PropertiesMsg::GridEdited(edit) => {
@@ -2830,12 +2875,10 @@ impl SimpleComponent for Properties {
                     let _ = sender.output(PropertiesOutput::EditPublish { title, output });
                 }
             }
-            PropertiesMsg::LightingEdited(lighting) => {
-                if let PropertiesModel::Document(doc) = &*model
-                    && lighting != doc.lighting.lighting
-                {
+            PropertiesMsg::LightingEdited(field) => {
+                if let PropertiesModel::Document(doc) = &*model {
                     let owner = doc.lighting.owner.clone();
-                    let _ = sender.output(PropertiesOutput::EditLighting { owner, lighting });
+                    let _ = sender.output(PropertiesOutput::EditLighting { owner, field });
                 }
             }
             PropertiesMsg::MaterialPicked(index) => {
@@ -2854,10 +2897,10 @@ impl SimpleComponent for Properties {
                 };
                 let _ = sender.output(out);
             }
-            PropertiesMsg::MaterialEdited(id, material) => {
+            PropertiesMsg::MaterialEdited(id, field) => {
                 let shown = inspected_material(&model).or_else(|| node_material(&model));
-                if shown.is_some_and(|v| v.id == id && v.material != material) {
-                    let _ = sender.output(PropertiesOutput::EditMaterial { id, material });
+                if shown.is_some_and(|v| v.id == id) {
+                    let _ = sender.output(PropertiesOutput::EditMaterial { id, field });
                 }
             }
             PropertiesMsg::Paint(ask) => {
@@ -2957,7 +3000,7 @@ impl SimpleComponent for Properties {
             PropertiesMsg::TextEdited(field) => {
                 if let Some(view) = shown_node(&model)
                     && !view.locked
-                    && view.text.as_ref().is_some_and(|slot| slot.with(field.clone()).is_some())
+                    && view.text.is_some()
                 {
                     let _ = sender.output(PropertiesOutput::EditText { node: view.id, field });
                 }
@@ -2965,9 +3008,9 @@ impl SimpleComponent for Properties {
             PropertiesMsg::LightEdited(field) => {
                 if let Some(view) = shown_node(&model)
                     && !view.locked
-                    && let Some(light) = view.light.and_then(|slot| light_with(slot.light, field))
+                    && view.light.is_some()
                 {
-                    let _ = sender.output(PropertiesOutput::EditLight { node: view.id, light });
+                    let _ = sender.output(PropertiesOutput::EditLight { node: view.id, field });
                 }
             }
             PropertiesMsg::AnimationPicked(i) => {
@@ -3081,6 +3124,7 @@ impl SimpleComponent for Properties {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use backstage_core::Bloom;
     use backstage_core::sample::{self, ids::*};
 
     /// The composition's default animation, at its start.
@@ -3144,15 +3188,53 @@ mod tests {
     fn light_edits_set_the_nodes_light_and_undo_exactly() {
         let project = sample::lit();
         let old = lamp(&project).light.unwrap().light;
-        assert_eq!(light_edit(&project, BALL, LIT_LAMP, old), None, "no change");
-        assert_eq!(light_edit(&project, BALL, BALL_BODY, old), None, "not a light");
+        let intensity = |v| LightField::Intensity(v);
+        assert_eq!(light_edit(&project, BALL, LIT_LAMP, intensity(old.intensity as f64)), None, "no change");
+        assert_eq!(light_edit(&project, BALL, BALL_BODY, intensity(5.0)), None, "not a light");
         let brighter = Light { intensity: 5.0, ..old };
-        let Some(Entry::Do(command)) = light_edit(&project, BALL, LIT_LAMP, brighter) else { panic!() };
+        let Some(Entry::Do(command)) = light_edit(&project, BALL, LIT_LAMP, intensity(5.0)) else { panic!() };
         let mut edited = project.clone();
         let undo = command.apply(&mut edited).unwrap();
         assert_eq!(lamp(&edited).light.unwrap().light, brighter);
         undo.apply(&mut edited).unwrap();
         assert_eq!(edited, project);
+    }
+
+    #[test]
+    fn edits_made_before_the_panel_shows_the_last_one_all_count() {
+        // The panel's fields ask in turn; each is set on what the one before
+        // left, whatever the panel shows.
+        let mut p = sample::lit();
+        let before = p.clone();
+        for field in [LightField::Intensity(5.0), LightField::Radius(77.0)] {
+            p = apply(&p, light_edit(&p, BALL, LIT_LAMP, field));
+        }
+        for field in [MaterialField::Refraction(9.0), MaterialField::Gloss(3.0)] {
+            p = apply(&p, material_edit(&p, GLASS, field));
+        }
+        for field in [LightingField::Exposure(0.5), LightingField::Ambient(Color::WHITE)] {
+            p = apply(&p, lighting_edit(&p, &LightingOwner::Project, field));
+        }
+        for field in [SettingsField::StageWidth(640), SettingsField::PixelArt(true)] {
+            p = apply(&p, settings_edit(&p, field));
+        }
+        let light = lamp(&p).light.unwrap().light;
+        assert_eq!((light.intensity, light.radius), (5.0, 77.0));
+        let glass = &p.materials[&GLASS];
+        assert_eq!((glass.glass.unwrap().refraction, glass.gloss), (9.0, 3.0));
+        let lighting = Lighting { exposure: 0.5, ambient: Color::WHITE, ..before.settings.lighting.unwrap() };
+        assert_eq!(
+            p.settings,
+            ProjectSettings {
+                stage_width: 640,
+                pixel_art: true,
+                lighting: Some(lighting),
+                ..before.settings
+            }
+        );
+        // Back to what the panel still shows is an edit too.
+        let old = before.materials[&GLASS].gloss as f64;
+        assert!(material_edit(&p, GLASS, MaterialField::Gloss(old)).is_some());
     }
 
     #[test]
@@ -3435,13 +3517,12 @@ mod tests {
     #[test]
     fn settings_edits_apply_and_skip_no_ops() {
         let project = sample::bounce();
-        assert_eq!(settings_edit(&project, project.settings), None);
-        let settings =
-            ProjectSettings { background: Color::rgb8(10, 20, 30), stage_width: 640, ..project.settings };
-        let Some(Entry::Do(cmd)) = settings_edit(&project, settings) else { panic!() };
-        let mut edited = project.clone();
-        cmd.apply(&mut edited).unwrap();
-        assert_eq!(edited.settings, settings);
+        let width = SettingsField::StageWidth;
+        assert_eq!(settings_edit(&project, width(project.settings.stage_width)), None);
+        let background = Color::rgb8(10, 20, 30);
+        let wide = apply(&project, settings_edit(&project, width(640)));
+        let edited = apply(&wide, settings_edit(&wide, SettingsField::Background(background)));
+        assert_eq!(edited.settings, ProjectSettings { background, stage_width: 640, ..project.settings });
     }
 
     #[test]
@@ -3492,9 +3573,9 @@ mod tests {
         assert_eq!(LightingView::build(&project, BALL).scene, None, "no scene shows the ball");
 
         // Turning the project's lighting on.
-        let lit = apply(&project, lighting_edit(&project, &play.owner, Some(default_lighting())));
+        let lit = apply(&project, lighting_edit(&project, &play.owner, LightingField::Lit(true)));
         assert_eq!(lit.settings.lighting, Some(default_lighting()));
-        assert_eq!(lighting_edit(&lit, &play.owner, Some(default_lighting())), None, "unchanged");
+        assert_eq!(lighting_edit(&lit, &play.owner, LightingField::Lit(true)), None, "unchanged");
 
         // The Play scene gets its own, a copy of the project's to start.
         let own = apply(&lit, scene_lighting_edit(&lit, PLAY_SCENE, true));
@@ -3505,7 +3586,7 @@ mod tests {
 
         // Editing now changes the scene's, not the project's.
         let dim = Lighting { exposure: 0.5, ..default_lighting() };
-        let edited = apply(&own, lighting_edit(&own, &view.owner, Some(dim)));
+        let edited = apply(&own, lighting_edit(&own, &view.owner, LightingField::Exposure(0.5)));
         assert_eq!(edited.director.states[&PLAY_SCENE].lighting, Some(dim));
         assert_eq!(edited.settings.lighting, Some(default_lighting()));
         assert_eq!(LightingView::build(&edited, STAGE).lighting, Some(dim));
@@ -3515,6 +3596,38 @@ mod tests {
         assert_eq!(back.director.states[&PLAY_SCENE].lighting, None);
         assert_eq!(LightingView::build(&back, STAGE).owner, LightingOwner::Project);
         assert_eq!(scene_lighting_edit(&project, backstage_core::StateId::from_raw(1), true), None);
+    }
+
+    #[test]
+    fn a_material_field_changes_only_itself_and_only_when_it_shows_a_change() {
+        let old = Material { shininess: 20.4, ..Material::glossy("Chrome", 1.234, 20.4) };
+        let with = |field| material_with(&old, field);
+        assert_eq!(with(MaterialField::Gloss(1.23)), None, "what the field shows of 1.234");
+        assert_eq!(with(MaterialField::Shininess(20.0)), None);
+        assert_eq!(with(MaterialField::Emission(2.0)), Some(Material { emission: 2.0, ..old.clone() }));
+        assert_eq!(with(MaterialField::Refraction(3.0)), None, "it isn't glass");
+        let glass = with(MaterialField::Glass(true)).unwrap();
+        assert_eq!(glass, Material { glass: Some(Glass::default()), ..old.clone() });
+        let bent = material_with(&glass, MaterialField::Refraction(3.0)).unwrap();
+        assert_eq!(bent.glass.unwrap().refraction, 3.0);
+        assert_eq!(material_with(&bent, MaterialField::Glass(true)), None, "its refraction stays");
+        assert_eq!(material_with(&bent, MaterialField::Glass(false)), Some(old));
+    }
+
+    #[test]
+    fn a_lighting_field_changes_only_itself_and_only_when_it_shows_a_change() {
+        let old = Lighting { exposure: 1.234, bloom: Some(Bloom::default()), ..default_lighting() };
+        let with = |field| lighting_with(Some(old), field);
+        assert_eq!(with(LightingField::Lit(true)), None, "it keeps what it has");
+        assert_eq!(with(LightingField::Lit(false)), Some(None));
+        assert_eq!(with(LightingField::Exposure(1.23)), None, "what the field shows of 1.234");
+        let bloom = Bloom { radius: 7.0, ..Bloom::default() };
+        assert_eq!(with(LightingField::Radius(7.0)), Some(Some(Lighting { bloom: Some(bloom), ..old })));
+        assert_eq!(with(LightingField::Bloom(true)), None);
+        let flat = with(LightingField::Bloom(false)).unwrap();
+        assert_eq!(flat, Some(Lighting { bloom: None, ..old }));
+        assert_eq!(lighting_with(flat, LightingField::Radius(7.0)), None, "nothing glows");
+        assert_eq!(lighting_with(None, LightingField::Exposure(2.0)), None, "unlit");
     }
 
     #[test]
@@ -3651,10 +3764,10 @@ mod tests {
         let second = apply(&added, Some(add_material(&added, MaterialId::from_raw(0x9100_00fe))));
         assert!(second.materials.values().any(|m| m.name == "Material 2"), "a free name");
 
-        let glossy = Material { gloss: 2.0, name: "  Chrome ".into(), ..added.materials[&id].clone() };
-        let edited = apply(&added, material_edit(&added, id, glossy));
+        let glossy = apply(&added, material_edit(&added, id, MaterialField::Gloss(2.0)));
+        let edited = apply(&glossy, material_edit(&glossy, id, MaterialField::Name("  Chrome ".into())));
         assert_eq!(edited.materials[&id], Material::glossy("Chrome", 2.0, Material::DEFAULT_SHININESS));
-        let unnamed = Material { name: " ".into(), ..edited.materials[&id].clone() };
+        let unnamed = MaterialField::Name(" ".into());
         assert_eq!(material_edit(&edited, id, unnamed), None, "a blank name keeps the old one");
 
         let removed = apply(&edited, remove_material(&edited, id).ok());
