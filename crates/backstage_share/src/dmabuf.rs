@@ -103,9 +103,11 @@ pub fn modifiers(device: &wgpu::Device, size: (u32, u32)) -> Result<Vec<u64>, St
 
 /// The modifiers to offer Vulkan: those both sides know.
 ///
-/// Every GPU we know of has a faster arrangement than plain rows. When rows are all the two sides
-/// share, they're on different GPUs, and then the frame would cross between
-/// them anyway, so the caller had better copy it. Software drawing only has rows.
+/// Every GPU we know of has a faster arrangement than plain rows. When rows are
+/// all the two sides share, they're on different GPUs, and then the frame would
+/// cross between them anyway, so the caller had better copy it. Two GPUs can
+/// also have a faster one in common (two of one vendor, say); this lets them
+/// share, which we haven't tried. Software drawing only has rows.
 fn choose(supported: &[u64], accepted: &[u64], software: bool) -> Result<Vec<u64>, String> {
     let both: Vec<u64> = supported.iter().copied().filter(|m| accepted.contains(m)).collect();
     if both.is_empty() {

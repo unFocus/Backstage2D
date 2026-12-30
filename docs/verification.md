@@ -116,7 +116,8 @@ which would drift from the code.
 - [x] **6. No `unsafe` where there's none** (2026-12-27). Every library and
   binary has `#![forbid(unsafe_code)]`, the games included, except
   `backstage_protocol` and `backstage_uidriver`, which map shared memory.
-  - `backstage_share`, which calls Vulkan, joined them on 2026-12-30.
+  - `backstage_share`, which calls Vulkan, and `backstage_show`, which gives
+    GTK a texture from another process, joined them on 2026-12-30.
   - It's in each `lib.rs` and `main.rs`, not under `[lints]` in `Cargo.toml`:
     that would cover the integration tests too, and `no_alloc.rs`,
     `supervisor.rs`, and `tests/common/mod.rs` in `backstage_tools` need

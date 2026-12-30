@@ -425,6 +425,14 @@ fn a_shared_texture_is_left_alone_until_its_released() {
     stage.send(&ToStage::Release { generation, slot: 99 });
     assert_eq!(stage.frames_for(Duration::from_millis(300)), 0, "those weren't its textures");
 
+    // The editor still hears where the stage is, which it asked for.
+    stage.send(&ToStage::Zoom { id: 77, zoom: backstage_protocol::Zoom::Fit });
+    stage.recv_until(|m| match m {
+        ToTools::Framing { zoom: 77, .. } => Some(()),
+        ToTools::FrameReady { .. } => panic!("drew into a texture in use"),
+        _ => None,
+    });
+
     let slot = (last + 2) % 4;
     stage.send(&ToStage::Release { generation, slot });
     assert_eq!(next_shared(&mut stage), slot);

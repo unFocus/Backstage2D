@@ -42,14 +42,26 @@ pub fn send(socket: impl AsFd, generation: u64, fds: &[impl AsFd]) -> io::Result
     Ok(())
 }
 
-/// Takes the next descriptors sent, which must be `count` marked as
-/// `generation`'s.
+/// Takes `generation`'s descriptors, which must be `count`. Those of older
+/// generations, which nobody took, are closed.
 pub fn receive(socket: impl AsFd, generation: u64, count: usize) -> io::Result<Vec<OwnedFd>> {
+    loop {
+        let (mark, fds) = next(&socket)?;
+        if mark == Some(generation) && fds.len() == count {
+            return Ok(fds);
+        }
+        if mark.is_none_or(|mark| mark >= generation) {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "not the textures that were announced"));
+        }
+    }
+}
+
+/// The next message: its mark, if it has a whole one, and its descriptors.
+fn next(socket: impl AsFd) -> io::Result<(Option<u64>, Vec<OwnedFd>)> {
     let mut mark = [0; 8];
     let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(MAX_FDS))];
     let mut control = RecvAncillaryBuffer::new(&mut space);
     let got = recvmsg(socket, &mut [IoSliceMut::new(&mut mark)], &mut control, RecvFlags::CMSG_CLOEXEC)?;
-    // Taken out first, so that they're closed if anything is wrong.
     let mut fds = Vec::new();
     for message in control.drain() {
         if let RecvAncillaryMessage::ScmRights(received) = message {
@@ -59,10 +71,7 @@ pub fn receive(socket: impl AsFd, generation: u64, count: usize) -> io::Result<V
     if got.bytes == 0 {
         return Err(io::ErrorKind::UnexpectedEof.into());
     }
-    if got.bytes != mark.len() || u64::from_le_bytes(mark) != generation || fds.len() != count {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "not the textures that were announced"));
-    }
-    Ok(fds)
+    Ok(((got.bytes == mark.len()).then(|| u64::from_le_bytes(mark)), fds))
 }
 
 #[cfg(test)]
@@ -98,14 +107,23 @@ mod tests {
     fn anything_but_what_was_announced_is_refused() {
         let (tools, stage) = pair().unwrap();
         let kind = |r: io::Result<Vec<OwnedFd>>| r.unwrap_err().kind();
-        send(&stage, 1, &[file("old", "")]).unwrap();
-        assert_eq!(kind(receive(&tools, 2, 1)), io::ErrorKind::InvalidData, "another generation's");
+        send(&stage, 9, &[file("new", "")]).unwrap();
+        assert_eq!(kind(receive(&tools, 2, 1)), io::ErrorKind::InvalidData, "a later generation's");
         send(&stage, 2, &[file("few", "")]).unwrap();
         assert_eq!(kind(receive(&tools, 2, 2)), io::ErrorKind::InvalidData, "too few");
         let many: Vec<File> = (0..=MAX_FDS).map(|_| file("many", "")).collect();
         assert!(send(&stage, 3, &many).is_err());
         drop(stage);
         assert_eq!(kind(receive(&tools, 3, 1)), io::ErrorKind::UnexpectedEof);
+    }
+
+    #[test]
+    fn descriptors_nobody_took_are_skipped() {
+        let (tools, stage) = pair().unwrap();
+        for generation in 1..=3 {
+            send(&stage, generation, &[file("some", "")]).unwrap();
+        }
+        assert_eq!(receive(&tools, 3, 1).unwrap().len(), 1);
     }
 
     /// A stage that announces textures without sending them can't hang the

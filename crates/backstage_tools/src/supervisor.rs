@@ -103,15 +103,67 @@ pub enum StageEvent {
         y: f32,
         instance: Option<NodeId>,
     },
+    /// Shared textures can't be used, and why: call
+    /// [`Supervisor::stop_sharing`].
+    CannotShare(String),
     Exited(String),
 }
 
+/// A frame of the stage's.
 #[derive(Debug)]
-pub struct Frame {
-    pub pixels: glib::Bytes,
-    pub width: u32,
-    pub height: u32,
-    pub stride: u32,
+pub enum Frame {
+    /// Our copy, out of the ring.
+    Copied { pixels: glib::Bytes, width: u32, height: u32, stride: u32 },
+    /// The stage's own texture.
+    #[cfg(target_os = "linux")]
+    Shared { texture: backstage_show::SharedTexture, in_use: InUse },
+}
+
+/// Keeps the stage from drawing into a shared texture until it's dropped.
+#[cfg(target_os = "linux")]
+pub struct InUse {
+    writer: Writer,
+    generation: u64,
+    slot: u32,
+}
+
+#[cfg(target_os = "linux")]
+impl std::fmt::Debug for InUse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "InUse({}, {})", self.generation, self.slot)
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for InUse {
+    fn drop(&mut self) {
+        send(&self.writer, &ToStage::Release { generation: self.generation, slot: self.slot });
+    }
+}
+
+/// The connection to one session's stage, while there is one.
+type Writer = Arc<Mutex<Option<TcpStream>>>;
+
+fn send(writer: &Writer, msg: &ToStage) {
+    if let Some(stream) = writer.lock().unwrap().as_mut() {
+        let _ = write_message(stream, msg);
+    }
+}
+
+/// Where the stage's frames are.
+enum Surface {
+    Ring {
+        generation: u64,
+        ring: FrameRing,
+        width: u32,
+        height: u32,
+        stride: u32,
+    },
+    #[cfg(target_os = "linux")]
+    Shared {
+        generation: u64,
+        slots: Vec<backstage_show::SharedTexture>,
+    },
 }
 
 #[derive(Default)]
@@ -124,15 +176,41 @@ pub struct Supervisor {
     stage_binary: PathBuf,
     session: u64,
     child: Option<Child>,
-    writer: Arc<Mutex<Option<TcpStream>>>,
+    writer: Writer,
     latest: Arc<LatestFrame>,
+    /// The texture layouts to offer each stage; none to copy frames.
+    layouts: Vec<u64>,
 }
 
 impl Supervisor {
     /// `stage_binary` is the `backstage_stage` executable to launch.
     pub fn new(stage_binary: PathBuf) -> Self {
         backstage_protocol::runtime::sweep_stale();
-        Self { stage_binary, session: 0, child: None, writer: Arc::default(), latest: Arc::default() }
+        Self {
+            stage_binary,
+            session: 0,
+            child: None,
+            writer: Arc::default(),
+            latest: Arc::default(),
+            layouts: Vec::new(),
+        }
+    }
+
+    /// Asks stages started from now on for frames in shared textures, laid
+    /// out in one of these ways.
+    pub fn share_frames(&mut self, layouts: Vec<u64>) {
+        self.layouts = layouts;
+    }
+
+    /// Has the stage copy its frames from now on, and those started later.
+    /// False if it was already told to.
+    pub fn stop_sharing(&mut self) -> bool {
+        if self.layouts.is_empty() {
+            return false;
+        }
+        self.layouts.clear();
+        self.send(&ToStage::ShareFrames { modifiers: Vec::new() });
+        true
     }
 
     pub fn session(&self) -> u64 {
@@ -150,13 +228,16 @@ impl Supervisor {
 
         let listener = link::listen()?;
         let token = Token(new_token()?);
-        let mut child = Command::new(&self.stage_binary)
+        let mut command = Command::new(&self.stage_binary);
+        command
             .arg("--connect")
             .arg(listener.local_addr()?.to_string())
             .env(TOKEN_ENV, token.to_hex())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| crate::cli::spawn_error(&self.stage_binary, "backstage_stage", e))?;
+            .stderr(Stdio::piped());
+        let sharing = Sharing::new(&self.layouts, &mut command);
+        let mut child =
+            command.spawn().map_err(|e| crate::cli::spawn_error(&self.stage_binary, "backstage_stage", e))?;
+        drop(command); // the stage's end of the socket is the stage's alone
         let stage_pid = child.id();
         let stderr = child.stderr.take().expect("stderr is piped");
         let stderr = StderrTail::follow(
@@ -175,7 +256,7 @@ impl Supervisor {
             let accepted = link::accept_until(&listener, &token, CONNECT_TIMEOUT, &|| stderr.closed());
             drop(listener);
             let reason = match accepted {
-                Ok(stream) => run_session(stream, &writer, &latest, &|e| emit(session, e)),
+                Ok(stream) => run_session(stream, &writer, &latest, &sharing, &|e| emit(session, e)),
                 // Closed stderr: the stage exited, and every line it wrote is in.
                 Err(e) if e.kind() == io::ErrorKind::NotConnected => {
                     format!(
@@ -195,9 +276,7 @@ impl Supervisor {
     /// Sends a message to the stage. Silently dropped if it isn't connected;
     /// the stage gets the current state again when it (re)connects.
     pub fn send(&self, msg: &ToStage) {
-        if let Some(stream) = self.writer.lock().unwrap().as_mut() {
-            let _ = write_message(stream, msg);
-        }
+        send(&self.writer, msg);
     }
 
     pub fn take_frame(&self) -> Option<Frame> {
@@ -258,11 +337,45 @@ fn new_token() -> io::Result<[u8; 16]> {
     Ok(bytes)
 }
 
+/// What a session needs for shared textures.
+struct Sharing {
+    /// The layouts to offer the stage.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    layouts: Vec<u64>,
+    /// Where the textures arrive. The stage has the other end.
+    #[cfg(target_os = "linux")]
+    socket: Option<std::os::fd::OwnedFd>,
+}
+
+impl Sharing {
+    /// Gives the stage that `command` starts its end of the socket, if there
+    /// are any `layouts`. Without a socket, frames are copied.
+    #[cfg(target_os = "linux")]
+    fn new(layouts: &[u64], command: &mut Command) -> Self {
+        if !layouts.is_empty() {
+            match backstage_protocol::fds::pair() {
+                Ok((ours, stages)) => {
+                    command.arg("--share-frames").stdin(stages);
+                    return Self { layouts: layouts.to_vec(), socket: Some(ours) };
+                }
+                Err(e) => eprintln!("copying frames: no socket for shared textures: {e}"),
+            }
+        }
+        Self { layouts: Vec::new(), socket: None }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn new(_layouts: &[u64], _command: &mut Command) -> Self {
+        Self { layouts: Vec::new() }
+    }
+}
+
 /// Reads stage messages until the connection ends. Returns why it ended.
 fn run_session(
     mut stream: TcpStream,
-    writer: &Mutex<Option<TcpStream>>,
+    writer: &Writer,
     latest: &LatestFrame,
+    sharing: &Sharing,
     emit: &dyn Fn(StageEvent),
 ) -> String {
     let mut write_half = match stream.try_clone() {
@@ -273,8 +386,22 @@ fn run_session(
         return format!("handshake failed: {e}");
     }
     *writer.lock().unwrap() = Some(write_half);
+    if !sharing.layouts.is_empty() {
+        send(writer, &ToStage::ShareFrames { modifiers: sharing.layouts.clone() });
+    }
+    // Which way frames travel, for the log, once it's not the only way.
+    let mut said = None;
+    let mut say = |shared: Option<u64>| {
+        if !sharing.layouts.is_empty() && said != Some(shared) {
+            said = Some(shared);
+            emit(StageEvent::Log(match shared {
+                Some(layout) => format!("frames are shared, in layout {layout:#x}"),
+                None => "frames are copied".into(),
+            }));
+        }
+    };
 
-    let mut surface: Option<(u64, FrameRing, u32, u32, u32)> = None;
+    let mut surface: Option<Surface> = None;
     loop {
         let msg = match read_message::<ToTools>(&mut stream) {
             Ok(msg) => msg,
@@ -288,28 +415,67 @@ fn run_session(
             ToTools::Hello { pid, adapter, .. } => emit(StageEvent::Connected { pid, adapter }),
             ToTools::Surface { generation, path, width, height, stride } => {
                 surface = match FrameRing::open(Path::new(&path), stride, height) {
-                    Ok(ring) => Some((generation, ring, width, height, stride)),
+                    Ok(ring) => {
+                        say(None);
+                        Some(Surface::Ring { generation, ring, width, height, stride })
+                    }
                     Err(e) => {
                         emit(StageEvent::Log(format!("cannot map {path}: {e}")));
                         None
                     }
                 };
             }
-            // Never asked for so far (`ToStage::ShareFrames`).
+            #[cfg(target_os = "linux")]
+            ToTools::Shared { generation, width, height, slots, modifier, offset, stride } => {
+                let Some(socket) = &sharing.socket else {
+                    return "the stage shared textures unasked".into();
+                };
+                surface = match backstage_protocol::fds::receive(socket, generation, slots as usize) {
+                    Ok(fds) => {
+                        say(Some(modifier));
+                        let slot = |fd| backstage_show::SharedTexture {
+                            fd: Arc::new(fd),
+                            width,
+                            height,
+                            modifier,
+                            offset,
+                            stride,
+                        };
+                        Some(Surface::Shared { generation, slots: fds.into_iter().map(slot).collect() })
+                    }
+                    Err(e) => {
+                        emit(StageEvent::CannotShare(format!("receiving shared textures: {e}")));
+                        None
+                    }
+                };
+            }
+            #[cfg(not(target_os = "linux"))]
             ToTools::Shared { .. } => return "the stage shared textures unasked".into(),
             ToTools::FrameReady { generation, slot, seq } => {
-                let Some((current, ring, width, height, stride)) = &surface else { continue };
-                if *current != generation {
-                    continue;
-                }
-                // `None` means the stage already overwrote this slot: drop it.
-                if let Some(pixels) = ring.read(slot, seq) {
-                    *latest.frame.lock().unwrap() = Some(Frame {
-                        pixels: glib::Bytes::from_owned(pixels),
-                        width: *width,
-                        height: *height,
-                        stride: *stride,
-                    });
+                let frame = match &surface {
+                    Some(Surface::Ring { generation: current, ring, width, height, stride })
+                        if *current == generation =>
+                    {
+                        // `None` means the stage already overwrote this slot: drop it.
+                        ring.read(slot, seq).map(|pixels| Frame::Copied {
+                            pixels: glib::Bytes::from_owned(pixels),
+                            width: *width,
+                            height: *height,
+                            stride: *stride,
+                        })
+                    }
+                    #[cfg(target_os = "linux")]
+                    Some(Surface::Shared { generation: current, slots }) if *current == generation => {
+                        slots.get(slot as usize).map(|texture| Frame::Shared {
+                            texture: texture.clone(),
+                            in_use: InUse { writer: writer.clone(), generation, slot },
+                        })
+                    }
+                    _ => None,
+                };
+                if let Some(frame) = frame {
+                    let skipped = latest.frame.lock().unwrap().replace(frame);
+                    drop(skipped); // unlocked: this may tell the stage
                     if !latest.pending.swap(true, Ordering::AcqRel) {
                         emit(StageEvent::FrameAvailable);
                     }

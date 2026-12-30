@@ -33,6 +33,7 @@ backstage_player = { path = "crates/backstage_player" }
 backstage_render = { path = "crates/backstage_render" }
 backstage_script = { path = "crates/backstage_script" }
 backstage_share = { path = "crates/backstage_share" }
+backstage_show = { path = "crates/backstage_show" }
 backstage_svg = { path = "crates/backstage_svg" }
 
 anyhow = "1.0.104"

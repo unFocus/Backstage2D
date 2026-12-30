@@ -142,6 +142,36 @@ fn run_editor(mode: &str, state: &Path, project: &Path, shots: &Path) -> (bool, 
     run_editor_with_env(mode, state, project, shots, &[])
 }
 
+/// The same loop with the stage's own textures in the window instead of copies.
+/// The clicks' screenshots are in `target/tmp/ui-shared-shots/`.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "needs cage; run with --ignored"]
+fn shared_frames_show_in_the_real_editor() {
+    if Command::new("cage").arg("-v").output().is_err() {
+        eprintln!("skipping: cage is not installed");
+        return;
+    }
+    if !common::can_share() {
+        return;
+    }
+    common::stage_binary();
+    let state = std::env::temp_dir().join(format!("backstage-ui-shared-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&state);
+    let project = state.join("smoke.bs2d");
+    backstage_core::save(&backstage_core::sample::bounce(), &project).unwrap();
+    let shots = Path::new(env!("CARGO_TARGET_TMPDIR")).join("ui-shared-shots");
+    let _ = std::fs::remove_dir_all(&shots);
+    std::fs::create_dir_all(&shots).unwrap();
+
+    let (passed, log) = run_editor_with_env("1", &state, &project, &shots, &[("BACKSTAGE_FRAMES", "shared")]);
+    let _ = std::fs::remove_dir_all(&state);
+    assert!(passed, "smoke test failed:\n{log}");
+    // The first stage's, and the one's that took over from it.
+    assert_eq!(log.matches("stage: frames are shared, in layout 0x0").count(), 2, "{log}");
+    assert!(!log.contains("copying frames") && !log.contains("frames are copied"), "{log}");
+}
+
 #[test]
 #[ignore = "needs cage; run with --ignored"]
 fn edits_survive_stage_and_editor_crashes_in_the_real_editor() {

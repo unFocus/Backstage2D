@@ -8,7 +8,7 @@ use backstage_core::{AssetFiles, Props};
 use backstage_edit::{Command, Entry};
 use backstage_protocol::{Snapshot, ToStage};
 use backstage_tools::recovery::Recovery;
-use backstage_tools::supervisor::{StageEvent, Supervisor};
+use backstage_tools::supervisor::{Frame, StageEvent, Supervisor};
 use backstage_tools::working_copy::WorkingCopy;
 use std::sync::Once;
 use std::sync::mpsc::{Receiver, channel};
@@ -97,9 +97,58 @@ fn streams_frames_to_take_frame() {
     sup.send(&ToStage::Resize { width: 200, height: 100, scale: 1.0 });
     wait_for(&events, |_, e| matches!(e, StageEvent::FrameAvailable).then_some(()));
     let frame = sup.take_frame().expect("frame after FrameAvailable");
-    assert_eq!((frame.width, frame.height), (200, 100));
-    assert!(frame.stride >= 800);
-    assert_eq!(frame.pixels.len(), (frame.stride * frame.height) as usize);
+    #[cfg_attr(not(target_os = "linux"), allow(irrefutable_let_patterns))]
+    let Frame::Copied { pixels, width, height, stride } = frame else { panic!("shared unasked") };
+    assert_eq!((width, height), (200, 100));
+    assert!(stride >= 800);
+    assert_eq!(pixels.len(), (stride * height) as usize);
+}
+
+/// Shared frames, for as long as they're wanted. Those never shown go back to the
+/// stage, or it would soon have nothing to draw into.
+#[cfg(target_os = "linux")]
+#[test]
+fn shares_frames_until_told_to_copy() {
+    if !common::can_share() {
+        return;
+    }
+    setup();
+    let mut sup = Supervisor::new(common::stage_binary());
+    sup.share_frames(vec![0]);
+    let (session, events) = start(&mut sup);
+    connected_pid(&events, session);
+    load_sample(&sup);
+    sup.send(&ToStage::Resize { width: 200, height: 100, scale: 1.0 });
+    // An event can come for a frame we already took.
+    let next = || loop {
+        wait_for(&events, |_, e| matches!(e, StageEvent::FrameAvailable).then_some(()));
+        if let Some(frame) = sup.take_frame() {
+            break frame;
+        }
+    };
+    // More than there are textures. The sample plays, so frames keep coming.
+    let mut shared = 0;
+    while shared < 12 {
+        match next() {
+            Frame::Shared { texture, .. } => {
+                assert_eq!((texture.width, texture.height), (200, 100));
+                shared += 1;
+            }
+            Frame::Copied { .. } => panic!("copied a frame"),
+        }
+    }
+    let held = next();
+    assert!(sup.stop_sharing());
+    assert!(!sup.stop_sharing(), "only the first time does anything");
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        wait_for(&events, |_, e| matches!(e, StageEvent::FrameAvailable).then_some(()));
+        if let Some(Frame::Copied { width: 200, height: 100, .. }) = sup.take_frame() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "still sharing");
+    }
+    drop(held);
 }
 
 #[test]

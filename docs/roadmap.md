@@ -624,13 +624,12 @@ Moved forward from 0.8.0 (Kevin, 2026-12-30), for speed from the start, and so
 the `unsafe` code is in use early. 0.1.0 doesn't wait for it. Why, how, and the
 measurements: ADR 0002, "Option C on Linux".
 - [ ] **Linux** (DMA-BUF):
-  - [x] The stage's side: `backstage_share`, and the messages. The editor
-    doesn't use it yet.
-  - [ ] The editor's side, falling back to the ring by itself, also while
-    running. A line in the log says which way frames travel. Off unless a variable
-    turns it on.
-  - [ ] On by default, once Kevin has tried it, with a variable that forces the
-    ring.
+  - [x] The stage's side: `backstage_share`, and the messages.
+  - [x] The editor's side (`backstage_show`), falling back to the ring by
+    itself, also while running. A line in the log says which way frames travel.
+    Off unless `BACKSTAGE_FRAMES=shared`.
+  - [ ] On by default, once Kevin has tried it. `BACKSTAGE_FRAMES=copied`
+    already forces the ring.
   - [ ] Frames at the screen's refresh rate while playing, not 60 a second
     (`FRAME_INTERVAL` in `backstage_stage`): 120 Hz and up.
 - [ ] **Windows** (Direct3D 12), planned on its own.
@@ -638,6 +637,16 @@ measurements: ADR 0002, "Option C on Linux".
   a 4K frame in about 0.6 ms, but it's in: not every Mac is an M5 Max.
 
 #### Loose ends
+- **GTK may find out that it can't read a shared texture only when it paints**
+  (noted 2026-12-30, `frames::texture` in `backstage_tools`). We fall back only when
+  it refuses to make the texture. If two GPUs share a layout in name but not in
+  practice, the stage could stay blank. Not seen; found by reading the code.
+  Done, before sharing is on by default: we know what GTK does then, and if it
+  isn't an error we get, the editor tries one texture before trusting the rest.
+- **`backstage_share` and `backstage_show` are MIT or Apache, but only the editor
+  uses them** (noted 2026-12-30). So are `backstage_edit` and
+  `backstage_protocol`; `backstage_svg` is GPL. Done: Kevin has said which, and if
+  it's the GPL, they're in every list that names the editor crates (ADR 0014).
 - **Shared textures are only tested on AMD and lavapipe** (noted 2026-12-30,
   `backstage_share/src/dmabuf.rs`). Vulkan wants a texture handed over formally to another
   process, which wgpu can't do, and a driver that keeps compression data could

@@ -383,9 +383,12 @@ works on lavapipe, in cage with the pixman renderer, which is what our UI tests 
 - **`backstage_share` makes the textures.** wgpu can't make one to export, so
   it calls Vulkan (`ash`, which wgpu already uses) and gives the image to wgpu.
   It's a crate of its own because it needs wgpu, which `backstage_protocol`
-  can't link: the editor links that. The two `unsafe` calls that give a texture to
-  GTK will need a second crate for the same reason (GTK never links to the
-  stage's side). This replaces the plan above to put both in `backstage_protocol`.
+  can't link: the editor links that. This replaces the plan above to put both
+  halves in `backstage_protocol`.
+- **`backstage_show` gives them to GTK.** It's the editor's half, and a second
+  crate for the same reason: it needs GTK, which the stage never links. Its one
+  `unsafe` block sets the descriptor and builds the texture.
+  It first checks that the descriptor's memory is as big as the stage says.
 - **The stage waits for the GPU** before it says a frame is ready, as it did to
   read it back. So no fences go between the processes.
 - **Four textures a size.** The stage doesn't draw into one until the editor
@@ -396,11 +399,28 @@ works on lavapipe, in cage with the pixman renderer, which is what our UI tests 
   `Shared`, and `Release`.
 - **Falling back:** the stage uses the ring if it can't share, and says why
   in the log. The editor can ask for either at any time. After a failure the
-  stage copies until it's asked to share again.
+  stage copies until it's asked to share again. If a texture's descriptor
+  doesn't arrive, or GTK won't take the texture, the editor asks for copies
+  and carries on, and so does every stage it starts after that.
+- **`BACKSTAGE_FRAMES`** is `shared` or `copied`. Copying is the default until
+  Kevin has tried sharing.
 - **Two GPUs:** the editor offers the texture layouts ("modifiers") that GTK
   reads. If plain rows are the only one both sides have, we take it that
-  they're on different GPUs, and copy. Two GPUs of one model would pass, and
-  that should work, more slowly.
+  they're on different GPUs, and copy. Two GPUs that have a faster layout in
+  common (one model, or some models of one vendor) would pass. That should work,
+  more slowly, but we haven't tried it.
+
+**What it gains** (2026-12-30, the finished editor on the RX 6800, `bounce`
+playing at 60 fps in a hidden KWin; median ms a frame):
+
+| Window | Copied: draw, read, paint | Shared: draw, paint |
+|---|---|---|
+| Default (stage 714x589) | 0.47 + 0.14 + 1.42 = 2.0 | 0.31 + 1.03 = 1.3 |
+| Maximized, 2560x1440 (1675x1129) | 1.37 + 0.96 + 3.40 = 5.7 | 0.39 + 1.42 = 1.8 |
+| Maximized, 4K at 200% (2735x1849) | 3.12 + 4.47 + 8.22 = 15.8 | 0.53 + 1.66 = 2.2 |
+
+"Draw" is the stage's drawing, with reading back when it copies. "Read" is the
+editor's copy out of the ring, and "paint" is GTK's frame.
 
 **Left out on purpose:**
 - **Layouts with compression data** (more than one plane). Vulkan wants an image handed over

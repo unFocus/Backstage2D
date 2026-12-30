@@ -1042,7 +1042,11 @@ impl SimpleComponent for App {
             new_build: None,
             new_build_button: gtk::Button::new(),
             may_close: may_close.clone(),
-            supervisor: Supervisor::new(stage_binary),
+            supervisor: {
+                let mut supervisor = Supervisor::new(stage_binary);
+                supervisor.share_frames(crate::frames::layouts(&gtk::prelude::WidgetExt::display(&root)));
+                supervisor
+            },
             player: Player::new(player_binary),
             builds: GameBuilds::default(),
             publishing: None,
@@ -4931,6 +4935,15 @@ impl App {
         }
     }
 
+    /// Shared textures don't work here: the stage goes on through the ring,
+    /// which draws the frame again.
+    fn copy_frames(&mut self, why: &str) {
+        // Frames already on their way can fail too: say it once.
+        if self.supervisor.stop_sharing() {
+            eprintln!("copying frames: {why}");
+        }
+    }
+
     fn handle_stage_event(&mut self, event: StageEvent, sender: &ComponentSender<Self>) {
         match event {
             StageEvent::Connected { pid, adapter } => {
@@ -4960,14 +4973,13 @@ impl App {
             }
             StageEvent::FrameAvailable => {
                 if let Some(frame) = self.supervisor.take_frame() {
-                    let texture = gdk::MemoryTexture::new(
-                        frame.width as i32,
-                        frame.height as i32,
-                        gdk::MemoryFormat::R8g8b8a8,
-                        &frame.pixels,
-                        frame.stride as usize,
-                    );
-                    self.stage_view.set_frame(texture.upcast());
+                    match crate::frames::texture(frame, &self.stage_view.display()) {
+                        Ok(texture) => self.stage_view.set_frame(texture),
+                        Err(why) => {
+                            self.copy_frames(&why);
+                            return;
+                        }
+                    }
                     self.frames_this_second += 1;
                     if self.playhead.is_playing() {
                         self.show_playhead();
@@ -4976,6 +4988,7 @@ impl App {
                     self.run_smoke_step(step, sender);
                 }
             }
+            StageEvent::CannotShare(why) => self.copy_frames(&why),
             StageEvent::Alive => {}
             StageEvent::Notice(text) => self.status = text,
             StageEvent::Listening(sound) => {

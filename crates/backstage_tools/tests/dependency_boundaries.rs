@@ -123,12 +123,17 @@ fn tools_never_links_gpu_or_vm() {
 }
 
 #[test]
-fn only_the_stage_shares_textures() {
-    // ADR 0002, option C: games draw to their own window.
+fn only_the_editor_shares_textures() {
+    // ADR 0002, option C: the stage makes them and the tools show them. Games
+    // draw to their own window.
     let graph = graph();
-    for root in ["backstage_core", "backstage_render", "backstage_player", "backstage_web", "backstage_tools"]
-    {
-        assert_excludes(graph, root, &["backstage_share"]);
+    for (share, by) in [("backstage_share", "backstage_stage"), ("backstage_show", "backstage_tools")] {
+        assert!(graph.closure(by).contains(share) || !cfg!(target_os = "linux"));
+        for root in graph.workspace.iter().map(|id| graph.names[id].as_str()) {
+            if root != share && root != by {
+                assert_excludes(graph, root, &[share]);
+            }
+        }
     }
 }
 
@@ -252,14 +257,15 @@ fn nothing_depends_on_a_game() {
 
 /// The crates whose own code uses `unsafe`: the protocol crate and the UI
 /// driver to map shared memory, the first also to call Windows for the editor,
-/// and `backstage_share` to call Vulkan.
-const UNSAFE_CRATES: &[&str] = &["backstage_protocol", "backstage_share", "backstage_uidriver"];
+/// `backstage_share` to call Vulkan, and `backstage_show` to call GTK.
+const UNSAFE_CRATES: &[&str] =
+    &["backstage_protocol", "backstage_share", "backstage_show", "backstage_uidriver"];
 
 /// Every other library and binary has the compiler refuse `unsafe`. The
 /// attribute is in the source, not under `[lints]`, which would cover the
 /// integration tests that need `unsafe` too.
 #[test]
-fn only_three_crates_may_use_unsafe() {
+fn only_four_crates_may_use_unsafe() {
     let roots = &graph().roots;
     for name in UNSAFE_CRATES {
         assert!(roots.iter().any(|(n, _)| n == name), "no crate {name}");
@@ -411,6 +417,7 @@ const HOST_ONLY_WORKSPACE_CRATES: &[&str] = &[
     "backstage_protocol",
     "backstage_script",
     "backstage_share",
+    "backstage_show",
     "backstage_stage",
     "backstage_svg",
     "backstage_tools",

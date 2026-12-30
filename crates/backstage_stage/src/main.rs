@@ -1,8 +1,11 @@
 //! Stage process: the editing engine. Renders offscreen with wgpu and streams
-//! frames to the tools process through a shared-memory ring.
+//! frames to the tools process, through a shared-memory ring or in textures
+//! that both open (`target.rs`).
 //!
 //! Started by `backstage_tools` as `backstage_stage --connect <addr>`, with
-//! the link's token in the environment ([`backstage_protocol::link`]). Exits
+//! the link's token in the environment ([`backstage_protocol::link`]). To
+//! share textures it also needs `--share-frames`, with one end of
+//! `backstage_protocol::fds::pair` as its standard input. Exits
 //! when the connection closes, so it never outlives its tools process. The
 //! document arrives with `Load`; the stage is its only writer (see
 //! [`DocumentHost`]). See `docs/adr/0002-stage-process-isolation.md`.
@@ -1339,9 +1342,6 @@ impl Stage {
     /// surface, a document, and a texture that the editor isn't using; it
     /// stays dirty until then.
     fn draw(&mut self) -> Result<()> {
-        if self.target.as_ref().is_some_and(|t| t.free_slot(self.seq + 1).is_none()) {
-            return Ok(());
-        }
         let size = self.target.as_ref().map(Target::size);
         if let (Zoom::Fit, Some(project), Some(size)) = (self.zoom, self.host.project(), size) {
             self.fitted = self.fit_art(project, size);
@@ -1384,6 +1384,7 @@ impl Stage {
         let (Some(t), Some(project), Some(framing)) = (self.target.as_mut(), project, framing) else {
             return Ok(());
         };
+        let Some(slot) = t.free_slot(self.seq + 1) else { return Ok(()) };
         let shown = Shown::now(project, &self.transport);
         let view = framing.view;
         let marker = marker_reach(view, self.scale as f32);
@@ -1482,7 +1483,6 @@ impl Stage {
                 .map(|p| view.inverse().transform_point2(p)),
         };
         self.seq += 1;
-        let slot = t.free_slot(self.seq).context("no texture to draw into")?;
         t.draw(&self.gpu, &mut self.renderer, &frame, slot, self.seq)?;
         let ready = ToTools::FrameReady { generation: t.generation(), slot, seq: self.seq };
         self.dirty = false;

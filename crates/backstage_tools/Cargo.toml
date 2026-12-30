@@ -28,6 +28,10 @@ thiserror.workspace = true
 libc.workspace = true
 rustix.workspace = true
 
+# Shared stage frames.
+[target.'cfg(target_os = "linux")'.dependencies]
+backstage_show.workspace = true
+
 [dev-dependencies]
 backstage_edit = { workspace = true, features = ["test-util"] }
 proptest.workspace = true

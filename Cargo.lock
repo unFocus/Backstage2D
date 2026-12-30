@@ -275,6 +275,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "backstage_show"
+version = "0.1.0"
+dependencies = [
+ "gtk4",
+]
+
+[[package]]
 name = "backstage_stage"
 version = "0.1.0"
 dependencies = [
@@ -314,6 +321,7 @@ dependencies = [
  "backstage_core",
  "backstage_edit",
  "backstage_protocol",
+ "backstage_show",
  "backstage_svg",
  "getrandom 0.4.3",
  "gtk4",
