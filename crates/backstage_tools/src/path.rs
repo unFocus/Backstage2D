@@ -36,6 +36,12 @@ pub fn prune(path: &[CompId], project: &Project) -> Vec<CompId> {
     there.fold(vec![project.home()], |out, comp| enter(&out, comp))
 }
 
+/// The path once the scene in Properties, which showed `was`, shows `now`:
+/// what it shows, if it's the one that was open.
+pub fn reshown(path: &[CompId], was: CompId, now: CompId) -> Option<Vec<CompId>> {
+    (was != now && path.first() == Some(&was)).then(|| vec![now])
+}
+
 /// Whether a scene shows `comp`.
 fn is_scenes(comp: CompId, project: &Project) -> bool {
     project.director.states.values().any(|s| s.comp == comp)
@@ -93,6 +99,14 @@ mod tests {
         assert_eq!(prune(&[TITLE], &project), [STAGE, TITLE]);
         project.compositions.remove(&TITLE);
         assert_eq!(prune(&path, &project), [STAGE]);
+    }
+
+    #[test]
+    fn an_open_scene_stays_open_when_it_shows_something_else() {
+        assert_eq!(reshown(&[TITLE], TITLE, BALL), Some(vec![BALL]));
+        assert_eq!(reshown(&[TITLE, BLINKER], TITLE, BALL), Some(vec![BALL]));
+        assert_eq!(reshown(&[TITLE], TITLE, TITLE), None);
+        assert_eq!(reshown(&[STAGE], TITLE, BALL), None, "another scene is open");
     }
 
     #[test]

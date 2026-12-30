@@ -1890,11 +1890,21 @@ impl App {
     /// clears, every group expands, and the playhead shows its default
     /// animation, paused at 0.
     fn edit_path(&mut self, path: Vec<CompId>) {
-        let Some(copy) = self.document.copy() else { return };
+        if self.change_path(path) {
+            self.inspected = None;
+            self.refresh_panels();
+        }
+    }
+
+    /// [`edit_path`](Self::edit_path), but Properties goes on showing what was
+    /// picked in the Library, and the panels aren't told. `false` if it's
+    /// edited already.
+    fn change_path(&mut self, path: Vec<CompId>) -> bool {
+        let Some(copy) = self.document.copy() else { return false };
         let project = copy.document().project();
         let path = path::prune(&path, project);
         if path == self.path {
-            return;
+            return false;
         }
         let comp = *path.last().expect("prune keeps the root");
         let mut playhead = Playhead::new(pick_animation(project, comp, None));
@@ -1903,13 +1913,18 @@ impl App {
         self.path = path;
         self.selection.clear();
         self.picked_keys.clear();
-        self.inspected = None;
         self.expand_all();
         // After the transport, so the framing that answers the fit is of
         // the new composition.
         self.send_transport();
         self.zoom_fit();
-        self.refresh_panels();
+        true
+    }
+
+    /// The composition of the scene Properties shows.
+    fn inspected_scenes(&self) -> Option<CompId> {
+        let Some(library::Item::Scene(id)) = &self.inspected else { return None };
+        Some(self.document.copy()?.document().project().director.states.get(id)?.comp)
     }
 
     /// Rebuilds the breadcrumb's buttons. Hidden at the root.
@@ -1997,7 +2012,8 @@ impl App {
         // An undo could remove the edited composition: go back out.
         let path = path::prune(&self.path, project);
         if path != self.path {
-            return self.edit_path(path);
+            self.change_path(path);
+            return self.refresh_panels();
         }
         let comp = *path.last().expect("prune keeps the root");
         let exists = |id: &NodeId| project.compositions.get(&comp).is_some_and(|c| c.nodes.contains_key(id));
@@ -4792,6 +4808,7 @@ impl App {
                 let tracks = tracks.map(<[_]>::to_vec);
                 let command = copy.document().command(&entry);
                 let renamed = command.and_then(|c| renamed(copy.document().project(), c));
+                let was = self.inspected_scenes();
                 match self.document.committed(seq, &entry) {
                     Ok(false) => {} // for the document before an Open
                     Ok(true) => {
@@ -4818,6 +4835,10 @@ impl App {
                         }
                         if let Some((name, to)) = renamed {
                             self.follow_rename(name, to);
+                        }
+                        let now = self.inspected_scenes();
+                        if let Some(path) = was.zip(now).and_then(|(w, n)| path::reshown(&self.path, w, n)) {
+                            self.change_path(path);
                         }
                         self.refresh_panels();
                         if self.pending_words.take_if(|pending| request == Some(*pending)).is_some() {

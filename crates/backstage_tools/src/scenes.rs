@@ -45,6 +45,8 @@ pub struct Way {
     pub transition: Transition,
     /// How many there are just like it, itself included.
     pub copies: usize,
+    /// How many there are in all.
+    pub count: usize,
 }
 
 fn copies(all: &[Transition], of: &Transition) -> usize {
@@ -76,7 +78,12 @@ impl SceneView {
         let director = &project.director;
         let scene = director.states.get(&id)?;
         let all = &director.transitions;
-        let way = |at: usize| Way { at, transition: all[at].clone(), copies: copies(all, &all[at]) };
+        let way = |at: usize| Way {
+            at,
+            transition: all[at].clone(),
+            copies: copies(all, &all[at]),
+            count: all.len(),
+        };
         Some(Self {
             id,
             name: scene.name.clone(),
@@ -231,11 +238,13 @@ fn rename_its_composition(project: &Project, scene: &Scene, name: &str) -> Optio
 /// Where the transition shown as `way` is now: it, or one changed since at
 /// its place. `None` once it's gone.
 fn place(all: &[Transition], way: &Way) -> Option<usize> {
-    if all.get(way.at) == Some(&way.transition) {
-        return Some(way.at);
-    }
     if copies(all, &way.transition) == way.copies {
-        return all.iter().position(|t| *t == way.transition);
+        let there = all.get(way.at) == Some(&way.transition);
+        return if there { Some(way.at) } else { all.iter().position(|t| *t == way.transition) };
+    }
+    // One of them was removed, so another is at its place.
+    if all.len() != way.count {
+        return None;
     }
     // Changed since: still the one from the same scene.
     all.get(way.at).filter(|t| t.from == way.transition.from).map(|_| way.at)
@@ -750,6 +759,21 @@ mod tests {
         let mut gone = p.clone();
         gone.director.transitions.truncate(2);
         assert_eq!(scene_edit(&gone, OVER, SceneEdit::Way(second.clone(), WayEdit::Remove)), Ok(None));
+    }
+
+    #[test]
+    fn a_transition_removed_twice_takes_no_other_with_it() {
+        let p = edited(&three(), OVER, SceneEdit::Add);
+        let alike = edited(&p, OVER, SceneEdit::Add);
+        let last = SceneView::build(&alike, OVER).unwrap().ways[1].clone();
+        let other = edited(&alike, OVER, SceneEdit::Way(last, WayEdit::On(On::Event)));
+        for p in [alike, other] {
+            let [first, second] = &SceneView::build(&p, OVER).unwrap().ways[..] else { panic!() };
+            let remove = SceneEdit::Way(first.clone(), WayEdit::Remove);
+            let q = edited(&p, OVER, remove.clone());
+            assert_eq!(ways(&q, OVER), std::slice::from_ref(&second.transition));
+            assert_eq!(scene_edit(&q, OVER, remove), Ok(None));
+        }
     }
 
     #[test]
