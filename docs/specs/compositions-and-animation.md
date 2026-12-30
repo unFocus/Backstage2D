@@ -49,7 +49,7 @@ scrubbing, seeking, rewinding, and replays come free.
 | CA-24 | **Numbers, colours, and times blend** by weight. With total weight `W ≥ 1`, the weighted average; with `W < 1`, `rest·(1−W) + Σ wᵢvᵢ`. So a crossfade is exactly `(1−f)·A + f·B`, and a property only A animates eases back to rest as B takes over. | Built | `crossfade_endpoints_are_exact`, `partial_weight_falls_back_to_rest`, `over_unity_weights_normalize` |
 | CA-25 | **Rotation and skew** blend along the shortest arc (350° and 10° meet at 0°). | Built | `angles_take_the_shortest_arc` |
 | CA-26 | **Discrete** properties (visibility, blend mode, a flipbook's drawing) come from the strongest layer; a later layer wins a tie. | Built | `discrete_takes_the_strongest_later_wins_ties` |
-| CA-27 | Blend spaces, additive layers, and eased fades. | Planned (with M8's state machines) | — |
+| CA-27 | Blend spaces, additive layers, and eased fades. | Planned (0.5.0, with state machines) | — |
 
 ### Evaluation
 | ID | Requirement | Status | Verifies |
@@ -94,5 +94,5 @@ scrubbing, seeking, rewinding, and replays come free.
   scene, and time.
 - [ADR 0008](../adr/0008-game-runtime.md): compositions as templates; the
   world and controllers.
-- Roadmap: M1 (the model and `evaluate`); M8 (state machines, blend
-  spaces).
+- Roadmap: M1 (the model and `evaluate`); 0.5.0 (state machines,
+  blend spaces).

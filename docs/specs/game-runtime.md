@@ -24,7 +24,7 @@ never references.
 | GR-3 | The world serializes to RON, and round-trips, so a world (with its clocks, director, overrides, and camera) can be saved and compared. | Built | World and step tests (RON round trips) |
 | GR-4 | `evaluate` tolerates a partial or stale world: an instance node with nothing bound plays its defaults, so the editor's root-only world needs no syncing after edits. | Built | `empty_root_only_and_loaded_worlds_draw_alike` |
 | GR-5 | `evaluate` over about 1,500 instances takes well under a frame (0.38 ms median on the Ryzen 7 5700X). | Built | `cargo run --release -p backstage_core --example world_bench -- 500` |
-| GR-6 | Game code spawns and destroys instances freely, without hitching (preallocated slots). | Planned (M7) | — |
+| GR-6 | Game code spawns and destroys instances freely, without hitching (preallocated slots). | Planned (0.2.0) | — |
 
 ### Clocks
 | ID | Requirement | Status | Verifies |
@@ -35,7 +35,7 @@ never references.
 | GR-13 | Clips, mixer layers, and fades run on their instance's own time, never global time. | Built | `a_crossfade_on_a_slowed_instance_takes_longer_in_real_time` |
 | GR-14 | Clocks can be **ramped** linearly (landing exactly on the target), **paused** and resumed (at the old rate), and **held by a hit-stop** for a duration of their parent's time; a second hit-stop extends to the later end. Paused or held clocks stop everything on them while siblings run on. | Built | `a_ramp_is_monotonic_and_lands_exactly_on_its_target`, `a_hit_stop_holds_for_its_duration_of_parent_time`, `a_new_hit_stop_extends_to_the_later_end` |
 | GR-15 | Game code moves things on a clock by that clock's **last advance** (`cx.clock_dt`), which is zero while it's paused or held, so code motion slows and stops with the clock. A change made in a tick shows from the next tick. | Built | Game tests (`clock_dt`); the brick breaker's hit-stop tests |
-| GR-16 | Editing clocks in the editor (declaring them, choosing an instance's clock) and a preview with rate controls. | Planned (Later) | — |
+| GR-16 | Editing clocks in the editor (declaring them, choosing an instance's clock) and a preview with rate controls. | Planned (0.1.0; the preview with rate controls is Later) | — |
 | GR-17 | **Rates and times have ends, and time never runs backwards.** A rate is at most 4,294,967,295; a larger one in a file is refused, and `Rate::new` returns `None`. A time is a signed 64-bit count of flicks (about 414 years); one past that in a file is refused, and arithmetic stops at the end instead of wrapping. A clock or instance that gets there stops, and so does what runs on it. | Built | `rates_have_a_largest_value`, `the_end_of_time_stops_children_too`, `scaled_time_never_runs_backwards`, `arithmetic_stops_at_the_ends`, `any_number_parses_or_is_refused` |
 
 ### The fixed tick
@@ -54,7 +54,7 @@ never references.
 | GR-31 | Keys are **physical**, by W3C code (WASD stays put on any layout); pointer buttons are primary, secondary, and middle; one-finger touch acts as the pointer. | Built | `every_key_name_reads_back`; player tests |
 | GR-32 | The project names **actions** bound to keys and buttons; an action is held when any binding is, and an undefined one is never held. | Built | `actions_listen_to_any_of_their_bindings` |
 | GR-33 | Clicks land where things are drawn, letterboxing included. | Built | Player tests (window pixels onto the stage) |
-| GR-34 | Gamepads. | Planned | — |
+| GR-34 | Gamepads. | Planned (0.2.0) | — |
 
 ### Scenes and the director
 | ID | Requirement | Status | Verifies |
@@ -63,8 +63,8 @@ never references.
 | GR-41 | At most one scene change per tick; the first matching transition wins; an action fires on its press only; `After` fires on the exact tick; each event counts once. | Built | `at_most_one_scene_change_per_tick`, `an_action_changes_scene_on_its_press_only`, `after_fires_on_the_exact_tick`, `events_fire_once` |
 | GR-42 | A scene change replaces the tree (old handles read as gone, the new root starts at zero) while the clocks run on; game code's own state carries over. | Built | `a_scene_change_replaces_the_tree_and_the_clocks_run_on` |
 | GR-43 | Format 1 projects and movies (a root composition) load as one scene. | Built | `samples/compat/`; format tests |
-| GR-44 | A director panel in the editor (scenes are authored in files or code until then). | Planned (M8's editor facets) | — |
-| GR-45 | Persistent world state and saves across scenes. | Planned (M9) | — |
+| GR-44 | A director panel in the editor (scenes are authored in files or code until then). | Planned (0.5.0) | — |
+| GR-45 | Persistent world state and saves across scenes. | Planned (0.7.0) | — |
 
 ### Game code and the engine API
 | ID | Requirement | Status | Verifies |
@@ -75,22 +75,22 @@ never references.
 | GR-53 | Game code shows another string in a text node (`set_text`), an override that beats the node's own text. | Built | Text tests |
 | GR-54 | A `go_to` from game code takes effect at once, with `scene_started` on the next tick; an event code raises reaches the director the next tick. | Built | Game tests |
 | GR-55 | A game is one binary: a library with its code and project, plus `main` calling `backstage_player::run_project` (`run_web` on the web). Movies without code run `NoGame`. | Built | `games/brick_breaker` |
-| GR-56 | Game code is Rust. Our template games keep to the value-semantics subset, checked by a lint in their tests; people's projects are regular Rust, with no subset imposed. An interpreter with hot reload is undecided. | Partial: the early lint (`backstage_script::subset`); the checker and interpreter are the language track | `tests/subset.rs` |
-| GR-57 | Timers and a seeded random generator in the engine. | Planned (M7) | — |
+| GR-56 | Game code is Rust. Our template games keep to the value-semantics subset, checked by a lint in their tests; people's projects are regular Rust, with no subset imposed. There is no interpreter before 1.0. | Partial: the early lint (`backstage_script::subset`); a fuller checker is Later | `tests/subset.rs` |
+| GR-57 | Timers and a seeded random generator in the engine. | Planned (0.2.0) | — |
 
 ### Collision
 | ID | Requirement | Status | Verifies |
 |---|---|---|---|
 | GR-60 | Collision queries are plain values (boxes, circles): overlaps (strict, so touching isn't overlapping), contacts with a push-out, and **swept** tests, so no speed or clock rate tunnels. | Built | `collide` tests and proptests |
 | GR-61 | Queries are bit-for-bit deterministic: only `+ - * /` and `sqrt`, fixed tie orders. | Built | `collide` proptests (same sweep, same bits) |
-| GR-62 | Authored colliders, tiles, and a kinematic character controller. | Planned (M8) | — |
+| GR-62 | Authored colliders, tiles, and a kinematic character controller. | Planned (0.6.0) | — |
 
 ### The camera
 | ID | Requirement | Status | Verifies |
 |---|---|---|---|
 | GR-70 | The **camera** is world state: a position game code sets, applied by `evaluate` to everything drawn and every light; interpolated between ticks; `snap_camera` cuts. | Built | `the_camera_moves_everything_drawn_and_every_light` |
 | GR-71 | A **shake** jitters the view, falling linearly to zero, deterministic from the tick count. On real time it runs through any hit-stop; on a clock it holds and slows with it. A new shake replaces the running one only if stronger. | Built | `a_shake_fades_to_nothing_over_its_duration`, `the_same_tick_shakes_the_same_way`, `the_stronger_shake_wins`, `a_held_clock_holds_the_shake` |
-| GR-72 | A camera that follows, with bounds, zoom, and per-scene cameras. | Planned (M8) | — |
+| GR-72 | A camera that follows, with bounds, zoom, and per-scene cameras. | Planned (0.6.0) | — |
 
 ### Replays
 | ID | Requirement | Status | Verifies |
@@ -134,4 +134,4 @@ never references.
   game code.
 - [Compositions and animation](compositions-and-animation.md): what
   `evaluate` does with the world.
-- Roadmap: M6 (done), M7, M8, M9, the language track.
+- Roadmap: M6 (done); 0.1.0 (clocks), 0.2.0, 0.5.0, 0.6.0, and 0.7.0.

@@ -61,9 +61,9 @@ how edits flow between them.
 
 **Still to come:** the rest of the look editor and drawing tools
 ([drawing spec](specs/drawing-and-relief-editing.md)); spawning, timers,
-and seeded RNG (M7); bitmaps, render policies, state machines, and editor
-facets (M8 on); and the subset checker, and perhaps an
-interpreter, on the language track ([ADR 0009](adr/0009-game-code.md)). See the [roadmap](roadmap.md).
+and seeded RNG (0.2.0); bitmaps and render policies (0.4.0); and state
+machines and editor facets (0.5.0). See [releases](releases.md) and the
+[roadmap](roadmap.md).
 
 **Where state lives** ([ADR 0005](adr/0005-edit-state.md)):
 - **The document:** commits ordered by the stage, saved by the editor.

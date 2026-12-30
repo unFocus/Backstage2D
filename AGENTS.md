@@ -2,7 +2,8 @@
 
 A mostly-2D game engine with a Flash-inspired editor, in Rust (it started
 as a Flash Pro–style animation tool; see `docs/vision.md`). Read
-`docs/roadmap.md` for where things stand, `docs/specs/` for what a
+`docs/roadmap.md` for where things stand, `docs/releases.md` for what each
+release up to 1.0.0 claims and proves, `docs/specs/` for what a
 capability should do, and the ADRs in `docs/adr/` before
 changing anything architectural.
 `docs/README.md` sums up each ADR in a few lines; start there to find the
@@ -202,10 +203,11 @@ their roles, pure models, and how they submit edits.
   - Update `docs/testing.md` and `docs/dev-setup.md` when tests or setup
     change.
 - **Never leave a follow-up only in chat.** A gap, shortcut, or
-  "small follow-up" you notice but don't fix now goes under "Loose ends"
-  in `docs/roadmap.md` in the same commit, saying where it is and what
-  done looks like. Delete the entry in the commit that fixes it. Mention
-  it to the user too, but the roadmap is the record.
+  "small follow-up" you notice but don't fix now goes in
+  `docs/roadmap.md` in the same commit, under the "Loose ends" of the release
+  that should fix it (or "Later"), saying where it is and what done looks
+  like. Delete the entry in the commit that fixes it. Mention it to the user
+  too, but the roadmap is the record.
   Steps of the verification plan stay in `docs/verification.md`.
 - **Every change reaches `main` through a pull request**, small fixes and
   docs included. Branch from an up-to-date `main`, and keep each PR to one

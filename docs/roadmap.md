@@ -391,359 +391,7 @@ map under warm and cool lights; see
       costs a life. A clear stops them all. Replays re-recorded, and a new
       golden frame (`clear_multi`).
 
-## Next
-
-### Loose ends
-Small gaps and follow-ups found while working on something else, so they
-aren't lost in a conversation. Each says where it is and what done looks
-like; the commit that fixes one deletes it. Bigger deferred work goes under
-its milestone or "Later".
-
-- **A game stays on the engine version it was started with** (noted
-  2026-12-28; `backstage_tools/src/starter.rs`): Add Game Code pins the
-  editor's engine in the project's `Cargo.toml`, and a newer editor doesn't
-  notice an older pin. Its movies may then be too new for the game to read.
-  Done: Play says when the two differ and offers to update the pin.
-- **A published game carries its fonts' licences only inside the font files**
-  (noted 2026-12-29; `game_publish.rs`, `web_publish.rs`): saving puts the
-  default font's OFL beside it in the project, but publishing copies no
-  licence, and the one in the font's own data is packed in the movie, where a
-  player can't easily read it. Done: the published folder has the licences of
-  the fonts it carries.
-- **A damaged Vorbis file can stop the web player** (noted 2026-12-27; `ogg` in
-  `backstage_audio/src/decode.rs`): Symphonia 0.6.1 panics on some damaged
-  files (`lookup1_values` in both its Ogg and Vorbis crates,
-  `synthesize_codewords`, and `render_line`; the files are in
-  `backstage_audio/tests/fixtures/fuzz/`). `decode_within` catches it, but
-  `wasm32` can't catch a panic. All are reported upstream. On 2026-12-27
-  Symphonia's `main` had fixed `synthesize_codewords`
-  ([#589](https://github.com/pdeljanov/Symphonia/pull/589)); `lookup1_values`
-  ([#622](https://github.com/pdeljanov/Symphonia/issues/622)) and `render_line`
-  ([#658](https://github.com/pdeljanov/Symphonia/issues/658)) had fixes
-  proposed. Don't use AI to write to them: their guidelines rule it out. Done: a
-  release we use has all three; then `CAUGHT` in
-  `fuzz/fuzz_targets/sound.rs` goes.
-- **A small SVG can still take gigabytes through markers or `use`** (noted
-  2026-12-27; `import` in `backstage_svg/src/lib.rs`): usvg copies a marker's
-  content to every vertex it's drawn at, so 60 KB (1,000 shapes, 16,000
-  vertices) took over 3 GB, and 941 bytes of `use` elements that double took
-  860 MB (usvg stops at a million nodes). Only the editor imports SVG. Done: the
-  expanded size is estimated first, and a file past a limit is refused.
-- **A project's assets must fit in one message to the stage** (noted
-  2026-12-29; `ToStage::Load`, and `Supervisor::send`, which drops the
-  error). Importing refuses what would pass `MAX_ASSET_BYTES` (48 MiB), but
-  a project opened with more, from game code or put together by hand, gets a
-  stage that never loads. Done: assets travel in as many messages as they
-  need, with no limit of their own, and a message that can't be sent is
-  reported.
-- **Two quick edits to a light can lose the first** (noted 2026-12-29 by
-  reading, not yet seen; `PropertiesMsg::LightEdited` in `properties.rs`):
-  each sends the whole light as the panel last showed it, so one made before
-  the stage answers another carries the old value of its field. Materials
-  and lighting look the same. Done: they send only the field that changed,
-  as a text's do (`text_edit`), and it's applied to what's committed.
-- **What's being typed isn't saved** (noted 2026-12-29; `App::save` and
-  `check_unsaved`): a name, number, or text's words commit when their field
-  is left, so Ctrl+S with the cursor still there saves the old value, and
-  closing the window then doesn't ask. Done: saving, closing, playing, and
-  publishing commit the field first, and wait for the stage's answer.
-- **Playing a hostile movie isn't fuzzed** (noted 2026-12-27, `fuzz/`): the
-  targets stop once a file has loaded. Bitmaps and fonts, which the renderer
-  decodes, and `step` and `evaluate` over a strange but valid project, aren't
-  covered. Done: a target for each, or a reason here not to.
-- **The right-click menu opens only by the secondary button** (noted
-  2026-12-25, `context_menu.rs` and the stage's gestures in `app.rs`).
-  Done: the Menu key and Shift+F10 open it for the selection, a long press
-  opens it on a touchscreen, and so does Ctrl+click on macOS.
-- **A save cut off after adding a composition can leave a folder that
-  doesn't open** (noted 2026-12-27; `save_with_prefs` in
-  `backstage_core/src/io.rs`): compositions are written before
-  `project.ron`, one file at a time, so one may already place a new
-  composition that the old `project.ron` doesn't list. Done: a save that
-  fails anywhere leaves the folder opening as it was, or as it's become.
-- **The editor allocates a new buffer for every stage frame** (noted
-  2026-12-27; `FrameRing::read` in `backstage_protocol`, called from
-  `backstage_tools/src/supervisor.rs`): at 4K that's 33 MB, and its page
-  faults cost 1 to 2 ms a frame on x86 (ADR 0002, "Faster frame copies").
-  Done: buffers are reused once GTK lets go of them, or zero-copy frames
-  have replaced the ring.
-- **No key opens a composition from the Library** (noted 2026-12-27,
-  `library.rs`): only a double-click or the right-click menu does, since
-  Enter plays the timeline. Done: a key opens the selected one.
-- **The playhead can't sit at the end of a looping animation** (noted
-  2026-12-26; `Playhead::local` in `backstage_tools/src/timeline.rs`): it
-  wraps to 0 there, as playback does, so ◆, the fields in Properties, and
-  drags on the stage can't reach a key at the very end. The timeline can
-  still move, ease, and delete it. Done: scrubbing to the end shows and
-  edits the end, in the editor and on the stage alike.
-- **Nothing takes the playhead to a key** (noted 2026-12-26, `timeline.rs`
-  in `backstage_tools`): it lands on a key off the time grid only by chance,
-  and ◆ then adds one beside it. Done: commands for the previous and next
-  key.
-- **Quick presses of a number's + and − don't all count** (noted 2026-12-26,
-  the fields in `backstage_tools/src/properties.rs`): in a headless session,
-  14 presses 250 ms apart changed Scale X by 3 to 5 steps, before and after
-  Properties learned to key; at 600 ms all count. The cause isn't known; the
-  field being shown again when each edit is committed is a suspect. Done:
-  every press counts.
-- **Markers can't be edited** (noted 2026-12-26, `timeline.rs` in
-  `backstage_tools`): the timeline doesn't show an animation's markers, though
-  one can stop it being made shorter. Done: markers are shown, added, named,
-  moved, and removed there.
-- **An animation's end can't be dragged** (noted 2026-12-26, the ruler in
-  `backstage_tools/src/timeline.rs`): its duration is typed in the menu. Done:
-  dragging the end on the ruler sets it, with the same limit.
-- **`thousands_of_nodes_are_grouped_at_once` can take over its 3 s** (noted
-  2026-12-26, `arrange/group.rs` in `backstage_edit`): it took 3.3 to 4.5 s on
-  the dev host, on `main` too. Done: grouping is faster, or the test measures
-  something that doesn't depend on the machine's speed that day.
-- **Custom ease curves can't be made in the editor** (noted 2026-12-26,
-  `keys.rs` in `backstage_tools`): the menus set hold, linear, and the three
-  presets; a cubic Bézier in the file is kept and played. Done: a curve
-  editor for the picked keys.
-- **Two ways to lose an asset's bytes or a save aren't tested** (noted
-  2026-12-26; `WorkingCopy::save_to` and `restore` in
-  `backstage_tools/src/working_copy.rs`). `tests/crash.rs` crashes the editor
-  before or after a save, never partway through one. And unsaved edits kept
-  for one document read its opened assets from the project folder, where a
-  later session may have replaced them. Done: the test does both, and restore
-  either finds the right bytes or says they changed.
-- **Four source files are too long to find things in** (noted 2026-12-24):
-  `app.rs` and `properties.rs` in `backstage_tools/src/` (about 3,000 lines
-  each), `backstage_player/src/lib.rs`, and `backstage_stage/src/main.rs`
-  (about 1,500 each). They need modules, not crates. Done, one file per PR
-  and with no behaviour change: `app.rs` split by message area;
-  `properties.rs` into material, lighting, relief, and paint sections with
-  their pure models apart from the GTK; the player into arguments, input,
-  sound, web, and the app; the stage's gestures and drags out of its main
-  loop.
-- **A paste in another composition can land out of view** (noted
-  2026-12-25; `paste_nodes` in `backstage_edit/src/arrange.rs`): it keeps its
-  coordinates, but a composition's art often sits round its origin and the
-  stage's doesn't, so a ball from the stage's middle lands far from the
-  Blinker's eye. It's selected, but not seen. Done: a paste that would be
-  outside the view goes to its middle.
-- **A new group's pivot ignores the size of text, bitmaps, and instances**
-  (noted 2026-12-25; `bounds` in `backstage_edit/src/arrange/group.rs`): that
-  crate can measure only paths, so the others count as their pivot points,
-  and a group of them may turn about a point off its middle. Done: the pivot
-  is the middle of the box the stage draws around the group.
-- **Pasting between projects** (noted 2026-12-25): the clipboard
-  (`backstage_tools/src/arrange.rs`) empties when another project opens. Done:
-  what the nodes use (materials, assets, compositions) comes with them.
-- **Flaky `recovery::tests::resume_refuses_a_directory_in_use`**
-  (`backstage_tools/src/recovery.rs`; failed once in `scripts/check.sh` on
-  2026-12-11, then passed five reruns): after `drop(live)`, `resume` still
-  found the directory "in use", so the `flock` (then on `log.ron`, now on
-  its `lock` file) outlived the drop. Likeliest
-  cause: another test thread in the same binary spawned a process
-  (`supervisor::tests::pid_alive_checks_process_existence` runs `true`)
-  while the log was open. Until `exec`, the child holds a copy of every
-  descriptor, `O_CLOEXEC` ones included, and an `flock` belongs to the
-  open file, so it outlives our `drop`. That test is gone (2026-12-11, with
-  `pid_alive`), and the tools library's tests no longer start processes.
-  Done: no recurrence for a few weeks of `scripts/check.sh` runs, or, if
-  it comes back, `resume` retried briefly.
-- **Flaky `runtime::tests::files_of_owners_that_are_gone_are_swept`**
-  (`backstage_protocol/src/runtime.rs`; failed once in `scripts/check.sh`
-  on 2026-12-14, then passed six reruns): after `drop(alive)`, the second
-  `sweep_in` still found `owner-42.lock` held, so it kept `owner-42.lock`
-  and `stage-42-1.frames`. It looks like the recovery flake above (an
-  `flock` outliving its `drop`), but nothing in the protocol crate's test
-  binary starts a process, so the cause isn't known. Done: the cause found
-  and fixed, or no recurrence for a few weeks of runs.
-- **Windows dark mode is read once, through `reg.exe`**
-  (`appearance::follow_system`, the `cfg(windows)` one): it runs `reg query`
-  and parses its text at startup, while Linux follows the portal's changes
-  live. Done: the value is read directly with `windows-sys`'s registry
-  functions (already in `Cargo.lock`; no subprocess, no text parsing), and a
-  registry change notification on the key restyles a running editor when
-  Windows switches between light and dark.
-- **Nothing checks the Windows bundle on a clean machine**
-  (`scripts/bundle-windows.ps1`): it copies only the GTK DLLs its own PE
-  import reader finds, so a parsing gap shows up only as a missing DLL on
-  someone else's machine. Done: Windows CI builds the bundle and starts the
-  editor from it with GTK's folder off `PATH` (a smoke mode that exits on
-  its own), or the script copies every DLL in GTK's `bin` and the reader
-  goes.
-- **Ctrl+Z with nothing to undo is sent anyway** (`AppMsg::Undo` and
-  `AppMsg::Redo` in `backstage_tools/src/app.rs`): the stage rejects it and
-  the status line says "Edit rejected: nothing to undo", although the
-  buttons are disabled. Easier to hit now that view toggles aren't
-  undoable. Done: the editor sends neither when the document can't
-  (`Document::can_undo`, and its redo counterpart), with a test.
-- **Old game builds are never cleaned up** (noted 2026-12-28; `target_dir` in
-  `backstage_tools/src/game_build.rs`): each project with code gets a build
-  folder in the cache (about 2 GB for the brick breaker), which stays when
-  the project is moved or deleted. Done: the editor removes folders whose
-  project is gone or that haven't been built in for a while.
-- **Ctrl+C in the editor's terminal leaves a running game or build behind**
-  (noted 2026-12-28; `backstage_tools/src/process_tree.rs`): each has a
-  process group of its own, so that all of it can be stopped, and the
-  terminal's Ctrl+C reaches only the editor's. Quitting the editor any other
-  way stops them. Done: the editor stops them on SIGINT and SIGTERM too.
-- **A published game leaves out shared libraries its crates build** (noted
-  2026-12-28; `Destination::write` in `backstage_tools/src/game_publish.rs`):
-  Play finds them in the build folder (`BuiltGame::libraries`), but Publish
-  copies only the program, so a game with a crate that bundles an SDK, say,
-  won't start elsewhere. Crates that link statically, which is most, are
-  fine. Done: the libraries the program needs go in the folder, and it finds
-  them there.
-- **A game published on a recent Linux won't start on an older one** (noted
-  2026-12-28; documented in `games/starter/guide.md` and PB-14): it needs a
-  glibc as new as its author's (2.44 from Fedora 45; Debian 13 has 2.41).
-  Decided 2026-12-29: build against an older glibc. Publish builds with the
-  author's own cargo and linker, so an older image in our CI doesn't cover it.
-  The Flatpak's runtime is no older (glibc 2.42 or 2.44), so building inside it
-  isn't enough: the Flatpak includes the linker and the older libraries
-  (decided 2026-12-29). To settle then: which linker (try Zig's first, which
-  can target a glibc version, untried so far), where the older libasound to
-  link with comes from, and which version. Done: a game published
-  on Fedora starts on the oldest distribution we name.
-  (Windows' counterpart, the Visual C++ runtime, is left to game makers'
-  installers and only documented, decided 2026-12-29: Publish neither ships
-  it nor links it in.)
-- **Nobody has published a game by hand on Windows or macOS** (noted
-  2026-12-29): CI builds and tests the code there, but opens no window. Done:
-  `samples/brick_breaker.bs2d` is copied, published, and played on a Windows
-  laptop and the Mac, and on Windows the message box is seen once (run the
-  game without its `game.bs2m`).
-- **A published game that panics closes without a word on Windows** (noted
-  2026-12-28; `show_without_console` in `backstage_player/src/lib.rs`): the
-  message box is for errors the player returns, and a panic, in game code
-  say, still goes to a stderr nobody sees. Done: it's shown too.
-- **A published game contains its author's folder names** (noted 2026-12-28;
-  `games/starter/src/main.rs`): `env!("CARGO_MANIFEST_DIR")` puts the
-  project's full path, which often has the user's name, in the program, and
-  the compiler adds source paths for panic messages. Done: neither is in a
-  program that Publish made.
-- **On macOS a published game is a plain program** (noted 2026-12-28): Finder
-  opens it in Terminal, and without a signature Gatekeeper blocks a
-  downloaded one. Done: Publish makes an `.app` there, with an icon, and the
-  docs say what signing it takes.
-- **A game's first build can use the wrong Rust when cargo started the editor**
-  (noted 2026-12-29; `use_the_projects_toolchain` in
-  `backstage_tools/src/game_build.rs`): with `RUSTUP_TOOLCHAIN` removed and
-  cargo run directly, rustup picks `rustc` by the folder of the crate being
-  compiled, and `hound`'s names Rust 1.40, which can't build it.
-  `the_starter_builds` fails that way when `hound` isn't compiled yet. An editor
-  started any other way is fine. Done: the project's own choice of toolchain is
-  used for every crate.
-- **The Mac app reads Homebrew's translations of GTK** (noted 2026-12-29;
-  `scripts/bundle-macos.sh`): GTK's folder for them is built in, with no
-  setting, so on a Mac that has Homebrew's GTK its `gtk40.mo` is read. It's only
-  text, and without Homebrew GTK's own words are in English. Done: the app brings
-  the translations, and uses them.
-- **The editor's fields smoke test fails on a busy machine** (noted
-  2026-12-29; `SmokeCheckField` in `backstage_tools/src/app.rs`): it checks
-  each input after a fixed wait, and failed once in CI while another test was
-  compiling. Done: it waits for the edit it expects, up to a limit.
-- **An imported file nothing uses can't be removed** (noted 2026-12-27,
-  `backstage_tools/src/imports.rs`): deleting an imported composition leaves
-  its SVG in Imports as "unused". Done: Delete there removes a file nothing
-  uses, as one undoable entry (`RemoveAsset` exists).
-- **Imports can't re-import or replace a file**
-  (`backstage_tools/src/imports.rs`): rows are listed only. Done: a
-  changed SVG can be re-imported into its composition, and any file
-  replaced with new bytes under a new asset ID (ADR 0004: an ID always
-  names the same bytes), with the editor-panels spec's open question on
-  edited compositions settled first.
-- **Flipbooks have no material picker** (`MaterialSlot::build` in
-  `properties.rs`): shapes and text get one; a flipbook's drawings can name
-  materials in RON but not in the editor. Done: a flipbook's picker sets
-  every drawing's paths (or the shown drawing's, decided then), with tests.
-- **A light's rings can't be dragged** (`backstage_stage/src/main.rs`,
-  DE-40): radius and height are set by the placing drag or in Properties.
-  Done: dragging a selected light's ring sets its radius (and the dashed
-  one its height), as one committed entry, with a stage protocol test.
-- **Relief looks soft zoomed far in** (`TEXELS_PER_UNIT` in
-  `backstage_render/src/relief.rs`): relief is baked at 2 texels a stage
-  unit whatever the zoom, so at 1000% its edges blur over several pixels
-  while the art stays sharp. Done: a zoomed-in stage bakes what it shows
-  finer, without a hitch while zooming (with DE-26's coarser bake while
-  dragging), or the softness is accepted as what the game shows.
-- **An import's origin is the file's corner** (`backstage_svg`,
-  `backstage_tools/src/import.rs`): the composition's (0, 0) is the SVG's
-  top left, so a piece turns and scales about its corner, where the game's
-  art is centred. Moving every node by hand is the only way round it. Done:
-  an imported composition's origin can be put at its art's middle, at
-  import or after, as one undoable entry.
-- **The breadcrumb can't be read over a dark stage**
-  (`crumbs` in `backstage_tools/src/app.rs`, and its CSS): "Stage ›" is
-  dark text with nothing behind it. Done: it has a backing, as the status
-  line has, seen in a headless session over dark and light stages.
-- **Help menu is a stub** (`help_menu_sections` in
-  `backstage_tools/src/app.rs`): `app.help` is unregistered, so Help →
-  Backstage2D Help is always disabled, and there's no `app.about`
-  (ADR 0001's parity note; `app.preferences` is wired). Done: each opens
-  something real on every platform, or the item is gone.
-- **A line of many contours carves into as many relief layers**
-  (`grooves` in `backstage_edit/src/outline.rs`, DE-21): an inscription
-  drawn as one path gets a layer a stroke, and Properties edits their widths
-  and amounts one at a time. Done: the layers along one path can be edited
-  together, each change one entry, with tests.
-- **Lines in a shape aren't cut with it** (`reshaped` in
-  `backstage_edit/src/combine.rs`, DE-3): a carved scroll's stroke still
-  crosses a hole cut through its body. Done: open contours are cut where they
-  cross the hole, their grooves with them, with tests.
-- **A shape cut in two stays one node** (`combine_shapes` in
-  `backstage_edit/src/combine.rs`, DE-3). Done: an Edit command makes each
-  separate piece, holes kept, its own node, as one entry, with tests.
-- **A merge can leave a ring of the cut shape's stroke** (`merge` in
-  `backstage_edit/src/draw_into.rs`, DE-7): the stroke runs round the new
-  hole too, and shows beside a new shape whose own is narrower. Done: in a
-  merge, a cut shape is stroked only along its old edges, with tests and a
-  golden.
-- **Flipbook drawings' points can't be edited** (`Target::of` in
-  `backstage_stage/src/points.rs`): the Points tool takes shape nodes only.
-  Done: it edits the drawing shown at the playhead, with a stage protocol
-  test.
-- **Gradients can't be dragged on the stage** (`paint.rs` in
-  `backstage_tools`, EP-19): a gradient's ends are numbers in Properties.
-  Done: a selected shape's gradient shows its ends (or centre and radius) as
-  handles on the stage, each drag one committed entry, with a stage protocol
-  test.
-- **The Bucket paints solid colours only** (`fill_path` in
-  `backstage_edit/src/edit.rs`, DE-6): the current fill has no gradient, so
-  a click replaces one with a colour. Done: the current fill can be a
-  gradient, chosen in the options bar, and the Bucket fits it to the path
-  clicked as Properties does (`set_kind` in `backstage_tools/src/paint.rs`),
-  with a stage protocol test.
-- **The Bucket fills a path's open contours along with its closed ones**
-  (`fill_path` in `backstage_edit/src/edit.rs`, DE-6): a fill belongs to the
-  whole path, so filling a closed outline also covers an open curve stored in
-  the same path (imported art can have these). Done: only the closed contours
-  are filled, the open ones moving to a path of their own with the same
-  stroke and with relief kept, in one undoable entry, with tests.
-- **Flipbook drawings' paints can't be edited** (`PaintSlot::build` in
-  `backstage_tools/src/paint.rs`): Properties shows a shape's fills and
-  strokes only. Done: it edits the drawing shown at the playhead, with tests.
-- **An open path can't be continued** (`backstage_stage/src/pen.rs`, DE-2):
-  the pen only starts new paths. Done: with an open path selected, a press
-  on either of its ends goes on from there, finishing as one entry that
-  changes that shape, with a stage protocol test.
-- **Shift and Alt wait for the pointer to move** (`on_pointer` in
-  `backstage_stage/src/main.rs`): pressed or let go during a drag held
-  still, they change the preview only at the next move. The drawing tools
-  count them at the release; moves, handles, and points commit the last
-  move's. Done: a modifier's change reaches the stage as a move does, so
-  every drag shows and commits what's held, with a stage protocol test.
-- **No marquee around points** (`press_points` in
-  `backstage_stage/src/main.rs`): several points are selected one Shift-click
-  at a time. Done: with the Points tool, a drag from empty space selects the
-  points inside it (Shift adds).
-- **Links in a failed build's errors need a pointer** (noted 2026-12-28;
-  `add_links` in `backstage_tools/src/build_view.rs`): the places in the code
-  can be clicked but not reached by keyboard. Done: one can be picked and
-  opened with the keys alone.
-
-### From here: four genre templates
-Backstage2D is now a 2D game engine ([ADR 0008](adr/0008-game-runtime.md)).
-Each milestone below ends with an original template game, shipped as a
-sample and tested by recorded input replays (a world-state hash and golden
-frames). The steps inside each milestone get planned when it starts.
-
-### Next: the brick breaker, made in the editor
+### The brick breaker, made in the editor
 Before M7, the editor catches up with the engine (decided 2026-12-10). The
 guide: everything the brick breaker has, written in Rust today, can be made
 in the editor ([the drawing spec's acceptance table](specs/drawing-and-relief-editing.md#acceptance-the-brick-breaker-made-in-the-editor)),
@@ -887,10 +535,8 @@ on its own:
     decisions in [ADR 0004](adr/0004-commands-and-document-authority.md),
     section 8.
 
-**What the first release needs** (order agreed 2026-12-27). The claim: a
-game's art, levels, and data are made in the editor, and its logic is Rust
-that a coding agent can write from what's staged there. People install Rust
-to run game code. In order, each planned on its own:
+### 0.1.0 so far
+From here, work belongs to numbered releases ([releases.md](releases.md)).
 - [x] **Making and placing compositions.** Compositions are added empty, made from the selection, renamed,
   removed, and placed from the Library, and Properties chooses which
   animation an instance plays.
@@ -904,7 +550,7 @@ to run game code. In order, each planned on its own:
   Rust project, with the code in `src/`
   ([ADR 0009's addendum](adr/0009-game-code.md#addendum-game-code-lives-in-the-project-2026-12-27)).
   What it needs from a downloaded editor is under "Game code from a
-  downloaded editor" below. Web publishing with game code can wait. In
+  downloaded editor" in 0.1.0. Web publishing with game code is in 0.2.0. In
   order, each planned on its own:
   - [x] **Play builds and runs the project's code,** with the project as
     edited, unsaved edits included. Play asks once per project folder first,
@@ -940,11 +586,50 @@ to run game code. In order, each planned on its own:
   - [x] A text's words, font, size, weight, colour, alignment, and digits in
     Properties.
   - [x] A Text tool (T), which brings a font to a project without one.
+- [x] **The editor runs as an app:** it finds GTK's files in
+  `Contents/Resources` by starting itself again with GTK's variables set
+  (`backstage_tools/src/bundle.rs`), and gives cargo, games, and code editors
+  the user's own back. `--version`, and the app ID `org.backstage2d.Backstage2D`.
+- [x] **A script makes the app** (`scripts/bundle-macos.sh`), with an icon and
+  licence notices, and a GitHub job started by hand (`macos-app.yml`) runs it
+  and starts the editor with Homebrew out of reach.
+- [x] **Licensing lands first** (PR #32, ADR 0014): downloads need a
+  license, and the About dialog (0.1.0) declares it.
+- [x] **A welcome screen** (EP-36) instead of the bounce sample when no
+  project is given: New, Open…, and Open Sample.
+- [x] **Ogg Vorbis on Symphonia's Ogg reader:** `symphonia-format-ogg`
+  replaces the `ogg` crate and our pre-skip and end trimming (the Opus
+  output gain moved into `symphonia-opus`, which gets the header), and
+  `symphonia-codec-vorbis` decodes Vorbis through the same reader. The
+  Opus output is unchanged bit for bit, so the golden audio passes as it
+  was; Vorbis gets the same tests. The web player grew about 134 kB
+  gzipped (ADR 0012's implementation notes).
+
+## Next
+[releases.md](releases.md) says what each release claims, what's in it, and
+what proves it. This is the work itself, in order, each item planned when it
+starts. Each milestone that ends with a template ships it as an original
+sample, tested by recorded input replays (a world-state hash and golden
+frames).
+
+**Loose ends** are small gaps and follow-ups found while working on something
+else, so they aren't lost in a conversation. Each says where it is and what
+done looks like; the commit that fixes one deletes it. They're listed under
+the release that fixes them, or "Later". One that loses work or breaks a
+published game comes first, and goes out in a small release (0.1.1, say)
+rather than waiting for the next numbered one.
+
+### 0.1.0: make a brick breaker
+
+#### In the editor
+The claim: a game's art, levels, and data are made in the editor, and its
+logic is Rust that a coding agent can write from what's staged there. People
+install Rust to run game code. In order, each planned on its own:
 - [ ] **The rest of the game's data:** new scenes and their transitions,
   input actions, clocks, and synths and songs. With each, take it
   out of what `games/starter/guide.md` says the editor can't make yet.
 - [ ] **Level layouts:** a grid painter that places and names instances,
-  brought forward from M9's tile painter for the brick breaker's levels. Game
+  brought forward from 0.7.0's tile painter for the brick breaker's levels. Game
   code can read a brick's kind from the composition it's an instance of; how
   a brick is marked as carrying a drop is still to decide.
 - [ ] **Reordering and grouping in the outliner** (moved up from "Later",
@@ -953,68 +638,26 @@ to run game code. In order, each planned on its own:
   key-only today, EP-26).
 - [ ] **The proof:** the brick breaker staged in the editor from an empty
   project, or something better in its place, then its logic written by a
-  coding agent that hasn't seen `games/brick_breaker`.
+  coding agent that can't see ours, in the engine's repository or the app.
+  [How it's run, and what passes](releases.md#the-proof-of-010).
+- [ ] **Quick rebuilds:** time Play after a one-line change to game code, on
+  all three platforms, and tune the starter's dev build if it's slow (less
+  debug info, a faster linker). Whether an interpreter is ever worth
+  revisiting rests on this ([ADR 0009](adr/0009-game-code.md)).
 
-Then the downloadable builds, below.
-
-### After the first release: more ways to draw
-Moved here 2026-12-27: the game's art looks makeable without these, by
-hand and more slowly. The proof above will tell; one that turns out to be
-needed moves back.
-- [ ] **Holes and the shape builder** (DE-5): click a hole to select,
-  move, or delete it whole; drag across regions to join or remove them.
-- [ ] **The pressure brush** (DE-10): stylus input (pressure, hover cursor
-  preview, barrel buttons, eraser) in the protocol, tried on both a pen
-  laptop and off-screen tablets (with a diagnostic input-log mode for remote
-  testers across Wayland, macOS, and Windows). Two-finger pan and zoom on a
-  touchscreen came with EP-18; rotating the canvas (with a non-touch binding
-  as well as two-finger touch) and pen-button modifiers (the rest of DE-9)
-  go here.
-- [ ] **Vector relief brushes** (DE-22, DE-22a): raise, lower, smooth, and
-  pinch, with strokes kept as an editable stack and replayed at bake. Builds
-  on the pressure brush.
-- [ ] **Surface layers and shading to normals** (DE-28, DE-29): the glass
-  and bronze looks become authored.
-- [ ] **Features and expand** (DE-70, DE-71): repeat, scatter, shatter;
-  the backdrop and the break clips.
-- [ ] **Bitmap and pixel drawings** with raster channel layers, map import
-  with the green flip, and PNG export (DE-27, DE-80, DE-81), when pixel art
-  is needed, and by M8 at the latest.
-- [ ] **Compiling the runtime graph** at publish (ADR 0013): static
-  subtrees folded, identity opt-in, the same picture compiled and
-  uncompiled. When a scene's node count starts to cost, and before M8's
-  larger scenes.
-  Trimming art hidden under opaque shapes, and joining shapes that look the
-  same, belong here, where the publisher can do them without the artist
-  giving up editable parts. Decided 2026-12-25: no editor tools for either,
-  nor a stage view of what art costs to draw. They'd ask artists to fix by
-  hand what publishing is meant to handle, going by costs the published game
-  won't have.
-  If drawing cost needs watching, measure it on the published movie, in the
-  player or a test tool.
-
-### Then: downloadable builds
-**First, an unsigned Mac preview** (decided 2026-12-29), ahead of the rest of
-the first release, for people to try: Apple Silicon only, ad-hoc signed, as a
-zip on a GitHub pre-release. It leaves out About, Publish for Web, and a DMG.
-- [x] **The editor runs as an app:** it finds GTK's files in
-  `Contents/Resources` by starting itself again with GTK's variables set
-  (`backstage_tools/src/bundle.rs`), and gives cargo, games, and code editors
-  the user's own back. `--version`, and the app ID below.
-- [x] **A script makes the app** (`scripts/bundle-macos.sh`), with an icon and
-  licence notices, and a GitHub job started by hand (`macos-app.yml`) runs it
-  and starts the editor with Homebrew out of reach.
-- [ ] **It's tried on a Mac with a GPU:** the stage, Play, and Publish.
-- [ ] **A simple update notice:** the update check below, shown as a line in
-  the window. It asks first, and only opens the download page.
-
-Then, once the brick breaker can be made as above, the
-editor ships as downloads built on tags (planned 2026-12-17; revised
-2026-12-18 after review). Each bullet is planned on its own; the decisions
-taken so far are in it.
-- [x] **Licensing lands first** (PR #32, ADR 0014): downloads need a
-  license, and the About dialog below declares it.
-- [ ] **A design round,** before the first alpha goes up (or right after):
+#### The downloads
+After the editor work, except the version and build ID, which can go early.
+There's no public build before 0.1.0 (decided 2026-12-30: the Mac preview
+planned the day before is dropped, and the Mac build comes with 0.1.0).
+- [ ] **Version and build ID:** the version stays in the workspace's
+  `Cargo.toml`, and a tag must match it. Every binary knows the commit it was
+  built from, and the welcome screen, About, and `--version` show both, as
+  `0.1.0 (ed6c47c)`; a build from a checkout says `dev`. On macOS,
+  `CFBundleShortVersionString` and `CFBundleVersion` take only numbers, so
+  `scripts/bundle-macos.sh` drops a suffix like `-alpha.1` and gives the
+  commit count as the build number. Done: two builds can be told apart on
+  each platform.
+- [ ] **A design round,** before the packages are built:
   the whole editor looked at as one design. Open questions include whether
   tool options that change with the tool (EP-22) are the right model, and
   how commands are found: every one has a visible place, a button or a menu
@@ -1035,6 +678,16 @@ taken so far are in it.
   runs (like `cargo`) get `CREATE_NO_WINDOW`, as `appearance.rs` already
   does for `reg.exe`. Done: each platform's build shows the icon and the
   version, and Windows opens no console.
+  Also a simpler drawing of the icon for 16 and 32 px, if its dashes and
+  star blur there.
+- [ ] **The welcome screen, finished:** the logo, the build ID, recent
+  projects, the brick breaker (see Samples), and a link to more samples.
+- [ ] **Samples:** the app carries the brick breaker's project (under 1 MB)
+  beside the built-in one. Clicking it asks where to save a copy, then opens
+  the copy, so no sample ever opens from a read-only bundle. Any others are
+  zips on `backstage2d.org`, linked from Help, on a page for the editor's own
+  version (`backstage2d.org/examples/v0.1/`, say), so an older editor never
+  lands on samples saved in a newer format.
 - [ ] **One resource folder per package:** the web player (and anything
   else bundled that isn't a binary) is found through one lookup:
   `web-player/` beside the executable in the Windows zip,
@@ -1054,6 +707,8 @@ taken so far are in it.
   runtime provides them itself. On macOS, check whether GTK puts About in
   the application menu before adding it to Help too. Settles the About part
   of the "Help menu is a stub" loose end.
+- [ ] **Help → Report a Problem** opens a GitHub issue form that asks for the
+  version, build ID, and system.
 - [ ] **User docs:** a docs section (getting started, examples, publishing,
   and installing Rust once that's needed) lives in the repo, is published to
   `backstage2d.org`, and is what Help → Backstage2D Help opens (through
@@ -1065,21 +720,25 @@ taken so far are in it.
   - **the scripting API,** for people and coding agents: a guide and a
     reference. The agent guide under "Play with game code" comes first, and
     should share its source with these rather than become a second copy.
-- [ ] **Examples are downloads, not bundle contents:** hosted on
-  `backstage2d.org` (a CDN), and listed by Help → Examples, which opens a
-  page for the editor's own version (`backstage2d.org/examples/v0.1/`,
-  say), so an older editor never lands on examples saved in a newer format.
-  The editor needs no network code, and no example ever opens from a
-  read-only bundle. Packed projects (next) make each one a single
-  download.
-- [ ] **A packed project file** (an ADR first): today `.bs2d` is a folder,
-  which is awkward to download, attach, or open through Flatpak's portal.
-  The leaning is to keep the folder as the canonical, diffable form and add
-  a single-file packing of the same files (a zip with its own extension)
-  that the editor opens and saves too. The ADR weighs deflating the text
-  entries (RON, SVG) while storing already-compressed media, as movies do,
-  against storing everything, and settles whether the player and the
-  command-line tools open the packed file too.
+- [ ] **Game code from a downloaded editor:** part of the first release
+  (decided 2026-12-27), planned with "Play with game code", which is done. Making a
+  project and publishing a movie without code still need no Rust. To build
+  game code:
+  - users install Rust through **rustup** (on Windows its installer offers
+    the Visual Studio Build Tools; on macOS it needs the Xcode command-line
+    tools). The editor finds `cargo` on `PATH` or in the user's
+    `.cargo/bin` (`%USERPROFILE%\.cargo\bin` on Windows; desktop launches
+    often lack the shell's `PATH`), shows the version it found, and links
+    to the docs' setup page when there's none.
+  - a game crate outside our repo needs the engine crates. Today they're
+    `publish = false` and found by workspace paths, so a release publishes
+    them, or points Cargo at its git tag, or vendors their sources in the
+    bundle (decided then). Tried 2026-12-26: a crate outside the repo builds
+    against the engine as a Cargo git dependency. On Linux it needs the ALSA
+    headers.
+  - the Flatpak can't see the host's toolchain: it uses the Rust SDK
+    extension (`flatpak-spawn --host` is the fallback), so its users needn't
+    install Rust.
 - [ ] **Windows: a portable zip** from `scripts/bundle-windows.ps1` (icon
   embedded, the web player beside it). It absorbs the "Nothing checks the
   Windows bundle on a clean machine" loose end. An installer (Inno Setup;
@@ -1098,11 +757,10 @@ taken so far are in it.
   glibc (see "A game published on a recent Linux" under Loose ends).
   Check that the editor, stage, and player work together in one
   sandbox (runtime files, shared memory, the loopback listener, which needs
-  no network permission), and that projects open through the portal
-  (packed files make this easy, while folders need the portal's folder
-  chooser). A file opened through the portal grants nothing beside it, so
-  File → Publish (PB-11), which writes the movie beside the project, asks
-  where when it can't; and check that saving (a temporary file, then a
+  no network permission), and that projects, which
+  are folders, open through the portal's folder chooser. A file opened
+  through the portal grants nothing beside it, so File → Publish (PB-11),
+  which writes the movie beside the project, asks where when it can't; and check that saving (a temporary file, then a
   rename) works through the document portal.
   It's also how we plan to reach **Googlebooks** (a target, decided
   2026-12-27), since it brings its own glibc: build it for `x86_64` and
@@ -1117,7 +775,9 @@ taken so far are in it.
   `GDK_PIXBUF_MODULE_FILE`, `XDG_DATA_DIRS`), since Homebrew's libraries
   have `/opt/homebrew` paths built in: a Mac with Homebrew would hide the
   gap. Check that the stage doesn't get its own Dock icon. Ad-hoc signed
-  for now; Developer ID signing and notarization come later.
+  for now; Developer ID signing and notarization come in 0.9.0. The app itself
+  is done; what's left is the DMG, and trying it on a Mac with a GPU:
+  the stage, Play, and Publish.
 - [ ] **Releases on tags:** pushing `v*` builds all three packages, plus the
   web player once (shared by them). In a release, the brick breaker
   sample's `Cargo.toml` names the engine by the release's tag, not `main`. Each package is smoke-tested by
@@ -1131,49 +791,153 @@ taken so far are in it.
   before publishing. Each release links the tagged source, which the GPL
   editor's downloads need (ADR 0014). Done: a tag produces a draft release
   that installs and starts on all three platforms.
-- [x] **A welcome screen** (EP-36) instead of the bounce sample when no
-  project is given: New, Open…, and Open Sample.
-- [ ] **More on the welcome screen:** recent projects, and links to the
-  samples on `backstage2d.org` once they have a page.
-- [ ] **An update check:** the editor tells you when a newer release is
-  out, with a link to its page, and never downloads or installs anything
-  itself. It reads a small JSON file on `backstage2d.org` (say
-  `releases/latest.json`: the version, the release page, the notes'
-  summary, the oldest project format it still opens) that the release
-  workflow writes when a release is published. GitHub's
-  `/repos/unFocus/Backstage2D/releases/latest` API could serve too, but it
-  allows only 60 unauthenticated calls an hour per IP address, and the site
-  file keeps the editor off GitHub's API. Checking costs the editor an HTTPS
-  client (`ureq` with rustls, say): the only network code it has, so this
-  bullet's ADR or spec revises "the editor needs no network code" above.
-  The check runs at most once a day, sends nothing but the request, can be
-  turned off in the editor's prefs (and is asked about on first run), and
-  stays quiet when offline. Packages with their own updates turn it off:
-  the Flatpak, once Flathub has it.
-- [ ] **Game code from a downloaded editor:** part of the first release
-  (decided 2026-12-27), planned with "Play with game code" above. Making a
-  project and publishing a movie without code still need no Rust. To build
-  game code:
-  - users install Rust through **rustup** (on Windows its installer offers
-    the Visual Studio Build Tools; on macOS it needs the Xcode command-line
-    tools). The editor finds `cargo` on `PATH` or in the user's
-    `.cargo/bin` (`%USERPROFILE%\.cargo\bin` on Windows; desktop launches
-    often lack the shell's `PATH`), shows the version it found, and links
-    to the docs' setup page when there's none.
-  - a game crate outside our repo needs the engine crates. Today they're
-    `publish = false` and found by workspace paths, so a release publishes
-    them, or points Cargo at its git tag, or vendors their sources in the
-    bundle (decided then). Tried 2026-12-26: a crate outside the repo builds
-    against the engine as a Cargo git dependency. On Linux it needs the ALSA
-    headers.
-  - web builds also need the `wasm32-unknown-unknown` target and
-    `wasm-bindgen-cli` at exactly `Cargo.lock`'s `wasm-bindgen` version
-    (`scripts/build-web.sh` checks it).
-  - the Flatpak can't see the host's toolchain: it uses the Rust SDK
-    extension (`flatpak-spawn --host` is the fallback), so its users needn't
-    install Rust.
+- [ ] **An update notice:** at most once a day, and only if the user agreed
+  (a checkbox on the welcome screen and in Preferences, off until it's
+  ticked), the editor reads a small file on our own site,
+  `https://www.backstage2d.org/releases/latest.json` (the newest version and
+  its page), and shows a button that opens that page. It never downloads or
+  installs anything, sends nothing but the request, and stays quiet offline.
+  Our site rather than GitHub's API (decided 2026-12-30): the address is built
+  into every copy, and it's one we own, wherever the downloads move. The file
+  is updated when a release is published, small ones included: by hand at
+  first, then by the release workflow. The system's `curl` makes the request,
+  so the editor has no network code of its own.
+- [ ] **The website** (its own repository) gets the download, docs, and
+  samples pages.
 
-### M7: dynamic content → the falling-block template
+#### Loose ends
+- **Two quick edits to a light can lose the first** (noted 2026-12-29 by
+  reading, not yet seen; `PropertiesMsg::LightEdited` in `properties.rs`):
+  each sends the whole light as the panel last showed it, so one made before
+  the stage answers another carries the old value of its field. Materials
+  and lighting look the same. Done: they send only the field that changed,
+  as a text's do (`text_edit`), and it's applied to what's committed.
+- **What's being typed isn't saved** (noted 2026-12-29; `App::save` and
+  `check_unsaved`): a name, number, or text's words commit when their field
+  is left, so Ctrl+S with the cursor still there saves the old value, and
+  closing the window then doesn't ask. Done: saving, closing, playing, and
+  publishing commit the field first, and wait for the stage's answer.
+- **A save cut off after adding a composition can leave a folder that
+  doesn't open** (noted 2026-12-27; `save_with_prefs` in
+  `backstage_core/src/io.rs`): compositions are written before
+  `project.ron`, one file at a time, so one may already place a new
+  composition that the old `project.ron` doesn't list. Done: a save that
+  fails anywhere leaves the folder opening as it was, or as it's become.
+- **Two ways to lose an asset's bytes or a save aren't tested** (noted
+  2026-12-26; `WorkingCopy::save_to` and `restore` in
+  `backstage_tools/src/working_copy.rs`). `tests/crash.rs` crashes the editor
+  before or after a save, never partway through one. And unsaved edits kept
+  for one document read its opened assets from the project folder, where a
+  later session may have replaced them. Done: the test does both, and restore
+  either finds the right bytes or says they changed.
+- **A project's assets must fit in one message to the stage** (noted
+  2026-12-29; `ToStage::Load`, and `Supervisor::send`, which drops the
+  error). Importing refuses what would pass `MAX_ASSET_BYTES` (48 MiB), but
+  a project opened with more, from game code or put together by hand, gets a
+  stage that never loads. Done: assets travel in as many messages as they
+  need, with no limit of their own, and a message that can't be sent is
+  reported.
+- **A published game leaves out shared libraries its crates build** (noted
+  2026-12-28; `Destination::write` in `backstage_tools/src/game_publish.rs`):
+  Play finds them in the build folder (`BuiltGame::libraries`), but Publish
+  copies only the program, so a game with a crate that bundles an SDK, say,
+  won't start elsewhere. Crates that link statically, which is most, are
+  fine. Done: the libraries the program needs go in the folder, and it finds
+  them there.
+- **A game published on a recent Linux won't start on an older one** (noted
+  2026-12-28; documented in `games/starter/guide.md` and PB-14): it needs a
+  glibc as new as its author's (2.44 from Fedora 45; Debian 13 has 2.41).
+  Decided 2026-12-29: build against an older glibc. Publish builds with the
+  author's own cargo and linker, so an older image in our CI doesn't cover it.
+  The Flatpak's runtime is no older (glibc 2.42 or 2.44), so building inside it
+  isn't enough: the Flatpak includes the linker and the older libraries
+  (decided 2026-12-29). To settle then: which linker (try Zig's first, which
+  can target a glibc version, untried so far), where the older libasound to
+  link with comes from, and which version. Done: a game published
+  on Fedora starts on the oldest distribution we name.
+  (Windows' counterpart, the Visual C++ runtime, is left to game makers'
+  installers and only documented, decided 2026-12-29: Publish neither ships
+  it nor links it in.)
+- **Nobody has published a game by hand on Windows or macOS** (noted
+  2026-12-29): CI builds and tests the code there, but opens no window. Done:
+  `samples/brick_breaker.bs2d` is copied, published, and played on a Windows
+  laptop and the Mac, and on Windows the message box is seen once (run the
+  game without its `game.bs2m`).
+- **A published game that panics closes without a word on Windows** (noted
+  2026-12-28; `show_without_console` in `backstage_player/src/lib.rs`): the
+  message box is for errors the player returns, and a panic, in game code
+  say, still goes to a stderr nobody sees. Done: it's shown too.
+- **A published game contains its author's folder names** (noted 2026-12-28;
+  `games/starter/src/main.rs`): `env!("CARGO_MANIFEST_DIR")` puts the
+  project's full path, which often has the user's name, in the program, and
+  the compiler adds source paths for panic messages. Done: neither is in a
+  program that Publish made.
+- **On macOS a published game is a plain program** (noted 2026-12-28): Finder
+  opens it in Terminal, and without a signature Gatekeeper blocks a
+  downloaded one. Done: Publish makes an `.app` there, with an icon, and the
+  docs say what signing it takes.
+- **A published game carries its fonts' licences only inside the font files**
+  (noted 2026-12-29; `game_publish.rs`, `web_publish.rs`): saving puts the
+  default font's OFL beside it in the project, but publishing copies no
+  licence, and the one in the font's own data is packed in the movie, where a
+  player can't easily read it. Done: the published folder has the licences of
+  the fonts it carries.
+- **A game's first build can use the wrong Rust when cargo started the editor**
+  (noted 2026-12-29; `use_the_projects_toolchain` in
+  `backstage_tools/src/game_build.rs`): with `RUSTUP_TOOLCHAIN` removed and
+  cargo run directly, rustup picks `rustc` by the folder of the crate being
+  compiled, and `hound`'s names Rust 1.40, which can't build it.
+  `the_starter_builds` fails that way when `hound` isn't compiled yet. An editor
+  started any other way is fine. Done: the project's own choice of toolchain is
+  used for every crate.
+- **Nothing checks the Windows bundle on a clean machine**
+  (`scripts/bundle-windows.ps1`): it copies only the GTK DLLs its own PE
+  import reader finds, so a parsing gap shows up only as a missing DLL on
+  someone else's machine. Done: Windows CI builds the bundle and starts the
+  editor from it with GTK's folder off `PATH` (a smoke mode that exits on
+  its own), or the script copies every DLL in GTK's `bin` and the reader
+  goes.
+- **The Mac app reads Homebrew's translations of GTK** (noted 2026-12-29;
+  `scripts/bundle-macos.sh`): GTK's folder for them is built in, with no
+  setting, so on a Mac that has Homebrew's GTK its `gtk40.mo` is read. It's only
+  text, and without Homebrew GTK's own words are in English. Done: the app brings
+  the translations, and uses them.
+- **Help menu is a stub** (`help_menu_sections` in
+  `backstage_tools/src/app.rs`): `app.help` is unregistered, so Help →
+  Backstage2D Help is always disabled, and there's no `app.about`
+  (ADR 0001's parity note; `app.preferences` is wired). Done: each opens
+  something real on every platform, or the item is gone.
+- **The breadcrumb can't be read over a dark stage**
+  (`crumbs` in `backstage_tools/src/app.rs`, and its CSS): "Stage ›" is
+  dark text with nothing behind it. Done: it has a backing, as the status
+  line has, seen in a headless session over dark and light stages.
+- **Quick presses of a number's + and − don't all count** (noted 2026-12-26,
+  the fields in `backstage_tools/src/properties.rs`): in a headless session,
+  14 presses 250 ms apart changed Scale X by 3 to 5 steps, before and after
+  Properties learned to key; at 600 ms all count. The cause isn't known; the
+  field being shown again when each edit is committed is a suspect. Done:
+  every press counts.
+- **Ctrl+Z with nothing to undo is sent anyway** (`AppMsg::Undo` and
+  `AppMsg::Redo` in `backstage_tools/src/app.rs`): the stage rejects it and
+  the status line says "Edit rejected: nothing to undo", although the
+  buttons are disabled. Easier to hit now that view toggles aren't
+  undoable. Done: the editor sends neither when the document can't
+  (`Document::can_undo`, and its redo counterpart), with a test.
+- **An imported file nothing uses can't be removed** (noted 2026-12-27,
+  `backstage_tools/src/imports.rs`): deleting an imported composition leaves
+  its SVG in Imports as "unused". Done: Delete there removes a file nothing
+  uses, as one undoable entry (`RemoveAsset` exists).
+- **Old game builds are never cleaned up** (noted 2026-12-28; `target_dir` in
+  `backstage_tools/src/game_build.rs`): each project with code gets a build
+  folder in the cache (about 2 GB for the brick breaker), which stays when
+  the project is moved or deleted. Done: the editor removes folders whose
+  project is gone or that haven't been built in for a while.
+- **The editor's fields smoke test fails on a busy machine** (noted
+  2026-12-29; `SmokeCheckField` in `backstage_tools/src/app.rs`): it checks
+  each input after a fixed wait, and failed once in CI while another test was
+  compiling. Done: it waits for the edit it expects, up to a limit.
+
+### 0.2.0: games that create things
 - [ ] Spawning and destroying instances from game code; timers. Spawning
   must never hitch: instances reuse preallocated slots. A reusable pool
   that game code can use directly (for particles, say) is worth weighing
@@ -1182,17 +946,158 @@ taken so far are in it.
 - [ ] A seeded random generator in the engine (the template uses a 7-bag).
 - [ ] The template: a next-piece queue, title and end screens. Reference
   for the rules: the user's AS3 clone (`unfocus-games/trunk/Blocks`).
+- [ ] **Gamepads** (GR-34).
+- [ ] **Web builds with game code** (PB-14): Publish for Web includes a
+  project's code. It needs the `wasm32-unknown-unknown` target and
+  `wasm-bindgen-cli` at exactly `Cargo.lock`'s `wasm-bindgen` version
+  (`scripts/build-web.sh` checks it).
+- [ ] **Importing sound files** (EP-5): File → Import… takes a WAV, Ogg Opus,
+  or Ogg Vorbis file (what the player decodes today) into Imports, and makes a
+  sound in the Library that plays it, in one undoable step. A file the player
+  couldn't play is refused, with the reason. Editing that sound (volume,
+  variation, bus, looping) uses what 0.1.0 made for synths and songs.
+- [ ] **The proof:** the template, with at least one sound imported from a
+  file.
 
-### Before M8: sound assets
-- [ ] **Sound assets as they're sold** ([ADR 0012](adr/0012-audio.md)), in
-  order:
-  - [x] **Ogg Vorbis on Symphonia's Ogg reader:** `symphonia-format-ogg`
-    replaces the `ogg` crate and our pre-skip and end trimming (the Opus
-    output gain moved into `symphonia-opus`, which gets the header), and
-    `symphonia-codec-vorbis` decodes Vorbis through the same reader. The
-    Opus output is unchanged bit for bit, so the golden audio passes as it
-    was; Vorbis gets the same tests. The web player grew about 134 kB
-    gzipped (ADR 0012's implementation notes).
+#### Loose ends
+- **A game stays on the engine version it was started with** (noted
+  2026-12-28; `backstage_tools/src/starter.rs`): Add Game Code pins the
+  editor's engine in the project's `Cargo.toml`, and a newer editor doesn't
+  notice an older pin. Its movies may then be too new for the game to read.
+  Done: Play says when the two differ and offers to update the pin.
+- **A damaged Vorbis file can stop the web player** (noted 2026-12-27; `ogg` in
+  `backstage_audio/src/decode.rs`): Symphonia 0.6.1 panics on some damaged
+  files (`lookup1_values` in both its Ogg and Vorbis crates,
+  `synthesize_codewords`, and `render_line`; the files are in
+  `backstage_audio/tests/fixtures/fuzz/`). `decode_within` catches it, but
+  `wasm32` can't catch a panic. All are reported upstream. On 2026-12-27
+  Symphonia's `main` had fixed `synthesize_codewords`
+  ([#589](https://github.com/pdeljanov/Symphonia/pull/589)); `lookup1_values`
+  ([#622](https://github.com/pdeljanov/Symphonia/issues/622)) and `render_line`
+  ([#658](https://github.com/pdeljanov/Symphonia/issues/658)) had fixes
+  proposed. Don't use AI to write to them: their guidelines rule it out. Done: a
+  release we use has all three; then `CAUGHT` in
+  `fuzz/fuzz_targets/sound.rs` goes.
+
+### 0.3.0: draw with depth
+Vector art at high resolution, with relief editing done right. The brick
+breaker's art looks makeable without these, by hand and more slowly; one that
+0.1.0's proof turns out to need moves there.
+- [ ] **Pull regions up and down** (DE-20), with a profile that sets the
+  shape, and relief that re-bakes fast enough to follow the pen (DE-26).
+- [ ] **Holes and the shape builder** (DE-5): click a hole to select,
+  move, or delete it whole; drag across regions to join or remove them.
+- [ ] **The pressure brush** (DE-10): stylus input (pressure, hover cursor
+  preview, barrel buttons, eraser) in the protocol, tried on both a pen
+  laptop and off-screen tablets (with a diagnostic input-log mode for remote
+  testers across Wayland, macOS, and Windows). Two-finger pan and zoom on a
+  touchscreen came with EP-18; rotating the canvas (with a non-touch binding
+  as well as two-finger touch) and pen-button modifiers (the rest of DE-9)
+  go here.
+- [ ] **Vector relief brushes** (DE-22, DE-22a): raise, lower, smooth, and
+  pinch, with strokes kept as an editable stack and replayed at bake. Builds
+  on the pressure brush.
+- [ ] **Surface layers and shading to normals** (DE-28, DE-29): the glass
+  and bronze looks become authored.
+- [ ] **Features and expand** (DE-70, DE-71): repeat, scatter, shatter;
+  the backdrop and the break clips.
+- [ ] **The proof:** the brick breaker's art that's made in code today (the
+  backdrop, the bricks' relief), redrawn in the editor.
+
+#### Loose ends
+- **Relief looks soft zoomed far in** (`TEXELS_PER_UNIT` in
+  `backstage_render/src/relief.rs`): relief is baked at 2 texels a stage
+  unit whatever the zoom, so at 1000% its edges blur over several pixels
+  while the art stays sharp. Done: a zoomed-in stage bakes what it shows
+  finer, without a hitch while zooming (with DE-26's coarser bake while
+  dragging), or the softness is accepted as what the game shows.
+- **A light's rings can't be dragged** (`backstage_stage/src/main.rs`,
+  DE-40): radius and height are set by the placing drag or in Properties.
+  Done: dragging a selected light's ring sets its radius (and the dashed
+  one its height), as one committed entry, with a stage protocol test.
+- **An import's origin is the file's corner** (`backstage_svg`,
+  `backstage_tools/src/import.rs`): the composition's (0, 0) is the SVG's
+  top left, so a piece turns and scales about its corner, where the game's
+  art is centred. Moving every node by hand is the only way round it. Done:
+  an imported composition's origin can be put at its art's middle, at
+  import or after, as one undoable entry.
+- **Imports can't re-import or replace a file**
+  (`backstage_tools/src/imports.rs`): rows are listed only. Done: a
+  changed SVG can be re-imported into its composition, and any file
+  replaced with new bytes under a new asset ID (ADR 0004: an ID always
+  names the same bytes), with the editor-panels spec's open question on
+  edited compositions settled first.
+- **A line of many contours carves into as many relief layers**
+  (`grooves` in `backstage_edit/src/outline.rs`, DE-21): an inscription
+  drawn as one path gets a layer a stroke, and Properties edits their widths
+  and amounts one at a time. Done: the layers along one path can be edited
+  together, each change one entry, with tests.
+- **Lines in a shape aren't cut with it** (`reshaped` in
+  `backstage_edit/src/combine.rs`, DE-3): a carved scroll's stroke still
+  crosses a hole cut through its body. Done: open contours are cut where they
+  cross the hole, their grooves with them, with tests.
+- **A shape cut in two stays one node** (`combine_shapes` in
+  `backstage_edit/src/combine.rs`, DE-3). Done: an Edit command makes each
+  separate piece, holes kept, its own node, as one entry, with tests.
+- **A merge can leave a ring of the cut shape's stroke** (`merge` in
+  `backstage_edit/src/draw_into.rs`, DE-7): the stroke runs round the new
+  hole too, and shows beside a new shape whose own is narrower. Done: in a
+  merge, a cut shape is stroked only along its old edges, with tests and a
+  golden.
+- **Gradients can't be dragged on the stage** (`paint.rs` in
+  `backstage_tools`, EP-19): a gradient's ends are numbers in Properties.
+  Done: a selected shape's gradient shows its ends (or centre and radius) as
+  handles on the stage, each drag one committed entry, with a stage protocol
+  test.
+- **The Bucket paints solid colours only** (`fill_path` in
+  `backstage_edit/src/edit.rs`, DE-6): the current fill has no gradient, so
+  a click replaces one with a colour. Done: the current fill can be a
+  gradient, chosen in the options bar, and the Bucket fits it to the path
+  clicked as Properties does (`set_kind` in `backstage_tools/src/paint.rs`),
+  with a stage protocol test.
+- **The Bucket fills a path's open contours along with its closed ones**
+  (`fill_path` in `backstage_edit/src/edit.rs`, DE-6): a fill belongs to the
+  whole path, so filling a closed outline also covers an open curve stored in
+  the same path (imported art can have these). Done: only the closed contours
+  are filled, the open ones moving to a path of their own with the same
+  stroke and with relief kept, in one undoable entry, with tests.
+- **An open path can't be continued** (`backstage_stage/src/pen.rs`, DE-2):
+  the pen only starts new paths. Done: with an open path selected, a press
+  on either of its ends goes on from there, finishing as one entry that
+  changes that shape, with a stage protocol test.
+- **Shift and Alt wait for the pointer to move** (`on_pointer` in
+  `backstage_stage/src/main.rs`): pressed or let go during a drag held
+  still, they change the preview only at the next move. The drawing tools
+  count them at the release; moves, handles, and points commit the last
+  move's. Done: a modifier's change reaches the stage as a move does, so
+  every drag shows and commits what's held, with a stage protocol test.
+- **No marquee around points** (`press_points` in
+  `backstage_stage/src/main.rs`): several points are selected one Shift-click
+  at a time. Done: with the Points tool, a drag from empty space selects the
+  points inside it (Shift adds).
+- **A paste in another composition can land out of view** (noted
+  2026-12-25; `paste_nodes` in `backstage_edit/src/arrange.rs`): it keeps its
+  coordinates, but a composition's art often sits round its origin and the
+  stage's doesn't, so a ball from the stage's middle lands far from the
+  Blinker's eye. It's selected, but not seen. Done: a paste that would be
+  outside the view goes to its middle.
+- **A new group's pivot ignores the size of text, bitmaps, and instances**
+  (noted 2026-12-25; `bounds` in `backstage_edit/src/arrange/group.rs`): that
+  crate can measure only paths, so the others count as their pivot points,
+  and a group of them may turn about a point off its middle. Done: the pivot
+  is the middle of the box the stage draws around the group.
+
+### 0.4.0: HD bitmaps, then pixel art
+- [ ] **Bitmap and pixel drawings** with raster channel layers, map import
+  with the green flip, and PNG export (DE-27, DE-80, DE-81). High-resolution
+  painted art comes first, with the same relief tools as vector art; pixel mode
+  follows.
+- [ ] Bitmaps, sprite sheets, and the cached and baked render policies;
+  render layers (a pixel-art world under vector UI) (ADR 0010).
+- [ ] Named channels and channel layers (ML-50, ADR 0010, shaped by the
+  experiment). The final remapping pass goes with perception modes, in Later.
+- [ ] **Sound assets as they're sold** ([ADR 0012](adr/0012-audio.md); Ogg
+  Vorbis is done):
   - [ ] **Format features:** Symphonia's probe replaces the 4-byte check, and
     each decoder (Opus, Vorbis, later FLAC or MP3) sits behind a Cargo
     feature of `backstage_audio`, forwarded by `backstage_player`. A game
@@ -1201,8 +1106,19 @@ taken so far are in it.
     the generic web runtime keeps every format. Features only add up across
     the dependency graph, so the default turns them all on. Measure each
     decoder's size in the wasm bundle first.
+- [ ] **The proof:** a lit, painted HD character beside vector art, and a
+  small pixel-art scene.
 
-### Before M8: animated drawings
+### 0.5.0: characters that move
+- [ ] **Animated drawings**, below.
+- [ ] **State machines** (inputs, states, transitions, blend spaces,
+  listeners), with a graph panel and a simulate preview.
+- [ ] **Editor facets:** the panel under the stage follows what you
+  entered. Includes the director graph panel (scenes are authored in files
+  until then). (Entering by double-clicking on the stage: done 2026-12-24.)
+- [ ] **The proof:** one character that idles, runs, and jumps.
+
+#### Animated drawings
 A drawing's points animated, as Flash animated a vector layer apart from an
 instance (decided 2026-12-22, while planning DE-4; until then a drawing is a
 still, and what's animated is the node or instance that holds it). It
@@ -1217,7 +1133,7 @@ starts with an ADR, building on
   matches them up first (DE-62).
 - **Blended at the time that's drawn,** so the frame rate can change at
   runtime; publishing stores keys, not frames.
-- **State machines** (M8) choose which animation plays and blend from one to
+- **State machines** choose which animation plays and blend from one to
   the next. Two animations of one drawing can blend, since they share its
   points; between two drawings a transition cuts or crossfades.
 
@@ -1230,46 +1146,108 @@ To decide in the ADR:
 - [ ] How keys of a drawing are stored, and edited with the Points tool at
   the playhead.
 
-### M8: sprites and characters → the platformer template
-- [ ] Bitmaps, sprite sheets, and the cached and baked render policies;
-  render layers (a pixel-art world under vector UI) (ADR 0010).
-- [ ] Channels, channel layers, materials, and the lighting and final passes
-  (ADR 0010, shaped by the experiment).
+#### Loose ends
+- **Flipbook drawings' points can't be edited** (`Target::of` in
+  `backstage_stage/src/points.rs`): the Points tool takes shape nodes only.
+  Done: it edits the drawing shown at the playhead, with a stage protocol
+  test.
+- **Flipbook drawings' paints can't be edited** (`PaintSlot::build` in
+  `backstage_tools/src/paint.rs`): Properties shows a shape's fills and
+  strokes only. Done: it edits the drawing shown at the playhead, with tests.
+- **Flipbooks have no material picker** (`MaterialSlot::build` in
+  `properties.rs`): shapes and text get one; a flipbook's drawings can name
+  materials in RON but not in the editor. Done: a flipbook's picker sets
+  every drawing's paths (or the shown drawing's, decided then), with tests.
+- **The playhead can't sit at the end of a looping animation** (noted
+  2026-12-26; `Playhead::local` in `backstage_tools/src/timeline.rs`): it
+  wraps to 0 there, as playback does, so ◆, the fields in Properties, and
+  drags on the stage can't reach a key at the very end. The timeline can
+  still move, ease, and delete it. Done: scrubbing to the end shows and
+  edits the end, in the editor and on the stage alike.
+- **Nothing takes the playhead to a key** (noted 2026-12-26, `timeline.rs`
+  in `backstage_tools`): it lands on a key off the time grid only by chance,
+  and ◆ then adds one beside it. Done: commands for the previous and next
+  key.
+- **Markers can't be edited** (noted 2026-12-26, `timeline.rs` in
+  `backstage_tools`): the timeline doesn't show an animation's markers, though
+  one can stop it being made shorter. Done: markers are shown, added, named,
+  moved, and removed there.
+- **An animation's end can't be dragged** (noted 2026-12-26, the ruler in
+  `backstage_tools/src/timeline.rs`): its duration is typed in the menu. Done:
+  dragging the end on the ruler sets it, with the same limit.
+- **Custom ease curves can't be made in the editor** (noted 2026-12-26,
+  `keys.rs` in `backstage_tools`): the menus set hold, linear, and the three
+  presets; a cubic Bézier in the file is kept and played. Done: a curve
+  editor for the picked keys.
+
+### 0.6.0: platformers
 - [ ] Tilemaps and tile collision; a kinematic character controller.
 - [ ] A camera that follows.
-- [ ] **State machines** (inputs, states, transitions, blend spaces,
-  listeners), with a graph panel and a simulate preview.
-- [ ] **Editor facets:** the panel under the stage follows what you
-  entered. Includes the director graph panel (scenes are authored in files
-  until then). (Entering by double-clicking on the stage: done 2026-12-24.)
 - [ ] The template.
 
-### M9: worlds → the top-down adventure template
+### 0.7.0: worlds
 - [ ] Sorting by y; room transitions (camera snaps and scene changes).
 - [ ] Persistent world state and saves.
 - [ ] Dialogue and menus (text layout, UI listeners).
 - [ ] A tile painter in the editor, from the brick breaker's level painter.
-- [ ] Perception modes (ADR 0008's addendum), as a candidate mechanic.
 - [ ] The template.
 
-### Language track (undecided, after M7)
-**Whether to build the interpreter at all is open** (2026-12-27). Game code
-is compiled Rust until that's decided, and nothing before it depends on it.
-The steps below are what it would take.
+### 0.8.0: fast and small
+- [ ] **Compiling the runtime graph** at publish (ADR 0013): static
+  subtrees folded, identity opt-in, the same picture compiled and
+  uncompiled.
+  Trimming art hidden under opaque shapes, and joining shapes that look the
+  same, belong here, where the publisher can do them without the artist
+  giving up editable parts. Decided 2026-12-25: no editor tools for either,
+  nor a stage view of what art costs to draw. They'd ask artists to fix by
+  hand what publishing is meant to handle, going by costs the published game
+  won't have.
+  If drawing cost needs watching, measure it on the published movie, in the
+  player or a test tool.
+- [ ] **Baked relief in published games** (ML-34), rather than baking at load.
+- [ ] **A smaller or faster movie payload** (PB-6), if the templates need it.
+- [ ] **Lit 1080p at 60 Hz on integrated graphics** (ML-54): 18 ms in the
+  experiment.
+- [ ] **The proof:** all four templates hold 60 Hz on the target laptop.
 
-The game-code language of [ADR 0009](adr/0009-game-code.md). It waits for
-M7 so `Cx` settles (spawning, timers, and random numbers are still to come)
-before its interpreter bindings are generated. When it starts, weigh
-rustc as the referee against a checker of our own
-([scripting.md](scripting.md#open-questions)).
-- [ ] Parser (`syn`) and the subset and ownership checker
-- [ ] A tree-walking interpreter in the player, with hot reload
-- [ ] The engine API's interpreter bindings, generated from the same
-  description as the Rust ones
-- [ ] Differential tests: the brick breaker's game code, interpreted and
-  native, gives the same replay results
+#### Loose ends
+- **The editor allocates a new buffer for every stage frame** (noted
+  2026-12-27; `FrameRing::read` in `backstage_protocol`, called from
+  `backstage_tools/src/supervisor.rs`): at 4K that's 33 MB, and its page
+  faults cost 1 to 2 ms a frame on x86 (ADR 0002, "Faster frame copies").
+  Done: buffers are reused once GTK lets go of them, or zero-copy frames
+  have replaced the ring.
+- **`thousands_of_nodes_are_grouped_at_once` can take over its 3 s** (noted
+  2026-12-26, `arrange/group.rs` in `backstage_edit`): it took 3.3 to 4.5 s on
+  the dev host, on `main` too. Done: grouping is faster, or the test measures
+  something that doesn't depend on the machine's speed that day.
+
+### 0.9.0: freeze
+No new features.
+- [ ] **Settle the formats and the game API:** what 1.x promises to keep
+  opening and compiling, written down, with a test for each.
+- [ ] **Signed builds:** Developer ID signing and notarization on macOS, and
+  code signing on Windows.
+- [ ] **The docs, finished,** and a beta with people outside the project.
+
+#### Loose ends
+- **Playing a hostile movie isn't fuzzed** (noted 2026-12-27, `fuzz/`): the
+  targets stop once a file has loaded. Bitmaps and fonts, which the renderer
+  decodes, and `step` and `evaluate` over a strange but valid project, aren't
+  covered. Done: a target for each, or a reason here not to.
+- **A small SVG can still take gigabytes through markers or `use`** (noted
+  2026-12-27; `import` in `backstage_svg/src/lib.rs`): usvg copies a marker's
+  content to every vertex it's drawn at, so 60 KB (1,000 shapes, 16,000
+  vertices) took over 3 GB, and 941 bytes of `use` elements that double took
+  860 MB (usvg stops at a million nodes). Only the editor imports SVG. Done: the
+  expanded size is estimated first, and a file past a limit is refused.
+
+### 1.0.0: stable
+- [ ] Projects, movies, and game code written for 1.0 work in every 1.x; all
+  four templates ship; no known bug loses work.
 
 ## Later
+Not needed for 1.0.
 - **Linux: an AppImage,** if people ask for one (moved here 2026-12-29: the
   Flatpak comes first). It would bundle GTK, its loaders, schemas, and icons,
   and leave Mesa, the Vulkan loader, libasound, and the Wayland libraries to
@@ -1304,10 +1282,87 @@ rustc as the referee against a checker of our own
   - Properties: key animated properties at the playhead, as stage drags do
     (`edit::set_values`), instead of editing rest values
   - Restoring a choice of several crashed sessions, not just the newest
-- **Deferred from M6's clocks:** editing clocks in the editor (declaring
-  them, and choosing an instance's clock), and a simulation preview with
-  controls for clock rates
 - Zero-copy stage frames (DMA-BUF import with `GdkDmabufTexture` and `GtkGraphicsOffload`)
 - Dockable panels (libpanel)
 - Raster painting, shape tweens, masks, filters, blend modes
 - GPU compute rasterization for live vectors
+- Perception modes (ADR 0008's addendum), as a candidate mechanic, and the
+  final pass they need (ML-51)
+- A simulation preview in the editor, with controls for clock rates (the rest
+  of GR-16)
+
+### An interpreter for game code
+**Not before 1.0** (decided 2026-12-30, [ADR 0009](adr/0009-game-code.md)):
+Play uses cargo's dev build, and 0.1.0 measures how quick that is. The
+subset check could come on its own, as an option. The steps below are what an
+interpreter would take.
+
+The game-code language of [ADR 0009](adr/0009-game-code.md). It would wait
+for 0.2.0, so `Cx` settles (spawning, timers, and random numbers are still to come)
+before its interpreter bindings are generated. When it starts, weigh
+rustc as the referee against a checker of our own
+([scripting.md](scripting.md#open-questions)).
+- [ ] Parser (`syn`) and the subset and ownership checker
+- [ ] A tree-walking interpreter in the player, with hot reload
+- [ ] The engine API's interpreter bindings, generated from the same
+  description as the Rust ones
+- [ ] Differential tests: the brick breaker's game code, interpreted and
+  native, gives the same replay results
+
+### Loose ends
+- **The right-click menu opens only by the secondary button** (noted
+  2026-12-25, `context_menu.rs` and the stage's gestures in `app.rs`).
+  Done: the Menu key and Shift+F10 open it for the selection, a long press
+  opens it on a touchscreen, and so does Ctrl+click on macOS.
+- **No key opens a composition from the Library** (noted 2026-12-27,
+  `library.rs`): only a double-click or the right-click menu does, since
+  Enter plays the timeline. Done: a key opens the selected one.
+- **Pasting between projects** (noted 2026-12-25): the clipboard
+  (`backstage_tools/src/arrange.rs`) empties when another project opens. Done:
+  what the nodes use (materials, assets, compositions) comes with them.
+- **Windows dark mode is read once, through `reg.exe`**
+  (`appearance::follow_system`, the `cfg(windows)` one): it runs `reg query`
+  and parses its text at startup, while Linux follows the portal's changes
+  live. Done: the value is read directly with `windows-sys`'s registry
+  functions (already in `Cargo.lock`; no subprocess, no text parsing), and a
+  registry change notification on the key restyles a running editor when
+  Windows switches between light and dark.
+- **Ctrl+C in the editor's terminal leaves a running game or build behind**
+  (noted 2026-12-28; `backstage_tools/src/process_tree.rs`): each has a
+  process group of its own, so that all of it can be stopped, and the
+  terminal's Ctrl+C reaches only the editor's. Quitting the editor any other
+  way stops them. Done: the editor stops them on SIGINT and SIGTERM too.
+- **Links in a failed build's errors need a pointer** (noted 2026-12-28;
+  `add_links` in `backstage_tools/src/build_view.rs`): the places in the code
+  can be clicked but not reached by keyboard. Done: one can be picked and
+  opened with the keys alone.
+- **Four source files are too long to find things in** (noted 2026-12-24):
+  `app.rs` and `properties.rs` in `backstage_tools/src/` (about 3,000 lines
+  each), `backstage_player/src/lib.rs`, and `backstage_stage/src/main.rs`
+  (about 1,500 each). They need modules, not crates. Done, one file per PR
+  and with no behaviour change: `app.rs` split by message area;
+  `properties.rs` into material, lighting, relief, and paint sections with
+  their pure models apart from the GTK; the player into arguments, input,
+  sound, web, and the app; the stage's gestures and drags out of its main
+  loop.
+- **Flaky `recovery::tests::resume_refuses_a_directory_in_use`**
+  (`backstage_tools/src/recovery.rs`; failed once in `scripts/check.sh` on
+  2026-12-11, then passed five reruns): after `drop(live)`, `resume` still
+  found the directory "in use", so the `flock` (then on `log.ron`, now on
+  its `lock` file) outlived the drop. Likeliest
+  cause: another test thread in the same binary spawned a process
+  (`supervisor::tests::pid_alive_checks_process_existence` runs `true`)
+  while the log was open. Until `exec`, the child holds a copy of every
+  descriptor, `O_CLOEXEC` ones included, and an `flock` belongs to the
+  open file, so it outlives our `drop`. That test is gone (2026-12-11, with
+  `pid_alive`), and the tools library's tests no longer start processes.
+  Done: no recurrence for a few weeks of `scripts/check.sh` runs, or, if
+  it comes back, `resume` retried briefly.
+- **Flaky `runtime::tests::files_of_owners_that_are_gone_are_swept`**
+  (`backstage_protocol/src/runtime.rs`; failed once in `scripts/check.sh`
+  on 2026-12-14, then passed six reruns): after `drop(alive)`, the second
+  `sweep_in` still found `owner-42.lock` held, so it kept `owner-42.lock`
+  and `stage-42-1.frames`. It looks like the recovery flake above (an
+  `flock` outliving its `drop`), but nothing in the protocol crate's test
+  binary starts a process, so the cause isn't known. Done: the cause found
+  and fixed, or no recurrence for a few weeks of runs.
