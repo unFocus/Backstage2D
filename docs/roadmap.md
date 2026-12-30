@@ -1005,8 +1005,9 @@ zip on a GitHub pre-release. It leaves out About, Publish for Web, and a DMG.
   licence notices, and a GitHub job started by hand (`macos-app.yml`) runs it
   and starts the editor with Homebrew out of reach.
 - [ ] **It's tried on a Mac with a GPU:** the stage, Play, and Publish.
-- [ ] **A simple update notice:** the update check below, shown as a line in
-  the window. It asks first, and only opens the download page.
+- [x] **A simple update notice:** the update check below, shown as a button
+  on the welcome screen and over the stage. It's off until its box is ticked,
+  and only opens the download page.
 
 Then, once the brick breaker can be made as above, the
 editor ships as downloads built on tags (planned 2026-12-17; revised
@@ -1135,7 +1136,8 @@ taken so far are in it.
   project is given: New, Open…, and Open Sample.
 - [ ] **More on the welcome screen:** recent projects, and links to the
   samples on `backstage2d.org` once they have a page.
-- [ ] **An update check:** the editor tells you when a newer release is
+- [ ] **An update check** (EP-37; built 2026-12-30 but for the release workflow writing
+  its file, which is changed by hand until then): the editor tells you when a newer release is
   out, with a link to its page, and never downloads or installs anything
   itself. It reads a small JSON file on `backstage2d.org` (say
   `releases/latest.json`: the version, the release page, the notes'
@@ -1143,11 +1145,10 @@ taken so far are in it.
   workflow writes when a release is published. GitHub's
   `/repos/unFocus/Backstage2D/releases/latest` API could serve too, but it
   allows only 60 unauthenticated calls an hour per IP address, and the site
-  file keeps the editor off GitHub's API. Checking costs the editor an HTTPS
-  client (`ureq` with rustls, say): the only network code it has, so this
-  bullet's ADR or spec revises "the editor needs no network code" above.
-  The check runs at most once a day, sends nothing but the request, can be
-  turned off in the editor's prefs (and is asked about on first run), and
+  file keeps the editor off GitHub's API. The system's `curl` makes the request, so the
+  editor still has no network code of its own (`backstage_tools/src/update.rs`).
+  The check runs at most once a day, sends nothing but the request, is off
+  until its box is ticked on the welcome screen or in the editor's prefs, and
   stays quiet when offline. Packages with their own updates turn it off:
   the Flatpak, once Flathub has it.
 - [ ] **Game code from a downloaded editor:** part of the first release
