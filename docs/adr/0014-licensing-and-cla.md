@@ -10,7 +10,8 @@ boundaries (`crates/backstage_tools/tests/dependency_boundaries.rs`):
   `backstage_audio`, `backstage_player`, `backstage_web`, `backstage_script`,
   `backstage_protocol`, plus `backstage_uidriver`, template games in `games/`,
   and `samples/`), which ships inside users' games and web bundles.
-- The **editor side** (`backstage_tools`, `backstage_stage`, `backstage_svg`),
+- The **editor side** (`backstage_tools`, `backstage_stage`, `backstage_svg`,
+  and since 2026-12-30 `backstage_share` and `backstage_show`),
   the standalone visual authoring application.
 
 We want:
@@ -48,8 +49,11 @@ its pages are copied into every published web bundle.
   users' work through the editor.
 
 ### 2. Editor crates: `GPL-3.0-only`
-`backstage_tools`, `backstage_stage`, and `backstage_svg` are licensed under
-`GPL-3.0-only`.
+`backstage_tools`, `backstage_stage`, `backstage_svg`, `backstage_share`, and
+`backstage_show` are licensed under `GPL-3.0-only`.
+
+- **A new crate that only supports the editor is GPL** (Kevin, 2026-12-30).
+  `backstage_edit` and `backstage_protocol` stay as they were decided above.
 
 - **Why GPLv3 rather than GPLv2-only:** Rust dependencies in the workspace
   include Apache-2.0 crates, which are compatible with GPLv3 and incompatible
@@ -71,7 +75,7 @@ its pages are copied into every published web bundle.
 
 ### 3. Editor-only inbound CLA: Harmony's, verbatim
 Contributions touching `crates/backstage_tools/`, `crates/backstage_stage/`,
-or `crates/backstage_svg/` require signing [CLA.md](../../CLA.md): the
+`crates/backstage_svg/`, `crates/backstage_share/`, or `crates/backstage_show/` require signing [CLA.md](../../CLA.md): the
 Harmony Individual Contributor License Agreement (HA-CLA-I) v1.0, used
 verbatim, with its blanks filled in, Option Five as the outbound license,
 and New York law (where the project is run). Harmony's text is licensed CC

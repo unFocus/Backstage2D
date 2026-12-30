@@ -60,5 +60,6 @@
     Games never get renderer APIs for performance.
   - [ADR 0014](adr/0014-licensing-and-cla.md): split licensing (`MIT OR Apache-2.0` for runtime crates, games,
     samples, and test tooling; `GPL-3.0-only` for editor crates
-    `backstage_tools`, `backstage_stage`, `backstage_svg`) and a path-scoped
+    `backstage_tools`, `backstage_stage`, `backstage_svg`, `backstage_share`,
+    `backstage_show`) and a path-scoped
     inbound CLA (Harmony's HA-CLA-I, verbatim) for editor contributions only.

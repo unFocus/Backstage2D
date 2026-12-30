@@ -92,7 +92,8 @@ Backstage2D uses a split license ([LICENSE](LICENSE),
   `backstage_protocol`, `backstage_uidriver`, `games/`, `samples/`):
   dual-licensed under **MIT OR Apache-2.0** ([LICENSE-MIT](LICENSE-MIT),
   [LICENSE-APACHE](LICENSE-APACHE)). No CLA required.
-- **Visual editor** (`backstage_tools`, `backstage_stage`, `backstage_svg`):
+- **Visual editor** (`backstage_tools`, `backstage_stage`, `backstage_svg`,
+  `backstage_share`, `backstage_show`):
   licensed under **GPL-3.0-only** ([LICENSE-GPL-3.0](LICENSE-GPL-3.0)).
   Contributions to these crates require signing [CLA.md](CLA.md) (checked
   automatically on PRs only when editor crates are modified).

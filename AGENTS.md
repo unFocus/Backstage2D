@@ -93,7 +93,8 @@ samples, and replays (`BACKSTAGE_BLESS=1`; look first).
   the Windows port's job: don't complicate Linux or macOS code for it.
 - **Split licensing (ADR 0014):** runtime crates, template games, samples,
   and `backstage_uidriver` are `MIT OR Apache-2.0`; editor crates
-  (`backstage_tools`, `backstage_stage`, `backstage_svg`) are `GPL-3.0-only`
+  (`backstage_tools`, `backstage_stage`, `backstage_svg`, `backstage_share`,
+  `backstage_show`) are `GPL-3.0-only`
   (with [CLA.md](CLA.md) for editor contributions). Every crate still has
   `publish = false` for now. `dependency_boundaries.rs` verifies each
   crate's license, that no permissive crate depends on a GPL crate, that no
