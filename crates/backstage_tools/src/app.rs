@@ -29,6 +29,8 @@ use crate::recovery::{self, Candidate, Recovery};
 use crate::scenes;
 use crate::selection::{self, Deletes, SelectionSync};
 use crate::smoke::{self, FieldInput, MenuBarStep, SmokeStep, SmokeTest};
+use crate::song_editor::{SongEditor, SongModel, SongMsg, SongOutput};
+use crate::songs::{self, SongEdit};
 use crate::sounds;
 use crate::stage_view::StageView;
 use crate::starter::{self, Engine};
@@ -52,8 +54,8 @@ use backstage_core::{
 };
 use backstage_edit::{self as edit, At, Combine, CompositionError, DrawMode, Entry};
 use backstage_protocol::{
-    CursorKind, Modifiers, PenAction, PenState, PointerAt, PointerEvent, PointsAction, PointsState, ToStage,
-    Tool,
+    CursorKind, Heard, Modifiers, PenAction, PenState, PointerAt, PointerEvent, PointsAction, PointsState,
+    ToStage, Tool,
 };
 use gtk::{gdk, gio, glib, prelude::*};
 use relm4::actions::{AccelsPlus, ActionName, RelmAction};
@@ -314,6 +316,19 @@ pub struct App {
     /// The cursor the stage asked for, shown unless panning.
     cursor: CursorKind,
     timeline: Controller<Timeline>,
+    /// The open song's editor, in the timeline's place, and that song. While
+    /// one is open, the stage goes on showing the edited composition.
+    song_editor: Controller<SongEditor>,
+    song: Option<SoundId>,
+    /// The timeline, or the song editor.
+    bottom: gtk::Stack,
+    /// The paned they're the bottom of, and where it was before the song.
+    main_paned: Option<gtk::Paned>,
+    paned_before: Option<i32>,
+    /// Something in the song is held, to drag: Escape puts it back.
+    song_held: bool,
+    /// The sound the stage plays for Listen.
+    heard: Option<SoundId>,
     /// The edited composition's animation and clock; the stage mirrors it.
     playhead: Playhead,
     properties: Controller<Properties>,
@@ -517,7 +532,9 @@ pub enum AppMsg {
     /// Arrow keys: move the selection by this many stage pixels.
     Nudge(f32, f32),
     Timeline(TimelineOutput),
-    /// Enter: play or pause the timeline.
+    /// From the song editor.
+    Song(SongOutput),
+    /// Enter: play or pause the timeline, or the open song.
     TogglePlay,
     Properties(PropertiesOutput),
     Library(LibraryOutput),
@@ -976,7 +993,7 @@ impl SimpleComponent for App {
                         set_end_child: Some(&properties_widget),
                     },
                 },
-                set_end_child: Some(&timeline_widget),
+                set_end_child: Some(&bottom),
                 },
             },
         }
@@ -1056,6 +1073,15 @@ impl SimpleComponent for App {
             build_report: None,
             document: OpenDocument::new(copy),
             stage_view: StageView::default(),
+            song_editor: SongEditor::builder()
+                .launch(delete_key.clone())
+                .forward(sender.input_sender(), AppMsg::Song),
+            song: None,
+            bottom: gtk::Stack::new(),
+            main_paned: None,
+            paned_before: None,
+            song_held: false,
+            heard: None,
             timeline: Timeline::builder()
                 .launch(delete_key.clone())
                 .forward(sender.input_sender(), AppMsg::Timeline),
@@ -1133,7 +1159,10 @@ impl SimpleComponent for App {
             fps: 0,
         };
         let stage_view = &model.stage_view;
-        let timeline_widget = model.timeline.widget().clone();
+        let bottom = model.bottom.clone();
+        bottom.set_vhomogeneous(false);
+        bottom.add_named(model.timeline.widget(), Some("timeline"));
+        bottom.add_named(model.song_editor.widget(), Some("song"));
         let properties_widget = model.properties.widget().clone();
         let imports_widget = model.imports.widget().clone();
         let library_widget = model.library.widget().clone();
@@ -1185,6 +1214,7 @@ impl SimpleComponent for App {
             root.set_titlebar(Some(&controls.bar));
         }
         model.sync_header_controls();
+        model.main_paned = Some(widgets.main_paned.clone());
         // The timeline (with its outliner) starts TIMELINE_H tall, whatever
         // height the window opens at. Not from `max_position`: that already
         // leaves the timeline its minimum height.
@@ -1263,7 +1293,7 @@ impl SimpleComponent for App {
         if !self.replaying {
             self.note_menu(&msg);
         }
-        if self.syncing && waits(&msg, self.stage_held || self.keys_held) {
+        if self.syncing && waits(&msg, self.stage_held || self.keys_held || self.song_held) {
             self.waiting.push_back(Waiting { msg, typed: self.committing });
             return;
         }
@@ -1377,10 +1407,15 @@ impl SimpleComponent for App {
             AppMsg::Place { placed, into, to } => self.place(placed, into, to),
             AppMsg::Nudge(dx, dy) => self.update_nudge(dx, dy),
             AppMsg::Timeline(out) => self.on_timeline(out),
+            AppMsg::Song(out) => self.on_song(out),
             AppMsg::TogglePlay if self.pen_key(pen::Key::Enter) => {}
+            AppMsg::TogglePlay if self.song.is_some() => {
+                self.on_song(SongOutput::Listen(self.heard != self.song));
+            }
             AppMsg::TogglePlay => self.toggle_play(),
             AppMsg::Properties(out) => self.on_properties(out),
             AppMsg::Library(out) => self.on_library(out),
+            AppMsg::Escape if self.song_held => self.song_editor.emit(SongMsg::CancelDrag),
             AppMsg::Escape if self.keys_held => self.timeline.emit(TimelineMsg::CancelDrag),
             AppMsg::Escape if self.stage_held => self.supervisor.send(&ToStage::CancelGesture),
             AppMsg::Escape if self.pen_key(pen::Key::Escape) => {}
@@ -1898,8 +1933,12 @@ impl App {
     /// clears, every group expands, and the playhead shows its default
     /// animation, paused at 0.
     fn edit_path(&mut self, path: Vec<CompId>) {
+        // It's to be edited: a song gives the timeline back.
+        let closed = self.song.take().is_some();
         if self.change_path(path) {
             self.inspected = None;
+            self.refresh_panels();
+        } else if closed {
             self.refresh_panels();
         }
     }
@@ -2008,6 +2047,7 @@ impl App {
         self.properties.widget().set_sensitive(self.document.is_open());
         self.timeline.widget().set_sensitive(self.document.is_open());
         self.library.widget().set_sensitive(self.document.is_open());
+        self.show_song();
         let Some(copy) = self.document.copy() else {
             self.timeline.emit(TimelineMsg::SetModel(TimelineModel::default()));
             self.timeline.emit(TimelineMsg::SetLayers(LayersModel::default()));
@@ -2251,6 +2291,9 @@ impl App {
             Do::EditScene(id) => self.on_library(LibraryOutput::EditScene(id)),
             Do::Listen(id) => self.on_library(LibraryOutput::Listen(id)),
             Do::NewSound => self.on_library(LibraryOutput::NewSound),
+            Do::NewSong => self.on_library(LibraryOutput::NewSong),
+            Do::OpenSong(id) => self.on_library(LibraryOutput::OpenSong(id)),
+            Do::Song(id, edit) => self.edit_song(id, edit),
             Do::RemoveSound(id) => self.on_library(LibraryOutput::RemoveSound(id)),
             Do::NewScene => self.on_library(LibraryOutput::NewScene),
             Do::RemoveScene(id) => self.on_library(LibraryOutput::RemoveScene(id)),
@@ -2300,7 +2343,19 @@ impl App {
                     self.library.emit(LibraryMsg::Removing(library::Item::Sound(id)));
                 }
             }
-            LibraryOutput::Listen(id) => self.supervisor.send(&ToStage::Listen(Some(id))),
+            LibraryOutput::Listen(id) => self.supervisor.send(&ToStage::Listen(Some(Heard::Sound(id)))),
+            // Opened once the stage commits it.
+            LibraryOutput::NewSong if self.document.is_ready() => {
+                let id = SoundId::new();
+                let entry = songs::add_song(project, id);
+                self.pending_enter =
+                    self.request(entry).map(|request| (request, LibraryOutput::OpenSong(id)));
+            }
+            LibraryOutput::OpenSong(id) => {
+                self.song = Some(id);
+                self.inspected = Some(library::Item::Sound(id));
+                self.refresh_panels();
+            }
             LibraryOutput::RemoveScene(id) => match scenes::remove_scene(project, id) {
                 Ok(entry) => {
                     self.submit(entry);
@@ -2309,6 +2364,13 @@ impl App {
                 Err(why) => self.status = why,
             },
             LibraryOutput::Inspect(id) => {
+                // While one song is open, another one picked opens instead.
+                if let Some(library::Item::Sound(song)) = id
+                    && self.song.is_some()
+                    && songs::song(project, song).is_some()
+                {
+                    self.song = Some(song);
+                }
                 self.inspected = id;
                 self.refresh_panels();
             }
@@ -2355,6 +2417,7 @@ impl App {
             }
             LibraryOutput::NewMaterial
             | LibraryOutput::NewSound
+            | LibraryOutput::NewSong
             | LibraryOutput::NewScene
             | LibraryOutput::NewAction
             | LibraryOutput::NewClock => {}
@@ -2894,6 +2957,10 @@ impl App {
         self.pending_enter = None;
         // Moved keys would otherwise stay where they were let go.
         self.timeline.emit(TimelineMsg::CancelDrag);
+        self.song_editor.emit(SongMsg::CancelDrag);
+        // Whatever stage played it, it's not this one.
+        self.heard = None;
+        self.song_editor.emit(SongMsg::Heard(false));
     }
 
     /// What was typed was for a document that's gone.
@@ -2979,8 +3046,14 @@ impl App {
         if let PropertiesOutput::Hold(at) = out {
             return self.hold(at);
         }
-        if let PropertiesOutput::Listen(sound) = out {
-            return self.supervisor.send(&ToStage::Listen(sound));
+        if let PropertiesOutput::Listen(what) = out {
+            return self.supervisor.send(&ToStage::Listen(what));
+        }
+        if let PropertiesOutput::EditSong(id, edit) = out {
+            return self.edit_song(id, edit);
+        }
+        if let PropertiesOutput::OpenSong(id) = out {
+            return self.on_library(LibraryOutput::OpenSong(id));
         }
         let Some(copy) = self.document.copy() else { return };
         let project = copy.document().project();
@@ -3003,7 +3076,10 @@ impl App {
             PropertiesOutput::Hold(_) => unreachable!("handled above: it's no edit"),
             PropertiesOutput::Rename { node, name } => properties::rename(project, comp, node, &name),
             PropertiesOutput::EditSettings(field) => properties::settings_edit(project, field),
-            PropertiesOutput::EditGrid(_) | PropertiesOutput::Listen(_) => {
+            PropertiesOutput::EditGrid(_)
+            | PropertiesOutput::Listen(_)
+            | PropertiesOutput::EditSong(..)
+            | PropertiesOutput::OpenSong(_) => {
                 unreachable!("handled above: they aren't entries")
             }
             PropertiesOutput::EditPublish { title, output } => {
@@ -3062,6 +3138,95 @@ impl App {
         if let Some(entry) = entry {
             self.text_style = text::TextStyle::edited(project, &entry).or(self.text_style);
             self.submit(entry);
+        }
+    }
+
+    /// Changes song `id`, or says why it can't. Either way the panels show it
+    /// as it is.
+    fn edit_song(&mut self, id: SoundId, edit: SongEdit) {
+        let Some(copy) = self.document.copy() else { return };
+        match songs::song_edit(copy.document().project(), id, edit) {
+            Ok(Some(entry)) if self.document.is_ready() => self.submit(entry),
+            Ok(_) => self.refresh_panels(),
+            Err(why) => self.say_field(why),
+        }
+    }
+
+    fn on_song(&mut self, out: SongOutput) {
+        let Some(id) = self.song else {
+            // It closed with something held.
+            self.song_held = false;
+            return;
+        };
+        match out {
+            SongOutput::Edit(edit) => self.edit_song(id, edit),
+            SongOutput::Inspect(row) => {
+                self.inspected = Some(library::Item::Instrument(id, row));
+                self.refresh_panels();
+            }
+            SongOutput::Listen(on) => {
+                self.supervisor.send(&ToStage::Listen(on.then_some(Heard::Sound(id))));
+            }
+            // One at a time: the song goes on instead.
+            SongOutput::Note(..) if self.heard.is_some() => {}
+            SongOutput::Note(instrument, note) => {
+                let heard = Heard::Note { song: id, instrument: instrument as u32, note };
+                self.supervisor.send(&ToStage::Listen(Some(heard)));
+            }
+            SongOutput::Close => {
+                self.song = None;
+                self.refresh_panels();
+            }
+            SongOutput::Held(held) => self.song_held = held,
+            SongOutput::Menu { row, block, at } => {
+                let Some(copy) = self.document.copy() else { return };
+                let project = copy.document().project();
+                let menu = context_menu::song_menu(project, id, row, block, self.document.is_ready());
+                self.show_menu(at, &menu);
+            }
+            SongOutput::RowMenu { row, at } => {
+                let menu = context_menu::instrument_menu(id, row, self.document.is_ready());
+                self.show_menu(at, &menu);
+            }
+        }
+    }
+
+    /// Shows the open song in the timeline's place, or the timeline if there's
+    /// none, or it's gone. The song editor gets the room its grid needs, and
+    /// gives it back.
+    fn show_song(&mut self) {
+        let open = self.song.zip(self.document.copy()).and_then(|(id, copy)| {
+            let project = copy.document().project();
+            let song = songs::song(project, id)?.clone();
+            let sound = &project.sounds[&id];
+            let speed = project.clock_speed(sound.clock);
+            Some(Box::new(SongModel { id, name: sound.name.clone(), song, speed }))
+        });
+        self.song = open.as_ref().map(|song| song.id);
+        let was = self.bottom.visible_child_name().is_some_and(|name| name == "song");
+        let is = open.is_some();
+        if was || is {
+            self.song_editor.emit(SongMsg::Show(open));
+        }
+        if was == is {
+            return;
+        }
+        self.bottom.set_visible_child_name(if is { "song" } else { "timeline" });
+        self.song_held = false;
+        if !is && self.heard.is_some() {
+            self.supervisor.send(&ToStage::Listen(None));
+        }
+        let Some(paned) = &self.main_paned else { return };
+        if is {
+            // As much as leaves what's above whole.
+            let least = paned.start_child().map_or(0, |c| c.measure(gtk::Orientation::Vertical, -1).0);
+            let to = (paned.height() * 2 / 5).max(least);
+            if paned.position() > to {
+                self.paned_before = Some(paned.position());
+                paned.set_position(to);
+            }
+        } else if let Some(before) = self.paned_before.take() {
+            paned.set_position(before);
         }
     }
 
@@ -4806,6 +4971,10 @@ impl App {
             }
             StageEvent::Alive => {}
             StageEvent::Notice(text) => self.status = text,
+            StageEvent::Listening(sound) => {
+                self.heard = sound;
+                self.song_editor.emit(SongMsg::Heard(sound.is_some() && sound == self.song));
+            }
             StageEvent::Synced(id) if self.syncing && id == self.sync => {
                 self.syncing = false;
                 self.run_waiting(sender);
@@ -5224,6 +5393,9 @@ fn waits(msg: &AppMsg, held: bool) -> bool {
         // A row was clicked: at once, or an edit committed first would show the
         // old material again.
         AppMsg::Library(out) => !matches!(out, LibraryOutput::Inspect(_)),
+        AppMsg::Song(out) => {
+            matches!(out, SongOutput::Edit(_) | SongOutput::Menu { .. } | SongOutput::RowMenu { .. })
+        }
         // Neither the grid nor stopping playback changes the document.
         AppMsg::Properties(out) => !matches!(out, PropertiesOutput::EditGrid(_) | PropertiesOutput::Hold(_)),
         _ => false,
@@ -5269,6 +5441,7 @@ fn asks_for_menu(msg: &AppMsg) -> Option<bool> {
         AppMsg::RightClick(_)
         | AppMsg::Properties(PropertiesOutput::KeyMenu { .. })
         | AppMsg::Library(LibraryOutput::Menu(..))
+        | AppMsg::Song(SongOutput::Menu { .. } | SongOutput::RowMenu { .. })
         | AppMsg::Timeline(
             TimelineOutput::Layers(LayersOutput::Menu { .. }) | TimelineOutput::KeysMenu { .. },
         ) => Some(true),
@@ -5278,7 +5451,7 @@ fn asks_for_menu(msg: &AppMsg) -> Option<bool> {
         | AppMsg::Library(LibraryOutput::Inspect(_)) => Some(false),
         // A click elsewhere ends a rename, or commits a field, and what it
         // asked for came first.
-        AppMsg::Properties(_) => None,
+        AppMsg::Properties(_) | AppMsg::Song(_) => None,
         AppMsg::Timeline(
             TimelineOutput::Layers(LayersOutput::Rename { .. }) | TimelineOutput::Animation(_),
         )
@@ -5913,6 +6086,17 @@ headerbar.backstage-plain-titlebar {
     opacity: 0.8;
 }
 /* The theme pads its separators, to be easier to grab, over the first keys. */
+/* The song editor's instruments line up with the rows drawn beside them. */
+button.backstage-song-row {
+    min-height: 26px;
+    padding: 0 10px;
+    border: none;
+    border-radius: 0;
+}
+button.backstage-song-picked {
+    background: @theme_selected_bg_color;
+    color: @theme_selected_fg_color;
+}
 paned.backstage-timeline-split > separator {
     margin: 0;
     padding: 0;
@@ -6004,6 +6188,8 @@ mod tests {
         frame_rate, leaves, menubar, point_in, primary_accel, primary_accel_for, primary_shortcut_for,
         top_menubar, uses_native_menubar, view_status, waits,
     };
+    use crate::song_editor::SongOutput;
+    use crate::songs::{Row, SongEdit};
     use backstage_core::{EditorPrefs, Vec2, ViewMode};
     use backstage_protocol::CursorKind;
     use gtk::gio::prelude::MenuModelExt;
@@ -6104,6 +6290,8 @@ mod tests {
             assert!(waits(&AppMsg::Properties(out), false), "each is for the document the last one left");
         }
         assert!(!waits(&AppMsg::Properties(PropertiesOutput::Hold(START)), false), "playback stops at once");
+        assert!(waits(&AppMsg::Song(SongOutput::Edit(SongEdit::AddInstrument)), false));
+        assert!(!waits(&AppMsg::Song(SongOutput::Held(true)), false), "Escape needs it");
         assert!(!waits(&AppMsg::RestartStage, false), "a stage that never answers can be restarted");
         assert!(!waits(&AppMsg::CloseRequested, false));
     }
@@ -6123,7 +6311,8 @@ mod tests {
     fn a_menu_opens_only_for_the_last_thing_asked() {
         let at = PointerAt::new(1.0, 2.0);
         let row = LayersOutput::Menu { node: None, enters: None, at: (1.0, 2.0) };
-        for msg in [AppMsg::RightClick(at), AppMsg::Timeline(TimelineOutput::Layers(row))] {
+        let song = AppMsg::Song(SongOutput::Menu { row: Row::default(), block: None, at: (1.0, 2.0) });
+        for msg in [AppMsg::RightClick(at), AppMsg::Timeline(TimelineOutput::Layers(row)), song] {
             assert_eq!(asks_for_menu(&msg), Some(true), "{msg:?}");
         }
         let click = AppMsg::Timeline(TimelineOutput::Layers(LayersOutput::Select(None)));
@@ -6146,6 +6335,7 @@ mod tests {
             })),
             // So did the one that committed a number being typed.
             AppMsg::Properties(edited()),
+            AppMsg::Song(SongOutput::Edit(SongEdit::Tempo(90.0))),
         ] {
             assert_eq!(asks_for_menu(&msg), None, "{msg:?}");
         }

@@ -2505,6 +2505,7 @@ fn a_sync_is_answered_after_what_the_release_before_it_did() {
 #[test]
 fn a_sound_that_cant_be_heard_says_why() {
     use backstage_core::{Envelope, Note, Pitch, Sound, SoundId, Synth, Voice, Wave};
+    use backstage_protocol::Heard;
     let mut stage = StageHarness::spawn();
     stage.handshake();
     stage.load_sample();
@@ -2514,9 +2515,9 @@ fn a_sound_that_cant_be_heard_says_why() {
     let add = Command::SetSound { id, sound: Some(Box::new(sound)) };
     assert!(matches!(stage.submit(1, Entry::Do(add)), ToTools::Committed { .. }));
     // One that's gone says nothing, nor does stopping.
-    stage.send(&ToStage::Listen(Some(SoundId::from_raw(2))));
+    stage.send(&ToStage::Listen(Some(Heard::Sound(SoundId::from_raw(2)))));
     stage.send(&ToStage::Listen(None));
-    stage.send(&ToStage::Listen(Some(id)));
+    stage.send(&ToStage::Listen(Some(Heard::Sound(id))));
     let mut said = Vec::new();
     stage.recv_until(|m| {
         said.extend(matches!(m, ToTools::Notice(_)).then(|| format!("{m:?}")));

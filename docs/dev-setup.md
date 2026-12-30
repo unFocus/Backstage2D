@@ -283,7 +283,8 @@ starts, the files of any owner whose lock is free (a process that died).
   instead, `<name>-linux` (or `-macos`, `-windows`): its program, in a release
   build, and `game.bs2m`.
 - **Ctrl+Z / Ctrl+Shift+Z** (`⌘Z` / `⇧⌘Z` on macOS): undo and redo (or the header buttons).
-- **Enter:** play or pause the timeline. Dragging on the timeline scrubs,
+- **Enter:** play or pause the timeline, or play or stop the open song.
+  Dragging on the timeline scrubs,
   or moves a key if that's what was pressed; Shift+click picks several keys.
 - **◆ beside a property** in Properties adds its key at the playhead, or
   removes the one there. Right-click it to make the value there the rest

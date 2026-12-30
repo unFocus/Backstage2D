@@ -49,7 +49,7 @@ what's heard, never what happens, so it stays out of `step`'s determinism.
 | AU-31 | Synths are **baked at load**, so playing one costs what a file does, and bake the same wherever they're copied. | Built | `tests/mixer.rs` (a synth plays its bake exactly) |
 | AU-32 | A **song** is instruments (synths with a root note), patterns of notes in exact beats, and parts that play patterns back to back; it loops at its longest part. Each distinct note is baked once. | Built | `src/song.rs` tests; core song tests |
 | AU-33 | A song's **tempo follows its clock** at the same pitch; a stopped clock holds the song while ringing notes ring out. | Built | `tests/mixer.rs`; `tests/golden/song.wav` |
-| AU-34 | Sampled instruments, note editing on the timeline, MIDI import, and bus effects (reverb, delay, filters). | Planned (Later) | — |
+| AU-34 | Sampled instruments, MIDI import, and bus effects (reverb, delay, filters). | Planned (Later) | — |
 
 ### The mixer and output
 | ID | Requirement | Status | Verifies |
@@ -61,7 +61,7 @@ what's heard, never what happens, so it stays out of `step`'s determinism.
 | AU-44 | The mixer renders offline with no device, so it's tested against golden audio (each sample within 2/1000). | Built | `tests/golden.rs` |
 | AU-45 | Output goes to the default device through cpal, converted to its rate, channels, and sample format; on the web, Web Audio opens on the first user gesture (autoplay rules). | Built | `tests/adapter.rs`; by ear |
 | AU-46 | With no device, `BACKSTAGE_AUDIO=off`, or no sounds, the player plays on silently (saying why, except for `off`). | Built | Smoke tests run silent |
-| AU-47 | Only the player and the editor's stage link audio, never its tools process. The stage plays one sound at a time, when the editor asks (EP-42 in [editor panels](editor-panels.md)), as `play_sound` would, at the speed its clock starts with, and closes the device once it has rung out. It stops when the sound is removed or another project is opened. If it can't be heard, the status line says why. Hearing the game's sound in the editor while its timeline plays isn't planned: that's what Play is for. | Built (2026-12-30) | `dependency_boundaries.rs`; `a_sound_that_cant_be_heard_says_why` (stage protocol); `a_sound_knows_how_long_it_rings` (`tests/mixer.rs`) |
+| AU-47 | Only the player and the editor's stage link audio, never its tools process. The stage plays one sound at a time, or a beat of one note on a song's instrument, when the editor asks (EP-42 and EP-43 in [editor panels](editor-panels.md)), as `play_sound` would, at the speed its clock starts with, and closes the device once it has rung out. It stops when the sound is removed or another project is opened. It says when a sound starts and ends, for the song editor's playhead. If it can't be heard, the status line says why. Hearing the game's sound in the editor while its timeline plays isn't planned: that's what Play is for. | Built (2026-12-30) | `dependency_boundaries.rs`; `a_sound_that_cant_be_heard_says_why` (stage protocol); `a_sound_knows_how_long_it_rings` (`tests/mixer.rs`) |
 
 ## Authoring
 - **Rust:** the brick breaker's effects (`project::synth`) and theme
@@ -69,9 +69,9 @@ what's heard, never what happens, so it stays out of `step`'s determinism.
   line).
 - **RON:** sounds, synths, and songs in `project.ron`; sound files as
   assets beside it.
-- **Editor:** sounds are listed in the Library and their files in
-  Imports; nothing edits or previews them yet. Making synths and songs is
-  planned for 0.1.0, and importing sound files (EP-5) for 0.2.0.
+- **Editor:** synth sound effects and songs are made and heard there (EP-42,
+  EP-43 in [editor panels](editor-panels.md)). Importing sound files (EP-5) is
+  planned for 0.2.0.
 - **Listen:** `cargo run -p backstage_audio --example bake -- <project or movie> <folder>`
   writes each sound's sources as WAVs (songs played once).
 
