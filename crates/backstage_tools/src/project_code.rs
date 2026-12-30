@@ -6,7 +6,7 @@
 //! writes itself.
 
 use crate::game_build::has_code;
-use backstage_core::CompId;
+use backstage_core::{CompId, UNFINISHED_FILE};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -110,13 +110,14 @@ pub fn same_folder(a: &Path, b: &Path) -> bool {
 }
 
 /// Whether every save writes the file `name`, or removes it as one of a
-/// composition that's gone: `project.ron`, and compositions by their IDs.
+/// composition that's gone: `project.ron`, the list a save cut off leaves,
+/// and compositions by their IDs.
 /// Other files in `compositions/` are the user's.
 fn is_saved(name: &Path) -> bool {
     let composition = name.parent() == Some(Path::new("compositions"))
         && name.extension().is_some_and(|e| e == "ron")
         && name.file_stem().and_then(|s| s.to_str()).is_some_and(|s| s.parse::<CompId>().is_ok());
-    composition || name == Path::new("project.ron")
+    composition || ["project.ron", UNFINISHED_FILE].iter().any(|file| name == Path::new(file))
 }
 
 /// Whether Save As leaves out `name` (in the project) at `path`.
@@ -195,12 +196,13 @@ mod tests {
         "assets/readme.txt",
         "helper/compositions/one.txt",
     ];
-    const LEFT_OUT: [&str; 7] = [
+    const LEFT_OUT: [&str; 8] = [
         "target/debug/game",
         "helper/target/CACHEDIR.TAG",
         ".git/HEAD",
         "helper/.git",
         "project.ron",
+        "unfinished-save.ron",
         "compositions/comp_0000001bme001.ron",
         "assets/font.ttf",
     ];
