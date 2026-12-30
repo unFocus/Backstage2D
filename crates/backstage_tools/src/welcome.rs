@@ -3,6 +3,8 @@
 
 use relm4::gtk;
 use relm4::gtk::prelude::*;
+use std::cell::Cell;
+use std::rc::Rc;
 
 /// What was clicked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -11,6 +13,28 @@ pub enum Start {
     Open,
     /// The sample that's built into the editor.
     Sample,
+}
+
+/// What the welcome screen asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ask {
+    Start(Start),
+    /// Open the newer build's page.
+    GetNewBuild,
+    /// Look for new builds, or stop.
+    LookForBuilds(bool),
+}
+
+/// What it shows.
+pub struct WelcomeModel {
+    /// A project is open, so nothing is shown.
+    pub open: bool,
+    /// Why the startup project didn't open.
+    pub problem: Option<String>,
+    /// Says that a newer build is out.
+    pub new_build: Option<String>,
+    /// Whether the editor looks for new builds; `None` if it can't.
+    pub looks_for_builds: Option<bool>,
 }
 
 /// The buttons, top to bottom: what each says, what it's for, and its
@@ -33,13 +57,17 @@ pub fn holds(widget: &gtk::Widget) -> bool {
 pub struct Welcome {
     root: gtk::Box,
     problem: gtk::Label,
+    new_build: gtk::Button,
+    looks: gtk::CheckButton,
+    /// The box is being set, not clicked.
+    syncing: Rc<Cell<bool>>,
     buttons: Vec<(Start, gtk::Button)>,
 }
 
 impl Welcome {
-    /// `on_start` is called when a button is clicked. `shortcut` spells out
+    /// `on_ask` is called for what's clicked. `shortcut` spells out
     /// a key's shortcut.
-    pub fn new(on_start: impl Fn(Start) + Clone + 'static, shortcut: impl Fn(&str) -> String) -> Self {
+    pub fn new(on_ask: impl Fn(Ask) + Clone + 'static, shortcut: impl Fn(&str) -> String) -> Self {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         root.add_css_class(CLASS);
 
@@ -89,13 +117,37 @@ impl Welcome {
             }
             button.set_child(Some(&row));
             button.update_property(&[gtk::accessible::Property::Label(name)]);
-            let on_start = on_start.clone();
-            button.connect_clicked(move |_| on_start(start));
+            let ask = on_ask.clone();
+            button.connect_clicked(move |_| ask(Ask::Start(start)));
             middle.append(&button);
             buttons.push((start, button));
         }
+        let new_build = gtk::Button::new();
+        new_build.add_css_class("suggested-action");
+        new_build.set_tooltip_text(Some("Open its page in your browser"));
+        new_build.set_margin_top(8);
+        let ask = on_ask.clone();
+        new_build.connect_clicked(move |_| ask(Ask::GetNewBuild));
+        middle.append(&new_build);
+
+        let looks = gtk::CheckButton::with_label("Look for new builds once a day");
+        looks.set_tooltip_text(Some(
+            "Asks backstage2d.org for the newest version. Sends nothing about you or your projects, \
+             and installs nothing.",
+        ));
+        looks.set_halign(gtk::Align::Center);
+        looks.set_margin_top(8);
+        let syncing = Rc::new(Cell::new(false));
+        let quiet = syncing.clone();
+        looks.connect_toggled(move |looks| {
+            if !quiet.get() {
+                on_ask(Ask::LookForBuilds(looks.is_active()));
+            }
+        });
+        middle.append(&looks);
+
         root.append(&middle);
-        Self { root, problem, buttons }
+        Self { root, problem, new_build, looks, syncing, buttons }
     }
 
     pub fn widget(&self) -> &gtk::Box {
@@ -107,14 +159,21 @@ impl Welcome {
         self.buttons.iter().find(|(s, _)| *s == start).map(|(_, button)| button)
     }
 
-    /// Shows it unless a project is `open`, New first in line for the keys, with `problem`, if there is one.
-    pub fn show(&self, open: bool, problem: Option<&str>) {
-        let appears = !open && !self.root.is_mapped();
-        self.root.set_visible(!open);
+    /// Shows what `model` says. When it appears, New is first in line for
+    /// the keys.
+    pub fn show(&self, model: &WelcomeModel) {
+        let appears = !model.open && !self.root.is_mapped();
+        self.root.set_visible(!model.open);
         if appears && let Some(new) = self.button(Start::New) {
             new.grab_focus();
         }
-        self.problem.set_label(problem.unwrap_or_default());
-        self.problem.set_visible(problem.is_some());
+        self.problem.set_label(model.problem.as_deref().unwrap_or_default());
+        self.problem.set_visible(model.problem.is_some());
+        self.new_build.set_label(model.new_build.as_deref().unwrap_or_default());
+        self.new_build.set_visible(model.new_build.is_some());
+        self.syncing.set(true);
+        self.looks.set_active(model.looks_for_builds == Some(true));
+        self.syncing.set(false);
+        self.looks.set_visible(model.looks_for_builds.is_some());
     }
 }

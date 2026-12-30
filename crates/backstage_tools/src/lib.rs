@@ -51,6 +51,7 @@ pub mod tools;
 pub mod tree;
 pub mod trust;
 pub mod ui_driver;
+pub mod update;
 pub mod view_bar;
 pub mod web_publish;
 pub mod welcome;

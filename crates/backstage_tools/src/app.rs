@@ -36,9 +36,10 @@ use crate::tools::{self, ToolState, ToolStrip, ToolStripMsg, ToolStripOutput};
 use crate::tree;
 use crate::trust::Trust;
 use crate::ui_driver::UiDriver;
+use crate::update;
 use crate::view_bar::{ViewBar, ViewBarModel, ViewBarOutput};
 use crate::web_publish;
-use crate::welcome::{self, Start, Welcome};
+use crate::welcome::{self, Ask, Start, Welcome, WelcomeModel};
 use crate::working_copy::{self, CommitError, PutError, SaveToError, WorkingCopy};
 use crate::zoom::{self, Framing, PanAction, PanBy, PanInput, Panning, TouchPress, ZoomBy, ZoomState};
 use backstage_core::{
@@ -160,6 +161,15 @@ fn primary_accel_for(shift: bool, key: &str, macos: bool) -> String {
     }
 }
 
+fn new_build_label(build: &update::Build) -> String {
+    format!("Backstage2D {} is ready", build.version)
+}
+
+fn look_for_new_build(sender: &ComponentSender<App>) {
+    let s = sender.clone();
+    update::check(move |build| s.input(AppMsg::NewBuild(build)));
+}
+
 /// What the editor starts with.
 pub struct Startup {
     /// Path to the `backstage_stage` binary.
@@ -241,6 +251,10 @@ pub struct App {
     header_controls: Option<HeaderControls>,
     popover_menubar: gtk::PopoverMenuBar,
     prefs_dialog: Option<PreferencesDialog>,
+    /// A newer build that's out, which the stage section says.
+    new_build: Option<update::Build>,
+    /// Says so over the stage.
+    new_build_button: gtk::Button,
     /// Set once the window may really close; its close request asks first.
     may_close: Rc<Cell<bool>>,
     supervisor: Supervisor,
@@ -598,6 +612,12 @@ pub enum AppMsg {
     OpenPreferences,
     /// A setting changed in the Preferences dialog.
     PreferencesChanged(Preferences),
+    /// Look for new builds, or stop.
+    LookForBuilds(bool),
+    /// A newer build is out.
+    NewBuild(update::Build),
+    /// Open the newer build's page.
+    GetNewBuild,
     /// Files of the project's code may have come, gone, or moved.
     CodeChanged,
     /// Open this code file in the user's code editor.
@@ -980,6 +1000,8 @@ impl SimpleComponent for App {
             header_controls,
             popover_menubar: popover_menubar.clone(),
             prefs_dialog: None,
+            new_build: None,
+            new_build_button: gtk::Button::new(),
             may_close: may_close.clone(),
             supervisor: Supervisor::new(stage_binary),
             player: Player::new(player_binary),
@@ -997,11 +1019,13 @@ impl SimpleComponent for App {
             welcome: Welcome::new(
                 {
                     let s = sender.clone();
-                    move |start| {
-                        s.input(match start {
-                            Start::New => AppMsg::New,
-                            Start::Open => AppMsg::Open,
-                            Start::Sample => AppMsg::OpenSample,
+                    move |ask| {
+                        s.input(match ask {
+                            Ask::Start(Start::New) => AppMsg::New,
+                            Ask::Start(Start::Open) => AppMsg::Open,
+                            Ask::Start(Start::Sample) => AppMsg::OpenSample,
+                            Ask::GetNewBuild => AppMsg::GetNewBuild,
+                            Ask::LookForBuilds(on) => AppMsg::LookForBuilds(on),
                         })
                     }
                 },
@@ -1104,6 +1128,15 @@ impl SimpleComponent for App {
         top_left.append(crumbs_widget);
         top_left.append(options);
         top_left.append(model.build_strip.widget());
+        // Under the rest, so it covers none of it.
+        let new_build = &model.new_build_button;
+        new_build.set_halign(gtk::Align::Start);
+        new_build.set_tooltip_text(Some("Open its page in your browser"));
+        // The stage keeps the keys.
+        new_build.set_focus_on_click(false);
+        let s = sender.clone();
+        new_build.connect_clicked(move |_| s.input(AppMsg::GetNewBuild));
+        top_left.append(new_build);
         // Delete or Backspace on the stage: `selection::deletes`, or the last
         // point of the path being drawn. Only while the stage has the focus:
         // the outliner and the Library have their own.
@@ -1179,6 +1212,9 @@ impl SimpleComponent for App {
             let s = sender.clone();
             let more = candidates.len() - 1;
             glib::idle_add_local_once(move || s.input(AppMsg::OfferRestore { candidate, more }));
+        }
+        if model.prefs.check_for_updates {
+            look_for_new_build(&sender);
         }
 
         ComponentParts { model, widgets }
@@ -1452,7 +1488,20 @@ impl SimpleComponent for App {
                 }
             }
             AppMsg::OpenPreferences => self.open_preferences(&sender),
-            AppMsg::PreferencesChanged(next) => self.apply_preferences(next),
+            AppMsg::PreferencesChanged(next) => self.apply_preferences(next, &sender),
+            AppMsg::LookForBuilds(on) => {
+                if let Some(next) = self.prefs.with_update_check(on) {
+                    self.apply_preferences(next, &sender);
+                }
+            }
+            // Unless it was turned off while the site was asked.
+            AppMsg::NewBuild(build) => {
+                if self.prefs.check_for_updates {
+                    self.new_build = Some(build);
+                    self.show_welcome();
+                }
+            }
+            AppMsg::GetNewBuild => self.get_new_build(),
             AppMsg::CodeChanged => {
                 self.sync_add_game_code();
                 if self.code.refresh() {
@@ -1473,7 +1522,7 @@ impl SimpleComponent for App {
             }
             AppMsg::CodeEditorChosen(editor, target) => {
                 if let Some(next) = self.prefs.with_code_editor(Some(editor)) {
-                    self.apply_preferences(next);
+                    self.apply_preferences(next, &sender);
                 }
                 self.open_target(target, &sender);
             }
@@ -1536,8 +1585,14 @@ impl App {
         self.prefs_dialog = Some(dialog);
     }
 
-    fn apply_preferences(&mut self, next: Preferences) {
+    fn apply_preferences(&mut self, next: Preferences, sender: &ComponentSender<Self>) {
+        let checked = self.prefs.check_for_updates;
         self.prefs = next;
+        if !self.prefs.check_for_updates {
+            self.new_build = None;
+        } else if !checked {
+            look_for_new_build(sender);
+        }
         if let Err(e) = self.prefs.save() {
             eprintln!("preferences: could not save: {e}");
             self.status = format!("Could not save preferences: {e}");
@@ -1545,7 +1600,33 @@ impl App {
         if let Some(dialog) = &self.prefs_dialog {
             dialog.sync(&self.prefs);
         }
+        self.show_welcome();
     }
+
+    /// The welcome screen, unless a project is open, and the newer build, if
+    /// one is out.
+    fn show_welcome(&self) {
+        let new_build = self.new_build.as_ref().map(new_build_label);
+        self.new_build_button.set_label(new_build.as_deref().unwrap_or_default());
+        self.new_build_button.set_visible(new_build.is_some());
+        self.welcome.show(&WelcomeModel {
+            open: self.document.is_open(),
+            problem: self.banner.clone(),
+            new_build,
+            looks_for_builds: update::available().then_some(self.prefs.check_for_updates),
+        });
+    }
+
+    fn get_new_build(&self) {
+        let Some(build) = &self.new_build else { return };
+        let page = build.page.clone();
+        gtk::UriLauncher::new(&page).launch(Some(&self.window), None::<&gio::Cancellable>, move |opened| {
+            if let Err(e) = opened {
+                eprintln!("opening {page}: {e}");
+            }
+        });
+    }
+
     /// Enables the Edit menu's Undo and Redo, and what's in `arrange` and
     /// `keys`: always
     /// for a focused text field, if they act on it, else when they'd do
@@ -1864,7 +1945,7 @@ impl App {
     fn refresh_panels(&mut self) {
         self.sync_add_game_code();
         self.code.show(self.document.copy().and_then(|c| c.path()));
-        self.welcome.show(self.document.is_open(), self.banner.as_deref());
+        self.show_welcome();
         // With no project, the document view, the timeline's grid, the
         // Library's +, and the tools have nothing to edit.
         self.tool_strip.widget().set_sensitive(self.document.is_open());

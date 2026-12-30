@@ -229,6 +229,15 @@ that a commit on GitHub instead, for an editor that goes to other machines;
 It also leaves a guide for coding agents (`AGENTS.md`, from
 `games/starter/guide.md`), and each save writes the names code can use to `NAMES.md`.
 
+**Update notice:** an editor built with `BACKSTAGE_ENGINE_REV` can look once a
+day for a newer build (EP-37). `BACKSTAGE_UPDATE_URL=<address>` makes any editor
+look, there, at every start. After publishing a build, change `public/releases/latest.json` in
+the site's repository, which editors compare with their own version, the
+workspace's in `Cargo.toml`:
+```json
+{"version": "0.1.1", "page": "https://github.com/unFocus/Backstage2D/releases/tag/v0.1.1"}
+```
+
 The editor sends the project to the stage every time the stage (re)starts.
 If a project fails to load at startup, the welcome screen says why, and no
 stage is started until one opens, the same as after Close.

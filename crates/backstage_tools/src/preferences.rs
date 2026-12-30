@@ -7,7 +7,7 @@
 //! instead of the header-bar layout, and (on macOS only, where the native OS
 //! menu bar always exposes every menu) whether to also show the header bar's
 //! hamburger menu button when the top menu bar is off, and the code editor
-//! that game code opens in.
+//! that game code opens in, and whether to look for new builds.
 
 use crate::code_editor::{CodeEditor, EditorPicker};
 use backstage_protocol::dirs::{self, Platform};
@@ -41,6 +41,10 @@ pub struct Preferences {
     /// What game code opens in. Asked for when it's first needed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub code_editor: Option<CodeEditor>,
+    /// Look for a newer build once a day (`update.rs`). Off until the user
+    /// turns it on.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub check_for_updates: bool,
 }
 
 /// Platform and desktop environment facts that determine default menu layout.
@@ -239,6 +243,12 @@ impl Preferences {
         (self.code_editor != editor).then(|| Self { code_editor: editor, ..self.clone() })
     }
 
+    /// Returns a copy with `check_for_updates` set, or `None` if it's that
+    /// already.
+    pub fn with_update_check(&self, on: bool) -> Option<Self> {
+        (self.check_for_updates != on).then(|| Self { check_for_updates: on, ..self.clone() })
+    }
+
     /// Resets all preferences to platform/desktop defaults, or `None` if
     /// already at defaults.
     pub fn reset(&self) -> Option<Self> {
@@ -254,6 +264,8 @@ pub struct PreferencesDialog {
     hamburger: Option<(gtk::Box, gtk::Switch)>,
     restart_note: gtk::Label,
     code_editor: EditorPicker,
+    /// In builds that can check.
+    updates_switch: Option<gtk::Switch>,
     reset_button: gtk::Button,
     env: DesktopEnv,
     started_native_titlebar: bool,
@@ -353,6 +365,32 @@ impl PreferencesDialog {
         editor_row.append(code_editor.widget());
         root.append(&editor_row);
 
+        let syncing = Rc::new(Cell::new(false));
+        let updates_switch = crate::update::available().then(|| {
+            let heading = gtk::Label::new(Some("Updates"));
+            heading.set_halign(gtk::Align::Start);
+            heading.add_css_class("heading");
+            root.append(&heading);
+            let (row, switch) = toggle_row(
+                "Look for new builds",
+                "Once a day, ask backstage2d.org for the newest version, and say so if it's newer than this one.",
+            );
+            root.append(&row);
+            let (current, syncing, on_change) = (current.clone(), syncing.clone(), on_change.clone());
+            switch.connect_state_set(move |_, active| {
+                if syncing.get() {
+                    return glib::Propagation::Proceed;
+                }
+                let next = current.borrow().with_update_check(active);
+                if let Some(next) = next {
+                    *current.borrow_mut() = next.clone();
+                    on_change(next);
+                }
+                glib::Propagation::Proceed
+            });
+            switch
+        });
+
         let footer = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         footer.set_margin_top(6);
         let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -364,8 +402,6 @@ impl PreferencesDialog {
         root.append(&footer);
 
         window.set_child(Some(&root));
-
-        let syncing = Rc::new(Cell::new(false));
 
         {
             let current = current.clone();
@@ -417,6 +453,7 @@ impl PreferencesDialog {
             hamburger,
             restart_note,
             code_editor,
+            updates_switch,
             reset_button,
             env,
             started_native_titlebar,
@@ -447,6 +484,10 @@ impl PreferencesDialog {
         if let Some((_, switch)) = &self.hamburger {
             switch.set_active(resolved.show_hamburger_menu);
             switch.set_state(resolved.show_hamburger_menu);
+        }
+        if let Some(switch) = &self.updates_switch {
+            switch.set_active(prefs.check_for_updates);
+            switch.set_state(prefs.check_for_updates);
         }
         self.syncing.set(false);
         if let Some((row, _)) = &self.hamburger {
@@ -643,6 +684,7 @@ mod tests {
             show_menu_bar: Some(true),
             show_hamburger_menu: Some(false),
             code_editor: Some(CodeEditor::Command("ed '{file}'".into())),
+            check_for_updates: true,
         };
         prefs.save_to(&path).unwrap();
         let text = fs::read_to_string(&path).unwrap();
