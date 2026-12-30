@@ -197,6 +197,13 @@ settled.
   - `compositions/<id>.ron`: one file per composition, holding its node tree
     and animations
   - `assets/`: bitmaps, fonts, and audio, referenced by path and content hash
+  - `unfinished-save.ron`: only while a save changes several files, or after
+    one that was cut off. *Added 2026-12-30:* files are replaced one at a
+    time, and half of them can make a project that doesn't load. This one
+    holds each changed file's text before and after, and is written first.
+    When some of the files have their new text and the rest their old, loading
+    reads all as new, and the next save finishes them. When any has other
+    text, it was changed since, and all are read as they are.
 - **Published movie**: a single binary file (postcard) with a version
   header, for the player. *Changed by [ADR 0007](0007-movie-format.md):
   the payload is deflated RON, since postcard can't read back the skipped

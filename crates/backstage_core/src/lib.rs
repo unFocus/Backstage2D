@@ -47,8 +47,8 @@ pub use id::{
 };
 pub use input::{Binding, InputEvent, InputFrame, InputState, PointerButton};
 pub use io::{
-    LoadError, SaveError, from_files, load, load_asset_files, load_editor_prefs, save, save_asset_files,
-    save_with_prefs, to_files, to_files_with_prefs,
+    LoadError, SaveError, UNFINISHED_FILE, from_files, load, load_asset_files, load_editor_prefs, save,
+    save_asset_files, save_with_prefs, to_files, to_files_with_prefs,
 };
 pub use lighting::{Bloom, Glass, Light, Lighting, Material};
 pub use movie::{

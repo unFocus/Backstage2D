@@ -6,6 +6,7 @@
 //!                           composition list, assets
 //! compositions/<id>.ron     one composition each
 //! assets/                   bitmaps, fonts, audio (referenced by path)
+//! unfinished-save.ron       only after a save that was cut off
 //! ```
 //!
 //! Output is canonical (sorted maps, fixed formatting), so saving the same
@@ -25,11 +26,13 @@ use crate::validate::ValidationError;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 const PROJECT_FILE: &str = "project.ron";
 const COMPOSITIONS_DIR: &str = "compositions";
+/// What a save of several files is changing, while it does ([`Unfinished`]).
+pub const UNFINISHED_FILE: &str = "unfinished-save.ron";
 
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
@@ -112,13 +115,73 @@ fn composition_file(dir: &Path, id: CompId) -> PathBuf {
 }
 
 /// Writes via a temporary sibling file and a rename, so readers never see a
-/// half-written file.
+/// half-written file, even after a power cut.
 fn write_atomic(path: &Path, contents: &str) -> Result<(), SaveError> {
     let io_err = |source| SaveError::Io { path: path.to_owned(), source };
     let tmp = path.with_extension("ron.tmp");
-    fs::write(&tmp, contents).map_err(io_err)?;
+    let mut file = fs::File::create(&tmp).map_err(io_err)?;
+    file.write_all(contents.as_bytes()).and_then(|()| file.sync_all()).map_err(io_err)?;
+    drop(file);
     fs::rename(&tmp, path).map_err(io_err)
 }
+
+/// A file a save changes: `path` in the project folder, and its text before
+/// (`None` if there was none) and after.
+#[derive(Serialize, Deserialize)]
+struct Change {
+    path: PathBuf,
+    was: Option<String>,
+    now: String,
+}
+
+/// The files a save is changing, kept in [`UNFINISHED_FILE`] until all are
+/// written. Files are replaced one at a time, and half of them can make a
+/// project that doesn't load; with this, the rest is known.
+#[derive(Default, Serialize, Deserialize)]
+struct Unfinished(Vec<Change>);
+
+impl Unfinished {
+    /// The changes to finish in `dir`: none unless some files were written
+    /// and some weren't. With all or none of them written, the folder is a
+    /// whole project as it is; with any other text in one, it has been
+    /// changed since, and isn't this save's to touch.
+    fn read(dir: &Path) -> Self {
+        let Some(found) = fs::read_to_string(dir.join(UNFINISHED_FILE))
+            .ok()
+            .and_then(|text| ron::from_str::<Self>(&text).ok())
+        else {
+            return Self::default();
+        };
+        let (mut before, mut after) = (false, false);
+        for change in &found.0 {
+            let text = fs::read_to_string(dir.join(&change.path)).ok();
+            if text.as_ref() == Some(&change.now) {
+                after = true;
+            } else if text == change.was {
+                before = true;
+            } else {
+                return Self::default();
+            }
+        }
+        if before && after { found } else { Self::default() }
+    }
+
+    /// The text of the file at `path` in `dir` once the save is finished.
+    fn text(&self, dir: &Path, path: &Path) -> Option<&str> {
+        self.0.iter().find(|c| dir.join(&c.path) == path).map(|c| c.now.as_str())
+    }
+
+    fn write(&self, dir: &Path, cut: Cut) -> Result<(), SaveError> {
+        for change in &self.0 {
+            cut()?;
+            write_atomic(&dir.join(&change.path), &change.now)?;
+        }
+        Ok(())
+    }
+}
+
+/// Called before each change a save makes to the disk. Tests stop it there.
+type Cut<'a> = &'a mut dyn FnMut() -> Result<(), SaveError>;
 
 /// The project's files as `(path relative to the project directory,
 /// contents)`, in a fixed order with `project.ron` last, with default
@@ -157,6 +220,7 @@ pub fn to_files_with_prefs(
 
 /// Saves `project` into `dir` (created if needed), with default editor
 /// prefs. Composition files that are no longer in the project are removed.
+/// Cut off anywhere, it leaves a folder that loads as it was or as `project`.
 /// Does not validate; callers should only save valid projects.
 pub fn save(project: &Project, dir: &Path) -> Result<(), SaveError> {
     save_with_prefs(project, &EditorPrefs::default(), dir)
@@ -164,17 +228,34 @@ pub fn save(project: &Project, dir: &Path) -> Result<(), SaveError> {
 
 /// [`save`], with `prefs` written into `project.ron` (what the editor saves).
 pub fn save_with_prefs(project: &Project, prefs: &EditorPrefs, dir: &Path) -> Result<(), SaveError> {
+    save_in_steps(project, prefs, dir, &mut || Ok(()))
+}
+
+fn save_in_steps(project: &Project, prefs: &EditorPrefs, dir: &Path, cut: Cut) -> Result<(), SaveError> {
     let files = to_files_with_prefs(project, prefs)?;
     let comps_dir = dir.join(COMPOSITIONS_DIR);
     fs::create_dir_all(&comps_dir).map_err(|source| SaveError::Io { path: comps_dir.clone(), source })?;
 
-    // `project.ron` comes last, so a crash mid-save leaves the old one
-    // pointing at complete composition files.
-    let (project_file, comp_files) = files.split_last().expect("project.ron is always there");
-    for (path, text) in comp_files {
-        write_atomic(&dir.join(path), text)?;
+    // Should this save be cut off too, what it started from must be whole.
+    Unfinished::read(dir).write(dir, cut)?;
+    let changes: Vec<Change> = files
+        .into_iter()
+        .map(|(path, now)| Change { was: fs::read_to_string(dir.join(&path)).ok(), path, now })
+        .filter(|change| change.was.as_ref() != Some(&change.now))
+        .collect();
+    let changes = Unfinished(changes);
+    let unfinished = dir.join(UNFINISHED_FILE);
+    if changes.0.len() > 1 {
+        cut()?;
+        write_atomic(&unfinished, &to_ron(&changes, UNFINISHED_FILE)?)?;
+        // Its name must be on the disk before the first file changes. Not
+        // every system can say so for a folder.
+        let _ = fs::File::open(dir).and_then(|dir| dir.sync_all());
     }
-    write_atomic(&dir.join(&project_file.0), &project_file.1)?;
+    changes.write(dir, cut)?;
+    // All are written, so one left behind says nothing.
+    cut()?;
+    let _ = fs::remove_file(&unfinished);
     // Only now, when no `project.ron` lists them. The project is saved, and
     // one left behind is never read: the next save tries again.
     for entry in fs::read_dir(&comps_dir).into_iter().flatten().flatten() {
@@ -221,9 +302,11 @@ fn parse<T: for<'de> Deserialize<'de>>(path: &Path, text: &str) -> Result<T, Loa
     ron::from_str(text).map_err(|e| LoadError::Parse { path: path.to_owned(), message: e.to_string() })
 }
 
-/// Loads and validates the project in `dir`.
+/// Loads and validates the project in `dir`. After a save that was cut off
+/// partway, that's the project it was saving.
 pub fn load(dir: &Path) -> Result<Project, LoadError> {
-    load_with(dir, read)
+    let unfinished = Unfinished::read(dir);
+    load_with(dir, |path| unfinished.text(dir, path).map_or_else(|| read(path), |text| Ok(text.to_owned())))
 }
 
 /// The editor prefs saved in the project in `dir` (the defaults if it has
@@ -235,7 +318,9 @@ pub fn load_editor_prefs(dir: &Path) -> Result<EditorPrefs, LoadError> {
         editor: EditorPrefs,
     }
     let path = dir.join(PROJECT_FILE);
-    let file: PrefsOnly = parse(&path, &read(&path)?)?;
+    let unfinished = Unfinished::read(dir);
+    let text = unfinished.text(dir, &path).map_or_else(|| read(&path), |text| Ok(text.to_owned()))?;
+    let file: PrefsOnly = parse(&path, &text)?;
     Ok(file.editor)
 }
 
@@ -350,8 +435,11 @@ pub fn save_asset_files(project: &Project, files: &AssetFiles, dir: &Path) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::id::NodeId;
+    use crate::node::{Instance, Node, NodeKind, TimeMode};
     use crate::sample::{self, ids};
     use crate::test_util::tempdir;
+    use std::collections::BTreeSet;
 
     fn files(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
         let mut out = Vec::new();
@@ -386,6 +474,127 @@ mod tests {
             first.iter().all(|(p, _)| p.extension().is_some_and(|e| e == "ron")),
             "temp files left: {first:?}"
         );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Three projects whose files can't be mixed: which of two compositions is
+    /// inside the other changes, and so do the compositions there are.
+    fn unmixable() -> [Project; 3] {
+        let [a, b, c] = [1, 2, 3].map(CompId::from_raw);
+        let project = |start: CompId, inside: &[(CompId, CompId)]| {
+            let ids: BTreeSet<_> = inside.iter().flat_map(|&(outer, inner)| [outer, inner]).collect();
+            let comps = ids.into_iter().map(|id| (id, Composition::new(id, "comp", NodeId::from_raw(1))));
+            let mut compositions: BTreeMap<_, _> = comps.collect();
+            for (i, (outer, inner)) in inside.iter().enumerate() {
+                let node = NodeId::from_raw(10 + i as u64);
+                let outer = compositions.get_mut(outer).unwrap();
+                outer.nodes.insert(
+                    node,
+                    Node::new(
+                        "inner",
+                        NodeKind::Instance(Instance::new(*inner, TimeMode::Free { animation: None })),
+                    ),
+                );
+                outer.nodes.get_mut(&outer.root).unwrap().children.push(node);
+            }
+            Project {
+                director: Project::director_for(start, &compositions),
+                compositions,
+                ..Project::blank()
+            }
+        };
+        [project(a, &[(a, b)]), project(b, &[(b, a), (a, c)]), project(c, &[(c, b), (b, a)])]
+    }
+
+    /// Saves `project`, cut off before change `at` to the disk. `false` if
+    /// it was done by then.
+    fn cut_off(project: &Project, dir: &Path, at: usize) -> bool {
+        let mut left = at;
+        let cut = &mut || {
+            left = left
+                .checked_sub(1)
+                .ok_or(SaveError::Io { path: dir.into(), source: io::Error::other("cut") })?;
+            Ok(())
+        };
+        save_in_steps(project, &EditorPrefs::default(), dir, cut).is_err()
+    }
+
+    #[test]
+    fn a_save_cut_off_anywhere_leaves_a_project_that_loads() {
+        let [first, second, third] = unmixable();
+        let dir = tempdir("cut-off");
+        let mut seen = [0; 3];
+        for at in 0.. {
+            let _ = fs::remove_dir_all(&dir);
+            save(&first, &dir).unwrap();
+            let cut = cut_off(&second, &dir, at);
+            let found = load(&dir).unwrap_or_else(|e| panic!("cut off at {at}: {e}"));
+            assert!(found == first || (found == second && at > 0), "cut off at {at}: {found:?}");
+            seen[(found == second) as usize] += 1;
+            // Another save cut off after it starts from what that one left.
+            for again in 0.. {
+                let _ = fs::remove_dir_all(&dir);
+                save(&first, &dir).unwrap();
+                cut_off(&second, &dir, at);
+                let cut = cut_off(&third, &dir, again);
+                let after = load(&dir).unwrap_or_else(|e| panic!("cut off at {at}, then {again}: {e}"));
+                assert!(after == found || after == third, "cut off at {at}, then {again}: {after:?}");
+                if !cut {
+                    break;
+                }
+                seen[2] += 1;
+            }
+            save(&third, &dir).unwrap();
+            let expected: Vec<_> = to_files(&third)
+                .unwrap()
+                .into_iter()
+                .map(|(p, text)| (dir.join(p), text.into_bytes()))
+                .collect();
+            assert_eq!(files(&dir).len(), expected.len(), "nothing else is left");
+            assert!(expected.iter().all(|file| files(&dir).contains(file)));
+            if !cut {
+                break;
+            }
+        }
+        assert!(seen.iter().all(|&n| n > 1), "{seen:?}");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_cut_off_saves_prefs_come_with_its_project() {
+        let [first, second, _] = unmixable();
+        let dir = tempdir("cut-off-prefs");
+        save(&first, &dir).unwrap();
+        let prefs = EditorPrefs { spatial_snap: !EditorPrefs::default().spatial_snap, ..Default::default() };
+        let mut left = 2; // The list of changes and one file.
+        let cut = &mut || {
+            left -= 1;
+            if left < 0 {
+                Err(SaveError::Io { path: dir.clone(), source: io::Error::other("cut") })
+            } else {
+                Ok(())
+            }
+        };
+        save_in_steps(&second, &prefs, &dir, cut).unwrap_err();
+        assert_eq!(load(&dir).unwrap(), second);
+        assert_eq!(load_editor_prefs(&dir).unwrap(), prefs);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn files_changed_since_a_cut_off_save_are_read_as_they_are() {
+        let [first, second, _] = unmixable();
+        let dir = tempdir("cut-off-changed");
+        save(&first, &dir).unwrap();
+        assert!(cut_off(&second, &dir, 2));
+        assert_eq!(load(&dir).unwrap(), second);
+        // As from version control, or an earlier version of the editor.
+        let mut third = first.clone();
+        third.publish.title = "By hand".into();
+        for (path, text) in to_files(&third).unwrap() {
+            fs::write(dir.join(path), text).unwrap();
+        }
+        assert_eq!(load(&dir).unwrap(), third);
         fs::remove_dir_all(dir).unwrap();
     }
 

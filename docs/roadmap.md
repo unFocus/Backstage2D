@@ -807,12 +807,6 @@ planned the day before is dropped, and the Mac build comes with 0.1.0).
   samples pages.
 
 #### Loose ends
-- **A save cut off after adding a composition can leave a folder that
-  doesn't open** (noted 2026-12-27; `save_with_prefs` in
-  `backstage_core/src/io.rs`): compositions are written before
-  `project.ron`, one file at a time, so one may already place a new
-  composition that the old `project.ron` doesn't list. Done: a save that
-  fails anywhere leaves the folder opening as it was, or as it's become.
 - **Two ways to lose an asset's bytes or a save aren't tested** (noted
   2026-12-26; `WorkingCopy::save_to` and `restore` in
   `backstage_tools/src/working_copy.rs`). `tests/crash.rs` crashes the editor
