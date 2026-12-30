@@ -152,7 +152,8 @@ against 60), so the editor starts itself again with `GDK_DEBUG=dcomp`,
 Vulkan and OpenGL, GTK's own have a black border there). Without the top menu
 bar the editor has its own header bar, and draws with Cairo. A `GSK_RENDERER`
 or `GTK_CSD` of your own is kept. If the editor crashes within 30 seconds of
-starting, it starts once more without any of this. If it crashes later or
+starting, it starts again with Cairo, and if that crashes too, once more
+without any of this. If it crashes later or
 draws wrongly, set `GSK_RENDERER=cairo`, or `BACKSTAGE_DIRECT_COMPOSITION=off`.
 
 ## Build time vs run time

@@ -272,8 +272,8 @@ maximized, so it's the default there.
   top menu bar is off, can't do without that border, so GTK draws with Cairo
   then.
 - **Falling back.** Without Vulkan GTK picks OpenGL, or else Cairo. After a
-  crash in the first 30 seconds, the editor starts again as GTK has it by
-  default.
+  crash in the first 30 seconds, the editor starts again with Cairo, and after
+  another, as GTK has it by default.
 
 GTK's developers plan a Direct3D 12 renderer that would become the
 default on Windows; if it's out by then, try it too.

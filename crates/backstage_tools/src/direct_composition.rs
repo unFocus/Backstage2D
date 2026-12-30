@@ -13,8 +13,9 @@
 //! GTK takes all this from environment variables, which a running program can't
 //! set safely, so the editor starts itself again with them ([`relaunch`])
 //! and waits. The first process stands for the second: it passes on its exit
-//! code, the second ends when the first does ([`end_with`]), and if Direct
-//! Composition crashes it at the start, the first starts it once more without.
+//! code, the second ends when the first does ([`end_with`]), and if Vulkan
+//! crashes it at the start, the first starts it once more with Cairo, and then
+//! without Direct Composition ([`attempts`]).
 //!
 //! What the editor starts that isn't ours gets the user's own values back
 //! ([`restore`]). What the system opens for it (a browser, a file's own
@@ -48,7 +49,7 @@ const RENDERER: &str = "GSK_RENDERER";
 const TITLE_BARS: &str = "GTK_CSD";
 const VARIABLES: [&str; 3] = [DEBUG, RENDERER, TITLE_BARS];
 
-/// A crash this soon is blamed on Direct Composition.
+/// A crash this soon is blamed on Vulkan or Direct Composition.
 const START: Duration = Duration::from_secs(30);
 
 /// Variables to set, or to remove (`None`).
@@ -102,6 +103,41 @@ fn changes(current: impl Fn(&str) -> Option<OsString>, native_title_bar: bool) -
     changes
 }
 
+/// One way to start the editor again.
+#[derive(Debug, PartialEq)]
+struct Attempt {
+    changes: Changes,
+    /// What to do if it crashes: the variable that always starts it as the
+    /// next attempt does, and how that is, in words. `None` for the last.
+    otherwise: Option<(&'static str, &'static str)>,
+}
+
+/// The ways to start the editor again, each for when the one before crashes at
+/// the start: with Vulkan, with Cairo, and without Direct Composition. Empty
+/// when there's nothing to do. `native_title_bar`: as for [`changes`].
+fn attempts(current: impl Fn(&str) -> Option<OsString>, native_title_bar: bool) -> Vec<Attempt> {
+    let first = changes(&current, native_title_bar);
+    if first.is_empty() {
+        return Vec::new();
+    }
+    if !first.iter().any(|(name, value)| name == OURS && value.is_some()) {
+        return vec![Attempt { changes: first, otherwise: None }];
+    }
+    let mut attempts = Vec::new();
+    // The same when the user chose the renderer.
+    let cairo = changes(&current, false);
+    if cairo != first {
+        let otherwise = Some(("GSK_RENDERER=cairo", "without Vulkan"));
+        attempts.push(Attempt { changes: first, otherwise });
+    }
+    let otherwise = Some(("BACKSTAGE_DIRECT_COMPOSITION=off", "without Direct Composition"));
+    attempts.push(Attempt { changes: cairo, otherwise });
+    let mut without = restored(&current);
+    without.push((SWITCH.to_owned(), Some("off".into())));
+    attempts.push(Attempt { changes: without, otherwise: None });
+    attempts
+}
+
 fn apply(command: &mut Command, changes: Changes) {
     for (name, value) in changes {
         match value {
@@ -127,34 +163,28 @@ pub fn relaunch(exe: &Path, native_title_bar: bool) -> std::io::Result<Option<i3
     if !cfg!(windows) {
         return Ok(None);
     }
-    let current = |name: &str| std::env::var_os(name);
-    let changes = changes(current, native_title_bar);
-    if changes.is_empty() {
+    let attempts = attempts(|name| std::env::var_os(name), native_title_bar);
+    if attempts.is_empty() {
         return Ok(None);
     }
-    let turned_on = changes.iter().any(|(name, value)| name == OURS && value.is_some());
     // The other end of `end_with`, for as long as this process lives.
     let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     let started_by = format!("{STARTED_BY}{}", listener.local_addr()?.port());
-    let editor = |changes| {
+    let mut code = 1;
+    for Attempt { changes, otherwise } in attempts {
         let mut command = Command::new(exe);
         command.arg(&started_by).args(std::env::args_os().skip(1));
         apply(&mut command, changes);
-        command
-    };
-    let start = Instant::now();
-    let code = editor(changes).status()?.code().unwrap_or(1);
-    if !turned_on || !is_crash(code) {
-        return Ok(Some(code));
+        let start = Instant::now();
+        code = command.status()?.code().unwrap_or(1);
+        let Some((set, how)) = otherwise.filter(|_| is_crash(code)) else { break };
+        eprintln!("The editor crashed ({:#010x}). If it keeps doing so, set {set}.", code as u32);
+        if start.elapsed() > START {
+            break;
+        }
+        eprintln!("Starting it again {how}.");
     }
-    eprintln!("The editor crashed ({:#010x}). If it keeps doing so, set {SWITCH}=off.", code as u32);
-    if start.elapsed() > START {
-        return Ok(Some(code));
-    }
-    eprintln!("Starting it again without Direct Composition.");
-    let mut without = restored(&current);
-    without.push((SWITCH.to_owned(), Some("off".into())));
-    Ok(Some(editor(without).status()?.code().unwrap_or(1)))
+    Ok(Some(code))
 }
 
 /// The port in `arg`, the first argument, if this editor was started again.
@@ -259,6 +289,33 @@ mod tests {
         let off = variables(&[(SWITCH, "off")]);
         assert_eq!(started_again(&off), off);
         assert!(started_again(&variables(&[(SWITCH, "on")])).contains_key(OURS));
+    }
+
+    #[test]
+    fn a_crash_tries_cairo_before_turning_direct_composition_off() {
+        let after = |own: &Variables, native_title_bar| -> Vec<Variables> {
+            let attempts = attempts(|name| own.get(name).cloned(), native_title_bar);
+            let last = attempts.len().saturating_sub(1);
+            assert!(attempts.iter().enumerate().all(|(i, a)| a.otherwise.is_none() == (i == last)));
+            attempts.into_iter().map(|a| with(own.clone(), a.changes)).collect()
+        };
+        let none = variables(&[]);
+        let vulkan = started_again(&none);
+        let cairo = variables(&[(OURS, "1"), (DEBUG, "dcomp"), (RENDERER, "cairo")]);
+        let off = variables(&[(SWITCH, "off")]);
+        assert_eq!(after(&none, true), [vulkan.clone(), cairo.clone(), off.clone()]);
+        assert_eq!(after(&none, false), [cairo.clone(), off.clone()]);
+        // The user's own renderer isn't swapped for another.
+        let own = variables(&[(RENDERER, "vulkan")]);
+        assert_eq!(
+            after(&own, true),
+            [started_again(&own), with(own.clone(), vec![(SWITCH.into(), Some("off".into()))])]
+        );
+        // An editor started from ours goes the same way.
+        assert_eq!(after(&vulkan, true), [vulkan.clone(), cairo, off.clone()]);
+        assert_eq!(after(&off, true), Vec::<Variables>::new());
+        let inherited = with(vulkan, vec![(SWITCH.into(), Some("off".into()))]);
+        assert_eq!(after(&inherited, true), [off]);
     }
 
     #[test]

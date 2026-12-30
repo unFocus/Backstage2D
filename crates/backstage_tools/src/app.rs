@@ -1173,6 +1173,10 @@ impl SimpleComponent for App {
         let popover_menubar = &model.popover_menubar;
         wire_menubar_focus(popover_menubar, &root, &model.stage_view);
         let widgets = view_output!();
+        if crate::direct_composition::opaque() {
+            // GTK keeps room for an arrow whatever the CSS says.
+            for_each_popover(root.upcast_ref(), &mut |popover| popover.set_has_arrow(false));
+        }
         if let Some(controls) = &model.header_controls {
             root.set_titlebar(Some(&controls.bar));
         }
@@ -5786,6 +5790,7 @@ paned.backstage-timeline-split > separator {
 /// a frame.
 const OPAQUE_CSS: &str = "
 popover.background {
+    margin: 0;
     padding: 0;
 }
 popover > contents {
@@ -5803,6 +5808,9 @@ tooltip {
     border-radius: 0;
     box-shadow: none;
     margin: 0;
+}
+dnd {
+    background: @theme_bg_color;
 }
 window.csd {
     border-radius: 0;
