@@ -6,8 +6,13 @@ use backstage_tools::cli::{self, Args};
 use backstage_tools::direct_composition;
 
 fn main() {
-    let mut argv = std::env::args();
+    let mut argv = std::env::args().peekable();
     let program = argv.next().unwrap_or_else(|| "backstage_tools".into());
+    let started_by = argv.peek().and_then(|arg| direct_composition::started_by(arg));
+    if let Some(port) = started_by {
+        argv.next();
+        direct_composition::end_with(port);
+    }
     let project = match cli::parse_args(argv) {
         Ok(Args::Run { project }) => project,
         Ok(Args::Help) => return println!("{}", cli::USAGE),
@@ -26,10 +31,12 @@ fn main() {
     if let Err(e) = bundle::relaunch(&exe) {
         eprintln!("Couldn't start again with the app's own GTK files: {e}");
     }
-    match direct_composition::relaunch(&exe) {
-        Ok(Some(code)) => std::process::exit(code),
-        Ok(None) => {}
-        Err(e) => eprintln!("Couldn't start again with Direct Composition on: {e}"),
+    if started_by.is_none() {
+        match direct_composition::relaunch(&exe) {
+            Ok(Some(code)) => std::process::exit(code),
+            Ok(None) => {}
+            Err(e) => eprintln!("Couldn't start again with Direct Composition on: {e}"),
+        }
     }
     let (stage_binary, player_binary) = cli::companions(&exe);
     // GTK doesn't see our arguments: it would refuse a project path.

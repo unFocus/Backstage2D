@@ -147,8 +147,10 @@ GTK 4.24 leaves Direct Composition off on Windows because it crashes on some
 hardware. Showing the window without it is slow (16 to 23 fps on a 4K laptop,
 against 60), so the editor starts itself again with `GDK_DEBUG=dcomp`, and with
 `GSK_RENDERER=cairo`, since OpenGL draws black borders around windows and menus
-there. If the editor crashes or draws wrongly, set
-`BACKSTAGE_DIRECT_COMPOSITION=off`.
+there. If it crashes within 30 seconds of starting, it starts once more without
+them. If it crashes later or draws wrongly, set
+`BACKSTAGE_DIRECT_COMPOSITION=off`. A `GSK_RENDERER` of your own other than
+`cairo` leaves both alone.
 
 ## Build time vs run time
 - **Build time:** brew's GTK (4.24 when this was written) provides the
