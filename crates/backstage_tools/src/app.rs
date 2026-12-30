@@ -34,7 +34,7 @@ use crate::songs::{self, SongEdit};
 use crate::sounds;
 use crate::stage_view::StageView;
 use crate::starter::{self, Engine};
-use crate::supervisor::{StageEvent, Supervisor};
+use crate::supervisor::{Frame, StageEvent, Supervisor};
 use crate::text;
 use crate::timeline::{Playhead, Timeline, TimelineModel, TimelineMsg, TimelineOutput, pick_animation};
 use crate::tool_options::{CurrentPaint, PaintChange, ToolOptions, ToolOptionsModel, ToolOptionsOutput};
@@ -264,6 +264,8 @@ pub struct App {
     /// Set once the window may really close; its close request asks first.
     may_close: Rc<Cell<bool>>,
     supervisor: Supervisor,
+    /// Whether the first shared frame was fine (`frames::check`).
+    checked_sharing: bool,
     /// The player Play runs the project in.
     player: Player,
     /// The build of the project's game code that Play is waiting for.
@@ -1047,6 +1049,7 @@ impl SimpleComponent for App {
                 supervisor.share_frames(crate::frames::layouts(&gtk::prelude::WidgetExt::display(&root)));
                 supervisor
             },
+            checked_sharing: false,
             player: Player::new(player_binary),
             builds: GameBuilds::default(),
             publishing: None,
@@ -4973,7 +4976,16 @@ impl App {
             }
             StageEvent::FrameAvailable => {
                 if let Some(frame) = self.supervisor.take_frame() {
-                    match crate::frames::texture(frame, &self.stage_view.display()) {
+                    let check = !self.checked_sharing && !matches!(frame, Frame::Copied { .. });
+                    let shown = crate::frames::texture(frame, &self.stage_view.display());
+                    let shown = shown.and_then(|texture| {
+                        if check {
+                            crate::frames::check(&texture, self.window.renderer().as_ref())?;
+                            self.checked_sharing = true;
+                        }
+                        Ok(texture)
+                    });
+                    match shown {
                         Ok(texture) => self.stage_view.set_frame(texture),
                         Err(why) => {
                             self.copy_frames(&why);

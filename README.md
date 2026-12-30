@@ -35,7 +35,7 @@ the [`archive`](https://github.com/unFocus/Backstage2D/tree/archive) branch.
 | `crates/backstage_render` | Draws an evaluated scene with wgpu (lyon meshes, gradients, MSAA). |
 | `crates/backstage_script` | The game-code language ([ADR 0009](docs/adr/0009-game-code.md)): so far, an early lint of the subset. |
 | `crates/backstage_protocol` | Messages and shared-memory frames between stage and tools. |
-| `crates/backstage_share` | Textures the stage draws into, for the editor to show without copying them (Linux so far, and off by default). |
+| `crates/backstage_share` | Textures the stage draws into, for the editor to show without copying them (Linux so far). |
 | `crates/backstage_show` | Shows those textures in GTK. |
 | `crates/backstage_stage` | Editing engine process: renders the stage and streams frames. (runtime side) |
 | `crates/backstage_player` | Standalone player: plays a published movie (or a project folder) in its own window (winit + wgpu). A library too: a game binary is `run_project(game, project)`. |

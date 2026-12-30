@@ -144,6 +144,10 @@ impl Drop for InUse {
 /// The connection to one session's stage, while there is one.
 type Writer = Arc<Mutex<Option<TcpStream>>>;
 
+/// The texture layouts to offer each stage; none to copy frames. Locked while
+/// the stage is told, so that a session starting meanwhile offers what holds.
+type Layouts = Arc<Mutex<Vec<u64>>>;
+
 fn send(writer: &Writer, msg: &ToStage) {
     if let Some(stream) = writer.lock().unwrap().as_mut() {
         let _ = write_message(stream, msg);
@@ -178,8 +182,7 @@ pub struct Supervisor {
     child: Option<Child>,
     writer: Writer,
     latest: Arc<LatestFrame>,
-    /// The texture layouts to offer each stage; none to copy frames.
-    layouts: Vec<u64>,
+    layouts: Layouts,
 }
 
 impl Supervisor {
@@ -192,23 +195,24 @@ impl Supervisor {
             child: None,
             writer: Arc::default(),
             latest: Arc::default(),
-            layouts: Vec::new(),
+            layouts: Arc::default(),
         }
     }
 
     /// Asks stages started from now on for frames in shared textures, laid
     /// out in one of these ways.
     pub fn share_frames(&mut self, layouts: Vec<u64>) {
-        self.layouts = layouts;
+        *self.layouts.lock().unwrap() = layouts;
     }
 
     /// Has the stage copy its frames from now on, and those started later.
     /// False if it was already told to.
     pub fn stop_sharing(&mut self) -> bool {
-        if self.layouts.is_empty() {
+        let mut layouts = self.layouts.lock().unwrap();
+        if layouts.is_empty() {
             return false;
         }
-        self.layouts.clear();
+        layouts.clear();
         self.send(&ToStage::ShareFrames { modifiers: Vec::new() });
         true
     }
@@ -339,9 +343,7 @@ fn new_token() -> io::Result<[u8; 16]> {
 
 /// What a session needs for shared textures.
 struct Sharing {
-    /// The layouts to offer the stage.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-    layouts: Vec<u64>,
+    layouts: Layouts,
     /// Where the textures arrive. The stage has the other end.
     #[cfg(target_os = "linux")]
     socket: Option<std::os::fd::OwnedFd>,
@@ -351,22 +353,22 @@ impl Sharing {
     /// Gives the stage that `command` starts its end of the socket, if there
     /// are any `layouts`. Without a socket, frames are copied.
     #[cfg(target_os = "linux")]
-    fn new(layouts: &[u64], command: &mut Command) -> Self {
-        if !layouts.is_empty() {
+    fn new(layouts: &Layouts, command: &mut Command) -> Self {
+        if !layouts.lock().unwrap().is_empty() {
             match backstage_protocol::fds::pair() {
                 Ok((ours, stages)) => {
                     command.arg("--share-frames").stdin(stages);
-                    return Self { layouts: layouts.to_vec(), socket: Some(ours) };
+                    return Self { layouts: layouts.clone(), socket: Some(ours) };
                 }
                 Err(e) => eprintln!("copying frames: no socket for shared textures: {e}"),
             }
         }
-        Self { layouts: Vec::new(), socket: None }
+        Self { layouts: Arc::default(), socket: None }
     }
 
     #[cfg(not(target_os = "linux"))]
-    fn new(_layouts: &[u64], _command: &mut Command) -> Self {
-        Self { layouts: Vec::new() }
+    fn new(_layouts: &Layouts, _command: &mut Command) -> Self {
+        Self { layouts: Arc::default() }
     }
 }
 
@@ -385,14 +387,18 @@ fn run_session(
     if let Err(e) = write_message(&mut write_half, &ToStage::Hello { version: PROTOCOL_VERSION }) {
         return format!("handshake failed: {e}");
     }
-    *writer.lock().unwrap() = Some(write_half);
-    if !sharing.layouts.is_empty() {
-        send(writer, &ToStage::ShareFrames { modifiers: sharing.layouts.clone() });
-    }
+    let offered = {
+        let layouts = sharing.layouts.lock().unwrap();
+        *writer.lock().unwrap() = Some(write_half);
+        if !layouts.is_empty() {
+            send(writer, &ToStage::ShareFrames { modifiers: layouts.clone() });
+        }
+        !layouts.is_empty()
+    };
     // Which way frames travel, for the log, once it's not the only way.
     let mut said = None;
     let mut say = |shared: Option<u64>| {
-        if !sharing.layouts.is_empty() && said != Some(shared) {
+        if offered && said != Some(shared) {
             said = Some(shared);
             emit(StageEvent::Log(match shared {
                 Some(layout) => format!("frames are shared, in layout {layout:#x}"),

@@ -187,10 +187,11 @@ executable. A stage that exits before connecting, such as one built before
 a protocol change, shows its error in the banner at once. The stage logs the GPU it picked, for example
 `backstage_stage: using AMD Radeon RX 6800 (RADV NAVI21) (Vulkan)`.
 
-On Linux, `BACKSTAGE_FRAMES=shared` has the stage draw into textures that the
-editor shows directly, instead of copying each frame (ADR 0002). It's off by
-default for now. The log says `frames are shared` or `frames are copied`, and
-why if sharing didn't work; the editor then copies by itself.
+On Linux, the stage draws into textures that the editor shows directly, instead
+of copying each frame (ADR 0002). The log says `frames are shared` or `frames
+are copied`, and why if sharing didn't work; the editor then copies by itself.
+It also copies when GTK draws without the GPU. If the stage looks wrong, try
+`BACKSTAGE_FRAMES=copied`.
 
 By default the editor opens no project and shows the welcome screen (EP-36),
 whose Open Sample opens the built-in bounce sample, untitled. To open a project

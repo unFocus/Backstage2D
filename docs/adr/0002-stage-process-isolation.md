@@ -402,8 +402,16 @@ works on lavapipe, in cage with the pixman renderer, which is what our UI tests 
   stage copies until it's asked to share again. If a texture's descriptor
   doesn't arrive, or GTK won't take the texture, the editor asks for copies
   and carries on, and so does every stage it starts after that.
-- **`BACKSTAGE_FRAMES`** is `shared` or `copied`. Copying is the default until
-  Kevin has tried sharing.
+- **On by default** (2026-12-30, once Kevin had tried it). `BACKSTAGE_FRAMES` is
+  `copied` to force the ring, or `shared` to share even where the next point
+  says not to.
+- **GTK drawing without a GPU** (its Cairo renderer) copies. GTK would read each
+  frame back from the GPU itself, more slowly than the stage does: 11.4 ms a
+  frame against 9.8, maximized at 2560x1440 on the RX 6800.
+- **The first shared frame is checked.** GTK can find out that it can't read a
+  texture only when it draws it, and then it only warns in the log and shows
+  nothing (GTK 4.24's `gdkdmabuftexture.c`). So the editor reads the first one
+  back, once, and copies if nothing comes. It can't tell if the pixels are wrong.
 - **Two GPUs:** the editor offers the texture layouts ("modifiers") that GTK
   reads. If plain rows are the only one both sides have, we take it that
   they're on different GPUs, and copy. Two GPUs that have a faster layout in

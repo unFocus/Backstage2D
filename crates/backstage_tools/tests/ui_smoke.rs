@@ -142,7 +142,9 @@ fn run_editor(mode: &str, state: &Path, project: &Path, shots: &Path) -> (bool, 
     run_editor_with_env(mode, state, project, shots, &[])
 }
 
-/// The same loop with the stage's own textures in the window instead of copies.
+/// The same loop with the stage's own textures in the window, as on a computer
+/// whose GPU draws it (here, software OpenGL). The other tests have GTK draw
+/// with Cairo, which copies.
 /// The clicks' screenshots are in `target/tmp/ui-shared-shots/`.
 #[cfg(target_os = "linux")]
 #[test]
@@ -164,7 +166,7 @@ fn shared_frames_show_in_the_real_editor() {
     let _ = std::fs::remove_dir_all(&shots);
     std::fs::create_dir_all(&shots).unwrap();
 
-    let (passed, log) = run_editor_with_env("1", &state, &project, &shots, &[("BACKSTAGE_FRAMES", "shared")]);
+    let (passed, log) = run_editor_with_env("1", &state, &project, &shots, &[("GSK_RENDERER", "gl")]);
     let _ = std::fs::remove_dir_all(&state);
     assert!(passed, "smoke test failed:\n{log}");
     // The first stage's, and the one's that took over from it.
@@ -198,6 +200,11 @@ fn edits_survive_stage_and_editor_crashes_in_the_real_editor() {
     assert!(passed, "smoke test failed:\n{log}");
     assert!(log.contains("passed"), "no pass marker:\n{log}");
     assert!(log.contains("smoke: stage replayed 1 entry and matches the editor"), "no replay:\n{log}");
+    #[cfg(target_os = "linux")]
+    if common::can_share() {
+        let why = "copying frames: GTK draws without the GPU";
+        assert_eq!(log.matches(why).count(), 1, "sharing with Cairo:\n{log}");
+    }
     for click in [
         "clicked the ground",
         "shift-clicked the free ball",

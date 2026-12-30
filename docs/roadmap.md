@@ -627,9 +627,8 @@ measurements: ADR 0002, "Option C on Linux".
   - [x] The stage's side: `backstage_share`, and the messages.
   - [x] The editor's side (`backstage_show`), falling back to the ring by
     itself, also while running. A line in the log says which way frames travel.
-    Off unless `BACKSTAGE_FRAMES=shared`.
-  - [ ] On by default, once Kevin has tried it. `BACKSTAGE_FRAMES=copied`
-    already forces the ring.
+  - [x] On by default, except where GTK draws without the GPU.
+    `BACKSTAGE_FRAMES=copied` forces the ring.
   - [ ] Frames at the screen's refresh rate while playing, not 60 a second
     (`FRAME_INTERVAL` in `backstage_stage`): 120 Hz and up.
 - [ ] **Windows** (Direct3D 12), planned on its own.
@@ -637,12 +636,6 @@ measurements: ADR 0002, "Option C on Linux".
   a 4K frame in about 0.6 ms, but it's in: not every Mac is an M5 Max.
 
 #### Loose ends
-- **GTK may find out that it can't read a shared texture only when it paints**
-  (noted 2026-12-30, `frames::texture` in `backstage_tools`). We fall back only when
-  it refuses to make the texture. If two GPUs share a layout in name but not in
-  practice, the stage could stay blank. Not seen; found by reading the code.
-  Done, before sharing is on by default: we know what GTK does then, and if it
-  isn't an error we get, the editor tries one texture before trusting the rest.
 - **`backstage_share` and `backstage_show` are MIT or Apache, but only the editor
   uses them** (noted 2026-12-30). So are `backstage_edit` and
   `backstage_protocol`; `backstage_svg` is GPL. Done: Kevin has said which, and if

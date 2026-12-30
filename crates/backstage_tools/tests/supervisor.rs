@@ -151,6 +151,29 @@ fn shares_frames_until_told_to_copy() {
     drop(held);
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn a_starting_stage_can_be_told_to_copy() {
+    if !common::can_share() {
+        return;
+    }
+    setup();
+    let mut sup = Supervisor::new(common::stage_binary());
+    sup.share_frames(vec![0]);
+    let (session, events) = start(&mut sup);
+    assert!(sup.stop_sharing()); // before it has connected
+    connected_pid(&events, session);
+    load_sample(&sup);
+    sup.send(&ToStage::Resize { width: 200, height: 100, scale: 1.0 });
+    let frame = loop {
+        wait_for(&events, |_, e| matches!(e, StageEvent::FrameAvailable).then_some(()));
+        if let Some(frame) = sup.take_frame() {
+            break frame;
+        }
+    };
+    assert!(matches!(frame, Frame::Copied { .. }), "{frame:?}");
+}
+
 #[test]
 fn kill_reports_exit_and_cleans_up_rings() {
     setup();
