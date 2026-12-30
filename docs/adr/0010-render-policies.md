@@ -167,7 +167,8 @@ settings**. Lighting settings were project-wide, so:
   in the project's lighting.
 
 ### Text
-- Shaping and layout with a cosmic-text/swash-class library (MIT or Apache).
+- Layout past one line with **Parley** (see
+  [below](#several-lines-parley-2026-12-30)).
 - Glyphs from an atlas at small sizes, tessellated outlines at large ones.
 - Bitmap fonts for pixel art.
 - M6 needs only a first path: a score in one font.
@@ -201,6 +202,32 @@ settings**. Lighting settings were project-wide, so:
   asset like any other from then on, not a built-in, and its licence is
   saved beside it.
 - Not yet: typing on the stage, several lines, and bitmap fonts.
+
+#### Several lines: Parley (2026-12-30)
+When text needs more than one line (dialogue, 0.7.0), lay it out with
+[Parley](https://github.com/linebender/parley) (MIT or Apache; found by way of
+Blitz, which builds on it). Not built yet; checked with 0.14:
+- **It does what's missing:** wrapping, alignment over several lines, mixed
+  styles in one text, and right-to-left scripts. Its editing model (cursor,
+  selection, input methods) could also serve typing on the stage.
+- **It fits what we have.** It shapes with harfrust and reads fonts with
+  skrifa, in the versions we use, so glyph outlines, their cached meshes, and
+  picking can stay. On one test line it chose the same glyphs as harfrust
+  alone, within 0.06 px at 32 px.
+- **Fonts stay project assets:** its `system` feature, which finds installed
+  fonts, stays off, so text looks the same on every machine.
+- **It costs** about 170 KB gzipped in a web game (estimated with a small
+  size-optimized test; the web player was 1.7 MB before `wasm-opt`). Measure
+  it in the player when it goes in, and decide then whether a Cargo feature
+  should leave it out.
+- **Parley, skrifa, and harfrust are upgraded together** from then on, and
+  Parley still makes breaking changes between releases.
+
+**Menus may want [Taffy](https://github.com/DioxusLabs/taffy)** (MIT), the
+flexbox and grid layout library Blitz also builds on. It's worth having if
+menus resize around their text or adapt to the screen; menus placed by hand
+don't need it. It added about 83 KB gzipped in the same test (0.17). Undecided
+until menus are designed (0.7.0).
 
 ## Consequences
 - `Scene` items gain a policy, a layer, a material, and channel data, and the
