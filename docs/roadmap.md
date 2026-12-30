@@ -1230,8 +1230,12 @@ small release.
   step that can't save enough to notice is dropped.
 - [ ] **One GPU for the whole editor** (EP-38): the stage draws on the GPU
   that GTK uses, instead of always asking for the fast one. On the Yoga on
-  Windows that's slower, on either GPU (ADR 0002): decide again before
-  building it.
+  Windows that's slower, on either GPU (ADR 0002): measure one against two
+  again once frames are zero-copy, and decide then.
+- [ ] **Look at the stage on Direct3D 12 on Windows,** with GTK on Vulkan.
+  Kevin's idea (2026-12-30), to explore later: Direct3D is likely to be what
+  Windows games use by default, and Intel's Vulkan driver crashes in the stage
+  (ADR 0002).
 - [ ] **A GPU preference** (EP-38), for computers with more than one.
 - [x] **Vulkan for GTK on Windows:** twice as fast as Cairo maximized (ADR
   0002). Windows draws the title bars, and menus are flat, since Vulkan has no
@@ -1327,6 +1331,17 @@ Not needed for 1.0.
   final pass they need (ML-51)
 - A simulation preview in the editor, with controls for clock rates (the rest
   of GR-16)
+
+### The editor's look on each platform
+Asked for by Kevin, 2026-12-30: a round of small style changes that make the
+editor fit each system.
+- **KDE draws its own title bar,** in the user's Plasma theme, colors, and
+  button layout, in place of the one GTK draws above the top menu bar. The menu
+  bar setting goes on choosing: KDE's title bar with the top menu bar, the
+  editor's own header bar without it. It has to be tried in a real Plasma
+  session on Wayland.
+- **Flat, square menus stay on Windows only.** They're there because Vulkan has
+  no transparency on Windows; Plasma's own menus have soft corners and shadows.
 
 ### An interpreter for game code
 **Not before 1.0** (decided 2026-12-30, [ADR 0009](adr/0009-game-code.md)):
