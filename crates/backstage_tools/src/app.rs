@@ -4353,7 +4353,7 @@ impl App {
         if matches!(input, FieldInput::Save | FieldInput::Down) {
             let field = focused_text(&self.window).ok_or(format!("{input:?}: the field lost the focus"))?;
             let end = input.text().len() as i32;
-            if input == FieldInput::Save && (field.position(), field.selection_bounds()) != (end, None) {
+            if (field.position(), field.selection_bounds()) != (end, None) {
                 return Err(format!("{input:?}: the cursor moved to {}", field.position()));
             }
             return Ok(());

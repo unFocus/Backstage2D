@@ -5,7 +5,8 @@
 use crate::fonts;
 use crate::import::{self, FontImport};
 use crate::properties::{
-    KeyRow, commit_on_leave, from_rgba, key_label, moved, show_choices, show_color, show_number, spin,
+    KeyRow, ShownEntry, commit_on_leave, from_rgba, key_label, moved, show_choices, show_color, show_number,
+    spin,
 };
 use backstage_core::{
     Align, AssetFiles, AssetId, AssetKind, Color, CompId, Figures, NodeId, NodeKind, Project, Text, Vec2,
@@ -247,7 +248,7 @@ pub fn new_text(
 /// A text's fields, under its name and kind.
 pub(crate) struct TextWidgets {
     rows: Vec<KeyRow>,
-    words: gtk::Entry,
+    words: ShownEntry,
     fonts: gtk::StringList,
     /// The font each entry of `font` is.
     font_ids: Rc<RefCell<Vec<AssetId>>>,
@@ -332,7 +333,7 @@ pub(crate) fn text_section(
         "Equal width keeps a changing number from shifting, in fonts that can",
     );
     debug_assert_eq!(rows.len() as i32, ROWS);
-    TextWidgets { rows, words, fonts, font_ids, font, size, weight, color, align, figures }
+    TextWidgets { rows, words: words.into(), fonts, font_ids, font, size, weight, color, align, figures }
 }
 
 impl TextWidgets {
@@ -349,9 +350,7 @@ impl TextWidgets {
         }
         let Some(slot) = slot else { return };
         let text = &slot.text;
-        if self.words.text() != text.text {
-            self.words.set_text(&text.text);
-        }
+        self.words.show(&text.text);
         show_choices(&self.fonts, &slot.fonts.iter().map(|f| f.name.clone()).collect::<Vec<_>>());
         *self.font_ids.borrow_mut() = slot.fonts.iter().map(|f| f.id).collect();
         self.font.set_selected(slot.font().unwrap_or(gtk::INVALID_LIST_POSITION));

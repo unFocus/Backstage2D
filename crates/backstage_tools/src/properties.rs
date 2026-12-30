@@ -1155,7 +1155,7 @@ pub enum PropertiesOutput {
 pub struct PropertiesWidgets {
     stack: gtk::Stack,
     heading: gtk::Label,
-    name: gtk::Entry,
+    name: ShownEntry,
     kind: gtk::Label,
     rows: BTreeMap<Property, FieldRow>,
     doc_name: gtk::Label,
@@ -1165,8 +1165,8 @@ pub struct PropertiesWidgets {
     pixel_art: gtk::Switch,
     grid_spacing: gtk::SpinButton,
     grid_snap: gtk::Switch,
-    publish_title: gtk::Entry,
-    movie_file: gtk::Entry,
+    publish_title: ShownEntry,
+    movie_file: ShownEntry,
     lighting: LightingWidgets,
     plays: PlayWidgets,
     material_row: KeyRow,
@@ -1185,7 +1185,7 @@ pub struct PropertiesWidgets {
 /// A material's fields, on the material page or under a node's picker.
 struct MaterialFields {
     name_row: KeyRow,
-    name: gtk::Entry,
+    name: ShownEntry,
     rows: Vec<KeyRow>,
     emission: gtk::SpinButton,
     gloss: gtk::SpinButton,
@@ -1272,7 +1272,7 @@ fn material_fields(
 
     MaterialFields {
         name_row,
-        name,
+        name: name.into(),
         rows: vec![emission_row, gloss_row, shininess_row, glass_row],
         emission,
         gloss,
@@ -1298,9 +1298,7 @@ impl MaterialFields {
             return;
         };
         let m = &view.material;
-        if self.name.text() != m.name {
-            self.name.set_text(&m.name);
-        }
+        self.name.show(&m.name);
         show_number(&self.emission, m.emission as f64);
         show_number(&self.gloss, m.gloss as f64);
         show_number(&self.shininess, m.shininess as f64);
@@ -2315,9 +2313,49 @@ pub(crate) fn commit_typing(widget: &impl IsA<gtk::Widget>) {
     }
 }
 
-/// A field that was left only to commit it, and where its cursor was.
+/// An entry the panel shows a value in, and what that was last.
+pub(crate) struct ShownEntry {
+    entry: gtk::Entry,
+    shown: RefCell<String>,
+}
+
+impl From<gtk::Entry> for ShownEntry {
+    fn from(entry: gtk::Entry) -> Self {
+        Self { entry, shown: RefCell::default() }
+    }
+}
+
+impl std::ops::Deref for ShownEntry {
+    type Target = gtk::Entry;
+
+    fn deref(&self) -> &gtk::Entry {
+        &self.entry
+    }
+}
+
+impl ShownEntry {
+    /// Shows `value`, unless something else is being typed: the panel can be
+    /// shown again before the stage has what was typed before a save, or for
+    /// another reason.
+    pub(crate) fn show(&self, value: &str) {
+        let text = self.entry.text();
+        let focus = self.entry.root().and_then(|root| root.focus());
+        let typing =
+            focus.is_some_and(|focus| focus.is_ancestor(&self.entry)) && text != *self.shown.borrow();
+        if text == value || !typing {
+            self.shown.replace(value.to_owned());
+        }
+        if text != value && !typing {
+            self.entry.set_text(value);
+        }
+    }
+}
+
+/// A field that was left only to commit it: what was typed there, and where
+/// its cursor was.
 pub(crate) struct LeftField {
     text: gtk::Text,
+    typed: glib::GString,
     selected: Option<(i32, i32)>,
     cursor: i32,
 }
@@ -2328,6 +2366,11 @@ impl LeftField {
     pub(crate) fn resume(&self) {
         if !self.text.is_mapped() {
             return;
+        }
+        // Its panel shows the old value again until the stage has the new one,
+        // and showing that then would lose the cursor.
+        if self.text.text() != self.typed {
+            self.text.set_text(&self.typed);
         }
         self.text.grab_focus_without_selecting();
         match self.selected {
@@ -2341,9 +2384,9 @@ impl LeftField {
 /// it.
 pub(crate) fn commit_focused(window: &impl IsA<gtk::Root>) -> Option<LeftField> {
     let text = window.as_ref().focus()?.downcast::<gtk::Text>().ok()?;
-    let (selected, cursor) = (text.selection_bounds(), text.position());
+    let (typed, selected, cursor) = (text.text(), text.selection_bounds(), text.position());
     leave_field(&text);
-    Some(LeftField { text, selected, cursor })
+    Some(LeftField { text, typed, selected, cursor })
 }
 
 /// Decimals a colour's strength shows.
@@ -2770,7 +2813,7 @@ impl SimpleComponent for Properties {
         let widgets = PropertiesWidgets {
             stack,
             heading,
-            name,
+            name: name.into(),
             kind,
             rows,
             doc_name,
@@ -2780,8 +2823,8 @@ impl SimpleComponent for Properties {
             pixel_art,
             grid_spacing,
             grid_snap,
-            publish_title,
-            movie_file,
+            publish_title: publish_title.into(),
+            movie_file: movie_file.into(),
             lighting,
             material_row,
             plays,
@@ -3086,24 +3129,18 @@ impl SimpleComponent for Properties {
                 show_number(&w.grid_spacing, prefs.spatial_grid as f64);
                 show_switch(&w.grid_snap, prefs.spatial_snap);
                 let (title, placeholders) = (&publish.title, publish_placeholders(name));
-                if w.publish_title.text() != *title {
-                    w.publish_title.set_text(title);
-                }
+                w.publish_title.show(title);
                 w.publish_title.set_placeholder_text(Some(&placeholders.0));
                 let output =
                     publish.output.as_ref().map(|o| o.to_string_lossy().into_owned()).unwrap_or_default();
-                if w.movie_file.text() != output {
-                    w.movie_file.set_text(&output);
-                }
+                w.movie_file.show(&output);
                 w.movie_file.set_placeholder_text(Some(&placeholders.1));
                 w.lighting.show(lighting);
             }
             PropertiesModel::Node(view) => {
                 w.stack.set_visible_child_name("node");
                 w.heading.set_label(&format!("Properties · {}", view.name));
-                if w.name.text() != view.name {
-                    w.name.set_text(&view.name);
-                }
+                w.name.show(&view.name);
                 w.kind.set_label(&if view.locked {
                     format!("{} · Locked", view.kind)
                 } else {
