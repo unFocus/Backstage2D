@@ -29,7 +29,7 @@ use crate::recovery::{self, Candidate, Recovery};
 use crate::scenes;
 use crate::selection::{self, Deletes, SelectionSync};
 use crate::smoke::{self, FieldInput, MenuBarStep, SmokeStep, SmokeTest};
-use crate::song_editor::{SongEditor, SongModel, SongMsg, SongOutput};
+use crate::song_editor::{Playing, SongEditor, SongModel, SongMsg, SongOutput};
 use crate::songs::{self, SongEdit};
 use crate::sounds;
 use crate::stage_view::StageView;
@@ -2960,7 +2960,7 @@ impl App {
         self.song_editor.emit(SongMsg::CancelDrag);
         // Whatever stage played it, it's not this one.
         self.heard = None;
-        self.song_editor.emit(SongMsg::Heard(false));
+        self.song_editor.emit(SongMsg::Heard(None));
     }
 
     /// What was typed was for a document that's gone.
@@ -3153,13 +3153,17 @@ impl App {
     }
 
     fn on_song(&mut self, out: SongOutput) {
+        // It may have waited until its song was closed.
+        if let SongOutput::Edit(id, edit) = out {
+            return self.edit_song(id, edit);
+        }
         let Some(id) = self.song else {
             // It closed with something held.
             self.song_held = false;
             return;
         };
         match out {
-            SongOutput::Edit(edit) => self.edit_song(id, edit),
+            SongOutput::Edit(..) => unreachable!("done above"),
             SongOutput::Inspect(row) => {
                 self.inspected = Some(library::Item::Instrument(id, row));
                 self.refresh_panels();
@@ -3191,17 +3195,19 @@ impl App {
         }
     }
 
+    /// Song `id` as the editor shows it, if it's one.
+    fn song_model(&self, id: SoundId) -> Option<SongModel> {
+        let project = self.document.copy()?.document().project();
+        let song = songs::song(project, id)?.clone();
+        let sound = &project.sounds[&id];
+        Some(SongModel { id, name: sound.name.clone(), song, speed: project.clock_speed(sound.clock) })
+    }
+
     /// Shows the open song in the timeline's place, or the timeline if there's
     /// none, or it's gone. The song editor gets the room its grid needs, and
     /// gives it back.
     fn show_song(&mut self) {
-        let open = self.song.zip(self.document.copy()).and_then(|(id, copy)| {
-            let project = copy.document().project();
-            let song = songs::song(project, id)?.clone();
-            let sound = &project.sounds[&id];
-            let speed = project.clock_speed(sound.clock);
-            Some(Box::new(SongModel { id, name: sound.name.clone(), song, speed }))
-        });
+        let open = self.song.and_then(|id| self.song_model(id)).map(Box::new);
         self.song = open.as_ref().map(|song| song.id);
         let was = self.bottom.visible_child_name().is_some_and(|name| name == "song");
         let is = open.is_some();
@@ -3213,7 +3219,8 @@ impl App {
         }
         self.bottom.set_visible_child_name(if is { "song" } else { "timeline" });
         self.song_held = false;
-        if !is && self.heard.is_some() {
+        // Also one that's yet to start.
+        if !is {
             self.supervisor.send(&ToStage::Listen(None));
         }
         let Some(paned) = &self.main_paned else { return };
@@ -4973,7 +4980,8 @@ impl App {
             StageEvent::Notice(text) => self.status = text,
             StageEvent::Listening(sound) => {
                 self.heard = sound;
-                self.song_editor.emit(SongMsg::Heard(sound.is_some() && sound == self.song));
+                let song = sound.and_then(|id| self.song_model(id));
+                self.song_editor.emit(SongMsg::Heard(song.as_ref().map(Playing::now)));
             }
             StageEvent::Synced(id) if self.syncing && id == self.sync => {
                 self.syncing = false;
@@ -5394,7 +5402,7 @@ fn waits(msg: &AppMsg, held: bool) -> bool {
         // old material again.
         AppMsg::Library(out) => !matches!(out, LibraryOutput::Inspect(_)),
         AppMsg::Song(out) => {
-            matches!(out, SongOutput::Edit(_) | SongOutput::Menu { .. } | SongOutput::RowMenu { .. })
+            matches!(out, SongOutput::Edit(..) | SongOutput::Menu { .. } | SongOutput::RowMenu { .. })
         }
         // Neither the grid nor stopping playback changes the document.
         AppMsg::Properties(out) => !matches!(out, PropertiesOutput::EditGrid(_) | PropertiesOutput::Hold(_)),
@@ -6190,6 +6198,7 @@ mod tests {
     };
     use crate::song_editor::SongOutput;
     use crate::songs::{Row, SongEdit};
+    use backstage_core::SoundId;
     use backstage_core::{EditorPrefs, Vec2, ViewMode};
     use backstage_protocol::CursorKind;
     use gtk::gio::prelude::MenuModelExt;
@@ -6290,7 +6299,7 @@ mod tests {
             assert!(waits(&AppMsg::Properties(out), false), "each is for the document the last one left");
         }
         assert!(!waits(&AppMsg::Properties(PropertiesOutput::Hold(START)), false), "playback stops at once");
-        assert!(waits(&AppMsg::Song(SongOutput::Edit(SongEdit::AddInstrument)), false));
+        assert!(waits(&AppMsg::Song(SongOutput::Edit(SoundId::from_raw(1), SongEdit::AddInstrument)), false));
         assert!(!waits(&AppMsg::Song(SongOutput::Held(true)), false), "Escape needs it");
         assert!(!waits(&AppMsg::RestartStage, false), "a stage that never answers can be restarted");
         assert!(!waits(&AppMsg::CloseRequested, false));
@@ -6335,7 +6344,7 @@ mod tests {
             })),
             // So did the one that committed a number being typed.
             AppMsg::Properties(edited()),
-            AppMsg::Song(SongOutput::Edit(SongEdit::Tempo(90.0))),
+            AppMsg::Song(SongOutput::Edit(SoundId::from_raw(1), SongEdit::Tempo(90.0))),
         ] {
             assert_eq!(asks_for_menu(&msg), None, "{msg:?}");
         }

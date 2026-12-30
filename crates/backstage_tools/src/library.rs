@@ -474,6 +474,13 @@ impl SimpleComponent for Library {
             {
                 s.input(LibraryMsg::DoubleClicked(row.index() as usize));
             }
+            // GTK tells only of a row that wasn't selected, and a song's is
+            // while one of its instruments shows.
+            if clicks == 1
+                && let Some(row) = l.row_at_y(y as i32).filter(|row| row.is_selected())
+            {
+                s.input(LibraryMsg::Selected(row.index() as usize));
+            }
         });
         list.add_controller(double_click);
         let (s, quiet) = (sender.clone(), model.quiet.clone());

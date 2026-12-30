@@ -80,6 +80,29 @@ pub struct SongModel {
     pub speed: f64,
 }
 
+/// A song being heard, as it was when it started: changes to it are heard the
+/// next time.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Playing {
+    pub id: SoundId,
+    since: Instant,
+    beats_per_second: f64,
+    beats: f64,
+}
+
+impl Playing {
+    /// It starts now.
+    pub fn now(song: &SongModel) -> Self {
+        let beats_per_second = song.song.tempo as f64 / 60.0 * song.speed;
+        Self { id: song.id, since: Instant::now(), beats_per_second, beats: song.song.length() }
+    }
+
+    /// The beat it's at `seconds` after it started, until it's over.
+    fn beat(&self, seconds: f64) -> Option<f64> {
+        Some(seconds * self.beats_per_second).filter(|beat| *beat < self.beats)
+    }
+}
+
 /// A pattern where a row plays it, in beats from the song's start.
 #[derive(Debug, Clone, PartialEq)]
 struct Block {
@@ -284,7 +307,7 @@ fn rows_hit(song: &Song, layout: RowsLayout, x: f64, y: f64) -> Option<RowsHit> 
 /// those whose middles its own passes.
 fn dropped_at(blocks: &[Block], from: usize, by: f64) -> usize {
     let middle = |b: &Block| b.start + b.length / 2.0;
-    let held = middle(&blocks[from]) + by;
+    let Some(held) = blocks.get(from).map(|b| middle(b) + by) else { return from };
     blocks.iter().enumerate().filter(|(i, b)| *i != from && middle(b) < held).count()
 }
 
@@ -364,6 +387,25 @@ enum Held {
 }
 
 impl Held {
+    /// The note it's about, unless that's a new one.
+    fn note(&self) -> Option<SongNote> {
+        match *self {
+            Held::Placing(_) => None,
+            Held::Moving(note, ..) | Held::Stretching(note) => Some(note),
+        }
+    }
+
+    /// Whether it can go on now that its pattern is `pattern`: with the note
+    /// it's about there, or room for the new one.
+    fn fits(&self, pattern: &Pattern) -> bool {
+        let Held::Placing(new) = self else { return self.note().is_some_and(|n| pattern.notes.contains(&n)) };
+        let covers = |n: &SongNote| {
+            let start = n.at.as_f64();
+            n.note == new.note && (start..start + n.length.as_f64()).contains(&new.at.as_f64())
+        };
+        new.at < pattern.length && !pattern.notes.iter().any(covers)
+    }
+
     /// The note as the pointer at (`x`, `y`) has it.
     fn dragged(&self, pattern: &Pattern, layout: &GridLayout, step: Beats, x: f64, y: f64) -> SongNote {
         let steps = |beats: f64| (beats / step.as_f64()).clamp(-1e5, 1e5);
@@ -417,6 +459,10 @@ struct Drawn {
     view: View,
     step: usize,
     held: Option<Held>,
+    /// Where the pointer has it, and how many beats the grid had when it was
+    /// pressed: what was typed before may change that only now.
+    pointer: (f64, f64),
+    beats: f64,
     /// The held note as it's dragged. It stays once it's let go, until the
     /// model has it.
     dragged: Option<(Option<SongNote>, SongNote)>,
@@ -426,8 +472,8 @@ struct Drawn {
     /// A + pressed after a row, there in the area. Its menu opens once it's let
     /// go, which would close it again.
     plus: Option<(Row, f64, f64)>,
-    /// Since when the song can be heard.
-    heard: Option<Instant>,
+    /// The song that's heard, which may be another one than the one shown.
+    heard: Option<Playing>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -456,12 +502,62 @@ impl Drawn {
         GridLayout { width, scroll, beats, step: self.step().as_f64() }
     }
 
-    /// The beat the song is at, while it's heard.
+    /// The beat the song shown is at, while it's heard.
     fn beat(&self) -> Option<f64> {
-        let song = self.song()?;
-        let speed = self.view.song.as_ref()?.speed;
-        let beat = self.heard?.elapsed().as_secs_f64() * speed * song.tempo as f64 / 60.0;
-        (beat < song.length()).then_some(beat)
+        let open = self.view.song.as_ref()?;
+        let heard = self.heard.filter(|heard| heard.id == open.id)?;
+        heard.beat(heard.since.elapsed().as_secs_f64())
+    }
+
+    /// Shows `new` (`View::show`). What's held goes on if it still can: a field
+    /// left by the press may commit only now.
+    fn show(&mut self, new: Option<SongModel>, layout: GridLayout) -> bool {
+        let before = self.view.shown().cloned();
+        let old = self.view.song.clone();
+        let added = self.view.show(new);
+        self.dragged = self.dragged.filter(|_| self.held.is_some());
+        let shown = self.view.shown();
+        if shown != before.as_ref() {
+            let same = |now: &Pattern| {
+                let (Some(old), Some(new), Some(before)) = (&old, &self.view.song, &before) else {
+                    return false;
+                };
+                let renamed = pattern(&new.song, &before.name).is_none()
+                    && new.song.patterns.len() == old.song.patterns.len();
+                old.id == new.id && (now.name == before.name || renamed)
+            };
+            let shown = shown.filter(|now| same(now));
+            let kept = self.held.zip(shown).filter(|(held, now)| held.fits(now));
+            let (x, y) = self.pointer;
+            let layout = GridLayout { beats: self.beats, ..layout };
+            let dragged =
+                kept.map(|(held, now)| (held.note(), held.dragged(now, &layout, self.step(), x, y)));
+            (self.held, self.dragged) = (kept.map(|(held, _)| held), dragged);
+        }
+        let order = |song: Option<&SongModel>| -> Vec<Vec<String>> {
+            song.map(|s| s.song.parts.iter().map(|p| p.patterns.clone()).collect()).unwrap_or_default()
+        };
+        if order(self.view.song.as_ref()) != order(old.as_ref())
+            && let Some(moved) = self.block.take()
+        {
+            self.view.keep_block(moved.to);
+        }
+        added
+    }
+
+    /// Lets go of the pattern held on its row. Where that moves it, if it does:
+    /// then it's drawn there until the model has it so.
+    fn drop_block(&mut self) -> Option<SongEdit> {
+        let (row, held) = (self.view.row, self.block?);
+        if self.song().is_some_and(|song| self.order(row) != played(song, row)) {
+            return Some(SongEdit::Shift(row, held.from, held.to));
+        }
+        self.block = None;
+        if held.from != held.to {
+            // Past others of the same name.
+            self.view.keep_block(held.to);
+        }
+        None
     }
 
     /// What `row` plays, as a drag shows it.
@@ -496,8 +592,8 @@ pub enum SongMsg {
     Resized,
     /// Shows this song, or nothing.
     Show(Option<Box<SongModel>>),
-    /// It starts to be heard now, or it's over.
-    Heard(bool),
+    /// This song starts to be heard, or whatever was is over.
+    Heard(Option<Playing>),
     PickRow(Row),
     RowsPress {
         x: f64,
@@ -536,12 +632,15 @@ pub enum SongMsg {
     StepPicked(u32),
     /// Changes the pattern shown.
     Pattern(PatternEdit),
+    /// Changes the song shown.
+    Edit(SongEdit),
     Ask(SongOutput),
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum SongOutput {
-    Edit(SongEdit),
+    /// Change this song: another may be open by the time it's done.
+    Edit(SoundId, SongEdit),
     /// Show this row's instrument in Properties.
     Inspect(Row),
     /// Play the song (`true`), or stop.
@@ -554,16 +653,9 @@ pub enum SongOutput {
     Held(bool),
     /// Open the menu that adds a pattern to this row, or that of the pattern
     /// at a place on it, here in the window.
-    Menu {
-        row: Row,
-        block: Option<usize>,
-        at: (f32, f32),
-    },
+    Menu { row: Row, block: Option<usize>, at: (f32, f32) },
     /// Open an instrument's.
-    RowMenu {
-        row: Row,
-        at: (f32, f32),
-    },
+    RowMenu { row: Row, at: (f32, f32) },
 }
 
 struct NameRow {
@@ -685,7 +777,7 @@ impl SimpleComponent for SongEditor {
         let (s, q) = (sender.clone(), quiet.clone());
         tempo.connect_value_changed(move |t| {
             if !q.get() {
-                s.input(SongMsg::Ask(SongOutput::Edit(SongEdit::Tempo(t.value()))));
+                s.input(SongMsg::Edit(SongEdit::Tempo(t.value())));
             }
         });
         let close = gtk::Button::with_label("Back to Timeline");
@@ -715,8 +807,8 @@ impl SimpleComponent for SongEditor {
         add.add_css_class("flat");
         add.add_css_class("backstage-song-row");
         add.set_halign(gtk::Align::Start);
-        let f = ask(SongOutput::Edit(SongEdit::AddInstrument));
-        add.connect_clicked(move |_| f());
+        let s = sender.clone();
+        add.connect_clicked(move |_| s.input(SongMsg::Edit(SongEdit::AddInstrument)));
         let left = gtk::Box::new(gtk::Orientation::Vertical, 0);
         left.set_width_request(NAMES_W);
         // Its names take what room there is, but only in it.
@@ -744,6 +836,9 @@ impl SimpleComponent for SongEditor {
         );
         let (a, s) = (rows_area.clone(), sender.clone());
         context_menu::on_right_click(&rows_area, move |x, y| {
+            // The menu gives it back, and Delete is for what was pressed.
+            commit_typing(&a);
+            a.grab_focus();
             s.input(SongMsg::RowsMenu { x, y, at: context_menu::in_window(&a, x, y) });
         });
         let s = sender.clone();
@@ -941,24 +1036,17 @@ impl SimpleComponent for SongEditor {
         let grid_layout =
             |d: &Drawn| d.grid_layout(self.grid.width() as f64, (self.across.value(), self.down.value()));
         let mut drawn = self.drawn.borrow_mut();
+        let open = drawn.view.song.as_ref().map(|song| song.id);
+        let edit = |edit| {
+            if let Some(id) = open {
+                output(SongOutput::Edit(id, edit));
+            }
+        };
         match msg {
             SongMsg::Show(song) => {
-                let before = drawn.view.shown().cloned();
-                let parts = drawn.song().map(|s| s.parts.clone());
-                if song.is_none() {
-                    drawn.heard = None;
-                }
-                let added = drawn.view.show(song.map(|s| *s));
-                drawn.dragged = drawn.dragged.filter(|_| drawn.held.is_some());
                 let held = drawn.held.is_some() || drawn.block.is_some();
-                if drawn.view.shown() != before.as_ref() {
-                    (drawn.held, drawn.dragged) = (None, None);
-                }
-                if drawn.song().map(|s| &s.parts) != parts.as_ref()
-                    && let Some(moved) = drawn.block.take()
-                {
-                    drawn.view.keep_block(moved.to);
-                }
+                let layout = grid_layout(&drawn);
+                let added = drawn.show(song.map(|s| *s), layout);
                 if held && drawn.held.is_none() && drawn.block.is_none() {
                     output(SongOutput::Held(false));
                 }
@@ -967,9 +1055,9 @@ impl SimpleComponent for SongEditor {
                 }
             }
             SongMsg::Resized => {} // the view is refreshed, which scrolls it
-            SongMsg::Heard(on) => {
-                drawn.heard = on.then(Instant::now);
-                if on {
+            SongMsg::Heard(song) => {
+                // It goes on until nothing is heard.
+                if std::mem::replace(&mut drawn.heard, song).is_none() && song.is_some() {
                     self.follow();
                 }
             }
@@ -978,6 +1066,8 @@ impl SimpleComponent for SongEditor {
                 output(SongOutput::Inspect(row));
             }
             SongMsg::RowsPress { x, y } => {
+                // The last one moved may not have come back from the stage.
+                drawn.block = None;
                 let layout = drawn.rows_layout(self.rows.width() as f64);
                 let Some(hit) = drawn.song().and_then(|s| rows_hit(s, layout, x, y)) else { return };
                 let (RowsHit::Block(row, _) | RowsHit::Plus(row) | RowsHit::Row(row)) = hit;
@@ -1007,13 +1097,12 @@ impl SimpleComponent for SongEditor {
                     let at = context_menu::in_window(&self.rows, x, y);
                     output(SongOutput::Menu { row, block: None, at });
                 }
-                let Some(held) = drawn.block else { return };
+                if drawn.block.is_none() {
+                    return;
+                }
                 output(SongOutput::Held(false));
-                if held.from == held.to {
-                    drawn.block = None;
-                } else {
-                    // Drawn there until the model has it so.
-                    output(SongOutput::Edit(SongEdit::Shift(drawn.view.row, held.from, held.to)));
+                if let Some(shift) = drawn.drop_block() {
+                    edit(shift);
                 }
             }
             SongMsg::RowsMenu { x, y, at } => {
@@ -1036,10 +1125,10 @@ impl SimpleComponent for SongEditor {
                 output(SongOutput::Inspect(row));
                 output(SongOutput::RowMenu { row, at });
             }
-            SongMsg::RemoveRow(row) => output(SongOutput::Edit(SongEdit::RemoveRow(row))),
+            SongMsg::RemoveRow(row) => edit(SongEdit::RemoveRow(row)),
             SongMsg::DeleteBlock => {
                 if let Some(at) = drawn.view.block {
-                    output(SongOutput::Edit(SongEdit::Unplay(drawn.view.row, at)));
+                    edit(SongEdit::Unplay(drawn.view.row, at));
                 }
             }
             SongMsg::GridPress { x, y } => {
@@ -1059,17 +1148,17 @@ impl SimpleComponent for SongEditor {
                     }
                 };
                 let now = held.dragged(pattern, &layout, step, x, y);
-                let old = match held {
-                    Held::Placing(_) => None,
-                    Held::Moving(note, ..) | Held::Stretching(note) => Some(note),
-                };
+                let old = held.note();
                 (drawn.held, drawn.dragged) = (Some(held), Some((old, now)));
+                (drawn.pointer, drawn.beats) = ((x, y), layout.beats);
                 drawn.view.note = old;
                 output(SongOutput::Held(true));
                 output(SongOutput::Note(instrument, pitch));
             }
             SongMsg::GridDrag { x, y } => {
-                let (layout, step) = (grid_layout(&drawn), drawn.step());
+                drawn.pointer = (x, y);
+                let layout = GridLayout { beats: drawn.beats, ..grid_layout(&drawn) };
+                let step = drawn.step();
                 let now =
                     drawn.held.and_then(|held| Some(held.dragged(drawn.view.shown()?, &layout, step, x, y)));
                 if let (Some(now), Some((_, shown))) = (now, &mut drawn.dragged) {
@@ -1088,7 +1177,7 @@ impl SimpleComponent for SongEditor {
                     drawn.dragged = None;
                     return;
                 }
-                let edit = match old {
+                let change = match old {
                     None => PatternEdit::AddNote(now),
                     Some(old) => PatternEdit::Note(old, Some(now)),
                 };
@@ -1097,7 +1186,7 @@ impl SimpleComponent for SongEditor {
                 }
                 // Picked once the model has it.
                 drawn.view.note = Some(now);
-                output(SongOutput::Edit(SongEdit::Pattern(name, edit)));
+                edit(SongEdit::Pattern(name, change));
             }
             SongMsg::CancelDrag => {
                 if drawn.held.take().is_some() || drawn.block.is_some() {
@@ -1109,8 +1198,7 @@ impl SimpleComponent for SongEditor {
                 if let (Some(note), Some(name)) = (drawn.view.note, drawn.view.pattern.clone())
                     && drawn.held.is_none()
                 {
-                    let edit = PatternEdit::Note(note, None);
-                    output(SongOutput::Edit(SongEdit::Pattern(name, edit)));
+                    edit(SongEdit::Pattern(name, PatternEdit::Note(note, None)));
                 }
             }
             SongMsg::PatternPicked(i) => {
@@ -1121,11 +1209,12 @@ impl SimpleComponent for SongEditor {
                 }
             }
             SongMsg::StepPicked(i) => drawn.step = (i as usize).min(STEPS.len() - 1),
-            SongMsg::Pattern(edit) => {
+            SongMsg::Pattern(change) => {
                 if let Some(name) = drawn.view.pattern.clone() {
-                    output(SongOutput::Edit(SongEdit::Pattern(name, edit)));
+                    edit(SongEdit::Pattern(name, change));
                 }
             }
+            SongMsg::Edit(change) => edit(change),
             SongMsg::Ask(out) => output(out),
         }
     }
@@ -1210,6 +1299,8 @@ impl SongEditor {
         });
         let (b, s) = (button.clone(), self.input.clone());
         context_menu::on_right_click(&button, move |x, y| {
+            commit_typing(&b);
+            b.grab_focus();
             s.emit(SongMsg::NamesMenu { row, at: context_menu::in_window(&b, x, y) });
         });
         let s = self.input.clone();
@@ -1243,13 +1334,13 @@ impl SongEditor {
         }
     }
 
-    /// Redraws while the song is heard.
+    /// Redraws while a song is heard.
     fn follow(&self) {
         let (drawn, rows) = (self.drawn.clone(), self.rows.clone());
         self.grid.add_tick_callback(move |grid, _| {
             grid.queue_draw();
             rows.queue_draw();
-            if drawn.borrow().beat().is_some() {
+            if drawn.borrow().heard.is_some() {
                 glib::ControlFlow::Continue
             } else {
                 glib::ControlFlow::Break
@@ -1291,6 +1382,15 @@ fn pattern_menu(sender: &ComponentSender<SongEditor>) -> (gtk::MenuButton, Shown
     button("Make a Copy", "Another pattern with the same notes, to change", PatternEdit::Copy);
     let remove = button("Delete Pattern", "Only one that nothing plays", PatternEdit::Remove);
     popover.set_child(Some(&list));
+    // Enter in the name leaves the focus here, not on the stage behind.
+    popover.set_focusable(true);
+    popover.connect_closed(|popover| {
+        // GTK gives it to the button first.
+        let popover = popover.clone();
+        glib::idle_add_local_once(move || {
+            let _ = popover.activate_action(crate::app::FOCUS_STAGE, None);
+        });
+    });
     let menu = gtk::MenuButton::new();
     menu.set_icon_name("view-more-symbolic");
     menu.set_tooltip_text(Some("Rename, copy, or delete the pattern"));
@@ -1715,6 +1815,88 @@ mod tests {
         let p = pattern_of(&[long, note(b(5, 2), b(1, 2), 100)]);
         let (x, y) = at(3.0, 100);
         assert_eq!(Held::Stretching(long).dragged(&p, &layout(), b(1, 2), x, y), long);
+    }
+
+    fn drawn(project: &Project) -> Drawn {
+        let mut drawn = Drawn { step: FIRST_STEP, ..Drawn::default() };
+        drawn.show(model(project), layout());
+        drawn
+    }
+
+    /// What was typed before the press may come back from the stage after it.
+    #[test]
+    fn a_held_note_outlives_an_edit_that_leaves_it_room() {
+        let mut p = with_song();
+        let placed = note(b(1, 1), b(1, 1), 100);
+        let press = |p: &Project, held| {
+            let mut drawn = drawn(p);
+            (drawn.held, drawn.pointer, drawn.beats) = (Some(held), at(1.1, 100), 4.0);
+            drawn
+        };
+        let change = |p: &mut Project, change| edit(p, SongEdit::Pattern("lead 1".into(), change));
+
+        let mut placing = press(&p, Held::Placing(placed));
+        change(&mut p, PatternEdit::Length(8.0));
+        placing.show(model(&p), layout());
+        let step = placing.step();
+        let one_step = SongNote { length: step, ..placed };
+        assert_eq!(placing.dragged, Some((None, one_step)), "as it was pressed, in the narrower grid too");
+        change(&mut p, PatternEdit::Rename("verse".into()));
+        placing.show(model(&p), layout());
+        assert_eq!((placing.held.is_some(), placing.view.pattern.as_deref()), (true, Some("verse")));
+
+        let change = |p: &mut Project, change| edit(p, SongEdit::Pattern("verse".into(), change));
+        change(&mut p, PatternEdit::AddNote(placed));
+        placing.show(model(&p), layout());
+        assert_eq!((placing.held, placing.dragged), (None, None), "one is there now");
+        let mut moving = press(&p, Held::Moving(placed, 1.1, Note(100)));
+        change(&mut p, PatternEdit::AddNote(note(b(3, 1), b(1, 1), 90)));
+        moving.show(model(&p), layout());
+        assert_eq!(moving.dragged, Some((Some(placed), placed)));
+        change(&mut p, PatternEdit::Note(placed, None));
+        moving.show(model(&p), layout());
+        assert_eq!((moving.held, moving.dragged), (None, None), "it's gone");
+    }
+
+    #[test]
+    fn a_pattern_dragged_past_its_like_is_let_go() {
+        let mut p = with_song();
+        edit(&mut p, SongEdit::Play(LEAD, "lead 1".into()));
+        // "lead 1", "lead 2", "lead 1", "lead 1"
+        let mut drawn = drawn(&p);
+        drawn.view.pick_block(2);
+        drawn.block = Some(HeldBlock { from: 2, x: 0.0, to: 3 });
+        assert_eq!(drawn.drop_block(), None, "nothing to change");
+        assert_eq!((drawn.block, drawn.view.block), (None, Some(3)));
+        drawn.block = Some(HeldBlock { from: 3, x: 0.0, to: 0 });
+        assert_eq!(drawn.drop_block(), Some(SongEdit::Shift(LEAD, 3, 0)));
+        assert!(drawn.block.is_some(), "until the model has it so");
+        edit(&mut p, SongEdit::Tempo(90.0));
+        drawn.show(model(&p), layout());
+        assert!(drawn.block.is_some(), "that isn't it");
+        edit(&mut p, SongEdit::Shift(LEAD, 3, 0));
+        drawn.show(model(&p), layout());
+        assert_eq!((drawn.block, drawn.view.block), (None, Some(0)));
+        assert_eq!(dropped_at(&[], 1, 1.0), 1, "nothing there");
+    }
+
+    #[test]
+    fn the_playhead_is_the_heard_songs_as_it_started() {
+        let mut p = with_song(); // 120 beats a minute
+        let mut open = model(&p).unwrap();
+        open.speed = 0.5;
+        let playing = Playing::now(&open);
+        assert_eq!((playing.beat(3.0), playing.beat(16.0)), (Some(3.0), None), "over after 16 beats");
+        let mut drawn = drawn(&p);
+        drawn.heard = Some(playing);
+        assert!(drawn.beat().is_some());
+        edit(&mut p, SongEdit::Tempo(60.0));
+        drawn.show(model(&p), layout());
+        assert_eq!(drawn.heard, Some(playing), "at the tempo it's heard at");
+        drawn.show(Some(SongModel { id: SoundId::from_raw(2), ..open.clone() }), layout());
+        assert_eq!(drawn.beat(), None, "another song's");
+        drawn.show(model(&p), layout());
+        assert!(drawn.beat().is_some(), "back to it");
     }
 
     #[test]
