@@ -983,6 +983,9 @@ impl SimpleComponent for App {
 
     fn init(startup: Startup, root: Self::Root, sender: ComponentSender<Self>) -> ComponentParts<Self> {
         relm4::set_global_css(CSS);
+        if crate::direct_composition::opaque() {
+            relm4::set_global_css(OPAQUE_CSS);
+        }
         crate::appearance::follow_system();
         let prefs = Preferences::load();
         let desktop = DesktopEnv::current();
@@ -1173,6 +1176,10 @@ impl SimpleComponent for App {
         let popover_menubar = &model.popover_menubar;
         wire_menubar_focus(popover_menubar, &root, &model.stage_view);
         let widgets = view_output!();
+        if crate::direct_composition::opaque() {
+            // GTK keeps room for an arrow whatever the CSS says.
+            for_each_popover(root.upcast_ref(), &mut |popover| popover.set_has_arrow(false));
+        }
         if let Some(controls) = &model.header_controls {
             root.set_titlebar(Some(&controls.bar));
         }
@@ -5920,6 +5927,44 @@ paned.backstage-timeline-split > separator {
     font-size: 1.2em;
     padding: 16px 24px;
     border-radius: 8px;
+}
+";
+
+/// For windows without transparency, which GTK's are when it draws with
+/// Vulkan or OpenGL on Windows: what a shadow, a rounded corner, or a menu's
+/// arrow would leave see-through is black. A dialog still has the 12 px GTK
+/// keeps around a window it draws the title bar of, for resizing, so that gets
+/// a frame.
+const OPAQUE_CSS: &str = "
+popover.background {
+    margin: 0;
+    padding: 0;
+}
+popover > contents {
+    border-radius: 0;
+    box-shadow: none;
+    margin: 0;
+}
+popover > arrow {
+    background: none;
+    border: none;
+    min-height: 0;
+    min-width: 0;
+}
+tooltip {
+    border-radius: 0;
+    box-shadow: none;
+    margin: 0;
+}
+dnd {
+    background: @theme_bg_color;
+}
+window.csd {
+    border-radius: 0;
+    box-shadow: 0 0 0 12px @theme_bg_color;
+}
+window.csd > .titlebar {
+    border-radius: 0;
 }
 ";
 

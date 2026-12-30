@@ -191,22 +191,54 @@ size limit to choose for each chip.
 The benchmark is `scratch/ringcopy` in commit a232aee.
 
 ### One GPU, and frames that stay on it (planned 2026-12-30)
-Nothing here is built. The [roadmap](../roadmap.md) (0.8.0) has the steps.
+Only Vulkan for GTK on Windows is built. The [roadmap](../roadmap.md) (0.8.0)
+has the other steps.
 
 **Why:** on the Yoga (Windows 11, 4K at 200%), the stage alone draws 60 frames
 a second at 2900x1700. With Direct Composition on
 ([PR 114](https://github.com/unFocus/Backstage2D/pull/114)), the editor's window
 showed 60 at its default size, but about 31 maximized with Cairo and 34 with OpenGL.
 The stage draws on the GeForce, and GTK's OpenGL ran on the Intel, so every
-frame went from one GPU to the other through ordinary memory. How much of
-GTK's time is our frame, and how much is the rest of the window, isn't
-measured. Zero-copy can only save the first.
+frame went from one GPU to the other through ordinary memory.
 
 **Decided (Kevin):**
 - GTK and the stage use the same GPU by default, and it's the user's choice.
 - Try Vulkan for GTK.
 - Go on to option C.
 - Measure before starting.
+
+**Measured on Windows** (the Yoga, 2026-12-30, GTK 4.24.1, plugged in, debug
+builds of the editor, playing the bouncing ball). Window repaints a second,
+with the time GTK took to draw each one. Maximized is 3840x2064:
+
+| GTK draws with | Stage draws on | Default size | Maximized |
+|---|---|---|---|
+| Cairo | GeForce | 46 (25 ms) | 20 (48 ms) |
+| OpenGL, Intel | GeForce | | 29 (37 ms) |
+| **Vulkan, Intel** | GeForce | 58 (12 ms) | **41** (24 ms) |
+| Vulkan, Intel | Intel, Direct3D 12 | 53 (9 ms) | 34 (15 ms) |
+| Vulkan, GeForce | GeForce | | 33 (32 ms) |
+| Cairo, the same stage frame kept | GeForce | | 38 (26 ms) |
+| Vulkan, Intel, the same stage frame kept | GeForce | | 60 (11 ms) |
+
+Averages of three runs maximized and two of the others. (One Cairo run of 10,
+while other programs were busy, is left out.) The processor ran slower than for
+the numbers above, so compare within the table. The brick breaker, one run
+each, maximized: Cairo 16, Vulkan 43, and Vulkan with the stage on the Intel 8,
+where the stage needed 96 ms to draw a frame.
+- **Zero-copy is worth up to 13 ms of the 24** that GTK takes with Vulkan
+  maximized: enough for 60. That's what a new stage frame costs over keeping
+  the old one.
+- **One GPU is slower here than two,** on either one. The Intel draws the stage
+  too slowly, and the GeForce has to give every window to the Intel to show.
+- **Intel's Vulkan driver crashes in the stage** (31.0.101.2140, an access
+  violation in `igvk64.dll`, every time). wgpu's Direct3D 12 works on that GPU,
+  and so does GTK's Vulkan. A stage that follows GTK to the Intel has to use
+  Direct3D 12.
+- The stage's own copies aren't what limits it on the GeForce: reading back
+  took 5 to 6 ms maximized, and the copy to the ring 4 to 8, within a 60th of a
+  second.
+- Not measured: battery use, the ring with one copy fewer, and Linux.
 
 **Which GPU.** The stage has to follow GTK, since we choose the stage's GPU
 exactly and GTK's only by what it's started with. GTK takes the first hardware
@@ -227,20 +259,29 @@ gets the fast GPU whatever GTK has.
   the other one is still copied across once by the system. The integrated GPU
   may win for the editor even though it draws more slowly.
 
-**Vulkan for GTK on Windows.** gvsbuild builds GTK with `-Dvulkan=disabled`.
-Like OpenGL, it needs Direct Composition. GTK's source warns of black borders
-with both. A [report on GNOME's
-forum](https://discourse.gnome.org/t/gtk-win32-gl-and-vulkan-renderers-are-never-used-by-default-because-they-require-dcomp-which-is-opt-in/39588)
-had them only with OpenGL. In the source, GTK asks for a transparent window
-only if the driver offers one, so it may differ between the two GPUs: test
-both. GTK's developers plan a Direct3D 12 renderer that would become the
+**Vulkan for GTK on Windows** (built 2026-12-30). About twice as fast as Cairo
+maximized, so it's the default there.
+- **Building it.** gvsbuild builds GTK with `-Dvulkan=disabled`;
+  `scripts/build-gtk-windows.ps1` turns it on, and adds Vulkan's loader
+  (`vulkan-1.dll`), which that GTK needs to start even where no graphics driver
+  has installed one.
+- **Black borders.** Neither driver offers transparent windows, so with Vulkan,
+  as with OpenGL, anything see-through is black: the shadows and corners of
+  windows and menus. So Windows draws the title bars (`GTK_CSD=0`), dark when
+  the system is, and menus are flat. The editor's own header bar, for when the
+  top menu bar is off, can't do without that border, so GTK draws with Cairo
+  then.
+- **Falling back.** Without Vulkan GTK picks OpenGL, or else Cairo. After a
+  crash in the first 30 seconds, the editor starts again with Cairo, and after
+  another, as GTK has it by default.
+
+GTK's developers plan a Direct3D 12 renderer that would become the
 default on Windows; if it's out by then, try it too.
 
 **Option C on Windows.** GTK has had `GdkD3D12Texture` since 4.20: a Direct3D
 12 texture, with a fence that says when it's ready.
 - **GTK has to draw on the GPU.** Cairo reads the texture back into ordinary
-  memory first. So this waits for OpenGL or Vulkan without black borders, or
-  the Direct3D 12 renderer.
+  memory first. Vulkan does, now.
 - **It has to be the same GPU.** GTK's Vulkan renderer doesn't check: the
   function that should is a stub that always says yes. We must check, and use
   the ring when they differ.

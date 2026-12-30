@@ -4,6 +4,7 @@ use backstage_tools::app::{App, PROJECT_ENV, Startup};
 use backstage_tools::bundle;
 use backstage_tools::cli::{self, Args};
 use backstage_tools::direct_composition;
+use backstage_tools::preferences::{DesktopEnv, Preferences};
 
 fn main() {
     let mut argv = std::env::args().peekable();
@@ -32,7 +33,9 @@ fn main() {
         eprintln!("Couldn't start again with the app's own GTK files: {e}");
     }
     if started_by.is_none() {
-        match direct_composition::relaunch(&exe) {
+        let desktop = DesktopEnv::current();
+        let native_title_bar = Preferences::load().resolved(desktop).uses_native_titlebar(desktop.platform);
+        match direct_composition::relaunch(&exe, native_title_bar) {
             Ok(Some(code)) => std::process::exit(code),
             Ok(None) => {}
             Err(e) => eprintln!("Couldn't start again with Direct Composition on: {e}"),

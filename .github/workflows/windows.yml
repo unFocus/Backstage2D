@@ -38,7 +38,7 @@ concurrency:
 
 env:
   GTK_PREFIX: C:\gtk-build\gtk\x64\release
-  GTK_CACHE_KEY: gtk4-gvsbuild-2026.10.0-vs2026-x64-release-v1
+  GTK_CACHE_KEY: gtk4-gvsbuild-2026.10.0-vs2026-x64-release-vulkan-v1
 
 jobs:
   gtk:
@@ -64,6 +64,9 @@ jobs:
         if: github.event_name == 'schedule' && steps.cache-gtk.outputs.cache-hit != 'true'
         run: Write-Output "::warning::No GTK 4 cache on main; the next Windows run rebuilds it (about an hour)."
 
+      - uses: actions/checkout@v7
+        if: github.event_name != 'schedule' && steps.cache-gtk.outputs.cache-hit != 'true'
+
       - name: Set up Python for gvsbuild
         if: github.event_name != 'schedule' && steps.cache-gtk.outputs.cache-hit != 'true'
         uses: actions/setup-python@v6
@@ -77,15 +80,11 @@ jobs:
           if (-not (Test-Path "C:\msys64\usr\bin\pacman.exe")) {
             winget install --id MSYS2.MSYS2 -e --source winget --accept-package-agreements --accept-source-agreements --silent
           }
-          & "C:\msys64\usr\bin\bash.exe" -lc "pacman -Sy --noconfirm --needed patch make coreutils diffutils bison flex"
           python -m pip install --upgrade pip gvsbuild==2026.10.0
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # The image has VS 2026; gvsbuild looks for VS 2022 by default.
-          gvsbuild build --configuration release --vs-ver vs2026 gtk4 adwaita-icon-theme pkgconf
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          # Never cache a prefix without GTK in it.
-          if (-not (Test-Path "${{ env.GTK_PREFIX }}\lib\pkgconfig\gtk4.pc")) { throw "gvsbuild left no gtk4.pc" }
-          Remove-Item -Recurse -Force "C:\gtk-build\build", "C:\gtk-build\src", "C:\gtk-build\tools" -ErrorAction SilentlyContinue
+          ./scripts/build-gtk-windows.ps1 -VsVer vs2026
+          Remove-Item -Recurse -Force "C:\gtk-build\build", "C:\gtk-build\src", "C:\gtk-build\tools", "C:\gtk-build\vulkan" -ErrorAction SilentlyContinue
           Get-ChildItem "${{ env.GTK_PREFIX }}" -Recurse -Filter "*.pdb" -ErrorAction SilentlyContinue | Remove-Item -Force
 
       - name: Save GTK 4 prefix

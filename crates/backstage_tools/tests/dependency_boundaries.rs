@@ -241,7 +241,8 @@ fn nothing_depends_on_a_game() {
     }
 }
 
-/// The crates whose own code uses `unsafe`, both to map shared memory.
+/// The crates whose own code uses `unsafe`, both to map shared memory. The
+/// protocol crate also calls Windows for the editor.
 const UNSAFE_CRATES: &[&str] = &["backstage_protocol", "backstage_uidriver"];
 
 /// Every other library and binary has the compiler refuse `unsafe`. The

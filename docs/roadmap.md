@@ -1226,16 +1226,23 @@ small release.
   - The copies on the slowest Mac we can borrow, since we've only timed an
     M5 Max.
 
+  Speed on Windows is measured (ADR 0002). Left: battery use, the ring with
+  one copy fewer, Linux, and the Mac.
+
   Written down in ADR 0002, with what each later step could save at most. A
   step that can't save enough to notice is dropped.
 - [ ] **One GPU for the whole editor** (EP-38): the stage draws on the GPU
-  that GTK uses, instead of always asking for the fast one.
+  that GTK uses, instead of always asking for the fast one. On the Yoga on
+  Windows that's slower, on either GPU (ADR 0002): measure one against two
+  again once frames are zero-copy, and decide then.
+- [ ] **Look at the stage on Direct3D 12 on Windows,** with GTK on Vulkan.
+  Kevin's idea (2026-12-30), to explore later: Direct3D is likely to be what
+  Windows games use by default, and Intel's Vulkan driver crashes in the stage
+  (ADR 0002).
 - [ ] **A GPU preference** (EP-38), for computers with more than one.
-- [ ] **Try Vulkan for GTK on Windows:** build GTK with it (gvsbuild turns it
-  off, and it needs `glslc`), and compare it with Cairo and OpenGL on both
-  GPUs: speed, black borders, and crashes. It's kept only if it's faster than
-  Cairo with nothing drawn wrongly. Then CI and the bundle get that GTK build,
-  under a new cache key.
+- [x] **Vulkan for GTK on Windows:** twice as fast as Cairo maximized (ADR
+  0002). Windows draws the title bars, and menus are flat, since Vulkan has no
+  transparency there. CI and the bundle have a GTK built with it.
 - [ ] **Zero-copy stage frames** (ADR 0002, option C), if the measurements say
   so: a throwaway program first, that shows a texture shared by another
   process in a GTK window. Then Linux (DMA-BUF) or Windows (Direct3D 12),
@@ -1327,6 +1334,17 @@ Not needed for 1.0.
   final pass they need (ML-51)
 - A simulation preview in the editor, with controls for clock rates (the rest
   of GR-16)
+
+### The editor's look on each platform
+Asked for by Kevin, 2026-12-30: a round of small style changes that make the
+editor fit each system.
+- **KDE draws its own title bar,** in the user's Plasma theme, colors, and
+  button layout, in place of the one GTK draws above the top menu bar. The menu
+  bar setting goes on choosing: KDE's title bar with the top menu bar, the
+  editor's own header bar without it. It has to be tried in a real Plasma
+  session on Wayland.
+- **Flat, square menus stay on Windows only.** They're there because Vulkan has
+  no transparency on Windows; Plasma's own menus have soft corners and shadows.
 
 ### An interpreter for game code
 **Not before 1.0** (decided 2026-12-30, [ADR 0009](adr/0009-game-code.md)):
