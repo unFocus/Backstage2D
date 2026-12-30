@@ -46,6 +46,9 @@ pub fn create(
     (width, height): (u32, u32),
     accepted: &[u64],
 ) -> Result<SharedTexture, String> {
+    if width == 0 || height == 0 {
+        return Err(format!("a shared texture can't be {width}x{height}")); // nor may Vulkan be asked
+    }
     let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
     let (raw, fd, modifier, plane) = {
         let vulkan = Vulkan::of(device)?;

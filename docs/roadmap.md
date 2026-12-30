@@ -1356,6 +1356,11 @@ Not needed for 1.0.
   2.43). The variables `AppRun` sets for the bundled libraries
   (`LD_LIBRARY_PATH`, `GSETTINGS_SCHEMA_DIR`, `GIO_MODULE_DIR`, …) must not
   leak into host programs the editor starts (`cargo`, a browser).
+- **Frame generation** (Kevin's idea, 2026-12-30): the GPU makes up frames
+  between finished ones, for games whose lighting or effects are too heavy to
+  draw at the screen's rate. Real in-between frames come first
+  (`World::looking_ahead`). Measure the input delay it adds, and how hard edges
+  look, before building it.
 - A point-and-click template (whenever convenient; UI uses the same
   listeners)
 - Sequences: multitrack timelines that drive instances, the camera, audio,

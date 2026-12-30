@@ -7,7 +7,7 @@
 //! waiting when it's read.
 
 use rustix::net::{
-    AddressFamily, RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendAncillaryBuffer,
+    AddressFamily, RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags, SendAncillaryBuffer,
     SendAncillaryMessage, SendFlags, SocketFlags, SocketType, recvmsg, sendmsg, socketpair, sockopt,
 };
 use std::io::{self, IoSlice, IoSliceMut};
@@ -21,11 +21,16 @@ pub const MAX_FDS: usize = 8;
 /// How long [`receive`] waits: they should already be there.
 const TIMEOUT: Duration = Duration::from_secs(2);
 
+/// How long [`send`] waits for room, when the tools process isn't reading. The
+/// stage does nothing else meanwhile, heartbeats included.
+const SEND_TIMEOUT: Duration = Duration::from_millis(500);
+
 /// Two connected sockets, `(tools, stage)`. Neither is inherited by a process
 /// unless it's handed over.
 pub fn pair() -> io::Result<(OwnedFd, OwnedFd)> {
     let (tools, stage) = socketpair(AddressFamily::UNIX, SocketType::SEQPACKET, SocketFlags::CLOEXEC, None)?;
     sockopt::set_socket_timeout(&tools, sockopt::Timeout::Recv, Some(TIMEOUT))?;
+    sockopt::set_socket_timeout(&stage, sockopt::Timeout::Send, Some(SEND_TIMEOUT))?;
     Ok((tools, stage))
 }
 
@@ -71,7 +76,9 @@ fn next(socket: impl AsFd) -> io::Result<(Option<u64>, Vec<OwnedFd>)> {
     if got.bytes == 0 {
         return Err(io::ErrorKind::UnexpectedEof.into());
     }
-    Ok(((got.bytes == mark.len()).then(|| u64::from_le_bytes(mark)), fds))
+    // Cut short: it held more than we make room for.
+    let whole = got.bytes == mark.len() && !got.flags.intersects(ReturnFlags::TRUNC | ReturnFlags::CTRUNC);
+    Ok((whole.then(|| u64::from_le_bytes(mark)), fds))
 }
 
 #[cfg(test)]
@@ -124,6 +131,28 @@ mod tests {
             send(&stage, generation, &[file("some", "")]).unwrap();
         }
         assert_eq!(receive(&tools, 3, 1).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_message_with_more_in_it_is_refused() {
+        let (tools, stage) = pair().unwrap();
+        let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
+        let mut control = SendAncillaryBuffer::new(&mut space);
+        let some = file("long", "");
+        let fds = [some.as_fd()];
+        assert!(control.push(SendAncillaryMessage::ScmRights(&fds)));
+        let long = [1u64.to_le_bytes(), [0; 8]].concat();
+        sendmsg(&stage, &[IoSlice::new(&long)], &mut control, SendFlags::empty()).unwrap();
+        assert_eq!(receive(&tools, 1, 1).unwrap_err().kind(), io::ErrorKind::InvalidData);
+    }
+
+    /// An editor that doesn't read can't hang the stage.
+    #[test]
+    fn sending_to_nobody_ends() {
+        let (_tools, stage) = pair().unwrap();
+        let some = [file("full", "")];
+        let full = (0..100_000).find_map(|n| send(&stage, n, &some).err()).expect("there's a limit");
+        assert_eq!(full.kind(), io::ErrorKind::WouldBlock);
     }
 
     /// A stage that announces textures without sending them can't hang the

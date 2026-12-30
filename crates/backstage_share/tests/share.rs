@@ -181,4 +181,5 @@ fn says_why_a_texture_cannot_be_shared() {
     assert!(why.contains("can't read"), "{why}");
     // Larger than any GPU's textures.
     assert!(create(&gpu.device, (1 << 20, 16), &[0]).is_err());
+    assert!(create(&gpu.device, (0, 16), &[0]).unwrap_err().contains("0x16"));
 }
