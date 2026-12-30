@@ -57,7 +57,9 @@ foreach ($name in "Vulkan-Headers", "Vulkan-Loader") {
 $env:VULKAN_SDK = $Prefix
 Set-Content -Path $Glslc -Encoding ascii -Value "@`"$Msys\ucrt64\bin\glslc.exe`" %*"
 try {
-    $arguments = @("build", "--build-dir", $BuildDir, "--configuration", "release", "--extra-opts", "gtk4:-Dvulkan=enabled")
+    # From clean: gvsbuild gives Meson its options only in a new build folder,
+    # so one kept from a GTK without Vulkan would build that again.
+    $arguments = @("build", "--build-dir", $BuildDir, "--msys-dir", $Msys, "--configuration", "release", "--clean-built", "--extra-opts", "gtk4:-Dvulkan=enabled")
     if ($VsVer) { $arguments += @("--vs-ver", $VsVer) }
     if ($Only) { $arguments += @("--no-deps", "ninja", "meson") + $Only } else { $arguments += @("gtk4", "adwaita-icon-theme", "pkgconf") }
     Invoke-Checked $Gvsbuild $arguments
