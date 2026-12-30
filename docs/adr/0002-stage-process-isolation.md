@@ -253,6 +253,39 @@ default on Windows; if it's out by then, try it too.
   `backstage_protocol`, beside the ring. The stage and the renderer forbid it
   too.
 
+**Option C on macOS.** The stage draws into an IOSurface, a texture that
+processes can share: Metal can use one as a texture, and it's passed to another
+process as a Mach port or over XPC, not over TCP.
+- **GTK has no way to take one in.** 4.24.1 has texture builders for DMA-BUF,
+  Direct3D 12, OpenGL, and plain memory, and none for IOSurface. It draws with
+  OpenGL there, which can use an IOSurface only as a "rectangle" texture, and
+  GTK expects the ordinary kind. So the frame probably needs one copy on the
+  GPU, in GTK's OpenGL context, and then `GdkGLTextureBuilder`. That still
+  skips the copies in ordinary memory.
+- Apple has deprecated OpenGL, so a GTK that draws with Metal or Vulkan would
+  change this.
+- To find out: how to pass the Mach port from Rust to a process we start, and
+  how GTK's side waits for the stage's drawing. Metal's shared events work
+  between processes, but OpenGL can't wait for one.
+
+**Shared memory** (Kevin asked, 2026-12-30: where the CPU and GPU share memory,
+can both processes just use the same texture?). Yes, on Apple, AMD, and Intel,
+and that is what option C does: each process gets a handle to one texture, and
+a fence says when it's ready.
+- **What it needs is the same GPU, not shared memory.** It works on a separate
+  card too. A plain address isn't enough on any of them: textures are laid out
+  in each GPU's own order, which the handle describes.
+- **What shared memory adds is a cheaper fallback, maybe.** The stage's GPU
+  copies each frame to a buffer that the CPU can read, and the CPU copies that
+  to the ring. The GPU could write to the ring's memory itself, and skip the
+  CPU's copy. The GPU's copy stays, since it puts the pixels in rows. Vulkan
+  has `VK_EXT_external_memory_host` for this, and Direct3D 12 and Metal have
+  their own ways; wgpu 30 offers none, so it takes `unsafe`.
+- It may help on a separate card too. But the ring's safety (a seqlock over
+  atomic words) assumes that the CPU writes the pixels, so it would need
+  another way to protect a slot, and drivers differ in what memory they
+  accept. Measure before deciding.
+
 **Others' work to start from** (looked up 2026-12-30, from their descriptions;
 none of it tried). No crate found does the whole job: a frame from a wgpu
 process, in a GTK window of another process, on all three systems.
@@ -266,7 +299,8 @@ process, in a GTK window of another process, on all three systems.
   gtk-rs project, covers `GdkD3D12TextureBuilder`.
   [`gpui_interop`](https://github.com/bite-gpui/gpui_interop) (Apache-2.0)
   exports a shared Direct3D 12 texture and fence, for another toolkit.
-- **macOS:** `gpui_interop` has nothing yet.
+- **macOS:** nothing found for sending frames out; `gpui_interop` has nothing
+  there yet.
 - [`wgpu-external-frame`](https://github.com/water-rs/wgpu-external-frame)
   covers all three, but only takes frames in to wgpu, and we need to send them
   out. It also needs wgpu 31.

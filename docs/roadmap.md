@@ -1226,6 +1226,11 @@ small release.
   - The stage on each GPU: frames a second, time to draw, and to read back.
   - Battery use while playing, on each GPU.
   - Moving a 4K frame from one GPU to the other, against sharing it on one.
+  - The ring with one copy fewer: the GPU writes the frame straight into the
+    ring's memory (ADR 0002, "Shared memory"). On the Intel GPU and on the
+    GeForce.
+  - The copies on the slowest Mac we can borrow, since we've only timed an
+    M5 Max.
 
   Written down in ADR 0002, with what each later step could save at most. A
   step that can't save enough to notice is dropped.
@@ -1240,10 +1245,10 @@ small release.
 - [ ] **Zero-copy stage frames** (ADR 0002, option C), if the measurements say
   so: a throwaway program first, that shows a texture shared by another
   process in a GTK window. Then Linux (DMA-BUF) or Windows (Direct3D 12),
-  whichever gains more, then the other. The shared-memory ring stays, for when
-  sharing doesn't work. macOS (IOSurface) only if someone finds it slow: a 4K
-  copy takes about 0.6 ms on an M5 Max, against 4 to 6 ms on the x86 machines
-  (ADR 0002, "Faster frame copies").
+  whichever gains more, then the other, then macOS (IOSurface). The
+  shared-memory ring stays, for when sharing doesn't work. macOS is last
+  because an M5 Max copies a 4K frame in about 0.6 ms (ADR 0002, "Faster frame
+  copies"), but it's in: not every Mac is an M5 Max (Kevin, 2026-12-30).
 
 **Not planned:** the stage and GTK on different GPUs as a choice. Kevin's call
 (2026-12-30): only if moving frames between them turns out cheap, and probably
