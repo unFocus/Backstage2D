@@ -70,7 +70,8 @@ what's heard, never what happens, so it stays out of `step`'s determinism.
 - **RON:** sounds, synths, and songs in `project.ron`; sound files as
   assets beside it.
 - **Editor:** sounds are listed in the Library and their files in
-  Imports; nothing edits or previews them yet.
+  Imports; nothing edits or previews them yet. Making synths and songs is
+  planned for 0.1.0, and importing sound files (EP-5) for 0.2.0.
 - **Listen:** `cargo run -p backstage_audio --example bake -- <project or movie> <folder>`
   writes each sound's sources as WAVs (songs played once).
 

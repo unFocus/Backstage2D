@@ -616,7 +616,8 @@ frames).
 else, so they aren't lost in a conversation. Each says where it is and what
 done looks like; the commit that fixes one deletes it. They're listed under
 the release that fixes them, or "Later". One that loses work or breaks a
-published game goes in the next release, and comes first there.
+published game comes first, and goes out in a small release (0.1.1, say)
+rather than waiting for the next numbered one.
 
 ### 0.1.0: make a brick breaker
 
@@ -637,7 +638,8 @@ install Rust to run game code. In order, each planned on its own:
   key-only today, EP-26).
 - [ ] **The proof:** the brick breaker staged in the editor from an empty
   project, or something better in its place, then its logic written by a
-  coding agent that hasn't seen `games/brick_breaker`.
+  coding agent that can't see ours, in the engine's repository or the app.
+  [How it's run, and what passes](releases.md#the-proof-of-010).
 - [ ] **Quick rebuilds:** time Play after a one-line change to game code, on
   all three platforms, and tune the starter's dev build if it's slow (less
   debug info, a faster linker). Whether an interpreter is ever worth
@@ -947,6 +949,13 @@ planned the day before is part of this instead).
   project's code. It needs the `wasm32-unknown-unknown` target and
   `wasm-bindgen-cli` at exactly `Cargo.lock`'s `wasm-bindgen` version
   (`scripts/build-web.sh` checks it).
+- [ ] **Importing sound files** (EP-5): File → Import… takes a WAV, Ogg Opus,
+  or Ogg Vorbis file (what the player decodes today) into Imports, and makes a
+  sound in the Library that plays it, in one undoable step. A file the player
+  couldn't play is refused, with the reason. Editing that sound (volume,
+  variation, bus, looping) uses what 0.1.0 made for synths and songs.
+- [ ] **The proof:** the template, with at least one sound imported from a
+  file.
 
 #### Loose ends
 - **A game stays on the engine version it was started with** (noted
