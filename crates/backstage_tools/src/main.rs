@@ -3,6 +3,7 @@
 use backstage_tools::app::{App, PROJECT_ENV, Startup};
 use backstage_tools::bundle;
 use backstage_tools::cli::{self, Args};
+use backstage_tools::direct_composition;
 
 fn main() {
     let mut argv = std::env::args();
@@ -24,6 +25,11 @@ fn main() {
     let exe = exe.canonicalize().unwrap_or(exe);
     if let Err(e) = bundle::relaunch(&exe) {
         eprintln!("Couldn't start again with the app's own GTK files: {e}");
+    }
+    match direct_composition::relaunch(&exe) {
+        Ok(Some(code)) => std::process::exit(code),
+        Ok(None) => {}
+        Err(e) => eprintln!("Couldn't start again with Direct Composition on: {e}"),
     }
     let (stage_binary, player_binary) = cli::companions(&exe);
     // GTK doesn't see our arguments: it would refuse a project path.

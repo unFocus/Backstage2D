@@ -143,6 +143,13 @@ uses `%TEMP%\backstage2d\` for runtime files and
 `BACKSTAGE_WGPU_FALLBACK=1`. `scripts/check.sh` is a Bash script; see
 `.github/workflows/windows.yml` for the PowerShell test commands.
 
+GTK 4.24 leaves Direct Composition off on Windows because it crashes on some
+hardware. Showing the window without it is slow (16 to 23 fps on a 4K laptop,
+against 60), so the editor starts itself again with `GDK_DEBUG=dcomp`, and with
+`GSK_RENDERER=cairo`, since OpenGL draws black borders around windows and menus
+there. If the editor crashes or draws wrongly, set
+`BACKSTAGE_DIRECT_COMPOSITION=off`.
+
 ## Build time vs run time
 - **Build time:** brew's GTK (4.24 when this was written) provides the
   headers and `.pc` files.
