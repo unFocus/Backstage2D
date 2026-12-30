@@ -1,18 +1,23 @@
 //! The Library panel: what the project is made of, the things you place
-//! or assign by name: compositions, materials, bitmaps, fonts, and sounds. The files
+//! assign, or name in code: compositions, materials, bitmaps, fonts, sounds,
+//! input actions, and clocks. The files
 //! they come from are the Imports panel's ([`crate::imports`]): an
 //! imported SVG is a composition here and a source file there.
 //! Double-click (or Enter on) a composition to edit it; the one being
 //! edited is highlighted. Drag one onto the stage to place it there. F2
-//! renames one. Click a material to show it in
-//! Properties. + adds either. Delete removes an unused one, or an unused
+//! renames one. Click a material, action, or clock to show it in
+//! Properties. + adds any of these. Delete removes an unused one, or an unused
 //! bitmap or font. Bitmaps, fonts, and sounds can't be opened yet. Last come the project's code files,
 //! which open in the user's code editor.
 
+use crate::actions;
+use crate::clocks;
 use crate::code_files::{self, CodeFiles, CodeId};
 use crate::context_menu;
 use crate::layers::rename_entry;
-use backstage_core::{AssetId, AssetKind, CompId, Material, MaterialId, Project, SoundId, SoundSource};
+use backstage_core::{
+    AssetId, AssetKind, ClockId, CompId, Material, MaterialId, Project, SoundId, SoundSource,
+};
 use gtk::{gdk, glib, prelude::*};
 use relm4::prelude::*;
 use std::cell::{Cell, RefCell};
@@ -26,6 +31,8 @@ pub enum Section {
     Bitmaps,
     Fonts,
     Sounds,
+    Actions,
+    Clocks,
     Code,
 }
 
@@ -37,21 +44,42 @@ impl Section {
             Section::Bitmaps => "Bitmaps",
             Section::Fonts => "Fonts",
             Section::Sounds => "Sounds",
+            Section::Actions => "Input actions",
+            Section::Clocks => "Clocks",
             Section::Code => code_files::FOLDER,
         }
     }
 }
 
 /// What a library row stands for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Item {
     Composition(CompId),
     /// A bitmap or a font: the asset itself is the item.
     Asset(AssetId),
     Sound(SoundId),
     Material(MaterialId),
+    /// An input action, which its name identifies.
+    Action(String),
+    Clock(ClockId),
     /// A file of the game's code.
     Code(CodeId),
+}
+
+impl Item {
+    /// Whether Properties shows it while it's picked here.
+    pub fn is_inspected(&self) -> bool {
+        matches!(self, Item::Material(_) | Item::Action(_) | Item::Clock(_))
+    }
+
+    fn is_in(&self, project: &Project) -> bool {
+        match self {
+            Item::Material(id) => project.materials.contains_key(id),
+            Item::Action(name) => project.actions.contains_key(name),
+            Item::Clock(id) => project.clocks.contains_key(id),
+            _ => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -70,28 +98,23 @@ pub struct LibraryModel {
     pub rows: Vec<LibraryRow>,
     /// The composition being edited.
     pub editing: Option<CompId>,
-    /// The material shown in Properties, highlighted in its place.
-    pub inspected: Option<MaterialId>,
+    /// What Properties shows, highlighted in its place.
+    pub inspected: Option<Item>,
 }
 
 impl LibraryModel {
-    /// The row to highlight: the inspected material, else the edited
+    /// The row to highlight: what Properties shows, else the edited
     /// composition.
     pub fn highlight(&self) -> Option<Item> {
-        match (self.inspected, self.editing) {
-            (Some(m), _) => Some(Item::Material(m)),
-            (None, Some(c)) => Some(Item::Composition(c)),
-            (None, None) => None,
-        }
+        self.inspected.clone().or(self.editing.map(Item::Composition))
     }
 
-    /// What clicking row `i` asks of the app: to show a material, to stop
-    /// showing one (any other row), or nothing.
-    pub fn clicked(&self, i: usize) -> Option<Option<MaterialId>> {
-        match self.rows.get(i)?.item {
-            Item::Material(id) => (self.inspected != Some(id)).then_some(Some(id)),
-            _ => self.inspected.is_some().then_some(None),
-        }
+    /// What clicking row `i` asks of the app: to show an item in Properties,
+    /// to stop showing one (any other row), or nothing.
+    pub fn clicked(&self, i: usize) -> Option<Option<Item>> {
+        let item = &self.rows.get(i)?.item;
+        let shows = Some(item).filter(|item| item.is_inspected());
+        (self.inspected.as_ref() != shows).then(|| shows.cloned())
     }
 }
 
@@ -147,7 +170,7 @@ fn scene_detail(project: &Project, comp: CompId) -> Option<String> {
 }
 
 impl LibraryModel {
-    pub fn build(project: &Project, editing: CompId, inspected: Option<MaterialId>) -> Self {
+    pub fn build(project: &Project, editing: CompId, inspected: Option<Item>) -> Self {
         let mut rows: Vec<_> = project
             .compositions
             .values()
@@ -189,10 +212,22 @@ impl LibraryModel {
             name: m.name.clone(),
             detail: material_detail(project, id, m),
         }));
+        rows.extend(project.actions.iter().map(|(name, bindings)| LibraryRow {
+            section: Section::Actions,
+            item: Item::Action(name.clone()),
+            name: name.clone(),
+            detail: actions::detail(bindings),
+        }));
+        rows.extend(project.clocks.iter().map(|(&id, clock)| LibraryRow {
+            section: Section::Clocks,
+            item: Item::Clock(id),
+            name: clock.name.clone(),
+            detail: clocks::detail(project, clock),
+        }));
         rows.sort_by(|a, b| {
             a.section.cmp(&b.section).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
         });
-        let inspected = inspected.filter(|id| project.materials.contains_key(id));
+        let inspected = inspected.filter(|item| item.is_in(project));
         LibraryModel { rows, editing: Some(editing), inspected }
     }
 
@@ -220,12 +255,12 @@ impl LibraryModel {
 pub fn edit_target(row: &LibraryRow) -> Option<CompId> {
     match row.item {
         Item::Composition(c) => Some(c),
-        Item::Asset(_) | Item::Sound(_) | Item::Material(_) | Item::Code(_) => None,
+        _ => None,
     }
 }
 
 /// The model's highlight and edited composition, as the list last showed them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 struct Applied {
     highlight: Option<Item>,
     editing: Option<CompId>,
@@ -241,15 +276,18 @@ impl Applied {
     /// that another Delete can't take what the user didn't pick: also not
     /// where editing goes on when the edited composition is among `removed`,
     /// what this panel had removed.
-    fn select(self, model: &LibraryModel, selected: Option<Item>, removed: &[Item]) -> Option<Item> {
+    fn select(&self, model: &LibraryModel, selected: Option<Item>, removed: &[Item]) -> Option<Item> {
         let now = Self::of(model);
         let listed = |item: &Item| model.rows.iter().any(|r| r.item == *item);
-        let gone = |item: Item| !listed(&item);
+        let gone = |item: &Item| !listed(item);
         let edited = self.editing.map(Item::Composition);
+        // An action goes on being shown under its new name.
+        let renamed =
+            matches!((&self.highlight, &now.highlight), (Some(Item::Action(_)), Some(Item::Action(_))));
         let changed = if now.editing != self.editing {
-            !edited.is_some_and(|c| gone(c) && removed.contains(&c))
+            !edited.is_some_and(|c| gone(&c) && removed.contains(&c))
         } else {
-            now.highlight != self.highlight && !self.highlight.is_some_and(gone)
+            now.highlight != self.highlight && (renamed || !self.highlight.as_ref().is_some_and(gone))
         };
         if changed {
             return now.highlight;
@@ -263,7 +301,7 @@ pub struct Library {
     /// The highlight and the edited composition the list last showed. The
     /// highlight is put on the list again only when the model's changes, so a
     /// click or the arrow keys aren't undone.
-    applied: Cell<Applied>,
+    applied: RefCell<Applied>,
     /// Set while the list is changed from the model, so its selection
     /// signals aren't taken for clicks.
     quiet: Rc<Cell<bool>>,
@@ -272,7 +310,7 @@ pub struct Library {
     /// A model with other code files, for when the renaming ends.
     waiting: Option<LibraryModel>,
     /// The item to unselect in the next view.
-    unselect: Cell<Option<Item>>,
+    unselect: RefCell<Option<Item>>,
     /// Those being removed, until they're gone.
     removing: RefCell<Vec<Item>>,
 }
@@ -301,13 +339,17 @@ pub enum LibraryMsg {
 #[derive(Debug)]
 pub enum LibraryOutput {
     Edit(CompId),
-    /// Show this material in Properties, or (`None`) stop showing one.
-    Inspect(Option<MaterialId>),
+    /// Show this in Properties, or (`None`) stop showing such an item.
+    Inspect(Option<Item>),
     NewComposition,
     RenameComposition(CompId, String),
     RemoveComposition(CompId),
     NewMaterial,
     RemoveMaterial(MaterialId),
+    NewAction,
+    RemoveAction(String),
+    NewClock,
+    RemoveClock(ClockId),
     /// Remove this bitmap or font.
     RemoveAsset(AssetId),
     /// Open this file in the user's code editor.
@@ -347,11 +389,11 @@ impl SimpleComponent for Library {
     fn init(_: (), root: Self::Root, sender: ComponentSender<Self>) -> ComponentParts<Self> {
         let model = Library {
             model: LibraryModel::default(),
-            applied: Cell::default(),
+            applied: RefCell::default(),
             quiet: Rc::default(),
             renaming: None,
             waiting: None,
-            unselect: Cell::default(),
+            unselect: RefCell::default(),
             removing: RefCell::default(),
         };
         let heading = gtk::Label::new(Some("Library"));
@@ -360,7 +402,7 @@ impl SimpleComponent for Library {
         heading.add_css_class("backstage-panel-title");
         let add = gtk::Button::from_icon_name("list-add-symbolic");
         add.add_css_class("flat");
-        add.set_tooltip_text(Some("New composition or material"));
+        add.set_tooltip_text(Some("New composition, material, action, or clock"));
         let s = sender.clone();
         add.connect_clicked(move |b| {
             let below = context_menu::in_window(b, 0.0, b.height().into());
@@ -481,8 +523,8 @@ impl SimpleComponent for Library {
                 self.model = model;
             }
             LibraryMsg::DoubleClicked(i) => {
-                if let Some(Item::Code(file)) = self.model.rows.get(i).map(|r| r.item) {
-                    let _ = sender.output(LibraryOutput::OpenCode(file));
+                if let Some(Item::Code(file)) = self.model.rows.get(i).map(|r| &r.item) {
+                    let _ = sender.output(LibraryOutput::OpenCode(*file));
                 }
                 // A double-click in the name being edited selects a word.
                 let comp = self.model.rows.get(i).and_then(edit_target);
@@ -494,21 +536,23 @@ impl SimpleComponent for Library {
                 if let Some(inspect) = self.model.clicked(i) {
                     // The list already shows this row selected: the app's
                     // answer must not move it.
-                    self.model.inspected = inspect;
-                    self.applied.set(Applied::of(&self.model));
+                    self.model.inspected = inspect.clone();
+                    self.applied.replace(Applied::of(&self.model));
                     let _ = sender.output(LibraryOutput::Inspect(inspect));
                 }
             }
             LibraryMsg::Delete(i) => {
-                let _ = match self.model.rows.get(i).map(|r| r.item) {
+                let _ = match self.model.rows.get(i).map(|r| r.item.clone()) {
                     Some(Item::Material(id)) => sender.output(LibraryOutput::RemoveMaterial(id)),
                     Some(Item::Composition(id)) => sender.output(LibraryOutput::RemoveComposition(id)),
                     Some(Item::Asset(id)) => sender.output(LibraryOutput::RemoveAsset(id)),
+                    Some(Item::Action(name)) => sender.output(LibraryOutput::RemoveAction(name)),
+                    Some(Item::Clock(id)) => sender.output(LibraryOutput::RemoveClock(id)),
                     Some(Item::Sound(_) | Item::Code(_)) | None => Ok(()),
                 };
             }
             LibraryMsg::Removing(item) => {
-                self.unselect.set(Some(item));
+                self.unselect.replace(Some(item.clone()));
                 self.removing.borrow_mut().push(item);
             }
             LibraryMsg::RenameRow(i) => self.renaming = self.model.rows.get(i).and_then(edit_target),
@@ -521,7 +565,7 @@ impl SimpleComponent for Library {
             }
             LibraryMsg::CancelRename => self.renaming = None,
             LibraryMsg::Menu(i, at) => {
-                let item = i.and_then(|i| self.model.rows.get(i)).map(|r| r.item);
+                let item = i.and_then(|i| self.model.rows.get(i)).map(|r| r.item.clone());
                 let _ = sender.output(LibraryOutput::Menu(item, at));
             }
         }
@@ -541,8 +585,8 @@ impl SimpleComponent for Library {
         let selected_row = w.list.selected_row().map(|r| r.index());
         let selected = selected_row
             .and_then(|i| w.built.as_ref()?.0.get(i as usize))
-            .map(|r| r.item)
-            .filter(|item| Some(*item) != unselect);
+            .map(|r| r.item.clone())
+            .filter(|item| Some(item) != unselect.as_ref());
         let focus = w.list.root().and_then(|r| r.focus()).filter(|f| f.is_ancestor(&w.list));
         let focused_row = focus.and_then(|f| {
             let row = f.clone().downcast().ok();
@@ -583,11 +627,11 @@ impl SimpleComponent for Library {
                 detail.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
                 line.append(&name);
                 line.append(&detail);
-                match row.item {
+                match &row.item {
                     Item::Composition(_) => line.set_tooltip_text(Some(
                         "Drag onto the stage to place it, double-click to edit, F2 to rename",
                     )),
-                    Item::Material(_) => line.set_tooltip_text(Some(
+                    Item::Material(_) | Item::Action(_) | Item::Clock(_) => line.set_tooltip_text(Some(
                         "Click to edit in Properties; Delete removes it if nothing uses it",
                     )),
                     Item::Code(_) => line.set_tooltip_text(Some("Double-click to open in your code editor")),
@@ -610,7 +654,7 @@ impl SimpleComponent for Library {
         let mut removing = self.removing.borrow_mut();
         let select = applied.select(&self.model, selected, &removing);
         removing.retain(|item| self.model.rows.iter().any(|r| r.item == *item));
-        let at = self.model.rows.iter().position(|r| Some(r.item) == select).map(|i| i as i32);
+        let at = self.model.rows.iter().position(|r| Some(&r.item) == select.as_ref()).map(|i| i as i32);
         // The keys stay in the list: on the selected row, else about where
         // they were.
         if rebuilt && let Some(was) = focused_row {
@@ -641,22 +685,22 @@ mod tests {
         let glass = MaterialId::from_raw(1);
         project.materials.insert(glass, Material::new("Glass"));
         let model = |p: &Project, editing, inspected| LibraryModel::build(p, editing, inspected);
-        let (stage, ball) = (Item::Composition(STAGE), Item::Composition(BALL));
+        let [stage, ball] = [STAGE, BALL].map(|comp| move || Some(Item::Composition(comp)));
 
         // The first model, and entering another composition, show the edited one.
         let first = model(&project, STAGE, None);
-        assert_eq!(Applied::default().select(&first, None, &[]), Some(stage));
+        assert_eq!(Applied::default().select(&first, None, &[]), stage());
         let editing = Applied::of(&first);
-        assert_eq!(editing.select(&model(&project, BALL, None), Some(stage), &[]), Some(ball));
+        assert_eq!(editing.select(&model(&project, BALL, None), stage(), &[]), ball());
 
         // A rename, with another row picked, keeps that row.
-        assert_eq!(editing.select(&first, Some(ball), &[]), Some(ball));
+        assert_eq!(editing.select(&first, ball(), &[]), ball());
 
         // A material shown in Properties is picked, and gives the pick back.
-        let shown = model(&project, STAGE, Some(glass));
-        assert_eq!(editing.select(&shown, Some(ball), &[]), Some(Item::Material(glass)));
+        let shown = model(&project, STAGE, Some(Item::Material(glass)));
+        assert_eq!(editing.select(&shown, ball(), &[]), Some(Item::Material(glass)));
         let showing = Applied::of(&shown);
-        assert_eq!(showing.select(&first, Some(Item::Material(glass)), &[]), Some(stage));
+        assert_eq!(showing.select(&first, Some(Item::Material(glass)), &[]), stage());
 
         // Removed, it leaves nothing picked: Delete again would take the
         // edited composition.
@@ -790,12 +834,12 @@ mod tests {
         let mut project = sample::lit();
         let chrome = MaterialId::from_raw(0x9100_00ff);
         project.materials.insert(chrome, Material::new("chrome"));
-        let model = LibraryModel::build(&project, STAGE, Some(GLASS));
+        let model = LibraryModel::build(&project, STAGE, Some(Item::Material(GLASS)));
         let rows: Vec<_> = model
             .rows
             .iter()
             .filter(|r| r.section == Section::Materials)
-            .map(|r| (r.item, r.name.as_str(), r.detail.as_str()))
+            .map(|r| (r.item.clone(), r.name.as_str(), r.detail.as_str()))
             .collect();
         assert_eq!(
             rows,
@@ -806,9 +850,9 @@ mod tests {
                 (Item::Material(GLOW), "glow", "Emissive · 5 uses"),
             ]
         );
-        assert_eq!(model.inspected, Some(GLASS));
+        assert_eq!(model.inspected, Some(Item::Material(GLASS)));
         assert_eq!(edit_target(&model.rows[3]), None, "materials aren't opened like compositions");
-        let gone = LibraryModel::build(&project, STAGE, Some(MaterialId::from_raw(1)));
+        let gone = LibraryModel::build(&project, STAGE, Some(Item::Material(MaterialId::from_raw(1))));
         assert_eq!(gone.inspected, None, "a removed material isn't inspected");
     }
 
@@ -818,15 +862,51 @@ mod tests {
         let model = LibraryModel::build(&project, STAGE, None);
         let row = |item: Item| model.rows.iter().position(|r| r.item == item).unwrap();
         assert_eq!(model.highlight(), Some(Item::Composition(STAGE)));
-        assert_eq!(model.clicked(row(Item::Material(GLASS))), Some(Some(GLASS)));
+        assert_eq!(model.clicked(row(Item::Material(GLASS))), Some(Some(Item::Material(GLASS))));
         assert_eq!(model.clicked(row(Item::Composition(BALL))), None, "nothing to let go");
 
-        let model = LibraryModel::build(&project, STAGE, Some(GLASS));
+        let model = LibraryModel::build(&project, STAGE, Some(Item::Material(GLASS)));
         let row = |item: Item| model.rows.iter().position(|r| r.item == item).unwrap();
         assert_eq!(model.highlight(), Some(Item::Material(GLASS)));
         assert_eq!(model.clicked(row(Item::Material(GLASS))), None, "already shown");
-        assert_eq!(model.clicked(row(Item::Material(GLOW))), Some(Some(GLOW)));
+        assert_eq!(model.clicked(row(Item::Material(GLOW))), Some(Some(Item::Material(GLOW))));
         assert_eq!(model.clicked(row(Item::Composition(BALL))), Some(None), "another row lets it go");
         assert_eq!(model.clicked(99), None);
+    }
+
+    #[test]
+    fn actions_and_clocks_are_listed_and_shown_in_properties() {
+        use backstage_core::{Binding, ClockDef, input::Key};
+        let mut project = sample::bounce();
+        let play = ClockId::from_raw(1);
+        project.actions.insert("launch".into(), vec![Binding::Key(Key::Space)]);
+        project.actions.insert("Aim".into(), vec![]);
+        project.clocks.insert(play, ClockDef::new("play"));
+        let launch = Item::Action("launch".into());
+        let model = LibraryModel::build(&project, STAGE, Some(launch.clone()));
+        let rows = model.rows.iter().filter(|r| r.section >= Section::Actions);
+        let rows: Vec<_> = rows.map(|r| (r.section, r.name.as_str(), r.detail.as_str())).collect();
+        assert_eq!(
+            rows,
+            [
+                (Section::Actions, "Aim", "No keys"),
+                (Section::Actions, "launch", "Space"),
+                (Section::Clocks, "play", "Real time"),
+            ]
+        );
+        assert_eq!(model.highlight(), Some(launch));
+        let row = |item: Item| model.rows.iter().position(|r| r.item == item).unwrap();
+        assert_eq!(model.clicked(row(Item::Clock(play))), Some(Some(Item::Clock(play))));
+        let gone = LibraryModel::build(&project, STAGE, Some(Item::Action("stop".into())));
+        assert_eq!(gone.inspected, None);
+
+        let shown = Applied::of(&model);
+        let keys = project.actions.remove("launch").unwrap();
+        let removed = LibraryModel::build(&project, STAGE, None);
+        assert_eq!(shown.select(&removed, model.highlight(), &[]), None);
+        project.actions.insert("serve".into(), keys);
+        let serve = Some(Item::Action("serve".into()));
+        let renamed = LibraryModel::build(&project, STAGE, serve.clone());
+        assert_eq!(shown.select(&renamed, model.highlight(), &[]), serve, "still picked");
     }
 }

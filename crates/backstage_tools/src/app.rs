@@ -1,8 +1,10 @@
 //! The editor window: panels around a live stage section.
 
+use crate::actions;
 use crate::animation_menu::AnimationAsk;
 use crate::arrange::{self, Arrange, Clipboard};
 use crate::build_view::{self, BuildStrip, Report};
+use crate::clocks;
 use crate::code_editor::{self, CodeEditor, Target};
 use crate::code_files::{CodeId, CodeWatch};
 use crate::context_menu::{self, Do};
@@ -43,8 +45,8 @@ use crate::welcome::{self, Ask, Start, Welcome, WelcomeModel};
 use crate::working_copy::{self, CommitError, PutError, SaveToError, WorkingCopy};
 use crate::zoom::{self, Framing, PanAction, PanBy, PanInput, Panning, TouchPress, ZoomBy, ZoomState};
 use backstage_core::{
-    AnimId, Animation, AssetFiles, AssetId, CompId, EditorPrefs, MaterialId, NodeId, NodeKind, Project, Time,
-    TimeGrid, Vec2, ViewMode,
+    AnimId, Animation, AssetFiles, AssetId, ClockId, CompId, EditorPrefs, MaterialId, NodeId, NodeKind,
+    Project, Time, TimeGrid, Vec2, ViewMode,
 };
 use backstage_edit::{self as edit, At, Combine, CompositionError, DrawMode, Entry};
 use backstage_protocol::{
@@ -384,7 +386,7 @@ pub struct App {
     /// The material picked in the Library, shown in Properties until any
     /// pick (on the stage, in the outliner, Escape, or another Library
     /// row), or until the edited composition or the document changes.
-    inspected: Option<MaterialId>,
+    inspected: Option<library::Item>,
     /// The weights the document's fonts can draw, once read from their files.
     font_weights: RefCell<HashMap<AssetId, Option<(f32, f32)>>>,
     imports: Controller<Imports>,
@@ -2000,7 +2002,7 @@ impl App {
         self.selection.retain(exists);
         let selection = self.selection.clone();
         let primary = selection.last().copied();
-        let inspected = self.inspected;
+        let inspected = self.inspected.as_ref();
         self.expanded.retain(exists);
         let anim = pick_animation(project, comp, self.playhead.animation);
         let repicked = anim != self.playhead.animation;
@@ -2062,7 +2064,7 @@ impl App {
     /// Rebuilds the Library's list from the document and the code files.
     fn refresh_library(&self) {
         let Some((copy, comp)) = self.document.copy().zip(self.edited()) else { return };
-        let model = LibraryModel::build(copy.document().project(), comp, self.inspected);
+        let model = LibraryModel::build(copy.document().project(), comp, self.inspected.clone());
         self.library.emit(LibraryMsg::SetModel(model.with_code(self.code.files())));
     }
 
@@ -2220,6 +2222,10 @@ impl App {
             Do::RemoveComposition(comp) => self.on_library(LibraryOutput::RemoveComposition(comp)),
             Do::NewMaterial => self.on_library(LibraryOutput::NewMaterial),
             Do::RemoveMaterial(id) => self.on_library(LibraryOutput::RemoveMaterial(id)),
+            Do::NewAction => self.on_library(LibraryOutput::NewAction),
+            Do::RemoveAction(name) => self.on_library(LibraryOutput::RemoveAction(name)),
+            Do::NewClock => self.on_library(LibraryOutput::NewClock),
+            Do::RemoveClock(id) => self.on_library(LibraryOutput::RemoveClock(id)),
             Do::RemoveAsset(id) => self.on_library(LibraryOutput::RemoveAsset(id)),
             Do::OpenCode(file) => self.on_library(LibraryOutput::OpenCode(file)),
             Do::ShowCode(file) => self.show_code(file),
@@ -2266,10 +2272,35 @@ impl App {
             LibraryOutput::NewMaterial if self.document.is_ready() => {
                 let id = MaterialId::new();
                 let entry = properties::add_material(project, id);
-                self.inspected = Some(id);
+                self.inspected = Some(library::Item::Material(id));
                 self.submit(entry);
             }
-            LibraryOutput::NewMaterial => {}
+            LibraryOutput::NewAction if self.document.is_ready() => {
+                let (name, entry) = actions::add_action(project);
+                self.inspected = Some(library::Item::Action(name));
+                self.submit(entry);
+            }
+            LibraryOutput::NewClock if self.document.is_ready() => {
+                let id = ClockId::new();
+                let entry = clocks::add_clock(project, id);
+                self.inspected = Some(library::Item::Clock(id));
+                self.submit(entry);
+            }
+            LibraryOutput::NewMaterial | LibraryOutput::NewAction | LibraryOutput::NewClock => {}
+            LibraryOutput::RemoveAction(name) => match actions::remove_action(project, &name) {
+                Ok(entry) => {
+                    self.submit(entry);
+                    self.library.emit(LibraryMsg::Removing(library::Item::Action(name)));
+                }
+                Err(why) => self.status = why,
+            },
+            LibraryOutput::RemoveClock(id) => match clocks::remove_clock(project, id) {
+                Ok(entry) => {
+                    self.submit(entry);
+                    self.library.emit(LibraryMsg::Removing(library::Item::Clock(id)));
+                }
+                Err(why) => self.status = why,
+            },
             LibraryOutput::RemoveMaterial(id) => match properties::remove_material(project, id) {
                 Ok(entry) => {
                     self.submit(entry);
@@ -2845,6 +2876,25 @@ impl App {
         }
     }
 
+    /// Goes on showing an action that `entry`, just committed, renamed, and
+    /// says that code may need the new name too.
+    fn follow_rename(&mut self, entry: &Entry) {
+        let Entry::Do(edit::Command::RenameAction { name, to }) = entry else { return };
+        if self.inspected == Some(library::Item::Action(name.clone())) {
+            self.inspected = Some(library::Item::Action(to.clone()));
+        }
+        if self.document.copy().and_then(|c| c.path()).is_some_and(game_build::has_code) {
+            self.status =
+                format!("Renamed “{name}” to “{to}”. Game code that uses “{name}” needs the new name");
+        }
+    }
+
+    /// Says why a field's edit can't be made, and shows what it was again.
+    fn say_field(&mut self, why: String) {
+        self.status = why;
+        self.refresh_panels();
+    }
+
     /// Turns a properties change into an entry for the stage (or, for the
     /// grid, a prefs change). Nothing is sent if it wouldn't change anything.
     fn on_properties(&mut self, out: PropertiesOutput) {
@@ -2893,6 +2943,21 @@ impl App {
             PropertiesOutput::NewMaterialFor { node } => {
                 properties::assign_new_material(project, comp, node, MaterialId::new())
             }
+            PropertiesOutput::EditAction { name, edit } => {
+                // Its new name, if it got one since the panel showed it.
+                let name = match &self.inspected {
+                    Some(library::Item::Action(now)) if !project.actions.contains_key(&name) => now.clone(),
+                    _ => name,
+                };
+                match actions::action_edit(project, &name, edit) {
+                    Ok(entry) => entry,
+                    Err(why) => return self.say_field(why),
+                }
+            }
+            PropertiesOutput::EditClock { id, field } => match clocks::clock_edit(project, id, field) {
+                Ok(entry) => entry,
+                Err(why) => return self.say_field(why),
+            },
             PropertiesOutput::EditMaterial { id, field } => properties::material_edit(project, id, field),
             PropertiesOutput::EditRelief { node, edit } => {
                 crate::relief::relief_edit(project, comp, node, edit)
@@ -4711,6 +4776,7 @@ impl App {
                         if let (Some(before), Some(copy)) = (tracks, self.document.copy()) {
                             self.picked_keys.stepped(&before, copy.document().project());
                         }
+                        self.follow_rename(&entry);
                         self.refresh_panels();
                         if self.pending_words.take_if(|pending| request == Some(*pending)).is_some() {
                             self.properties.emit(PropertiesMsg::EditWords);

@@ -8,10 +8,12 @@
 //! See `docs/adr/0002-stage-process-isolation.md`.
 
 use backstage_core::animation::{Animation, Key, LoopMode, Property, Track};
-use backstage_core::id::{AnimId, AssetId, CompId, MaterialId, NodeId, StateId};
+use backstage_core::graph::Trigger;
+use backstage_core::id::{AnimId, AssetId, ClockId, CompId, MaterialId, NodeId, StateId};
+use backstage_core::input::Binding;
 use backstage_core::lighting::{Lighting, Material};
 use backstage_core::node::{Node, NodeFlags, NodeKind, Props, TimeMode};
-use backstage_core::project::{Asset, Composition, Project, ProjectSettings, PublishSettings};
+use backstage_core::project::{Asset, ClockDef, Composition, Project, ProjectSettings, PublishSettings};
 use backstage_core::sound::SoundSource;
 use backstage_core::time::Time;
 use backstage_core::validate::ValidationError;
@@ -162,6 +164,24 @@ pub enum Command {
         scene: StateId,
         lighting: Option<Lighting>,
     },
+    /// Adds an input action or replaces what it listens to (`Some`), or
+    /// removes one that no scene transition listens to (`None`).
+    SetAction {
+        name: String,
+        bindings: Option<Vec<Binding>>,
+    },
+    /// Renames an input action, also in the scene transitions that listen to
+    /// it. Game code finds actions by name, and isn't changed.
+    RenameAction {
+        name: String,
+        to: String,
+    },
+    /// Adds or replaces a clock (`Some`), or removes one that no clock,
+    /// instance, or sound runs on (`None`).
+    SetClock {
+        id: ClockId,
+        clock: Option<ClockDef>,
+    },
     /// Applies all or nothing, in order. Its inverse undoes them in reverse.
     Batch(Vec<Command>),
 }
@@ -216,6 +236,16 @@ pub enum CommandError {
     MissingMaterial(MaterialId),
     #[error("scene {0} does not exist")]
     MissingScene(StateId),
+    #[error("action {0:?} does not exist")]
+    MissingAction(String),
+    #[error("action {0:?} already exists")]
+    ActionExists(String),
+    #[error("action {action:?} is in use by {by}")]
+    ActionInUse { action: String, by: String },
+    #[error("clock {0} does not exist")]
+    MissingClock(ClockId),
+    #[error("clock {clock} is in use by {by}")]
+    ClockInUse { clock: ClockId, by: String },
     #[error("the change would make the project invalid:\n{}", .0.iter().map(|e| format!("  - {e}")).collect::<Vec<_>>().join("\n"))]
     Invalid(Vec<ValidationError>),
     #[error("command {index} of the batch failed: {source}")]
@@ -579,6 +609,53 @@ impl Command {
                 let s = project.director.states.get_mut(scene).ok_or(CommandError::MissingScene(*scene))?;
                 SetSceneLighting { scene: *scene, lighting: std::mem::replace(&mut s.lighting, *lighting) }
             }
+            SetAction { name, bindings } => {
+                let old = match bindings {
+                    Some(bindings) => project.actions.insert(name.clone(), bindings.clone()),
+                    None => {
+                        if !project.actions.contains_key(name) {
+                            return Err(CommandError::MissingAction(name.clone()));
+                        }
+                        if let Some(by) = action_user(project, name).filter(|_| forward) {
+                            return Err(CommandError::ActionInUse { action: name.clone(), by });
+                        }
+                        project.actions.remove(name)
+                    }
+                };
+                SetAction { name: name.clone(), bindings: old }
+            }
+            RenameAction { name, to } => {
+                if project.actions.contains_key(to) {
+                    return Err(CommandError::ActionExists(to.clone()));
+                }
+                let bindings =
+                    project.actions.remove(name).ok_or_else(|| CommandError::MissingAction(name.clone()))?;
+                project.actions.insert(to.clone(), bindings);
+                for transition in &mut project.director.transitions {
+                    if let Trigger::Action(action) = &mut transition.on
+                        && action == name
+                    {
+                        action.clone_from(to);
+                    }
+                }
+                RenameAction { name: to.clone(), to: name.clone() }
+            }
+            SetClock { id, clock } => {
+                let id = *id;
+                let old = match clock {
+                    Some(clock) => project.clocks.insert(id, clock.clone()),
+                    None => {
+                        if !project.clocks.contains_key(&id) {
+                            return Err(CommandError::MissingClock(id));
+                        }
+                        if let Some(by) = clock_user(project, id).filter(|_| forward) {
+                            return Err(CommandError::ClockInUse { clock: id, by });
+                        }
+                        project.clocks.remove(&id)
+                    }
+                };
+                SetClock { id, clock: old }
+            }
             Batch(commands) => {
                 let mut inverses = Vec::with_capacity(commands.len());
                 for (index, command) in commands.iter().enumerate() {
@@ -647,7 +724,13 @@ impl Touched {
             }
             SetSettings(_) | SetSceneLighting { .. } => self.settings = true,
             SetMaterial { .. } => self.materials = true,
-            AddComposition(_) | RemoveComposition(_) | AddAsset { .. } | RemoveAsset(_) => {
+            AddComposition(_)
+            | RemoveComposition(_)
+            | AddAsset { .. }
+            | RemoveAsset(_)
+            | SetAction { .. }
+            | RenameAction { .. }
+            | SetClock { .. } => {
                 self.everything = true;
             }
             SetPublishSettings(_) | Batch(_) => {}
@@ -745,6 +828,29 @@ pub fn material_user(project: &Project, material: MaterialId) -> Option<String> 
     })
 }
 
+/// The scene transition that listens to action `name`, by the scenes it goes
+/// from and to. `None` if none does.
+pub fn action_user(project: &Project, name: &str) -> Option<String> {
+    let director = &project.director;
+    let scene = |id: StateId| director.states.get(&id).map_or_else(|| id.to_string(), |s| s.name.clone());
+    let used = director.transitions.iter().find(|t| matches!(&t.on, Trigger::Action(a) if a == name))?;
+    let from = used.from.map_or_else(|| "any scene".to_owned(), scene);
+    Some(format!("the transition from {from} to {}", scene(used.to)))
+}
+
+/// What runs on clock `clock`: another clock, an instance, or a sound, by
+/// name. `None` if nothing does.
+pub fn clock_user(project: &Project, clock: ClockId) -> Option<String> {
+    let on = |c: &Option<ClockId>| *c == Some(clock);
+    let clocks = project.clocks.values().filter(|c| on(&c.parent)).map(|c| format!("clock {}", c.name));
+    let instances = project.compositions.values().flat_map(|c| {
+        let nodes = c.nodes.values().filter(|n| matches!(&n.kind, NodeKind::Instance(i) if on(&i.clock)));
+        nodes.map(|n| format!("{} in {}", n.name, c.name))
+    });
+    let sounds = project.sounds.values().filter(|s| on(&s.clock)).map(|s| format!("sound {}", s.name));
+    clocks.chain(instances).chain(sounds).next()
+}
+
 /// Whether a node's art paints with `material`.
 pub fn node_uses_material(kind: &NodeKind, material: MaterialId) -> bool {
     match kind {
@@ -834,10 +940,15 @@ mod tests {
     use super::{Command, Command::*, CommandError as E};
     use backstage_core::animation::{Animation, Ease, Key, LoopMode, Property, Track, Value};
     use backstage_core::geom::Color;
-    use backstage_core::id::{AnimId, AssetId, CompId, MaterialId, NodeId, SoundId};
+    use backstage_core::graph::Trigger;
+    use backstage_core::id::{AnimId, AssetId, ClockId, CompId, MaterialId, NodeId, SoundId};
+    use backstage_core::input::{Binding, Key as InputKey, PointerButton};
     use backstage_core::lighting::{Lighting, Material};
     use backstage_core::node::{Instance, Node, NodeFlags, NodeKind, Props, Text, TimeMode};
-    use backstage_core::project::{Asset, AssetKind, Composition, Project, ProjectSettings, PublishSettings};
+    use backstage_core::project::{
+        Asset, AssetKind, ClockDef, Composition, Project, ProjectSettings, PublishSettings,
+    };
+    use backstage_core::rate::Rate;
     use backstage_core::sample::{self, ids::*};
     use backstage_core::sound::Sound;
     use backstage_core::time::Time;
@@ -1721,5 +1832,85 @@ mod tests {
             fails_on(sample::lit(), SetSceneLighting { scene, lighting: Some(bad) }),
             E::Invalid(errors) if errors == [ValidationError::BadSceneLighting(scene)]
         ));
+    }
+
+    /// The sample with two scenes, an action that goes from one to the other,
+    /// and one nothing uses.
+    fn with_actions() -> Project {
+        use backstage_core::{graph::Transition, id::StateId, project::Scene};
+        let mut p = sample::bounce();
+        let (start, end) = (p.director.start, StateId::from_raw(0x5ce_0002));
+        p.director.states.insert(end, Scene { name: "End".into(), comp: BALL, lighting: None });
+        p.director.transitions = vec![
+            Transition { from: Some(start), to: end, on: Trigger::Action("go".into()) },
+            Transition { from: None, to: start, on: Trigger::Event("go".into()) },
+        ];
+        p.actions.insert("go".into(), vec![Binding::Key(InputKey::Space)]);
+        p.actions.insert("spare".into(), vec![]);
+        p.validate().unwrap();
+        p
+    }
+
+    #[test]
+    fn actions_are_added_changed_and_removed() {
+        let set = |name: &str, bindings| SetAction { name: name.into(), bindings };
+        let keys = vec![Binding::Key(InputKey::KeyA), Binding::Pointer(PointerButton::Primary)];
+        let (p, _) = round_trip_on(with_actions(), set("jump", Some(keys.clone())));
+        assert_eq!(p.actions["jump"], keys);
+        let (p, _) = round_trip_on(p, set("jump", Some(vec![])));
+        assert!(p.actions["jump"].is_empty());
+        let (p, _) = round_trip_on(p, set("jump", None));
+        assert!(!p.actions.contains_key("jump"));
+
+        assert_eq!(fails_on(with_actions(), set("no", None)), E::MissingAction("no".into()));
+        match fails_on(with_actions(), set("go", None)) {
+            E::ActionInUse { by, .. } => assert!(by.ends_with("to End"), "{by}"),
+            e => panic!("expected in use, got {e}"),
+        }
+        assert_eq!(
+            fails_on(with_actions(), set(" ", Some(vec![]))),
+            E::Invalid(vec![ValidationError::EmptyActionName])
+        );
+    }
+
+    #[test]
+    fn renaming_an_action_renames_it_in_transitions_too() {
+        let rename = |name: &str, to: &str| RenameAction { name: name.into(), to: to.into() };
+        let (p, inverse) = round_trip_on(with_actions(), rename("go", "start"));
+        assert_eq!(p.actions["start"], [Binding::Key(InputKey::Space)]);
+        assert_eq!(p.director.transitions[0].on, Trigger::Action("start".into()));
+        assert_eq!(p.director.transitions[1].on, Trigger::Event("go".into()), "an event isn't an action");
+        assert_eq!(inverse, rename("start", "go"));
+
+        assert_eq!(fails_on(with_actions(), rename("no", "yes")), E::MissingAction("no".into()));
+        assert_eq!(fails_on(with_actions(), rename("go", "spare")), E::ActionExists("spare".into()));
+        assert!(matches!(fails_on(with_actions(), rename("go", "")), E::Invalid(_)));
+    }
+
+    #[test]
+    fn clocks_are_added_changed_and_removed() {
+        let [play, slow] = [1, 2].map(|n| ClockId::from_raw(0xc10c_0000 + n));
+        let set = |id, clock| SetClock { id, clock };
+        let (p, _) = round_trip_on(sample::bounce(), set(play, Some(ClockDef::new("play"))));
+        let under = ClockDef::new("slow").with_rate(Rate::new(1, 2).unwrap()).under(play);
+        let (p, _) = round_trip_on(p, set(slow, Some(under.clone())));
+        assert_eq!(p.clocks[&slow], under);
+        let used = |p: &Project, by: &str| {
+            assert_eq!(fails_on(p.clone(), set(play, None)), E::ClockInUse { clock: play, by: by.into() });
+        };
+        used(&p, "clock slow");
+        assert!(matches!(
+            fails_on(p.clone(), set(play, Some(ClockDef::new("play").under(slow)))),
+            E::Invalid(_)
+        ));
+        assert!(matches!(fails_on(p.clone(), set(play, Some(ClockDef::new("slow")))), E::Invalid(_)));
+        let (mut p, _) = round_trip_on(p, set(slow, None));
+
+        let node = p.compositions.get_mut(&STAGE).unwrap().nodes.get_mut(&FREE_BALL).unwrap();
+        let NodeKind::Instance(instance) = &mut node.kind else { panic!() };
+        instance.clock = Some(play);
+        let name = node.name.clone();
+        used(&p, &format!("{name} in {}", p.compositions[&STAGE].name));
+        assert_eq!(fails_on(p, set(slow, None)), E::MissingClock(slow));
     }
 }

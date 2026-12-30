@@ -59,7 +59,7 @@ pub fn pick(p: &Project, seed: &Seed) -> Command {
     };
     let children = c.nodes[&other].children.len();
     let assets: Vec<_> = p.assets.keys().copied().collect();
-    match which % 23 {
+    match which % 26 {
         0 => SetRest { comp, node, rest: Props::at(x, -x) },
         1 => SetKey { comp, anim, node, property, key: Key::new(at, value, Ease::Linear) },
         2 => {
@@ -77,7 +77,7 @@ pub fn pick(p: &Project, seed: &Seed) -> Command {
                 NodeKind::Instance(Instance {
                     comp: comps[nth(comps.len(), n[1])],
                     time: TimeMode::Free { animation: None },
-                    clock: None,
+                    clock: p.clocks.keys().next().copied().filter(|_| n[2] % 2 == 1),
                 })
             } else if n[3] % 4 == 1 {
                 // A negative radius is invalid, and must fail cleanly.
@@ -192,6 +192,30 @@ pub fn pick(p: &Project, seed: &Seed) -> Command {
         19 => RemoveAnimation { comp, anim },
         21 => RenameComposition { comp, name: format!("c{}", n[3]) },
         20 => SetDefaultAnimation { comp, anim: (n[3] % 3 != 0).then_some(anim) },
+        22 => {
+            let name = format!("act{}", n[0] % 4);
+            let keys = backstage_core::input::Key::ALL;
+            let bindings =
+                (0..n[2] % 3).map(|i| backstage_core::Binding::Key(keys[nth(keys.len(), n[1] + i)]));
+            SetAction { name, bindings: (n[3] % 3 != 0).then(|| bindings.collect()) }
+        }
+        23 => {
+            // Half the time one there is, and sometimes to no name.
+            let names: Vec<_> = p.actions.keys().cloned().collect();
+            let name = names.get(nth(names.len() * 2, n[1])).cloned().unwrap_or("act0".into());
+            let to = if n[3] % 5 == 0 { String::new() } else { format!("act{}", n[3] % 5) };
+            RenameAction { name, to }
+        }
+        24 => {
+            // Few names and IDs, so some clash or run in a circle.
+            let id = |n: usize| backstage_core::ClockId::from_raw(0x00c1_0000 + n as u64 % 4);
+            let clock = backstage_core::project::ClockDef {
+                name: format!("clock{}", n[2] % 8),
+                rate: backstage_core::Rate::new((n[3] % 5) as i64, 2).expect("not negative"),
+                parent: (n[1] % 2 == 1).then(|| id(n[1] / 2)),
+            };
+            SetClock { id: id(n[0]), clock: (n[3] % 4 != 0).then_some(clock) }
+        }
         _ => SetAnimationTiming {
             comp,
             anim,

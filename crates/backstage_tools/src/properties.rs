@@ -12,7 +12,10 @@
 //! The model and the edit helpers are plain data, tested without GTK. The
 //! [`Properties`] component shows them and reports changes to the app.
 
+use crate::actions::{ActionEdit, ActionPage, ActionView};
+use crate::clocks::{self, ClockField, ClockPage, ClockView};
 use crate::context_menu;
+use crate::library::Item;
 use crate::paint::{
     self, CAPS, END_DIGITS, End, JOINS, OFFSET_DIGITS, PaintEdit, PaintKind, PaintSlot, Part, PathView,
     STROKE_DIGITS,
@@ -20,9 +23,9 @@ use crate::paint::{
 use crate::relief::{Measure, ReliefEdit, ReliefKind, ReliefSlot};
 use crate::text::{self, TextField, TextSlot, TextWidgets, text_section};
 use backstage_core::{
-    AnimId, AssetId, BlendMode, Color, CompId, Composition, EditorPrefs, Glass, Light, Lighting, LineJoin,
-    Material, MaterialId, Node, NodeId, NodeKind, Project, ProjectSettings, Property, Props, PublishSettings,
-    StateId, Time, TimeMode, Value,
+    AnimId, AssetId, BlendMode, ClockId, Color, CompId, Composition, EditorPrefs, Glass, Light, Lighting,
+    LineJoin, Material, MaterialId, Node, NodeId, NodeKind, Project, ProjectSettings, Property, Props,
+    PublishSettings, StateId, Time, TimeMode, Value,
 };
 use backstage_edit::{self as edit, At, Command, Entry, PlayEdit};
 use gtk::{gdk, glib, prelude::*};
@@ -85,6 +88,10 @@ pub enum PropertiesModel {
     Node(Box<NodeView>),
     /// A material picked in the Library.
     Material(MaterialView),
+    /// An input action picked there.
+    Action(ActionView),
+    /// A clock picked there.
+    Clock(ClockView),
 }
 
 /// A palette material and how many paths and texts paint with it.
@@ -213,12 +220,15 @@ pub fn material_users(project: &Project, id: MaterialId) -> usize {
 /// A matte material named "Material", or "Material 2", … whichever the
 /// palette doesn't have yet.
 pub fn new_material(project: &Project) -> Material {
-    let taken = |name: &str| project.materials.values().any(|m| m.name == name);
-    let name = std::iter::once("Material".to_owned())
-        .chain((2..).map(|n| format!("Material {n}")))
+    Material::new(spare_name("Material", |name| project.materials.values().any(|m| m.name == name)))
+}
+
+/// `base`, or `base 2`, `base 3`, … whichever isn't `taken` yet.
+pub(crate) fn spare_name(base: &str, taken: impl Fn(&str) -> bool) -> String {
+    std::iter::once(base.to_owned())
+        .chain((2..).map(|n| format!("{base} {n}")))
         .find(|n| !taken(n))
-        .expect("an unbounded search finds a free name");
-    Material::new(name)
+        .expect("an unbounded search finds a free name")
 }
 
 /// Adds a new material with ID `id` (the caller picks it).
@@ -581,6 +591,10 @@ pub struct PlaySlot {
     pub animation: Option<AnimId>,
     /// In step with its parent, with this offset when nothing keys it.
     pub offset: Option<Time>,
+    /// The project's clocks, by name.
+    pub clocks: Vec<(ClockId, String)>,
+    /// The one it runs on. `None`: its parent's.
+    pub clock: Option<ClockId>,
 }
 
 impl PlaySlot {
@@ -594,7 +608,8 @@ impl PlaySlot {
             TimeMode::Free { animation } => animation,
             TimeMode::Synced { animation, .. } => Some(animation),
         };
-        Some(Self { animations, default, animation, offset: edit::rest_offset(node) })
+        let (clocks, clock) = (clocks::by_name(project), instance.clock);
+        Some(Self { animations, default, animation, offset: edit::rest_offset(node), clocks, clock })
     }
 
     /// The animation each entry of the dropdown is for. In step, an instance
@@ -616,6 +631,23 @@ impl PlaySlot {
 
     pub fn chosen(&self, index: u32) -> Option<PlayEdit> {
         self.entries().nth(index as usize).map(PlayEdit::Animation)
+    }
+
+    pub fn clock_choices(&self) -> Vec<String> {
+        let clocks = self.clocks.iter().map(|(_, name)| name.clone());
+        std::iter::once("Its parent's".to_owned()).chain(clocks).collect()
+    }
+
+    pub fn clock_choice(&self) -> u32 {
+        let at = self.clock.and_then(|id| self.clocks.iter().position(|(clock, _)| *clock == id));
+        at.map_or(0, |i| i as u32 + 1)
+    }
+
+    pub fn chosen_clock(&self, index: u32) -> Option<PlayEdit> {
+        match index.checked_sub(1) {
+            None => Some(PlayEdit::Clock(None)),
+            Some(i) => self.clocks.get(i as usize).map(|(id, _)| PlayEdit::Clock(Some(*id))),
+        }
     }
 
     /// Whether it can go in step: it needs an animation to play.
@@ -685,7 +717,7 @@ pub fn light_edit(project: &Project, comp: CompId, node: NodeId, field: LightFie
 }
 
 impl PropertiesModel {
-    /// The material picked in the Library (`inspected`), else the selected
+    /// What's picked in the Library (`inspected`), else the selected
     /// node of `comp`, else the document settings if nothing (or a node
     /// that no longer exists) is selected. `name` is the document's display
     /// name and `prefs` the editor's; `at` is the playhead.
@@ -696,10 +728,16 @@ impl PropertiesModel {
         comp: CompId,
         selection: Option<NodeId>,
         at: At,
-        inspected: Option<MaterialId>,
+        inspected: Option<&Item>,
     ) -> Self {
-        if let Some(view) = inspected.and_then(|id| MaterialView::build(project, id)) {
-            return PropertiesModel::Material(view);
+        let picked = inspected.and_then(|item| match item {
+            Item::Material(id) => MaterialView::build(project, *id).map(PropertiesModel::Material),
+            Item::Action(name) => ActionView::build(project, name).map(PropertiesModel::Action),
+            Item::Clock(id) => ClockView::build(project, *id).map(PropertiesModel::Clock),
+            _ => None,
+        });
+        if let Some(page) = picked {
+            return page;
         }
         let document = || {
             PropertiesModel::Document(DocumentView {
@@ -988,6 +1026,12 @@ pub enum PropertiesMsg {
     AnimationPicked(u32),
     /// The timing dropdown: in step with the parent (`true`), or on its own.
     InStep(bool),
+    /// The clock dropdown picked this entry.
+    ClockPicked(u32),
+    /// The action shown changed.
+    ActionEdited(ActionEdit),
+    /// One of the shown clock's fields changed.
+    ClockEdited(ClockField),
 }
 
 /// What the paint section's fields edit: a path, and a stop of each of its
@@ -1150,6 +1194,14 @@ pub enum PropertiesOutput {
         node: NodeId,
         edit: PlayEdit,
     },
+    EditAction {
+        name: String,
+        edit: ActionEdit,
+    },
+    EditClock {
+        id: ClockId,
+        field: ClockField,
+    },
 }
 
 pub struct PropertiesWidgets {
@@ -1180,6 +1232,8 @@ pub struct PropertiesWidgets {
     light: LightWidgets,
     /// The material page's.
     inspected: MaterialFields,
+    action: ActionPage,
+    clock: ClockPage,
 }
 
 /// A material's fields, on the material page or under a node's picker.
@@ -1631,16 +1685,22 @@ impl LightWidgets {
     }
 }
 
-/// An instance's animation and timing.
+/// An instance's animation, timing, and clock.
 struct PlayWidgets {
     animation_row: KeyRow,
     choices: gtk::StringList,
     animation: gtk::DropDown,
     timing_row: KeyRow,
     timing: gtk::DropDown,
+    clock_row: KeyRow,
+    clocks: gtk::StringList,
+    clock: gtk::DropDown,
 }
 
-/// Builds an instance's two dropdowns into `grid` at `row` and the next.
+/// The rows of an instance's dropdowns.
+const PLAY_ROWS: i32 = 3;
+
+/// Builds an instance's dropdowns into `grid` from `row` on.
 fn play_section(
     grid: &gtk::Grid,
     row: i32,
@@ -1670,19 +1730,30 @@ fn play_section(
          In step: at the time of the animation around it, plus the offset",
     ));
     let timing_row = attach("Timing", row + 1, &timing, |i| PropertiesMsg::InStep(i == 1));
-    PlayWidgets { animation_row, choices, animation, timing_row, timing }
+    let clocks = gtk::StringList::new(&[]);
+    let clock = gtk::DropDown::new(Some(clocks.clone()), None::<gtk::Expression>);
+    clock.set_tooltip_text(Some(
+        "The clock it and everything in it runs on. Game code can slow or stop a clock, and what's on it",
+    ));
+    let clock_row = attach("Clock", row + 2, &clock, PropertiesMsg::ClockPicked);
+    PlayWidgets { animation_row, choices, animation, timing_row, timing, clock_row, clocks, clock }
 }
 
 impl PlayWidgets {
     fn show(&self, slot: Option<&PlaySlot>, editable: bool) {
         self.animation_row.set_visible(slot.is_some());
         self.timing_row.set_visible(slot.is_some());
+        // Without clocks there's nothing to choose.
+        self.clock_row.set_visible(slot.is_some_and(|slot| !slot.clocks.is_empty()));
         let Some(slot) = slot else { return };
         show_choices(&self.choices, &slot.choices());
         self.animation.set_selected(slot.choice().unwrap_or(gtk::INVALID_LIST_POSITION));
         self.animation.set_sensitive(editable && !slot.animations.is_empty());
         self.timing.set_selected(slot.offset.is_some() as u32);
         self.timing.set_sensitive(editable && slot.can_sync());
+        show_choices(&self.clocks, &slot.clock_choices());
+        self.clock.set_selected(slot.clock_choice());
+        self.clock.set_sensitive(editable);
     }
 }
 
@@ -2667,7 +2738,7 @@ impl SimpleComponent for Properties {
             // It may have the focus already, and a switch doesn't take it.
             let s = sender.clone();
             on_press(field.widget(), move |_| s.input(PropertiesMsg::Focused(p)));
-            let row = i as i32 + 4 + text::ROWS;
+            let row = i as i32 + 2 + PLAY_ROWS + text::ROWS;
             node_grid.attach(&label, 0, row, 1, 1);
             node_grid.attach(field.widget(), 1, row, 1, 1);
             node_grid.attach(&key, 2, row, 1, 1);
@@ -2675,7 +2746,7 @@ impl SimpleComponent for Properties {
         }
 
         // The node's material: a dropdown of the palette, then its fields.
-        let row = FIELDS.len() as i32 + 4 + text::ROWS;
+        let row = FIELDS.len() as i32 + 2 + PLAY_ROWS + text::ROWS;
         let material_choices = gtk::StringList::new(&[]);
         let material = gtk::DropDown::new(Some(material_choices.clone()), None::<gtk::Expression>);
         material.set_hexpand(true);
@@ -2704,6 +2775,12 @@ impl SimpleComponent for Properties {
         let material_grid = grid();
         let inspected =
             material_fields(&material_grid, &mut 0, &model.model, &sender, &model.quiet, inspected_material);
+
+        let s = sender.clone();
+        let action = ActionPage::new(grid(), move |edit| s.input(PropertiesMsg::ActionEdited(edit)));
+        let s = sender.clone();
+        let clock =
+            ClockPage::new(grid(), &model.quiet, move |field| s.input(PropertiesMsg::ClockEdited(field)));
 
         // Document page.
         let doc_grid = grid();
@@ -2804,6 +2881,8 @@ impl SimpleComponent for Properties {
         stack.add_named(&doc_grid, Some("document"));
         stack.add_named(&node_grid, Some("node"));
         stack.add_named(&material_grid, Some("material"));
+        stack.add_named(&action.grid, Some("action"));
+        stack.add_named(&clock.grid, Some("clock"));
         let scroller = gtk::ScrolledWindow::new();
         scroller.set_hscrollbar_policy(gtk::PolicyType::Never);
         scroller.set_vexpand(true);
@@ -2837,6 +2916,8 @@ impl SimpleComponent for Properties {
             text,
             light,
             inspected,
+            action,
+            clock,
         };
         ComponentParts { model, widgets }
     }
@@ -3094,6 +3175,23 @@ impl SimpleComponent for Properties {
                     let _ = sender.output(PropertiesOutput::EditPlay { node: view.id, edit });
                 }
             }
+            PropertiesMsg::ClockPicked(i) => {
+                if let Some(view) = shown_node(&model)
+                    && let Some(edit) = view.plays.as_ref().and_then(|slot| slot.chosen_clock(i))
+                {
+                    let _ = sender.output(PropertiesOutput::EditPlay { node: view.id, edit });
+                }
+            }
+            PropertiesMsg::ActionEdited(edit) => {
+                if let PropertiesModel::Action(view) = &*model {
+                    let _ = sender.output(PropertiesOutput::EditAction { name: view.name.clone(), edit });
+                }
+            }
+            PropertiesMsg::ClockEdited(field) => {
+                if let PropertiesModel::Clock(view) = &*model {
+                    let _ = sender.output(PropertiesOutput::EditClock { id: view.id, field });
+                }
+            }
             PropertiesMsg::OwnLighting(own) => {
                 if let PropertiesModel::Document(doc) = &*model
                     && let Some((scene, _)) = doc.lighting.scene
@@ -3171,6 +3269,16 @@ impl SimpleComponent for Properties {
                 w.stack.set_visible_child_name("material");
                 w.heading.set_label(&format!("Properties · {} (material)", view.material.name));
                 w.inspected.show(Some(view), true);
+            }
+            PropertiesModel::Action(view) => {
+                w.stack.set_visible_child_name("action");
+                w.heading.set_label(&format!("Properties · {} (action)", view.name));
+                w.action.show(view);
+            }
+            PropertiesModel::Clock(view) => {
+                w.stack.set_visible_child_name("clock");
+                w.heading.set_label(&format!("Properties · {} (clock)", view.clock.name));
+                w.clock.show(view);
             }
         }
         self.quiet.set(false);
@@ -3349,6 +3457,44 @@ mod tests {
         ball.default_animation = None;
         let slot = PlaySlot { animation: None, ..view(&still, FREE_BALL).plays.unwrap() };
         assert_eq!((slot.choices()[0].as_str(), slot.can_sync()), ("Default (none)", false));
+    }
+
+    #[test]
+    fn an_instance_offers_the_projects_clocks() {
+        let mut project = sample::bounce();
+        let [slow, play] = [1, 2].map(ClockId::from_raw);
+        project.clocks.insert(slow, backstage_core::ClockDef::new("slow"));
+        project.clocks.insert(play, backstage_core::ClockDef::new("play"));
+        let prefs = EditorPrefs::default();
+        let slot = |p: &Project| {
+            let model = PropertiesModel::build(p, "b", &prefs, STAGE, Some(FREE_BALL), START, None);
+            node(model).plays.unwrap()
+        };
+        assert_eq!(slot(&project).clock_choices(), ["Its parent's", "play", "slow"]);
+        assert_eq!(slot(&project).clock_choice(), 0);
+        let edit = slot(&project).chosen_clock(2).unwrap();
+        assert_eq!(edit, PlayEdit::Clock(Some(slow)));
+        edit::play_edit(&project, STAGE, FREE_BALL, edit).unwrap().apply(&mut project).unwrap();
+        assert_eq!(slot(&project).clock_choice(), 2);
+        assert_eq!(slot(&project).chosen_clock(0), Some(PlayEdit::Clock(None)));
+        assert_eq!(slot(&project).chosen_clock(3), None);
+    }
+
+    #[test]
+    fn actions_and_clocks_have_pages() {
+        let mut project = sample::bounce();
+        let play = ClockId::from_raw(1);
+        project.clocks.insert(play, backstage_core::ClockDef::new("play"));
+        project.actions.insert("launch".into(), vec![]);
+        let prefs = EditorPrefs::default();
+        let page = |item: Item| {
+            PropertiesModel::build(&project, "b", &prefs, STAGE, Some(FREE_BALL), START, Some(&item))
+        };
+        assert!(
+            matches!(page(Item::Action("launch".into())), PropertiesModel::Action(v) if v.name == "launch")
+        );
+        assert!(matches!(page(Item::Clock(play)), PropertiesModel::Clock(v) if v.id == play));
+        assert!(matches!(page(Item::Action("gone".into())), PropertiesModel::Node(_)));
     }
 
     #[test]
@@ -3797,7 +3943,7 @@ mod tests {
             STAGE,
             Some(GROUND),
             START,
-            Some(GLASS),
+            Some(&Item::Material(GLASS)),
         ) else {
             panic!("expected the material")
         };
@@ -3811,7 +3957,7 @@ mod tests {
                 STAGE,
                 Some(GROUND),
                 START,
-                Some(gone)
+                Some(&Item::Material(gone))
             ),
             PropertiesModel::Node(_)
         ));
