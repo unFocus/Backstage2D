@@ -16,10 +16,9 @@ Backstage2D editor. The code in `src/` decides what happens.
   replaces them. If the game needs something that isn't on the stage, ask for
   it to be made in the editor, if the editor can.
 
-Input actions and clocks are made with the + in the editor's Library; ask for
-those the game needs. The editor can't make more scenes or sounds yet, so
-`NAMES.md` lists none in a new project. Do without them: make a title or a
-"game over" from texts and instances that code shows and hides. What's said of
+Scenes and the transitions between them, input actions, and clocks are made
+with the + in the editor's Library; ask for those the game needs. The editor
+can't make sounds yet, so `NAMES.md` lists none in a new project. What's said of
 them below is for projects that have them.
 
 ## Building and running

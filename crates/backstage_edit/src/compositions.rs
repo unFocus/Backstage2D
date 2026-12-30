@@ -75,11 +75,12 @@ pub fn remove_composition(project: &Project, comp: CompId) -> Result<Command, Co
     }
 }
 
-/// Where the editor's stage shows `comp`'s origin, if it moves it: any
-/// composition but the home one is shown with it at the stage's centre.
+/// Where the editor's stage shows `comp`'s origin, if it moves it: a
+/// composition that no scene shows has it at the stage's centre.
 pub fn shown_origin(project: &Project, comp: CompId) -> Option<Vec2> {
     let s = &project.settings;
-    (comp != project.home()).then(|| Vec2::new(s.stage_width as f32, s.stage_height as f32) / 2.0)
+    let scene = project.director.states.values().any(|s| s.comp == comp);
+    (!scene).then(|| Vec2::new(s.stage_width as f32, s.stage_height as f32) / 2.0)
 }
 
 /// Places an instance of `placed` on top of composition `comp`, as new node
@@ -123,6 +124,14 @@ mod tests {
     const NEW: CompId = CompId::from_raw(0xc1);
     const NEXT: CompId = CompId::from_raw(0xc2);
     const ROOT: NodeId = NodeId::from_raw(0xc10);
+
+    #[test]
+    fn a_scenes_composition_is_shown_where_the_stage_has_it() {
+        let p = sample::scenes();
+        assert_eq!(p.home(), TITLE);
+        assert_eq!((shown_origin(&p, TITLE), shown_origin(&p, STAGE)), (None, None));
+        assert_eq!(shown_origin(&p, BALL), Some(Vec2::new(275.0, 200.0)), "at the stage's centre");
+    }
 
     fn done(project: &Project, command: Command) -> Project {
         let mut p = project.clone();

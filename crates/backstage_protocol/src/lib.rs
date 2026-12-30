@@ -38,7 +38,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
 /// Bumped on any incompatible change to the messages below.
-pub const PROTOCOL_VERSION: u32 = 29;
+pub const PROTOCOL_VERSION: u32 = 30;
 
 /// Upper bound on a single control message, to reject garbage early. Big
 /// enough for a project snapshot.
@@ -203,7 +203,7 @@ pub enum ToStage {
 /// What of the stage the stage section shows.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub enum Zoom {
-    /// The home composition: the whole stage, at most at 100%, also after a
+    /// A scene's composition: the whole stage, at most at 100%, also after a
     /// resize. Another one: its art, as it is when first shown, then held
     /// there while it plays or is edited.
     #[default]

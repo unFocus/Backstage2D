@@ -8,12 +8,14 @@
 //! See `docs/adr/0002-stage-process-isolation.md`.
 
 use backstage_core::animation::{Animation, Key, LoopMode, Property, Track};
-use backstage_core::graph::Trigger;
+use backstage_core::graph::{Transition, Trigger};
 use backstage_core::id::{AnimId, AssetId, ClockId, CompId, MaterialId, NodeId, StateId};
 use backstage_core::input::Binding;
 use backstage_core::lighting::{Lighting, Material};
 use backstage_core::node::{Node, NodeFlags, NodeKind, Props, TimeMode};
-use backstage_core::project::{Asset, ClockDef, Composition, Project, ProjectSettings, PublishSettings};
+use backstage_core::project::{
+    Asset, ClockDef, Composition, Project, ProjectSettings, PublishSettings, Scene,
+};
 use backstage_core::sound::SoundSource;
 use backstage_core::time::Time;
 use backstage_core::validate::ValidationError;
@@ -182,6 +184,17 @@ pub enum Command {
         id: ClockId,
         clock: Option<ClockDef>,
     },
+    /// Adds or replaces a scene (`Some`), or removes one that the game doesn't
+    /// start with and no transition goes from or to (`None`).
+    SetScene {
+        id: StateId,
+        scene: Option<Scene>,
+    },
+    /// Which scene the game starts with.
+    SetStartScene(StateId),
+    /// Every way from one scene to another. In priority order, so what
+    /// changes one of them gives them all.
+    SetTransitions(Vec<Transition>),
     /// Applies all or nothing, in order. Its inverse undoes them in reverse.
     Batch(Vec<Command>),
 }
@@ -236,6 +249,10 @@ pub enum CommandError {
     MissingMaterial(MaterialId),
     #[error("scene {0} does not exist")]
     MissingScene(StateId),
+    #[error("scene {0:?} is where the game starts")]
+    StartScene(String),
+    #[error("scene {scene:?} is in use by {by}")]
+    SceneInUse { scene: String, by: String },
     #[error("action {0:?} does not exist")]
     MissingAction(String),
     #[error("action {0:?} already exists")]
@@ -656,6 +673,36 @@ impl Command {
                 };
                 SetClock { id, clock: old }
             }
+            SetScene { id, scene } => {
+                let id = *id;
+                let states = &mut project.director.states;
+                let old = match scene {
+                    Some(scene) => states.insert(id, scene.clone()),
+                    None => {
+                        let name = states.get(&id).ok_or(CommandError::MissingScene(id))?.name.clone();
+                        if forward && project.director.start == id {
+                            return Err(CommandError::StartScene(name));
+                        }
+                        let mut used = project.director.transitions.iter();
+                        if let Some(by) = used.find(|t| t.to == id || t.from == Some(id)).filter(|_| forward)
+                        {
+                            let by = transition_name(project, by);
+                            return Err(CommandError::SceneInUse { scene: name, by });
+                        }
+                        project.director.states.remove(&id)
+                    }
+                };
+                SetScene { id, scene: old }
+            }
+            SetStartScene(id) => {
+                if !project.director.states.contains_key(id) {
+                    return Err(CommandError::MissingScene(*id));
+                }
+                SetStartScene(std::mem::replace(&mut project.director.start, *id))
+            }
+            SetTransitions(transitions) => {
+                SetTransitions(std::mem::replace(&mut project.director.transitions, transitions.clone()))
+            }
             Batch(commands) => {
                 let mut inverses = Vec::with_capacity(commands.len());
                 for (index, command) in commands.iter().enumerate() {
@@ -730,7 +777,10 @@ impl Touched {
             | RemoveAsset(_)
             | SetAction { .. }
             | RenameAction { .. }
-            | SetClock { .. } => {
+            | SetClock { .. }
+            | SetScene { .. }
+            | SetStartScene(_)
+            | SetTransitions(_) => {
                 self.everything = true;
             }
             SetPublishSettings(_) | Batch(_) => {}
@@ -831,11 +881,17 @@ pub fn material_user(project: &Project, material: MaterialId) -> Option<String> 
 /// The scene transition that listens to action `name`, by the scenes it goes
 /// from and to. `None` if none does.
 pub fn action_user(project: &Project, name: &str) -> Option<String> {
-    let director = &project.director;
-    let scene = |id: StateId| director.states.get(&id).map_or_else(|| id.to_string(), |s| s.name.clone());
-    let used = director.transitions.iter().find(|t| matches!(&t.on, Trigger::Action(a) if a == name))?;
-    let from = used.from.map_or_else(|| "any scene".to_owned(), scene);
-    Some(format!("the transition from {from} to {}", scene(used.to)))
+    let mut transitions = project.director.transitions.iter();
+    let used = transitions.find(|t| matches!(&t.on, Trigger::Action(a) if a == name))?;
+    Some(transition_name(project, used))
+}
+
+/// "the transition from Title to Play".
+fn transition_name(project: &Project, transition: &Transition) -> String {
+    let states = &project.director.states;
+    let scene = |id: StateId| states.get(&id).map_or_else(|| id.to_string(), |s| s.name.clone());
+    let from = transition.from.map_or_else(|| "any scene".to_owned(), scene);
+    format!("the transition from {from} to {}", scene(transition.to))
 }
 
 /// What runs on clock `clock`: another clock, an instance, or a sound, by
@@ -941,7 +997,7 @@ mod tests {
     use backstage_core::animation::{Animation, Ease, Key, LoopMode, Property, Track, Value};
     use backstage_core::geom::Color;
     use backstage_core::graph::Trigger;
-    use backstage_core::id::{AnimId, AssetId, ClockId, CompId, MaterialId, NodeId, SoundId};
+    use backstage_core::id::{AnimId, AssetId, ClockId, CompId, MaterialId, NodeId, SoundId, StateId};
     use backstage_core::input::{Binding, Key as InputKey, PointerButton};
     use backstage_core::lighting::{Lighting, Material};
     use backstage_core::node::{Instance, Node, NodeFlags, NodeKind, Props, Text, TimeMode};
@@ -1834,12 +1890,14 @@ mod tests {
         ));
     }
 
+    const END: StateId = StateId::from_raw(0x5ce_0002);
+
     /// The sample with two scenes, an action that goes from one to the other,
     /// and one nothing uses.
     fn with_actions() -> Project {
-        use backstage_core::{graph::Transition, id::StateId, project::Scene};
+        use backstage_core::{graph::Transition, project::Scene};
         let mut p = sample::bounce();
-        let (start, end) = (p.director.start, StateId::from_raw(0x5ce_0002));
+        let (start, end) = (p.director.start, END);
         p.director.states.insert(end, Scene { name: "End".into(), comp: BALL, lighting: None });
         p.director.transitions = vec![
             Transition { from: Some(start), to: end, on: Trigger::Action("go".into()) },
@@ -1885,6 +1943,46 @@ mod tests {
         assert_eq!(fails_on(with_actions(), rename("no", "yes")), E::MissingAction("no".into()));
         assert_eq!(fails_on(with_actions(), rename("go", "spare")), E::ActionExists("spare".into()));
         assert!(matches!(fails_on(with_actions(), rename("go", "")), E::Invalid(_)));
+    }
+
+    #[test]
+    fn scenes_are_added_changed_and_removed() {
+        use backstage_core::{graph::Transition, project::Scene};
+        let set = |id, scene| SetScene { id, scene };
+        let over = StateId::from_raw(0x5ce_0003);
+        let (p, _) = round_trip_on(with_actions(), set(over, Some(Scene::new("Over", BLINKER))));
+        let lit = Scene::new("Done", BLINKER).lit(Lighting::new(Color::BLACK));
+        let (p, _) = round_trip_on(p, set(over, Some(lit.clone())));
+        assert_eq!(p.director.states[&over], lit);
+        let named = |name: &str, comp| set(over, Some(Scene::new(name, comp)));
+        for bad in [named("End", BALL), named("", BALL), named("Over", CompId::from_raw(9))] {
+            assert!(matches!(fails_on(p.clone(), bad), E::Invalid(_)));
+        }
+
+        let start = p.director.start;
+        let (moved, inverse) = round_trip_on(p.clone(), SetStartScene(over));
+        assert_eq!((moved.home(), inverse), (BLINKER, SetStartScene(start)));
+        assert_eq!(fails_on(moved, set(over, None)), E::StartScene("Done".into()));
+        let (p, _) = round_trip_on(p, set(over, None));
+        assert_eq!(fails_on(p.clone(), set(over, None)), E::MissingScene(over));
+        assert_eq!(fails_on(p.clone(), SetStartScene(over)), E::MissingScene(over));
+
+        let used = fails_on(p.clone(), set(END, None));
+        assert!(matches!(&used, E::SceneInUse { by, .. } if by.ends_with("to End")), "{used}");
+        let ways = vec![Transition { from: Some(END), to: start, on: Trigger::After(Time::from_secs(2)) }];
+        let (p, _) = round_trip_on(p, SetTransitions(ways));
+        assert!(matches!(fails_on(p.clone(), set(END, None)), E::SceneInUse { .. }), "it goes from there");
+        let (p, _) = round_trip_on(p, Batch(vec![SetTransitions(vec![]), set(END, None)]));
+        assert_eq!(p.director.states.len(), 1);
+
+        let to = |to, on| SetTransitions(vec![Transition { from: None, to, on }]);
+        for bad in [
+            to(END, Trigger::Event("go".into())),
+            to(start, Trigger::Action("no".into())),
+            to(start, Trigger::After(Time::ZERO)),
+        ] {
+            assert!(matches!(fails_on(p.clone(), bad), E::Invalid(_)));
+        }
     }
 
     #[test]

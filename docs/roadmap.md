@@ -629,7 +629,7 @@ install Rust to run game code. In order, each planned on its own:
   input actions, clocks, and synths and songs. With each, take it
   out of what `games/starter/guide.md` says the editor can't make yet.
   - [x] Input actions and clocks (EP-39, EP-40)
-  - [ ] New scenes, the start scene, and transitions
+  - [x] New scenes, the start scene, and transitions (EP-41)
   - [ ] Synth sound effects
   - [ ] Songs
 - [ ] **Level layouts:** a grid painter that places and names instances,
@@ -1107,8 +1107,8 @@ breaker's art looks makeable without these, by hand and more slowly; one that
 - [ ] **State machines** (inputs, states, transitions, blend spaces,
   listeners), with a graph panel and a simulate preview.
 - [ ] **Editor facets:** the panel under the stage follows what you
-  entered. Includes the director graph panel (scenes are authored in files
-  until then). (Entering by double-clicking on the stage: done 2026-12-24.)
+  entered. Includes the director graph panel (until then
+  a scene's transitions are a list in Properties, EP-41). (Entering by double-clicking on the stage: done 2026-12-24.)
 - [ ] **The proof:** one character that idles, runs, and jumps.
 
 #### Animated drawings

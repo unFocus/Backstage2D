@@ -1273,11 +1273,11 @@ impl Stage {
         Some(Framing::around(size, stage, center, zoom * scale))
     }
 
-    /// What `Zoom::Fit` shows of a composition other than the home one, in
+    /// What `Zoom::Fit` shows of a composition that isn't a scene's, in
     /// a surface of `size` physical pixels: the composition, the stage point
     /// at the middle of its art, and the logical pixels per stage unit that
-    /// fit it, or its origin at 100% if it draws nothing. `None` at home,
-    /// where the whole stage fits.
+    /// fit it, or its origin at 100% if it draws nothing. `None` for
+    /// a scene's, where the whole stage fits.
     fn fit_art(&self, project: &Project, size: (u32, u32)) -> Option<(CompId, Vec2, f32)> {
         let shown = Shown::now(project, &self.transport);
         let origin = shown.origin?;
