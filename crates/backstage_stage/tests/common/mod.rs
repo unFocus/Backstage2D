@@ -256,6 +256,7 @@ impl Launch {
         cmd.arg("--connect")
             .arg(listener.local_addr().unwrap().to_string())
             .env("XDG_RUNTIME_DIR", &runtime_dir)
+            .env("BACKSTAGE_AUDIO", "off")
             .env_remove(TOKEN_ENV);
         if let Some(token) = token {
             cmd.env(TOKEN_ENV, token);

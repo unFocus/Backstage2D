@@ -229,9 +229,10 @@ on the timeline.
 - **Without a device** (CI, headless runs), the mixer renders into a buffer.
   Tests render offline and compare against golden audio, within a tolerance,
   because floating-point synthesis isn't bit-exact across platforms.
-- The **tools never link audio**, and the stage stays silent for now.
-  Previewing sound in the editor is the stage's job when it comes, like
-  everything else that runs the engine.
+- The **tools never link audio.** Previewing sound in the editor is the
+  stage's job, like everything else that runs the engine. **Done** 2026-12-30:
+  the stage plays one sound when the editor asks (`ToStage::Listen`), on a
+  thread that opens the device, waits for the sound to ring out, and closes it.
 
 ### Movies carry their assets
 Sound files (and M6's fonts) travel in the movie: a section of asset bytes

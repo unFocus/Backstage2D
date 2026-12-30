@@ -11,6 +11,7 @@
 
 mod draw;
 mod handles;
+mod listen;
 mod pen;
 mod pick;
 mod points;
@@ -144,6 +145,12 @@ fn run() -> Result<()> {
         if stage.dirty {
             stage.draw()?;
         }
+        if let Some(project) = stage.host.project() {
+            stage.listen.keep_to(project);
+        }
+        if let Some(why) = stage.listen.problem() {
+            stage.send(&ToTools::Notice(why))?;
+        }
         if now >= next_heartbeat {
             stage.send(&ToTools::Heartbeat)?;
             next_heartbeat = now + HEARTBEAT_INTERVAL;
@@ -214,6 +221,8 @@ struct Stage {
     dirty: bool,
     /// The last `ToTools::Framing` sent, to send it again only on a change.
     framing_sent: Option<ToTools>,
+    /// The sound the editor listens to.
+    listen: listen::Listen,
 }
 
 impl Stage {
@@ -249,6 +258,7 @@ impl Stage {
             fitted: None,
             dirty: true,
             framing_sent: None,
+            listen: listen::Listen::default(),
         }
     }
 
@@ -318,6 +328,7 @@ impl Stage {
                     self.zoom = Zoom::Fit;
                     self.fitted = None;
                     self.renderer.clear_cache();
+                    self.listen.stop();
                     self.dirty = true;
                     self.send(&reply)?;
                 }
@@ -415,6 +426,11 @@ impl Stage {
                 }
             }
             ToStage::Menu(at) => self.open_menu(at)?,
+            ToStage::Listen(sound) => {
+                if let Some(project) = self.host.project() {
+                    self.listen.play(project, self.host.assets(), sound);
+                }
+            }
             ToStage::Sync(id) => self.send(&ToTools::Synced(id))?,
             ToStage::Shutdown => return Ok(Flow::Exit),
         }

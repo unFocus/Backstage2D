@@ -320,3 +320,37 @@ fn an_unplayable_song_is_reported_and_silent() {
     );
     assert!(bank.sound(SONG).unwrap().song.is_none());
 }
+
+#[test]
+fn a_sound_knows_how_long_it_rings() {
+    use backstage_audio::Bank;
+    use backstage_core::{AssetFiles, Envelope, Pitch, Sound, Synth, Voice, Wave};
+    let mut project = backstage_core::sample::bounce();
+    let envelope = Envelope { hold: Time::from_ratio(1, 2), ..Envelope::default() };
+    let synth = Synth::voice(Voice::new(Wave::Sine, Pitch::Hz(440.0), envelope));
+    let sound = Sound { pitch_variation: 12.0, ..Sound::synth("hum", synth) };
+    let id = SoundId::from_raw(1);
+    project.sounds.insert(id, sound);
+    let (bank, problems) = Bank::load(&project, &AssetFiles::new());
+    assert!(problems.is_empty());
+    let seconds = |speed| bank.sound(id).unwrap().seconds(speed);
+    assert!((seconds(1.0) - 1.0).abs() < 1e-3, "an octave lower lasts twice as long");
+    assert!((seconds(4.0) - 0.25).abs() < 1e-3, "a clock four times as fast takes a quarter");
+}
+
+/// A faster clock brings a song's notes closer, but each rings as long.
+#[test]
+fn a_songs_last_note_rings_as_long_on_a_fast_clock() {
+    let (p, files) = project();
+    let (bank, _) = backstage_audio::Bank::load(&p, &files);
+    let sound = bank.sound(SONG).unwrap();
+    let song = sound.song.as_ref().unwrap();
+    let last = song.onsets.last().unwrap();
+    let clip = &song.clips[last.clip];
+    let ring = clip.frames() as f64 / clip.rate as f64;
+    assert!(ring > 0.0);
+    for speed in [0.5, 1.0, 1000.0] {
+        let starts = last.beat / song.beats_per_frame / backstage_audio::RATE as f64 / speed;
+        assert!(sound.seconds(speed) >= starts + ring - 1e-9, "at {speed}");
+    }
+}

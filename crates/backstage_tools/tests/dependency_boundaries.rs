@@ -182,9 +182,9 @@ fn only_the_editor_links_editing() {
 }
 
 #[test]
-fn only_the_player_links_audio() {
-    // ADR 0012: decoding and the mixer are the player's; the editor's tools
-    // never link audio, and the stage stays silent for now.
+fn only_the_player_and_the_stage_link_audio() {
+    // ADR 0012: decoding and the mixer are the player's, and the stage's to
+    // listen to a sound with; the editor's tools never link audio.
     let graph = graph();
     for root in [
         "backstage_core",
@@ -192,7 +192,6 @@ fn only_the_player_links_audio() {
         "backstage_protocol",
         "backstage_render",
         "backstage_script",
-        "backstage_stage",
         "backstage_tools",
     ] {
         assert_excludes(

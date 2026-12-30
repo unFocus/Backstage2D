@@ -61,6 +61,23 @@ pub struct BankSound {
     pub looping: bool,
 }
 
+impl BankSound {
+    /// The seconds until it has rung out, played once at its lowest pitch, on
+    /// a clock at `speed` (over 0). A song's notes start by its clock, and
+    /// ring in real time.
+    pub fn seconds(&self, speed: f64) -> f64 {
+        let clip = |c: &Clip| c.frames() as f64 / c.rate.max(1) as f64;
+        let slowest = 2f64.powf(self.pitch_variation as f64 / 12.0);
+        let clips = self.clips.iter().map(|c| clip(c) * slowest / speed);
+        let song = self.song.as_ref().map(|song| {
+            let secs = |beats: f64| beats / song.beats_per_frame / RATE as f64 / speed;
+            let ends = song.onsets.iter().map(|o| secs(o.beat) + clip(&song.clips[o.clip]));
+            ends.fold(secs(song.length), f64::max)
+        });
+        clips.chain(song).fold(0.0, f64::max)
+    }
+}
+
 /// A source that didn't load: it plays nothing.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum LoadProblem {

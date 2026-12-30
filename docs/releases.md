@@ -159,9 +159,7 @@ time the release nearest to it is planned:
   lights (ML-53).
 - **Animation (0.5.0):** relief for each keyframe drawing (DE-25), building
   blend shapes between drawings (DE-62), masks (CA-35).
-- **Sound:** hearing a sound in the editor while making it, rather than only
-  in Play (AU-47; settled when 0.1.0's synth editing is planned); FLAC, MP3,
-  and loop points (AU-25).
+- **Sound:** FLAC, MP3, and loop points (AU-25).
 
 ## What the older milestones became
 Specs, ADRs, and code comments written before this name milestones M0 to M9.
