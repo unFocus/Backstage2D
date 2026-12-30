@@ -79,8 +79,10 @@ pub fn relaunch(exe: &Path) -> std::io::Result<()> {
 }
 
 /// Gives `command` the user's own variables back, where [`relaunch`] changed
-/// them: ours would point other programs at the app's files.
+/// them: ours would point other programs at the app's files. The same for
+/// those of [`crate::direct_composition`].
 pub fn restore(command: &mut Command) {
+    crate::direct_composition::restore(command);
     restore_from(command, |name| std::env::var_os(name));
 }
 
