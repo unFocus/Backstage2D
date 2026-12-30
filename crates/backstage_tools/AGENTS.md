@@ -10,6 +10,8 @@
   selection change, or document swap.
 - Panel edits go through pure helpers that return `Option<Entry>`, with
   `None` when nothing would change, so refreshing widgets never submits an
-  edit (`properties::settings_edit`, `layers::flags_edit`, …).
+  edit (`properties::settings_edit`, `layers::flags_edit`, …). A field sends
+  only its own value (`SettingsField`, `LightField`, …), never the whole thing
+  as the panel shows it: the stage may still be committing an earlier edit.
 - Panels work on the **edited composition** (the end of the breadcrumb,
   `App::edited()`), never on `project.home()` directly.

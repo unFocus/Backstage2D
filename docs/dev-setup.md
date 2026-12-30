@@ -182,7 +182,8 @@ BACKSTAGE_PROJECT=samples/bounce.bs2d cargo run -p backstage_tools
 The File menu has New (Ctrl+N, a blank untitled project), Open… (Ctrl+O),
 Save (Ctrl+S), Save As… (Ctrl+Shift+S), Import… (Ctrl+R), Play (Ctrl+Enter), Publish
 (Shift+F12), Publish for Web…, Preferences… (Ctrl+,), Close (Ctrl+W), and Quit (Ctrl+Q). New, Open,
-Close, and Quit ask to save unsaved changes first. Close leaves the window open
+Close, and Quit ask to save unsaved changes first. Those, Save, Play, and
+Publish count what's still being typed in a field. Close leaves the window open
 with no project: the stage process stops, the panels empty, and the welcome
 screen is back until New or Open.
 
