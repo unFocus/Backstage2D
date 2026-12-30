@@ -91,7 +91,9 @@ release a planned one is for.
 ### 0.8.0: fast and small
 - **Claim:** games run well on ordinary laptops.
 - **Scope:** compiled runtime graphs, baked relief (ML-34), the movie payload
-  (PB-6), and lit 1080p on integrated graphics (ML-54).
+  (PB-6), and lit 1080p on integrated graphics (ML-54). In the editor, one GPU
+  for everything, chosen by the user (EP-38), and faster stage frames if
+  measuring shows they're worth it.
 - **Proof:** all four templates hold 60 Hz on the target laptop (Intel UHD 620
   class).
 

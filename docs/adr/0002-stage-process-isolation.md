@@ -190,6 +190,72 @@ size limit to choose for each chip.
 
 The benchmark is `scratch/ringcopy` in commit a232aee.
 
+### One GPU, and frames that stay on it (planned 2026-12-30)
+Nothing here is built. The [roadmap](../roadmap.md) (0.8.0) has the steps.
+
+**Why:** on the Yoga (Windows 11, 4K at 200%), the stage alone draws 60 frames
+a second at 2900x1700. With Direct Composition on
+([PR 114](https://github.com/unFocus/Backstage2D/pull/114)), the editor's window
+showed 60 at its default size, but about 31 maximized with Cairo and 34 with OpenGL.
+The stage draws on the GeForce, and GTK's OpenGL ran on the Intel, so every
+frame went from one GPU to the other through ordinary memory. How much of
+GTK's time is our frame, and how much is the rest of the window, isn't
+measured. Zero-copy can only save the first.
+
+**Decided (Kevin):**
+- GTK and the stage use the same GPU by default, and it's the user's choice.
+- Try Vulkan for GTK.
+- Go on to option C.
+- Measure before starting.
+
+**Which GPU.** The stage has to follow GTK, since we choose the stage's GPU
+exactly and GTK's only by what it's started with. GTK takes the first hardware
+adapter that DXGI lists for Direct3D, and the first suitable device that Vulkan
+lists (GTK 4.24.1's source). The stage asks wgpu for `HighPerformance`, so it
+gets the fast GPU whatever GTK has.
+- The tools process tells the stage which GPU to use when it starts it. It
+  can't leave that to the system: Windows keeps its graphics setting per
+  program, and the stage is another program.
+- To find out: how the tools process learns which GPU GTK got, without
+  linking wgpu, and how both processes name a GPU the same way (the LUID on
+  Windows, the PCI address or the Vulkan device UUID on Linux).
+- To find out: how a preference moves GTK. On Linux, `switcherooctl` sets
+  variables that differ by driver. On Windows, the system's setting for the
+  program is one way, but it's the user's, and we'd need to see that GTK
+  follows it for Direct3D, OpenGL, and Vulkan.
+- On a laptop whose screen is wired to the integrated GPU, a window drawn on
+  the other one is still copied across once by the system. The integrated GPU
+  may win for the editor even though it draws more slowly.
+
+**Vulkan for GTK on Windows.** gvsbuild builds GTK with `-Dvulkan=disabled`.
+Like OpenGL, it needs Direct Composition. GTK's source warns of black borders
+with both. A [report on GNOME's
+forum](https://discourse.gnome.org/t/gtk-win32-gl-and-vulkan-renderers-are-never-used-by-default-because-they-require-dcomp-which-is-opt-in/39588)
+had them only with OpenGL. In the source, GTK asks for a transparent window
+only if the driver offers one, so it may differ between the two GPUs: test
+both. GTK's developers plan a Direct3D 12 renderer that would become the
+default on Windows; if it's out by then, try it too.
+
+**Option C on Windows.** GTK has had `GdkD3D12Texture` since 4.20: a Direct3D
+12 texture, with a fence that says when it's ready.
+- **GTK has to draw on the GPU.** Cairo reads the texture back into ordinary
+  memory first. So this waits for OpenGL or Vulkan without black borders, or
+  the Direct3D 12 renderer.
+- **It has to be the same GPU.** GTK's Vulkan renderer doesn't check: the
+  function that should is a stub that always says yes. We must check, and use
+  the ring when they differ.
+- **The stage's side:** wgpu 30 has no safe way to share a texture with another
+  process. `wgpu-hal` can wrap one we create ourselves, with `unsafe`. The stage
+  may be on Vulkan or Direct3D 12; Direct3D 12 may be simpler to share from.
+- **Handles** have to be passed between the processes, which loopback TCP can't
+  do by itself: `DuplicateHandle` on Windows, and a Unix socket on Linux.
+- **`unsafe` stays out of `backstage_tools`,** which forbids it. It goes in
+  `backstage_protocol`, beside the ring. The stage and the renderer forbid it
+  too.
+
+**What stays:** the ring. It's needed for software drawing, for tests, for two
+different GPUs, and for any driver where sharing fails.
+
 ### Transport (2026-12-11)
 The link started as a Unix domain socket in the runtime directory. That
 kept the editor off Windows (`std::os::unix`), and cost us socket files,
