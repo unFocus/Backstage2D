@@ -10,7 +10,7 @@ Backstage2D uses a split license (see [LICENSE](LICENSE) and
 | Area | Paths | License | CLA required? |
 |---|---|---|---|
 | Runtime, templates, samples, test tooling, docs | `crates/backstage_core`, `backstage_edit`, `backstage_render`, `backstage_audio`, `backstage_player`, `backstage_web`, `backstage_script`, `backstage_protocol`, `backstage_uidriver`, `games/`, `samples/`, `docs/`, `scripts/` | `MIT OR Apache-2.0` | **No** |
-| Visual editor | `crates/backstage_tools`, `crates/backstage_stage`, `crates/backstage_svg` | `GPL-3.0-only` | **Yes** ([CLA.md](CLA.md)) |
+| Visual editor | `crates/backstage_tools`, `crates/backstage_stage`, `crates/backstage_svg`, `crates/backstage_share`, `crates/backstage_show` | `GPL-3.0-only` | **Yes** ([CLA.md](CLA.md)) |
 
 ### How the CLA check works
 - **Runtime / template / docs PRs:** No CLA is needed. Your contribution is
@@ -18,7 +18,8 @@ Backstage2D uses a split license (see [LICENSE](LICENSE) and
   The automated CLA check detects that no editor crates were touched and
   passes automatically.
 - **Editor PRs:** If your PR modifies files under `crates/backstage_tools/`,
-  `crates/backstage_stage/`, or `crates/backstage_svg/`, the PR check asks
+  `crates/backstage_stage/`, `crates/backstage_svg/`, `crates/backstage_share/`,
+  or `crates/backstage_show/`, the PR check asks
   you to sign [CLA.md](CLA.md) by leaving a confirmation comment on the PR.
   You retain copyright ownership of your code; the CLA grants Kevin Newman
   the right to distribute the editor under GPLv3 as well as alternative or

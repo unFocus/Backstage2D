@@ -3,8 +3,8 @@
 *Summary (not part of the agreement; the text under "The agreement"
 governs):*
 - This agreement applies **only** to contributions to the GPL-3.0-only editor
-  crates (`crates/backstage_tools`, `crates/backstage_stage`, and
-  `crates/backstage_svg`; [LICENSE](LICENSE) lists them).
+  crates (`crates/backstage_tools`, `crates/backstage_stage`,
+  `crates/backstage_svg`, `crates/backstage_share`, and `crates/backstage_show`; [LICENSE](LICENSE) lists them).
 - Pull requests that touch only the `MIT OR Apache-2.0` parts of the
   repository (the runtime crates, template games, samples, scripts, and
   docs) do **not** require signing it.
@@ -31,7 +31,8 @@ wording on Affiliates (which belongs to the entity version) is left out.
 **Harmony Individual Contributor License Agreement**
 
 Thank you for your interest in contributing to the Backstage2D editor, the
-`backstage_tools`, `backstage_stage`, and `backstage_svg` crates of
+`backstage_tools`, `backstage_stage`, `backstage_svg`, `backstage_share`, and
+`backstage_show` crates of
 Backstage2D, managed by Kevin Newman ("We" or "Us").
 
 This contributor agreement ("Agreement") documents the rights granted by

@@ -636,10 +636,6 @@ measurements: ADR 0002, "Option C on Linux".
   a 4K frame in about 0.6 ms, but it's in: not every Mac is an M5 Max.
 
 #### Loose ends
-- **`backstage_share` and `backstage_show` are MIT or Apache, but only the editor
-  uses them** (noted 2026-12-30). So are `backstage_edit` and
-  `backstage_protocol`; `backstage_svg` is GPL. Done: Kevin has said which, and if
-  it's the GPL, they're in every list that names the editor crates (ADR 0014).
 - **Shared textures are only tested on AMD and lavapipe** (noted 2026-12-30,
   `backstage_share/src/dmabuf.rs`). Vulkan wants a texture handed over formally to another
   process, which wgpu can't do, and a driver that keeps compression data could

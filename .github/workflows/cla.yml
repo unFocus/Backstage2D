@@ -42,7 +42,7 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
         run: |
           files=$(gh api --paginate "repos/${{ github.repository }}/pulls/${PR_NUMBER}/files" --jq '.[].filename')
-          if printf '%s\n' "$files" | grep -Eq '^crates/(backstage_tools|backstage_stage|backstage_svg)/'; then
+          if printf '%s\n' "$files" | grep -Eq '^crates/(backstage_tools|backstage_stage|backstage_svg|backstage_share|backstage_show)/'; then
             echo "needs_cla=true" >> "$GITHUB_OUTPUT"
             echo "Editor crate changes detected; CLA signature required."
           else

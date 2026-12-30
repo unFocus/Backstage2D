@@ -295,7 +295,8 @@ fn games_are_runtime_crates() {
     }
 }
 
-const EDITOR_GPL_CRATES: &[&str] = &["backstage_tools", "backstage_stage", "backstage_svg"];
+const EDITOR_GPL_CRATES: &[&str] =
+    &["backstage_tools", "backstage_stage", "backstage_svg", "backstage_share", "backstage_show"];
 
 /// True when an SPDX license string has no non-GPL option (disjunctive `OR`
 /// licenses such as `MIT OR GPL-2.0` or `MIT OR LGPL-2.1` are allowed).

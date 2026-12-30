@@ -39,6 +39,8 @@ Version 3.0 only (`GPL-3.0-only`):
 - `crates/backstage_tools`
 - `crates/backstage_stage`
 - `crates/backstage_svg`
+- `crates/backstage_share`
+- `crates/backstage_show`
 
 See [LICENSE-GPL-3.0](LICENSE-GPL-3.0) for the full text. Commercial
 dual-licensing inquiries for the editor may be directed to Kevin Newman.
@@ -69,6 +71,7 @@ License 1.1 (`assets/fonts/atkinson-hyperlegible-next/OFL.txt`).
   and docs do not require a Contributor License Agreement and are accepted
   under the same `MIT OR Apache-2.0` terms (with Apache-2.0 Section 5 applying).
 - Contributions to the **GPL-3.0-only** editor crates (`backstage_tools`,
-  `backstage_stage`, `backstage_svg`) require signing [CLA.md](CLA.md).
+  `backstage_stage`, `backstage_svg`, `backstage_share`, `backstage_show`)
+  require signing [CLA.md](CLA.md).
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for details.

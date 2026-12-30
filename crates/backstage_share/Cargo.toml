@@ -2,7 +2,7 @@
 name = "backstage_share"
 version.workspace = true
 edition.workspace = true
-license = "MIT OR Apache-2.0"
+license = "GPL-3.0-only"
 publish.workspace = true
 repository.workspace = true
 description = "Textures that wgpu draws into and another process can show (DMA-BUF on Linux)"
