@@ -16,13 +16,13 @@ questions.
   handles and asks the world.
 - **Two backends:** a tree-walking interpreter in the player during
   development (instant hot reload, serializable state), and rustc for
-  release. One parser and checker feed both. *Whether to build the
-  interpreter is undecided (2026-12-27); until then rustc does both.*
+  release. One parser and checker feed both. *There is no interpreter
+  before 1.0 (2026-12-30); rustc does both.*
 - **The engine API** is described once and covers everything the editor can
   author (code parity). Both bindings are generated from that description.
 - **First step (M6):** the brick breaker's game code is a plain Rust crate
-  in this style, run natively. The interpreter, if it's built, is on the
-  language track (see the roadmap).
+  in this style, run natively. What an interpreter would take is under
+  "Later" in the roadmap.
 
 ## Open questions
 - **References bound by loops and iterators.** `for b in &bricks` binds a
@@ -36,7 +36,7 @@ questions.
 - **Events and time in plain Rust.** *Answered for now (engine API part 1,
   ADR 0008's implementation notes):* a `Game` value with `start`,
   `scene_started`, and `tick(&mut self, cx: &mut Cx)` hooks. Waiting lives
-  in game state. Timers (M7) and state machines (M8) will cover more; a
+  in game state. Timers (0.2.0) and state machines (0.5.0) will cover more; a
   small `async`-like facility stays open. The earlier strawman had
   `on marker("land")`, `on click(btn)`, and `await tween(..)`; markers and
   UI listeners don't reach game code yet.

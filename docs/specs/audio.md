@@ -39,7 +39,7 @@ what's heard, never what happens, so it stays out of `step`'s determinism.
 | AU-22 | **Ogg Vorbis** at its own rate, decoded by Symphonia (safe Rust). | Built | Decoding tests; a 44.1 kHz file playing at its pitch and length |
 | AU-23 | Damaged or unplayable files never stop the player; they're reported and play nothing. (On the web a damaged Vorbis file still can: "Loose ends" in the roadmap.) | Built | Proptest across all fixtures; `files_that_panic_in_the_decoder_are_errors`; weekly fuzzing |
 | AU-26 | A project's sound files decode to at most 256 MiB and 500 times their size together (on the web, never over 512 MiB), so a small file can't fill the memory. A Vorbis file's codebooks may take 64 MiB. A file past either is reported and plays nothing. | Built | `a_small_file_cant_decode_to_gigabytes`; `a_projects_files_share_one_allowance`; `the_allowance_fits_in_memory` and `vorbis_codebooks_cant_fill_the_memory` (also on `wasm32`) |
-| AU-24 | **Format features:** each decoder sits behind a Cargo feature, so a game compiles out what it doesn't use; publishing refuses a project whose sounds its build can't play; the generic web player keeps every format. | Planned (before M8) | — |
+| AU-24 | **Format features:** each decoder sits behind a Cargo feature, so a game compiles out what it doesn't use; publishing refuses a project whose sounds its build can't play; the generic web player keeps every format. | Planned (0.4.0) | — |
 | AU-25 | FLAC and MP3 (as optional features), and loop points from `LOOPSTART`/`LOOPLENGTH` tags. | Proposed | — |
 
 ### Synths and songs
@@ -70,7 +70,8 @@ what's heard, never what happens, so it stays out of `step`'s determinism.
 - **RON:** sounds, synths, and songs in `project.ron`; sound files as
   assets beside it.
 - **Editor:** sounds are listed in the Library and their files in
-  Imports; nothing edits or previews them yet.
+  Imports; nothing edits or previews them yet. Making synths and songs is
+  planned for 0.1.0, and importing sound files (EP-5) for 0.2.0.
 - **Listen:** `cargo run -p backstage_audio --example bake -- <project or movie> <folder>`
   writes each sound's sources as WAVs (songs played once).
 
@@ -102,5 +103,5 @@ what's heard, never what happens, so it stays out of `step`'s determinism.
 - [ADR 0012](../adr/0012-audio.md): the decisions and implementation
   notes.
 - [Game runtime](game-runtime.md): clocks, `step`, and replays.
-- Roadmap: M6's audio (done); "Before M8: sound assets"; Later's long
+- Roadmap: M6's audio (done); 0.4.0's sound assets; Later's long
   recorded music.

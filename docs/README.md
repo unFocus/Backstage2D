@@ -8,7 +8,8 @@
 - [dev-setup.md](dev-setup.md): building on the dev host (GTK via Homebrew)
 - [commands.md](commands.md): every command, including re-blessing reference data
 - [testing.md](testing.md): automated tests: tiers, goldens, snapshots, `scripts/check.sh`
-- [roadmap.md](roadmap.md): milestones
+- [releases.md](releases.md): the releases from 0.1.0 to 1.0.0: what each claims, its scope, and its proof
+- [roadmap.md](roadmap.md): the work, done and to come, by release
 - [verification.md](verification.md): the plan for hardening what's built, beside the roadmap
 - [specs/](specs/): what each capability should do, and its status (living documents)
   - [Materials and lighting](specs/materials-and-lighting.md) (proposed)
@@ -40,7 +41,7 @@
   - [ADR 0009](adr/0009-game-code.md): game code is Rust compiled by rustc. Our template games keep to
     a value-semantics subset (borrows only as parameters, no lifetimes,
     handles for sharing); people's projects are regular Rust, with no subset
-    imposed. Whether to interpret it in development is undecided. A project
+    imposed. There is no interpreter before 1.0 (its 2026-12-30 addendum). A project
     with code is a Rust project: `Cargo.toml` in its folder, code in `src/`.
     Play builds and runs it, asking once per folder (its 2026-12-27 addendum).
   - [ADR 0010](adr/0010-render-policies.md) (proposed): render policies (live vector, cached, baked, bitmap),
