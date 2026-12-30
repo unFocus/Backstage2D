@@ -647,8 +647,13 @@ install Rust to run game code. In order, each planned on its own:
 
 #### The downloads
 After the editor work, except the version and build ID, which can go early.
-There's no public build before 0.1.0 (decided 2026-12-30: the Mac preview
-planned the day before is part of this instead).
+There's no public build before 0.1.0 (decided 2026-12-30). The unsigned Mac
+preview planned the day before goes out privately instead, ahead of all this:
+- [ ] **A Mac preview, sent privately** to a friend of the project: the zip
+  from `scripts/bundle-macos.sh` as it is now, for Apple Silicon and with no
+  release page, with how to get past macOS's warning about an unverified app.
+  Its version must be lower than 0.1.0 (0.0.1, say; the workspace already says
+  0.1.0), or its update notice would never mention the real 0.1.0.
 - [ ] **Version and build ID:** the version stays in the workspace's
   `Cargo.toml`, and a tag must match it. Every binary knows the commit it was
   built from, and the welcome screen, About, and `--version` show both, as
@@ -792,14 +797,16 @@ planned the day before is part of this instead).
   editor's downloads need (ADR 0014). Done: a tag produces a draft release
   that installs and starts on all three platforms.
 - [ ] **An update notice:** at most once a day, and only if the user agreed
-  when asked on first run, the editor asks GitHub's public API for the latest
-  release (`/repos/unFocus/Backstage2D/releases/latest`) and shows a line with
-  a link to its page. It never downloads or installs anything, sends nothing
-  but the request, stays quiet offline, and can be turned off. GitHub leaves
-  drafts and pre-releases out of that answer, and allows 60 such calls an hour
-  from one IP address, which is plenty for one a day. It costs the editor an
-  HTTPS client (`ureq` with rustls, say), the only network code it has, so
-  its spec says so.
+  (a checkbox on the welcome screen and in Preferences, off until it's
+  ticked), the editor reads a small file on our own site,
+  `https://www.backstage2d.org/releases/latest.json` (the newest version and
+  its page), and shows a button that opens that page. It never downloads or
+  installs anything, sends nothing but the request, and stays quiet offline.
+  Our site rather than GitHub's API (decided 2026-12-30): the address is built
+  into every copy, and it's one we own, wherever the downloads move. The file
+  is updated when a release is published, small ones included: by hand at
+  first, then by the release workflow. The system's `curl` makes the request,
+  so the editor has no network code of its own.
 - [ ] **The website** (its own repository) gets the download, docs, and
   samples pages.
 
