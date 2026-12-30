@@ -9,6 +9,7 @@ between the other planning docs:
 | [vision.md](../vision.md) | what Backstage2D is | rarely |
 | [ADRs](../adr/) | **why** we chose a design | a decision is made or reversed |
 | **Specs** | **what** a capability does, and its status | its behaviour changes, or we decide what it should be |
+| [releases.md](../releases.md) | **which release** claims what, and its proof | a release's scope changes |
 | [roadmap.md](../roadmap.md) | **when**, in what order | work is planned or done |
 
 Specs are **living**: one per capability area, kept current, not one per
@@ -58,7 +59,8 @@ Each spec has these sections, in this order:
 - **Built:** in the engine, tested, on `main`.
 - **Partial:** built in a narrower form than the requirement; the note says
   what's missing.
-- **Planned:** agreed, not started.
+- **Planned:** agreed, not started, with the release it's for
+  (`Planned (0.3.0)`), or "Later".
 - **Proposed:** written down for review, not agreed yet.
 - **Dropped:** kept a short while with the reason, then removed.
 

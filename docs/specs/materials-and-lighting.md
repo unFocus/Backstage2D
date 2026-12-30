@@ -80,7 +80,7 @@ writing Rust or RON.
 | ML-23 | **Emission:** the art shines on its own, unlit; past 1 it glows. It lights nothing else (add a light for that). | Built | `lit_400x300_1x.png` |
 | ML-24 | **Glass:** shows the lit backdrop, bent by its relief and filtered by its fill (white is clear), with its own highlights and emission. | Built | `glass_400x300_1x.png` |
 | ML-25 | Glass shows glass behind it. | Partial: glass shows only what was drawn before the first glass item. Render layers (M8) would make the backdrop "the layers below". | — |
-| ML-26 | A material can be a **custom shader** with parameters (water, heat shimmer), visual only. | Planned (M8, ADR 0010) | — |
+| ML-26 | A material can be a **custom shader** with parameters (water, heat shimmer), visual only. | Planned (not placed yet, ADR 0010) | — |
 | ML-27 | Further surface kinds: metal, cloth sheen, soft skin, reflective (ADR 0011). | Proposed | — |
 
 ### Relief (rendering)
@@ -89,8 +89,8 @@ writing Rust or RON.
 | ML-30 | A drawing's relief is a **height field** over it, from which normals come. It moves, turns, scales, and mirrors with the art. | Built | `lit_400x300_1x.png` (a turned copy) |
 | ML-31 | Relief is built from layers in painter's order: **cover** (a new surface over what's beneath), **add** (a strap, or a dent), **swell** (no rim at its edge), and **line** (a fold or a groove). | Built | Golden; experiment round 2 |
 | ML-32 | Relief has no visible stair-steps or streaks at ordinary light angles. | Partial: `Soft` over a rectangle creases along its diagonals, and a steep dome streaks under a low light | Look at it |
-| ML-33 | Imported normal maps (bitmaps' `_n` companions) light the same way. | Planned (M8) | Experiment round 2 showed the path works |
-| ML-34 | Published games ship baked relief rather than baking at load (loading is about 40 times faster). | Planned | — |
+| ML-33 | Imported normal maps (bitmaps' `_n` companions) light the same way. | Planned (0.4.0) | Experiment round 2 showed the path works |
+| ML-34 | Published games ship baked relief rather than baking at load (loading is about 40 times faster). | Planned (0.8.0) | — |
 
 ### Glow and the tone map
 | ID | Requirement | Status | Verified by |
@@ -99,14 +99,14 @@ writing Rust or RON.
 | ML-41 | Bright light keeps its hue: an orange surface under a strong light stays orange, then burns towards white. | Built (a knee at 0.8) | Look at it |
 | ML-42 | Animating a colour transform past 1 on emissive art makes it glow brighter, so a pulse reaches the bloom. | Built | `samples/lit.bs2d` |
 
-### Later (M8 and on)
+### Later
 | ID | Requirement | Status |
 |---|---|---|
-| ML-50 | The project declares named channels beyond colour. Only declared ones cost memory, and some can run at lower resolution. | Planned (ADR 0010) |
-| ML-51 | A final pass remaps channels to visible colour (perception modes), blending over time and within masks. | Planned (ADR 0010) |
-| ML-52 | Render layers, each with its own resolution and sampling (a pixel-art world under vector UI). | Planned (ADR 0010) |
+| ML-50 | The project declares named channels beyond colour. Only declared ones cost memory, and some can run at lower resolution. | Planned (0.4.0, ADR 0010) |
+| ML-51 | A final pass remaps channels to visible colour (perception modes), blending over time and within masks. | Planned (Later, ADR 0010) |
+| ML-52 | Render layers, each with its own resolution and sampling (a pixel-art world under vector UI). | Planned (0.4.0, ADR 0010) |
 | ML-53 | Art can opt out of lights (a sky, UI). | Proposed |
-| ML-54 | A lit 1080p frame fits in a 60 Hz budget on integrated graphics (the Intel UHD 620 class). | Proposed: the experiment measured 18 ms at 1080p, fitting at 720p |
+| ML-54 | A lit 1080p frame fits in a 60 Hz budget on integrated graphics (the Intel UHD 620 class). | Planned (0.8.0): the experiment measured 18 ms at 1080p, fitting at 720p |
 
 ## Authoring
 Most of the above is authored **in Rust** (`sample::lit()`, the brick
@@ -178,5 +178,5 @@ deliberately. Each one names the choice made and the question to answer.
 - [ADR 0011](../adr/0011-art-with-relief.md): relief and painted materials
 - [rendering.md](../rendering.md#lit-frames-implemented-m6-adr-0010s-first-slice):
   the passes as built
-- Roadmap: M6 "A look that shows off the engine"; M8's channels and render
+- Roadmap: M6 "A look that shows off the engine"; 0.4.0's render
   layers

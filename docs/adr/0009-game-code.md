@@ -5,6 +5,9 @@ generics, traits, closures, and library surface) is Proposed, and is fixed
 when the checker is built. Replaces the options in
 [scripting.md](../scripting.md) (Rhai, Luau, a custom language, WASM).
 
+**Settled (2026-12-30):** no interpreter before 1.0
+([addendum](#addendum-no-interpreter-before-10-2026-12-30)).
+
 **Reopened (2026-12-27):** whether to build the interpreter at all, and
 whether to hold people's games to the subset. Until that's decided, a
 project's game code is regular Rust, compiled by rustc, in development too,
@@ -227,3 +230,15 @@ the addendum first put the manifest and the code in `scripts/`.) Rejected:
   a `Cargo.toml` above the file by themselves.
 - **The system's default app gets only kinds of files that are shown,** such
   as `.rs` and `.toml`: Windows and macOS would run some others.
+
+## Addendum: no interpreter before 1.0 (2026-12-30)
+Game code is compiled by rustc in development too. Play already runs cargo's
+unoptimized dev build, and Publish a release build, so there's one meaning of
+the language and nothing to keep in step with it.
+- **What we give up:** hot reload that keeps a running game's state, and
+  making games with code without installing Rust.
+- **What would reopen it:** rebuilds too slow to work with. 0.1.0 times Play
+  after a one-line change on each platform, and first tries less debug
+  information and a faster linker.
+- **The subset** doesn't need an interpreter. It could come as an optional
+  check, and stays something only our template games keep to.

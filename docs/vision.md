@@ -37,8 +37,8 @@ point-and-click template follows when convenient.
 - **Game code is Rust,** and our template games keep to a value-semantics
   subset of it that isn't imposed on anyone else's
   ([ADR 0009](adr/0009-game-code.md)): no references to keep alive,
-  compiled by rustc, perhaps with an interpreter for hot reload while
-  developing (undecided). Designed to be easy to check, since LLMs will write much of it.
+  compiled by rustc, while developing too. Designed to be easy to check,
+  since LLMs will write much of it.
 - **Flexible rendering** ([ADR 0010](adr/0010-render-policies.md)): live GPU
   vectors, vectors cached or baked into atlases, plain bitmaps, and render
   layers that mix a pixel-art world with crisp vector UI. Named channels
