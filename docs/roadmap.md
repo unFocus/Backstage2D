@@ -647,13 +647,8 @@ install Rust to run game code. In order, each planned on its own:
 
 #### The downloads
 After the editor work, except the version and build ID, which can go early.
-There's no public build before 0.1.0 (decided 2026-12-30). The unsigned Mac
-preview planned the day before goes out privately instead, ahead of all this:
-- [ ] **A Mac preview, sent privately** to a friend of the project: the zip
-  from `scripts/bundle-macos.sh` as it is now, for Apple Silicon and with no
-  release page, with how to get past macOS's warning about an unverified app.
-  Its version must be lower than 0.1.0 (0.0.1, say; the workspace already says
-  0.1.0), or its update notice would never mention the real 0.1.0.
+There's no public build before 0.1.0 (decided 2026-12-30: the Mac preview
+planned the day before is dropped, and the Mac build comes with 0.1.0).
 - [ ] **Version and build ID:** the version stays in the workspace's
   `Cargo.toml`, and a tag must match it. Every binary knows the commit it was
   built from, and the welcome screen, About, and `--version` show both, as

@@ -8,7 +8,7 @@ release a planned one is for.
 
 ## Rules
 - **A release is finished when its proof is,** not on a date. There's no
-  public build before 0.1.0; a build can go privately to someone we know.
+  public build before 0.1.0.
 - **Small releases come in between** (0.1.1, 0.1.2, and so on), from `main`,
   whenever it has something worth having. They make no claim and need no
   proof, but are built, checked, and tagged like any other. They can carry
