@@ -273,8 +273,12 @@ process, in a GTK window of another process, on all three systems.
 - **wgpu itself** has no common way to do this yet
   ([wgpu#2320](https://github.com/gfx-rs/wgpu/issues/2320), open).
 
-**What stays:** the ring. It's needed for software drawing, for tests, for two
-different GPUs, and for any driver where sharing fails.
+**What stays: the ring, as the fallback.** It's needed for software drawing,
+for tests, for two different GPUs, and for any driver where sharing fails. The
+editor falls back to it by itself, at the start or while running (a driver may
+refuse a texture only after a resize, say), without restarting the
+stage. The log says which way frames travel and why it
+fell back, and a variable forces the ring, for tests and bug reports.
 
 ### Transport (2026-12-11)
 The link started as a Unix domain socket in the runtime directory. That
