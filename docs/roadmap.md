@@ -625,13 +625,13 @@ rather than waiting for the next numbered one.
 The claim: a game's art, levels, and data are made in the editor, and its
 logic is Rust that a coding agent can write from what's staged there. People
 install Rust to run game code. In order, each planned on its own:
-- [ ] **The rest of the game's data:** new scenes and their transitions,
+- [x] **The rest of the game's data:** new scenes and their transitions,
   input actions, clocks, and synths and songs. With each, take it
   out of what `games/starter/guide.md` says the editor can't make yet.
   - [x] Input actions and clocks (EP-39, EP-40)
   - [x] New scenes, the start scene, and transitions (EP-41)
   - [x] Synth sound effects (EP-42)
-  - [ ] Songs
+  - [x] Songs (EP-43)
 - [ ] **Level layouts:** a grid painter that places and names instances,
   brought forward from 0.7.0's tile painter for the brick breaker's levels. Game
   code can read a brick's kind from the composition it's an instance of; how
@@ -823,6 +823,14 @@ planned the day before is dropped, and the Mac build comes with 0.1.0).
   2026-12-30; `sounds.rs` in `backstage_tools`): a sound can pick one of
   several at random each time, but only the first synth is edited. Done:
   sources are listed, added, and removed, and each synth among them is edited.
+- **A note's loudness can't be set in the editor** (noted 2026-12-30;
+  `song_editor.rs` in `backstage_tools`): files can give each note a
+  `velocity`, which moving a note keeps, but new ones are all as loud as their
+  instrument. Done: the picked note's loudness can be set.
+- **The song editor's rows and grid need a pointer** (noted 2026-12-30;
+  `song_editor.rs`): the instruments and the fields can be reached by keyboard,
+  but picking, placing, and moving patterns and notes can't. Done: arrow keys
+  pick and move them.
 - **Listen hasn't been tried on Windows or macOS** (noted 2026-12-30;
   `listen.rs` in `backstage_stage`): on Linux it opens the default device from
   a thread of its own. Done: a sound is heard from the editor on both.

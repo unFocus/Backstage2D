@@ -32,7 +32,8 @@ pub use host::DocumentHost;
 pub use link::{TOKEN_ENV, Token};
 
 use backstage_core::{
-    AnimId, AssetFiles, AssetId, CompId, EditorPrefs, LoadError, NodeId, Project, SaveError, SoundId, Time,
+    AnimId, AssetFiles, AssetId, CompId, EditorPrefs, LoadError, NodeId, Note, Project, SaveError, SoundId,
+    Time,
 };
 use backstage_edit::{DrawMode, DrawPaint, Entry, Figure};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -40,7 +41,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
 /// Bumped on any incompatible change to the messages below.
-pub const PROTOCOL_VERSION: u32 = 31;
+pub const PROTOCOL_VERSION: u32 = 32;
 
 /// Upper bound on a single control message, to reject garbage early. Big
 /// enough for a project snapshot.
@@ -200,9 +201,22 @@ pub enum ToStage {
     /// selection), then answers `Menu`. Ignored during a press or while a
     /// path is being drawn.
     Menu(PointerAt),
-    /// Plays this sound once, in place of one still playing, or stops that
-    /// (`None`). Answered with a `Notice` if it can't be heard.
-    Listen(Option<SoundId>),
+    /// Plays this once, in place of what's still playing, or stops that
+    /// (`None`). Answered with `Listening`, or a `Notice` if it can't be
+    /// heard.
+    Listen(Option<Heard>),
+}
+
+/// What the editor listens to.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum Heard {
+    Sound(SoundId),
+    /// A beat of one note on an instrument of a song, by its place there.
+    Note {
+        song: SoundId,
+        instrument: u32,
+        note: Note,
+    },
 }
 
 /// What of the stage the stage section shows.
@@ -470,6 +484,9 @@ pub enum ToTools {
     /// Something for the status line: what drawing a shape came to (DE-7).
     /// Follows the `Committed` and `Picked` it's about, if any.
     Notice(String),
+    /// This sound starts playing now, for `ToStage::Listen`, or it's over
+    /// (`None`). Not sent for a note.
+    Listening(Option<SoundId>),
     /// Answers `Sync`: everything sent before it is done.
     Synced(u64),
     /// Answers `ToStage::Menu`, after any `Picked`: the editor opens the
@@ -679,7 +696,12 @@ mod tests {
             proptest::sample::select(Tool::ALL.to_vec()).prop_map(ToStage::Tool),
             (-1e6f32..1e6, -1e6f32..1e6).prop_map(|(x, y)| ToStage::DoubleClick(PointerAt::new(x, y))),
             (-1e6f32..1e6, -1e6f32..1e6).prop_map(|(x, y)| ToStage::Menu(PointerAt::new(x, y))),
-            proptest::option::of(any::<u64>()).prop_map(|id| ToStage::Listen(id.map(SoundId::from_raw))),
+            proptest::option::of(any::<u64>())
+                .prop_map(|id| { ToStage::Listen(id.map(|id| Heard::Sound(SoundId::from_raw(id)))) }),
+            (any::<u64>(), any::<u32>(), 0u8..128).prop_map(|(id, instrument, note)| {
+                let song = SoundId::from_raw(id);
+                ToStage::Listen(Some(Heard::Note { song, instrument, note: Note(note) }))
+            }),
             // Colours travel as files keep them: 8 bits a channel.
             (any::<([u8; 4], bool)>(), any::<[u8; 4]>(), any::<bool>(), 0.0f32..1e3).prop_map(
                 |((fill, filled), stroke, outlined, width)| {
@@ -996,7 +1018,8 @@ mod tests {
             ToStage::DrawMode(DrawMode::Separate),
             ToStage::Sync(9),
             ToStage::Menu(PointerAt::new(12.0, 34.5)),
-            ToStage::Listen(Some(SoundId::from_raw(7))),
+            ToStage::Listen(Some(Heard::Sound(SoundId::from_raw(7)))),
+            ToStage::Listen(Some(Heard::Note { song: SoundId::from_raw(7), instrument: 1, note: Note(60) })),
             ToStage::Listen(None),
         ] {
             out += &format!("{msg:?} => {}\n", hex(&msg));
@@ -1033,6 +1056,8 @@ mod tests {
             ToTools::AddText { comp: ids::STAGE, x: 12.0, y: 34.5 },
             ToTools::EditText { comp: ids::STAGE, node: ids::FREE_BALL },
             ToTools::Notice("hi".into()),
+            ToTools::Listening(Some(SoundId::from_raw(7))),
+            ToTools::Listening(None),
             ToTools::Synced(9),
             ToTools::Menu { comp: ids::STAGE, x: 12.0, y: 34.5, instance: Some(ids::FREE_BALL) },
         ] {

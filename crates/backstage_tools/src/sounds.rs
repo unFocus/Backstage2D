@@ -42,7 +42,7 @@ impl SoundView {
         })
     }
 
-    fn is_song(&self) -> bool {
+    pub(crate) fn is_song(&self) -> bool {
         matches!(self.sound.sources[..], [SoundSource::Song(_)])
     }
 
@@ -52,7 +52,7 @@ impl SoundView {
         let code = format!("Game code plays it with cx.{call}({:?}).", self.sound.name);
         match (self.sound.sources.len(), self.synth()) {
             (1, Some(_)) => code,
-            (1, None) if self.is_song() => format!("A song. {code}"),
+            (1, None) if self.is_song() => code,
             (1, None) => format!("Plays {}. {code}", self.made_of.trim_start_matches("from ")),
             (n, Some(_)) => format!("One of {n} is picked each time; this is the first synth. {code}"),
             (n, None) => format!("One of {n} is picked each time. {code}"),
@@ -147,6 +147,8 @@ pub enum SoundAsk {
     Edit(SoundField),
     /// Play it (`true`), or stop.
     Listen(bool),
+    /// Edit the song's notes.
+    Open,
 }
 
 /// Properties' page for a sound.
@@ -166,6 +168,7 @@ pub(crate) struct SoundPage {
     loops: gtk::CheckButton,
     synth: SynthFields,
     note: gtk::Label,
+    open: gtk::Button,
 }
 
 const BUSES: [(&str, Bus); 2] = [("Effects", Bus::Effects), ("Music", Bus::Music)];
@@ -197,11 +200,17 @@ impl SoundPage {
         listen.connect_clicked(move |_| a(SoundAsk::Listen(true)));
         let stop = gtk::Button::from_icon_name("media-playback-stop-symbolic");
         stop.set_tooltip_text(Some("Stop playing it"));
-        stop.connect_clicked(move |_| ask(SoundAsk::Listen(false)));
+        let a = ask.clone();
+        stop.connect_clicked(move |_| a(SoundAsk::Listen(false)));
         let hear = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         hear.set_margin_start(8);
         hear.set_margin_end(8);
         hear.set_margin_bottom(4);
+        let open = gtk::Button::with_label("Edit Song");
+        open.set_tooltip_text(Some("Show its notes in the timeline's place"));
+        let a = ask.clone();
+        open.connect_clicked(move |_| a(SoundAsk::Open));
+        hear.append(&open);
         hear.append(&listen);
         hear.append(&stop);
 
@@ -290,10 +299,17 @@ impl SoundPage {
             loops,
             synth,
             note,
+            open,
         }
     }
 
+    /// Whether there's a song to open.
+    pub(crate) fn show_open(&self, on: bool) {
+        self.open.set_visible(on);
+    }
+
     pub(crate) fn show(&self, view: &SoundView) {
+        self.show_open(view.is_song());
         let sound = &view.sound;
         self.name.show(view.id, &sound.name);
         show_number(&self.volume, sound.volume as f64);

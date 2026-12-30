@@ -233,6 +233,10 @@ on the timeline.
   stage's job, like everything else that runs the engine. **Done** 2026-12-30:
   the stage plays one sound when the editor asks (`ToStage::Listen`), on a
   thread that opens the device, waits for the sound to ring out, and closes it.
+  It can also play one note of a song's instrument, as a song of a single
+  beat, so a note sounds the same there as in its song. It tells the editor
+  when a sound starts and ends (`ToTools::Listening`), and the editor moves the
+  song's playhead by its own clock from then on.
 
 ### Movies carry their assets
 Sound files (and M6's fonts) travel in the movie: a section of asset bytes

@@ -587,7 +587,7 @@ fn drag_on(area: &gtk::DrawingArea, sender: &ComponentSender<Timeline>) {
     area.add_controller(drag);
 }
 
-fn theme_palette(widget: &impl IsA<gtk::Widget>) -> &'static Palette {
+pub(crate) fn theme_palette(widget: &impl IsA<gtk::Widget>) -> &'static Palette {
     let fg = widget.as_ref().color();
     palette_for((fg.red() as f64, fg.green() as f64, fg.blue() as f64))
 }
@@ -1074,19 +1074,19 @@ pub(crate) fn list_strings(dropdown: &gtk::DropDown) -> Vec<String> {
     (0..list.n_items()).filter_map(|i| list.string(i)).map(|s| s.to_string()).collect()
 }
 
-type Rgb = (f64, f64, f64);
+pub(crate) type Rgb = (f64, f64, f64);
 
 /// The timeline's colours for a light or a dark theme. The playhead and the
 /// selection look the same in both.
 #[derive(Debug, PartialEq)]
 pub struct Palette {
-    background: Rgb,
-    name_column: Rgb,
-    major_tick: Rgb,
-    minor_tick: Rgb,
-    label: Rgb,
+    pub(crate) background: Rgb,
+    pub(crate) name_column: Rgb,
+    pub(crate) major_tick: Rgb,
+    pub(crate) minor_tick: Rgb,
+    pub(crate) label: Rgb,
     end: Rgb,
-    separator: Rgb,
+    pub(crate) separator: Rgb,
     key_span: Rgb,
     key: Rgb,
     summary_key: Rgb,
@@ -1129,7 +1129,7 @@ pub fn palette_for(fg: Rgb) -> &'static Palette {
     if luminance > 0.5 { &Palette::DARK } else { &Palette::LIGHT }
 }
 
-fn rgb(cr: &gtk::cairo::Context, (r, g, b): Rgb) {
+pub(crate) fn rgb(cr: &gtk::cairo::Context, (r, g, b): Rgb) {
     cr.set_source_rgb(r, g, b);
 }
 

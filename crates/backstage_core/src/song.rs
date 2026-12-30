@@ -266,6 +266,18 @@ impl Beats {
         let num = a.num().checked_mul(b.den())?.checked_add(b.num().checked_mul(a.den())?)?;
         Beats::new(num, a.den().checked_mul(b.den())?)
     }
+
+    /// This moved by `count` steps of `step`, back if it's negative. `None`
+    /// before zero, or if it overflows.
+    pub fn moved(self, count: i64, step: Beats) -> Option<Beats> {
+        let (a, b) = (self.0, step.0);
+        let by = count.checked_mul(b.num())?.checked_mul(a.den())?;
+        let num = a.num().checked_mul(b.den())?.checked_add(by)?;
+        if num < 0 {
+            return None;
+        }
+        Beats::new(num, a.den().checked_mul(b.den())?)
+    }
 }
 
 impl Ord for Beats {
@@ -407,6 +419,8 @@ pub(crate) mod tests {
         let tiny = |den| Beats::new(1, den).unwrap();
         assert_eq!(tiny(i64::MAX).checked_add(tiny(i64::MAX - 1)), None, "the denominator overflows");
         assert!("-1".parse::<Beats>().is_err());
+        assert_eq!(b(1, 3).moved(2, b(1, 4)), Some(b(5, 6)));
+        assert_eq!((b(3, 2).moved(-3, b(1, 2)), b(3, 2).moved(-4, b(1, 2))), (Some(Beats::ZERO), None));
     }
 
     #[test]

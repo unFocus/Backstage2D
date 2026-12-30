@@ -1,6 +1,7 @@
 # Editor panels (M3; roles in `docs/specs/editor-panels.md`)
 - The timeline holds the outliner (`layers.rs`, a child component of
-  `timeline.rs`); there's no Layers panel. The Library lists production
+  `timeline.rs`); there's no Layers panel. The song editor (`song_editor.rs`)
+  takes its place while a song is open. The Library lists production
   items (compositions, materials, bitmaps, fonts, sounds), and Imports
   (`imports.rs`) the files behind them. Put new UI in one of these roles
   before adding a panel.

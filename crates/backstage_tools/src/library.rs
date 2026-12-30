@@ -16,6 +16,7 @@ use crate::code_files::{self, CodeFiles, CodeId};
 use crate::context_menu;
 use crate::layers::rename_entry;
 use crate::scenes;
+use crate::songs;
 use backstage_core::{
     AssetId, AssetKind, ClockId, CompId, Material, MaterialId, Project, SoundId, SoundSource, StateId,
 };
@@ -32,6 +33,7 @@ pub enum Section {
     Bitmaps,
     Fonts,
     Sounds,
+    Songs,
     Scenes,
     Actions,
     Clocks,
@@ -46,6 +48,7 @@ impl Section {
             Section::Bitmaps => "Bitmaps",
             Section::Fonts => "Fonts",
             Section::Sounds => "Sounds",
+            Section::Songs => "Songs",
             Section::Scenes => "Scenes",
             Section::Actions => "Input actions",
             Section::Clocks => "Clocks",
@@ -60,7 +63,11 @@ pub enum Item {
     Composition(CompId),
     /// A bitmap or a font: the asset itself is the item.
     Asset(AssetId),
+    /// A sound effect, or a song.
     Sound(SoundId),
+    /// An instrument of a song, picked in the song editor. It has no row here:
+    /// the song's stands for it.
+    Instrument(SoundId, songs::Row),
     Material(MaterialId),
     Scene(StateId),
     /// An input action, which its name identifies.
@@ -73,13 +80,21 @@ pub enum Item {
 impl Item {
     /// Whether Properties shows it while it's picked here.
     pub fn is_inspected(&self) -> bool {
-        matches!(self, Item::Material(_) | Item::Sound(_) | Item::Scene(_) | Item::Action(_) | Item::Clock(_))
+        matches!(
+            self,
+            Item::Material(_)
+                | Item::Sound(_)
+                | Item::Instrument(..)
+                | Item::Scene(_)
+                | Item::Action(_)
+                | Item::Clock(_)
+        )
     }
 
     fn is_in(&self, project: &Project) -> bool {
         match self {
             Item::Material(id) => project.materials.contains_key(id),
-            Item::Sound(id) => project.sounds.contains_key(id),
+            Item::Sound(id) | Item::Instrument(id, _) => project.sounds.contains_key(id),
             Item::Scene(id) => project.director.states.contains_key(id),
             Item::Action(name) => project.actions.contains_key(name),
             Item::Clock(id) => project.clocks.contains_key(id),
@@ -112,7 +127,15 @@ impl LibraryModel {
     /// The row to highlight: what Properties shows, else the edited
     /// composition.
     pub fn highlight(&self) -> Option<Item> {
-        self.inspected.clone().or(self.editing.map(Item::Composition))
+        let inspected = self.inspected.clone().map(|item| match item {
+            Item::Instrument(song, _) => Item::Sound(song),
+            item => item,
+        });
+        inspected.or(self.editing.map(Item::Composition))
+    }
+
+    fn is_song(&self, i: usize) -> bool {
+        self.rows.get(i).is_some_and(|row| row.section == Section::Songs)
     }
 
     /// What clicking row `i` asks of the app: to show an item in Properties,
@@ -149,7 +172,7 @@ fn file_name(project: &Project, asset: AssetId) -> Option<String> {
     Some(path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned()))
 }
 
-/// What a sound is made of: "from zap.wav", "Synth", "Song", or how many
+/// What a sound is made of: "from zap.wav", "Synth", "5 instruments", or how many
 /// variations it picks from.
 pub(crate) fn sound_detail(project: &Project, sources: &[SoundSource]) -> String {
     match sources {
@@ -158,7 +181,10 @@ pub(crate) fn sound_detail(project: &Project, sources: &[SoundSource]) -> String
             file_name(project, *a).map_or_else(|| "File".to_owned(), |f| format!("from {f}"))
         }
         [SoundSource::Synth(_)] => "Synth".to_owned(),
-        [SoundSource::Song(_)] => "Song".to_owned(),
+        [SoundSource::Song(song)] => match song.instruments.len() {
+            1 => "1 instrument".to_owned(),
+            n => format!("{n} instruments"),
+        },
         many => format!("{} variations", many.len()),
     }
 }
@@ -207,7 +233,7 @@ impl LibraryModel {
             })
         }));
         rows.extend(project.sounds.iter().map(|(&id, sound)| LibraryRow {
-            section: Section::Sounds,
+            section: if songs::song(project, id).is_some() { Section::Songs } else { Section::Sounds },
             item: Item::Sound(id),
             name: sound.name.clone(),
             detail: sound_detail(project, &sound.sources),
@@ -362,6 +388,9 @@ pub enum LibraryOutput {
     EditScene(StateId),
     NewScene,
     NewSound,
+    NewSong,
+    /// Open this song in the timeline's place.
+    OpenSong(SoundId),
     RemoveSound(SoundId),
     /// Play it.
     Listen(SoundId),
@@ -422,7 +451,7 @@ impl SimpleComponent for Library {
         heading.add_css_class("backstage-panel-title");
         let add = gtk::Button::from_icon_name("list-add-symbolic");
         add.add_css_class("flat");
-        add.set_tooltip_text(Some("New composition, material, sound, scene, action, or clock"));
+        add.set_tooltip_text(Some("New composition, material, sound, song, scene, action, or clock"));
         let s = sender.clone();
         add.connect_clicked(move |b| {
             let below = context_menu::in_window(b, 0.0, b.height().into());
@@ -444,6 +473,13 @@ impl SimpleComponent for Library {
                 && let Some(row) = l.row_at_y(y as i32)
             {
                 s.input(LibraryMsg::DoubleClicked(row.index() as usize));
+            }
+            // GTK tells only of a row that wasn't selected, and a song's is
+            // while one of its instruments shows.
+            if clicks == 1
+                && let Some(row) = l.row_at_y(y as i32).filter(|row| row.is_selected())
+            {
+                s.input(LibraryMsg::Selected(row.index() as usize));
             }
         });
         list.add_controller(double_click);
@@ -545,6 +581,9 @@ impl SimpleComponent for Library {
             LibraryMsg::DoubleClicked(i) => {
                 let _ = match self.model.rows.get(i).map(|r| &r.item) {
                     Some(Item::Code(file)) => sender.output(LibraryOutput::OpenCode(*file)),
+                    Some(Item::Sound(song)) if self.model.is_song(i) => {
+                        sender.output(LibraryOutput::OpenSong(*song))
+                    }
                     Some(Item::Sound(sound)) => sender.output(LibraryOutput::Listen(*sound)),
                     Some(Item::Scene(scene)) => sender.output(LibraryOutput::EditScene(*scene)),
                     _ => Ok(()),
@@ -573,7 +612,7 @@ impl SimpleComponent for Library {
                     Some(Item::Action(name)) => sender.output(LibraryOutput::RemoveAction(name)),
                     Some(Item::Clock(id)) => sender.output(LibraryOutput::RemoveClock(id)),
                     Some(Item::Sound(id)) => sender.output(LibraryOutput::RemoveSound(id)),
-                    Some(Item::Code(_)) | None => Ok(()),
+                    Some(Item::Code(_) | Item::Instrument(..)) | None => Ok(()),
                 };
             }
             LibraryMsg::Removing(item) => {
@@ -668,6 +707,10 @@ impl SimpleComponent for Library {
                         "{}\nDelete removes it if nothing uses it",
                         row.name
                     ))),
+                    Item::Sound(_) if row.section == Section::Songs => line.set_tooltip_text(Some(
+                        "Click to edit in Properties, double-click to edit its notes",
+                    )),
+                    Item::Instrument(..) => {}
                     Item::Sound(_) => line
                         .set_tooltip_text(Some("Click to edit in Properties, double-click to listen to it")),
                 }

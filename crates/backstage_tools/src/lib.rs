@@ -44,6 +44,8 @@ pub mod relief;
 pub mod scenes;
 pub mod selection;
 pub mod smoke;
+pub mod song_editor;
+pub mod songs;
 pub mod sounds;
 pub mod stage_view;
 pub mod starter;
