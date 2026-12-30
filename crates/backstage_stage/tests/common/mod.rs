@@ -266,6 +266,18 @@ impl StageHarness {
     }
 }
 
+/// Whether software drawing can share textures here: lavapipe needs
+/// `/dev/udmabuf`, which a container may not have. CI must.
+#[cfg(target_os = "linux")]
+pub fn can_share() -> bool {
+    let there = std::fs::File::options().read(true).write(true).open("/dev/udmabuf");
+    if let Err(e) = &there {
+        assert!(std::env::var_os("CI").is_none(), "/dev/udmabuf: {e}");
+        eprintln!("skipped: /dev/udmabuf: {e}");
+    }
+    there.is_ok()
+}
+
 /// The textures a stage shares, in plain rows.
 #[cfg(target_os = "linux")]
 pub struct SharedFrames {

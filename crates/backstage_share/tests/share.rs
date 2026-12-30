@@ -28,6 +28,17 @@ fn gpu(software: bool) -> Gpu {
     Gpu { device, queue }
 }
 
+/// Whether software drawing can share textures here: lavapipe needs
+/// `/dev/udmabuf`, which a container may not have. CI must.
+fn can_share() -> bool {
+    let there = std::fs::File::options().read(true).write(true).open("/dev/udmabuf");
+    if let Err(e) = &there {
+        assert!(std::env::var_os("CI").is_none(), "/dev/udmabuf: {e}");
+        eprintln!("skipped: /dev/udmabuf: {e}");
+    }
+    there.is_ok()
+}
+
 /// Clears the texture to `color`, and waits for the GPU.
 fn fill(gpu: &Gpu, shared: &SharedTexture, [r, g, b]: [f64; 3]) {
     let view = shared.texture.create_view(&Default::default());
@@ -135,7 +146,9 @@ fn shares_what_it_draws(software: bool) {
 
 #[test]
 fn another_device_reads_what_was_drawn() {
-    shares_what_it_draws(true);
+    if can_share() {
+        shares_what_it_draws(true);
+    }
 }
 
 #[test]
@@ -147,6 +160,9 @@ fn another_device_reads_what_was_drawn_on_the_gpu() {
 /// The editor may still be showing a frame when the stage resizes, or dies.
 #[test]
 fn the_pixels_outlive_the_texture() {
+    if !can_share() {
+        return;
+    }
     let (ours, theirs) = (gpu(true), gpu(true));
     let shared = create(&ours.device, SIZE, &[0]).unwrap();
     fill(&ours, &shared, [0.0, 1.0, 0.0]);
@@ -157,6 +173,9 @@ fn the_pixels_outlive_the_texture() {
 
 #[test]
 fn says_why_a_texture_cannot_be_shared() {
+    if !can_share() {
+        return;
+    }
     let gpu = gpu(true);
     let why = create(&gpu.device, SIZE, &[0xdead]).unwrap_err();
     assert!(why.contains("can't read"), "{why}");

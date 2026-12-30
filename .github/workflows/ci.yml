@@ -173,6 +173,8 @@ jobs:
     # registry login if `image` fell back to Docker Hub `fedora:<N>`.
     container:
       image: ${{ needs.image.outputs.image }}
+      # lavapipe needs it to share textures (backstage_share's tests).
+      options: --device /dev/udmabuf
     # Longer when it also runs the random tests (below).
     timeout-minutes: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 75 || 30 }}
     env:

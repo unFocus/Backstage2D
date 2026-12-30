@@ -367,6 +367,9 @@ fn rows(frame: &common::Frame) -> Vec<&[u8]> {
 #[cfg(target_os = "linux")]
 #[test]
 fn shared_frames_are_the_ones_the_ring_carries() {
+    if !common::can_share() {
+        return;
+    }
     let mut stage = StageHarness::spawn_sharing();
     stage.handshake();
     stage.load_sample();
@@ -403,6 +406,9 @@ fn shared_frames_are_the_ones_the_ring_carries() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_shared_texture_is_left_alone_until_its_released() {
+    if !common::can_share() {
+        return;
+    }
     let mut stage = StageHarness::spawn_sharing();
     stage.handshake();
     stage.load_sample();
@@ -429,6 +435,9 @@ fn a_shared_texture_is_left_alone_until_its_released() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_stage_that_cannot_share_copies() {
+    if !common::can_share() {
+        return;
+    }
     let falls_back = |mut stage: StageHarness, modifiers: Vec<u64>, reason: &str| {
         stage.handshake();
         stage.load_sample();

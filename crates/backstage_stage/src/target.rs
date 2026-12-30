@@ -1,7 +1,7 @@
 //! Where frames are drawn, and how they reach the editor (ADR 0002): copied
 //! through the shared-memory ring, or in textures that both processes open.
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use backstage_protocol::{FRAME_SLOTS, FrameRing, ToTools};
 use backstage_render::{Frame, HeadlessGpu, OffscreenTarget, Renderer};
 use std::path::PathBuf;
@@ -145,6 +145,7 @@ pub use shared::Sharing;
 #[cfg(target_os = "linux")]
 mod shared {
     use super::*;
+    use anyhow::Context;
     use backstage_protocol::fds;
     use backstage_share::SharedTexture;
     use std::os::fd::{AsFd, OwnedFd};
