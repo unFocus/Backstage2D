@@ -253,6 +253,26 @@ default on Windows; if it's out by then, try it too.
   `backstage_protocol`, beside the ring. The stage and the renderer forbid it
   too.
 
+**Others' work to start from** (looked up 2026-12-30, from their descriptions;
+none of it tried). No crate found does the whole job: a frame from a wgpu
+process, in a GTK window of another process, on all three systems.
+- **Linux:** [`wgpu-dmabuf`](https://github.com/oneilltomhq/wgpu-dmabuf) (MIT)
+  exports textures from wgpu 30.0.1, our version, with the fences that say when
+  a frame is ready. It's new and hardly used, so it may be better to learn from
+  than to depend on. [Whisker](https://github.com/whiskerrs/whisker/pull/869)
+  (Apache-2.0) already gives wgpu frames to GTK this way, in one process, from
+  a pool of three images that falls back to copying.
+- **Windows:** [`gdk4-win32`](https://crates.io/crates/gdk4-win32), from the
+  gtk-rs project, covers `GdkD3D12TextureBuilder`.
+  [`gpui_interop`](https://github.com/bite-gpui/gpui_interop) (Apache-2.0)
+  exports a shared Direct3D 12 texture and fence, for another toolkit.
+- **macOS:** `gpui_interop` has nothing yet.
+- [`wgpu-external-frame`](https://github.com/water-rs/wgpu-external-frame)
+  covers all three, but only takes frames in to wgpu, and we need to send them
+  out. It also needs wgpu 31.
+- **wgpu itself** has no common way to do this yet
+  ([wgpu#2320](https://github.com/gfx-rs/wgpu/issues/2320), open).
+
 **What stays:** the ring. It's needed for software drawing, for tests, for two
 different GPUs, and for any driver where sharing fails.
 
