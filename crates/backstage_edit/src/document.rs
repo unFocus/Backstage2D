@@ -96,6 +96,16 @@ impl Document {
         !self.redo.is_empty()
     }
 
+    /// The command that applying `entry` would run: for an undo or a redo,
+    /// the one that takes the last step back. `None` with nothing to step to.
+    pub fn command<'a>(&'a self, entry: &'a Entry) -> Option<&'a Command> {
+        match entry {
+            Entry::Do(command) => Some(command),
+            Entry::Undo => self.undo.last(),
+            Entry::Redo => self.redo.last(),
+        }
+    }
+
     /// Applies an entry and returns its sequence number. On error nothing
     /// changes, including the sequence number.
     pub fn apply(&mut self, entry: &Entry) -> Result<u64, EntryError> {
@@ -184,6 +194,22 @@ mod tests {
         assert_eq!(ground_x(&doc), 20.0);
         assert!(doc.can_undo() && !doc.can_redo());
         assert_eq!(doc.seq(), 6);
+    }
+
+    #[test]
+    fn an_undo_or_redo_says_what_it_runs() {
+        let rename = |name: &str, to: &str| Command::RenameAction { name: name.into(), to: to.into() };
+        let mut project = sample::bounce();
+        project.actions.insert("go".into(), Vec::new());
+        let mut doc = Document::new(project);
+        assert_eq!(doc.command(&Entry::Undo), None);
+        let edit = Entry::Do(rename("go", "start"));
+        assert_eq!(doc.command(&edit), Some(&rename("go", "start")));
+        doc.apply(&edit).unwrap();
+        assert_eq!(doc.command(&Entry::Undo), Some(&rename("start", "go")));
+        assert_eq!(doc.command(&Entry::Redo), None);
+        doc.apply(&Entry::Undo).unwrap();
+        assert_eq!(doc.command(&Entry::Redo), Some(&rename("go", "start")));
     }
 
     #[test]

@@ -2876,10 +2876,10 @@ impl App {
         }
     }
 
-    /// Goes on showing an action that `entry`, just committed, renamed, and
-    /// says that code may need the new name too.
-    fn follow_rename(&mut self, entry: &Entry) {
-        let Entry::Do(edit::Command::RenameAction { name, to }) = entry else { return };
+    /// Goes on showing an action that `command`, just committed, undone, or
+    /// redone, renamed, and says that code may need the new name too.
+    fn follow_rename(&mut self, command: &edit::Command) {
+        let edit::Command::RenameAction { name, to } = command else { return };
         if self.inspected == Some(library::Item::Action(name.clone())) {
             self.inspected = Some(library::Item::Action(to.clone()));
         }
@@ -4752,6 +4752,7 @@ impl App {
                 let stepped = matches!(*entry, Entry::Undo | Entry::Redo);
                 let tracks = self.picked_keys.tracks(copy.document().project()).filter(|_| stepped);
                 let tracks = tracks.map(<[_]>::to_vec);
+                let command = copy.document().command(&entry).cloned();
                 match self.document.committed(seq, &entry) {
                     Ok(false) => {} // for the document before an Open
                     Ok(true) => {
@@ -4776,7 +4777,9 @@ impl App {
                         if let (Some(before), Some(copy)) = (tracks, self.document.copy()) {
                             self.picked_keys.stepped(&before, copy.document().project());
                         }
-                        self.follow_rename(&entry);
+                        if let Some(command) = command {
+                            self.follow_rename(&command);
+                        }
                         self.refresh_panels();
                         if self.pending_words.take_if(|pending| request == Some(*pending)).is_some() {
                             self.properties.emit(PropertiesMsg::EditWords);
