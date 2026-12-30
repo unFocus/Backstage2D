@@ -93,6 +93,14 @@ impl Project {
         self.compositions.get(&self.home())
     }
 
+    /// How fast `clock` starts out against real time, its parents counted.
+    /// `None` is real time itself. The clocks must be valid: none under itself.
+    pub fn clock_speed(&self, clock: Option<ClockId>) -> f64 {
+        let first = clock.and_then(|id| self.clocks.get(&id));
+        let up = |c: &&ClockDef| c.parent.and_then(|id| self.clocks.get(&id));
+        std::iter::successors(first, up).map(|c| c.rate.as_f64()).product()
+    }
+
     /// The scene named `name`.
     pub fn scene_named(&self, name: &str) -> Option<StateId> {
         self.director.states.iter().find(|(_, s)| s.name == name).map(|(&id, _)| id)
@@ -443,6 +451,15 @@ mod tests {
         let main = &stage.animations[&stage.default_animation.unwrap()];
         assert_eq!((main.name.as_str(), main.duration), ("main", Time::from_secs(1)));
         assert!(project.assets.is_empty());
+    }
+
+    #[test]
+    fn a_clocks_speed_counts_its_parents() {
+        let [play, slow] = [1, 2].map(ClockId::from_raw);
+        let mut project = Project::blank();
+        project.clocks.insert(play, ClockDef::new("play").with_rate(Rate::new(3, 2).unwrap()));
+        project.clocks.insert(slow, ClockDef::new("slow").with_rate(Rate::new(1, 2).unwrap()).under(play));
+        assert_eq!([Some(slow), Some(play), None].map(|c| project.clock_speed(c)), [0.75, 1.5, 1.0]);
     }
 
     #[test]

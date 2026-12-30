@@ -51,7 +51,7 @@ how edits flow between them.
   binaries; one-line text nodes in a font asset; and sound
   ([ADR 0012](adr/0012-audio.md)): WAV, Opus, and Vorbis files, synths, and
   songs, played as one-shots and music from game code through
-  `backstage_audio`'s mixer, which only the player links.
+  `backstage_audio`'s mixer, which only the player and the editor's stage link.
 - Lighting's first slice ([ADR 0010](adr/0010-render-policies.md),
   [materials and lighting](specs/materials-and-lighting.md)): light nodes,
   materials, relief, glass, and bloom; materials and scene lighting are

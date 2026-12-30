@@ -61,7 +61,7 @@ what's heard, never what happens, so it stays out of `step`'s determinism.
 | AU-44 | The mixer renders offline with no device, so it's tested against golden audio (each sample within 2/1000). | Built | `tests/golden.rs` |
 | AU-45 | Output goes to the default device through cpal, converted to its rate, channels, and sample format; on the web, Web Audio opens on the first user gesture (autoplay rules). | Built | `tests/adapter.rs`; by ear |
 | AU-46 | With no device, `BACKSTAGE_AUDIO=off`, or no sounds, the player plays on silently (saying why, except for `off`). | Built | Smoke tests run silent |
-| AU-47 | Only the player links audio; the editor and its stage are silent. Sound in the editor is the stage's job when it comes. | Built (editor sound: Planned) | `dependency_boundaries.rs` |
+| AU-47 | Only the player and the editor's stage link audio, never its tools process. The stage plays one sound at a time, when the editor asks (EP-42 in [editor panels](editor-panels.md)), as `play_sound` would, at the speed its clock starts with, and closes the device once it has rung out. It stops when the sound is removed or another project is opened. If it can't be heard, the status line says why. Hearing the game's sound in the editor while its timeline plays isn't planned: that's what Play is for. | Built (2026-12-30) | `dependency_boundaries.rs`; `a_sound_that_cant_be_heard_says_why` (stage protocol); `a_sound_knows_how_long_it_rings` (`tests/mixer.rs`) |
 
 ## Authoring
 - **Rust:** the brick breaker's effects (`project::synth`) and theme

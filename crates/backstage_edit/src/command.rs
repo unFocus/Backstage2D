@@ -9,14 +9,14 @@
 
 use backstage_core::animation::{Animation, Key, LoopMode, Property, Track};
 use backstage_core::graph::{Transition, Trigger};
-use backstage_core::id::{AnimId, AssetId, ClockId, CompId, MaterialId, NodeId, StateId};
+use backstage_core::id::{AnimId, AssetId, ClockId, CompId, MaterialId, NodeId, SoundId, StateId};
 use backstage_core::input::Binding;
 use backstage_core::lighting::{Lighting, Material};
 use backstage_core::node::{Node, NodeFlags, NodeKind, Props, TimeMode};
 use backstage_core::project::{
     Asset, ClockDef, Composition, Project, ProjectSettings, PublishSettings, Scene,
 };
-use backstage_core::sound::SoundSource;
+use backstage_core::sound::{Sound, SoundSource};
 use backstage_core::time::Time;
 use backstage_core::validate::ValidationError;
 use serde::{Deserialize, Serialize};
@@ -195,6 +195,12 @@ pub enum Command {
     /// Every way from one scene to another. In priority order, so what
     /// changes one of them gives them all.
     SetTransitions(Vec<Transition>),
+    /// Adds or replaces a sound (`Some`), or removes it (`None`). Game code
+    /// finds sounds by name, and isn't changed.
+    SetSound {
+        id: SoundId,
+        sound: Option<Box<Sound>>,
+    },
     /// Applies all or nothing, in order. Its inverse undoes them in reverse.
     Batch(Vec<Command>),
 }
@@ -261,6 +267,8 @@ pub enum CommandError {
     ActionInUse { action: String, by: String },
     #[error("clock {0} does not exist")]
     MissingClock(ClockId),
+    #[error("sound {0} does not exist")]
+    MissingSound(SoundId),
     #[error("clock {clock} is in use by {by}")]
     ClockInUse { clock: ClockId, by: String },
     #[error("the change would make the project invalid:\n{}", .0.iter().map(|e| format!("  - {e}")).collect::<Vec<_>>().join("\n"))]
@@ -673,6 +681,13 @@ impl Command {
                 };
                 SetClock { id, clock: old }
             }
+            SetSound { id, sound } => {
+                let old = match sound {
+                    Some(sound) => project.sounds.insert(*id, (**sound).clone()),
+                    None => Some(project.sounds.remove(id).ok_or(CommandError::MissingSound(*id))?),
+                };
+                SetSound { id: *id, sound: old.map(Box::new) }
+            }
             SetScene { id, scene } => {
                 let id = *id;
                 let states = &mut project.director.states;
@@ -779,6 +794,7 @@ impl Touched {
             | RenameAction { .. }
             | SetClock { .. }
             | SetScene { .. }
+            | SetSound { .. }
             | SetStartScene(_)
             | SetTransitions(_) => {
                 self.everything = true;
@@ -1983,6 +1999,32 @@ mod tests {
         ] {
             assert!(matches!(fails_on(p.clone(), bad), E::Invalid(_)));
         }
+    }
+
+    #[test]
+    fn sounds_are_added_changed_and_removed() {
+        use backstage_core::{Envelope, Pitch, Synth, Voice, Wave};
+        let id = SoundId::from_raw(0x50_0001);
+        let set = |id, sound| SetSound { id, sound };
+        let envelope = Envelope { decay: Time::from_ratio(1, 10), ..Envelope::default() };
+        let synth = Synth::voice(Voice::new(Wave::Saw, Pitch::Hz(440.0), envelope));
+        let zap = Box::new(Sound::synth("zap", synth));
+        let (p, _) = round_trip_on(sample::bounce(), set(id, Some(zap.clone())));
+        assert_eq!(p.sounds[&id], *zap);
+        let (p, _) = round_trip_on(p, set(id, Some(Box::new(Sound { volume: 0.5, ..(*zap).clone() }))));
+        assert_eq!(p.sounds[&id].volume, 0.5);
+        for bad in [
+            Sound { name: " ".into(), ..(*zap).clone() },
+            Sound { volume: -1.0, ..(*zap).clone() },
+            Sound { sources: vec![], ..(*zap).clone() },
+        ] {
+            assert!(matches!(fails_on(p.clone(), set(id, Some(Box::new(bad)))), E::Invalid(_)));
+        }
+        let other = SoundId::from_raw(0x50_0002);
+        assert!(matches!(fails_on(p.clone(), set(other, Some(zap))), E::Invalid(_)), "the name is taken");
+        assert_eq!(fails_on(p.clone(), set(other, None)), E::MissingSound(other));
+        let (p, _) = round_trip_on(p, set(id, None));
+        assert!(p.sounds.is_empty());
     }
 
     #[test]

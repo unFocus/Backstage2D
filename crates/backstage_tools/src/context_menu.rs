@@ -14,7 +14,7 @@ use crate::library;
 use crate::properties;
 use crate::scenes;
 use backstage_core::{
-    AssetId, ClockId, CompId, MaterialId, NodeId, NodeKind, Project, Property, StateId, Vec2,
+    AssetId, ClockId, CompId, MaterialId, NodeId, NodeKind, Project, Property, SoundId, StateId, Vec2,
 };
 use backstage_edit::{self as edit, At, Restack};
 use gtk::{gdk, gio, glib, graphene, prelude::*};
@@ -54,6 +54,10 @@ pub enum Do {
     /// Edit what this scene shows.
     EditScene(StateId),
     NewScene,
+    NewSound,
+    RemoveSound(SoundId),
+    /// Play it.
+    Listen(SoundId),
     RemoveScene(StateId),
     NewAction,
     RemoveAction(String),
@@ -233,11 +237,17 @@ pub fn library_menu(
             let delete = item("Delete", Do::RemoveClock(c), ready && unused);
             vec![Item { accel: Some("Delete".into()), ..delete }]
         }
-        Some(library::Item::Sound(_)) | None => vec![],
+        Some(library::Item::Sound(s)) => {
+            let there = ready && project.sounds.contains_key(&s);
+            let delete = item("Delete", Do::RemoveSound(s), there);
+            vec![item("Listen", Do::Listen(s), there), Item { accel: Some("Delete".into()), ..delete }]
+        }
+        None => vec![],
     };
     let new = vec![
         item("New Composition", Do::NewComposition, ready),
         item("New Material", Do::NewMaterial, ready),
+        item("New Sound Effect", Do::NewSound, ready),
         item("New Scene", Do::NewScene, ready),
         item("New Input Action", Do::NewAction, ready),
         item("New Clock", Do::NewClock, ready),
@@ -482,13 +492,20 @@ mod tests {
         project.materials.insert(material, Material::new("Stone"));
         let menu = |row, ready| library_menu(&project, Some(STAGE), AT, row, ready, false);
         let blinker = menu(Some(library::Item::Composition(BLINKER)), true);
-        let new = ["New Composition", "New Material", "New Scene", "New Input Action", "New Clock"];
+        let new = [
+            "New Composition",
+            "New Material",
+            "New Sound Effect",
+            "New Scene",
+            "New Input Action",
+            "New Clock",
+        ];
         assert_eq!(
             labels(&blinker),
             [vec!["Edit Composition", "Place on Stage", "Rename", "Delete"], new.to_vec()]
         );
         let on_blinker =
-            ["Edit Composition", "Place on Stage", "Rename", new[0], new[1], new[2], new[3], new[4]];
+            ["Edit Composition", "Place on Stage", "Rename", new[0], new[1], new[2], new[3], new[4], new[5]];
         assert_eq!(on(&blinker), on_blinker, "the eyes show it");
         let drawing =
             library_menu(&project, Some(STAGE), AT, Some(library::Item::Composition(BALL)), true, true);
@@ -498,7 +515,7 @@ mod tests {
         assert!(!on(&in_ball).contains(&"Place on Stage"), "it shows the ball");
         assert_eq!(
             on(&menu(Some(library::Item::Composition(STAGE)), true)),
-            ["Rename", new[0], new[1], new[2], new[3], new[4]],
+            ["Rename", new[0], new[1], new[2], new[3], new[4], new[5]],
             "open already"
         );
         let unused = CompId::from_raw(0xc1);
@@ -510,20 +527,26 @@ mod tests {
         assert_eq!(on(&library_menu(&with_unused, None, AT, row, false, false)), ["Edit Composition"]);
         assert_eq!(
             on(&menu(Some(library::Item::Material(material)), true)),
-            ["Delete", new[0], new[1], new[2], new[3], new[4]]
+            ["Delete", new[0], new[1], new[2], new[3], new[4], new[5]]
         );
         assert_eq!(on(&menu(Some(library::Item::Material(material)), false)), [""; 0]);
         assert_eq!(labels(&menu(None, true)), [new]);
         let font = AssetId::from_raw(0xf0);
         let action = |name: &str| Some(library::Item::Action(name.into()));
         assert_eq!(on(&menu(action("gone"), true)), new);
+        let sound = SoundId::from_raw(0x50);
+        let mut with_sound = project.clone();
+        let edit::Entry::Do(add) = crate::sounds::add_sound(&project, sound) else { panic!() };
+        add.apply(&mut with_sound).unwrap();
+        let menu_of = library_menu(&with_sound, None, AT, Some(library::Item::Sound(sound)), true, false);
+        assert_eq!(on(&menu_of)[..2], ["Listen", "Delete"], "only code can use it");
         let scene = Some(library::Item::Scene(project.director.start));
         assert_eq!(labels(&menu(scene.clone(), true)), [vec!["Edit Scene", "Delete"], new.to_vec()]);
         assert_eq!(on(&menu(scene, true)), new, "it's the start scene, and open");
         let mut with_action = project.clone();
         with_action.actions.insert("jump".into(), vec![]);
         let menu_of = library_menu(&with_action, None, AT, action("jump"), true, false);
-        assert_eq!(on(&menu_of), ["Delete", new[0], new[1], new[2], new[3], new[4]]);
+        assert_eq!(on(&menu_of), ["Delete", new[0], new[1], new[2], new[3], new[4], new[5]]);
 
         let row = Some(library::Item::Asset(font));
         assert_eq!(on(&menu(row.clone(), true)), new, "it's gone");
@@ -536,7 +559,7 @@ mod tests {
         with_font.assets.insert(font, asset);
         assert_eq!(
             on(&library_menu(&with_font, None, AT, row, true, false)),
-            ["Delete", new[0], new[1], new[2], new[3], new[4]]
+            ["Delete", new[0], new[1], new[2], new[3], new[4], new[5]]
         );
         // A code file is on disk, so it needs no stage.
         let file = code_files::CodeId::of("game.rs");

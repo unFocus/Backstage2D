@@ -22,11 +22,12 @@ use crate::paint::{
 };
 use crate::relief::{Measure, ReliefEdit, ReliefKind, ReliefSlot};
 use crate::scenes::{SceneEdit, ScenePage, SceneView};
+use crate::sounds::{SoundAsk, SoundField, SoundPage, SoundView};
 use crate::text::{self, TextField, TextSlot, TextWidgets, text_section};
 use backstage_core::{
     AnimId, AssetId, BlendMode, ClockId, Color, CompId, Composition, EditorPrefs, Glass, Light, Lighting,
     LineJoin, Material, MaterialId, Node, NodeId, NodeKind, Project, ProjectSettings, Property, Props,
-    PublishSettings, StateId, Time, TimeMode, Value,
+    PublishSettings, SoundId, StateId, Time, TimeMode, Value,
 };
 use backstage_edit::{self as edit, At, Command, Entry, PlayEdit};
 use gtk::{gdk, glib, prelude::*};
@@ -89,6 +90,8 @@ pub enum PropertiesModel {
     Node(Box<NodeView>),
     /// A material picked in the Library.
     Material(MaterialView),
+    /// A sound picked there.
+    Sound(Box<SoundView>),
     /// A scene picked there.
     Scene(SceneView),
     /// An input action picked there.
@@ -735,6 +738,9 @@ impl PropertiesModel {
     ) -> Self {
         let picked = inspected.and_then(|item| match item {
             Item::Material(id) => MaterialView::build(project, *id).map(PropertiesModel::Material),
+            Item::Sound(id) => {
+                SoundView::build(project, *id).map(|view| PropertiesModel::Sound(Box::new(view)))
+            }
             Item::Scene(id) => SceneView::build(project, *id).map(PropertiesModel::Scene),
             Item::Action(name) => ActionView::build(project, name).map(PropertiesModel::Action),
             Item::Clock(id) => ClockView::build(project, *id).map(PropertiesModel::Clock),
@@ -1032,6 +1038,8 @@ pub enum PropertiesMsg {
     InStep(bool),
     /// The clock dropdown picked this entry.
     ClockPicked(u32),
+    /// The page of the sound shown asks for this.
+    Sound(SoundAsk),
     /// The scene shown changed.
     SceneEdited(SceneEdit),
     /// The action shown changed.
@@ -1200,6 +1208,12 @@ pub enum PropertiesOutput {
         node: NodeId,
         edit: PlayEdit,
     },
+    EditSound {
+        id: SoundId,
+        field: SoundField,
+    },
+    /// Play this sound, or stop (`None`).
+    Listen(Option<SoundId>),
     EditScene {
         id: StateId,
         edit: SceneEdit,
@@ -1242,6 +1256,7 @@ pub struct PropertiesWidgets {
     light: LightWidgets,
     /// The material page's.
     inspected: MaterialFields,
+    sound: SoundPage,
     scene: ScenePage,
     action: ActionPage,
     clock: ClockPage,
@@ -1414,8 +1429,8 @@ struct LightingWidgets {
 /// `old`: setting one to a value it can't show exactly isn't an edit.
 /// Compared as the text each shows (Rust rounds as GTK's printf does), so
 /// leaving a field showing 11.2 for 11.25 doesn't count as a change.
-pub(crate) fn moved(old: f32, new: f64, digits: u32) -> bool {
-    decimals(old as f64, digits) != decimals(new, digits)
+pub(crate) fn moved(old: impl Into<f64>, new: f64, digits: u32) -> bool {
+    decimals(old.into(), digits) != decimals(new, digits)
 }
 
 /// `value` with `digits` decimals, and no sign if that leaves zero: a field
@@ -2788,6 +2803,9 @@ impl SimpleComponent for Properties {
             material_fields(&material_grid, &mut 0, &model.model, &sender, &model.quiet, inspected_material);
 
         let s = sender.clone();
+        let sound =
+            SoundPage::new(grid(), grid(), &model.quiet, move |ask| s.input(PropertiesMsg::Sound(ask)));
+        let s = sender.clone();
         let scene =
             ScenePage::new(grid(), &model.quiet, move |edit| s.input(PropertiesMsg::SceneEdited(edit)));
         let s = sender.clone();
@@ -2895,6 +2913,7 @@ impl SimpleComponent for Properties {
         stack.add_named(&doc_grid, Some("document"));
         stack.add_named(&node_grid, Some("node"));
         stack.add_named(&material_grid, Some("material"));
+        stack.add_named(&sound.page, Some("sound"));
         stack.add_named(&scene.grid, Some("scene"));
         stack.add_named(&action.grid, Some("action"));
         stack.add_named(&clock.grid, Some("clock"));
@@ -2902,6 +2921,7 @@ impl SimpleComponent for Properties {
         scroller.set_hscrollbar_policy(gtk::PolicyType::Never);
         scroller.set_vexpand(true);
         scroller.set_child(Some(&stack));
+        root.append(&sound.hear);
         root.append(&scroller);
         root.add_controller(escape_leaves_fields());
 
@@ -2931,6 +2951,7 @@ impl SimpleComponent for Properties {
             text,
             light,
             inspected,
+            sound,
             scene,
             action,
             clock,
@@ -3198,6 +3219,15 @@ impl SimpleComponent for Properties {
                     let _ = sender.output(PropertiesOutput::EditPlay { node: view.id, edit });
                 }
             }
+            PropertiesMsg::Sound(ask) => {
+                if let PropertiesModel::Sound(view) = &*model {
+                    let id = view.id;
+                    let _ = sender.output(match ask {
+                        SoundAsk::Edit(field) => PropertiesOutput::EditSound { id, field },
+                        SoundAsk::Listen(on) => PropertiesOutput::Listen(on.then_some(id)),
+                    });
+                }
+            }
             PropertiesMsg::SceneEdited(edit) => {
                 if let PropertiesModel::Scene(view) = &*model {
                     let _ = sender.output(PropertiesOutput::EditScene { id: view.id, edit });
@@ -3237,6 +3267,7 @@ impl SimpleComponent for Properties {
         // `update` sees no change and sends nothing.
         let model = self.model.borrow().clone();
         self.quiet.set(true);
+        w.sound.hear.set_visible(matches!(model, PropertiesModel::Sound(_)));
         match &model {
             PropertiesModel::Document(DocumentView { name, settings, prefs, publish, lighting }) => {
                 w.stack.set_visible_child_name("document");
@@ -3290,6 +3321,11 @@ impl SimpleComponent for Properties {
                 w.stack.set_visible_child_name("material");
                 w.heading.set_label(&format!("Properties · {} (material)", view.material.name));
                 w.inspected.show(Some(view), true);
+            }
+            PropertiesModel::Sound(view) => {
+                w.stack.set_visible_child_name("sound");
+                w.heading.set_label(&format!("Properties · {} (sound)", view.sound.name));
+                w.sound.show(view);
             }
             PropertiesModel::Scene(view) => {
                 w.stack.set_visible_child_name("scene");

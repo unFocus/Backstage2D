@@ -2501,3 +2501,26 @@ fn a_sync_is_answered_after_what_the_release_before_it_did() {
     });
     assert!(committed && picked, "committed: {committed}, picked: {picked}");
 }
+
+#[test]
+fn a_sound_that_cant_be_heard_says_why() {
+    use backstage_core::{Envelope, Note, Pitch, Sound, SoundId, Synth, Voice, Wave};
+    let mut stage = StageHarness::spawn();
+    stage.handshake();
+    stage.load_sample();
+    let id = SoundId::from_raw(1);
+    let envelope = Envelope { decay: Time::from_ratio(1, 10), ..Envelope::default() };
+    let sound = Sound::synth("hit", Synth::voice(Voice::new(Wave::Sine, Pitch::Note(Note(69)), envelope)));
+    let add = Command::SetSound { id, sound: Some(Box::new(sound)) };
+    assert!(matches!(stage.submit(1, Entry::Do(add)), ToTools::Committed { .. }));
+    // One that's gone says nothing, nor does stopping.
+    stage.send(&ToStage::Listen(Some(SoundId::from_raw(2))));
+    stage.send(&ToStage::Listen(None));
+    stage.send(&ToStage::Listen(Some(id)));
+    let mut said = Vec::new();
+    stage.recv_until(|m| {
+        said.extend(matches!(m, ToTools::Notice(_)).then(|| format!("{m:?}")));
+        said.first().map(|_| ())
+    });
+    assert!(said[0].contains("Can't play it: audio is off"), "{said:?}");
+}
