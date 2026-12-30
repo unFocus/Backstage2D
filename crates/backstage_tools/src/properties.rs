@@ -1298,7 +1298,7 @@ impl MaterialFields {
             return;
         };
         let m = &view.material;
-        self.name.show(&m.name);
+        self.name.show(view.id, &m.name);
         show_number(&self.emission, m.emission as f64);
         show_number(&self.gloss, m.gloss as f64);
         show_number(&self.shininess, m.shininess as f64);
@@ -2313,10 +2313,10 @@ pub(crate) fn commit_typing(widget: &impl IsA<gtk::Widget>) {
     }
 }
 
-/// An entry the panel shows a value in, and what that was last.
+/// An entry the panel shows a value in, and what that was last, and whose.
 pub(crate) struct ShownEntry {
     entry: gtk::Entry,
-    shown: RefCell<String>,
+    shown: RefCell<(String, String)>,
 }
 
 impl From<gtk::Entry> for ShownEntry {
@@ -2334,16 +2334,17 @@ impl std::ops::Deref for ShownEntry {
 }
 
 impl ShownEntry {
-    /// Shows `value`, unless something else is being typed: the panel can be
-    /// shown again before the stage has what was typed before a save, or for
-    /// another reason.
-    pub(crate) fn show(&self, value: &str) {
-        let text = self.entry.text();
+    /// Shows `value`, which belongs to `of` (a node's ID, say), unless
+    /// something else is being typed for it: the panel can be shown again
+    /// before the stage has what was typed before a save, or for another
+    /// reason.
+    pub(crate) fn show(&self, of: impl std::fmt::Display, value: &str) {
+        let (text, of) = (self.entry.text(), of.to_string());
         let focus = self.entry.root().and_then(|root| root.focus());
-        let typing =
-            focus.is_some_and(|focus| focus.is_ancestor(&self.entry)) && text != *self.shown.borrow();
+        let typing = focus.is_some_and(|focus| focus.is_ancestor(&self.entry))
+            && matches!(&*self.shown.borrow(), (whose, shown) if *whose == of && text != *shown);
         if text == value || !typing {
-            self.shown.replace(value.to_owned());
+            self.shown.replace((of, value.to_owned()));
         }
         if text != value && !typing {
             self.entry.set_text(value);
@@ -3129,18 +3130,18 @@ impl SimpleComponent for Properties {
                 show_number(&w.grid_spacing, prefs.spatial_grid as f64);
                 show_switch(&w.grid_snap, prefs.spatial_snap);
                 let (title, placeholders) = (&publish.title, publish_placeholders(name));
-                w.publish_title.show(title);
+                w.publish_title.show("", title);
                 w.publish_title.set_placeholder_text(Some(&placeholders.0));
                 let output =
                     publish.output.as_ref().map(|o| o.to_string_lossy().into_owned()).unwrap_or_default();
-                w.movie_file.show(&output);
+                w.movie_file.show("", &output);
                 w.movie_file.set_placeholder_text(Some(&placeholders.1));
                 w.lighting.show(lighting);
             }
             PropertiesModel::Node(view) => {
                 w.stack.set_visible_child_name("node");
                 w.heading.set_label(&format!("Properties · {}", view.name));
-                w.name.show(&view.name);
+                w.name.show(view.id, &view.name);
                 w.kind.set_label(&if view.locked {
                     format!("{} · Locked", view.kind)
                 } else {
@@ -3163,7 +3164,7 @@ impl SimpleComponent for Properties {
                 let relief = view.relief.as_ref();
                 let chosen = relief.map_or(0, |r| self.chosen_layer(view.id, r));
                 w.relief.show(relief, chosen, !view.locked);
-                w.text.show(view.text.as_ref(), !view.locked);
+                w.text.show(view.id, view.text.as_ref(), !view.locked);
                 w.light.show(view.light.as_ref(), !view.locked);
             }
             PropertiesModel::Material(view) => {

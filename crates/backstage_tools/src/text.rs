@@ -343,14 +343,14 @@ impl TextWidgets {
         self.words.select_region(0, -1);
     }
 
-    pub(crate) fn show(&self, slot: Option<&TextSlot>, editable: bool) {
+    pub(crate) fn show(&self, node: NodeId, slot: Option<&TextSlot>, editable: bool) {
         for row in &self.rows {
             row.set_visible(slot.is_some());
             row.widget.set_sensitive(editable);
         }
         let Some(slot) = slot else { return };
         let text = &slot.text;
-        self.words.show(&text.text);
+        self.words.show(node, &text.text);
         show_choices(&self.fonts, &slot.fonts.iter().map(|f| f.name.clone()).collect::<Vec<_>>());
         *self.font_ids.borrow_mut() = slot.fonts.iter().map(|f| f.id).collect();
         self.font.set_selected(slot.font().unwrap_or(gtk::INVALID_LIST_POSITION));
