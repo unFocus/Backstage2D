@@ -14,8 +14,8 @@ containers or `rpm-ostree` layering.
 - A C compiler / linker (`cc` on Linux, Xcode Command Line Tools on macOS,
   Visual Studio 2022 Build Tools on Windows).
 - **Linux only:** ALSA dev files (`alsa.pc` and headers) for cpal, the
-  player's audio device layer. The system image ships `libasound.so.2` but
-  not the dev files; brew's `alsa-lib` provides them. As with GTK, the binary
+  audio device layer of the player and the stage. The system image ships
+  `libasound.so.2` but not the dev files; brew's `alsa-lib` provides them. As with GTK, the binary
   is built against brew's headers and loads the system's library (no rpath
   into brew); on Bazzite, ALSA reaches PipeWire through its ALSA plugin.
   `ldd target/debug/backstage_player | grep asound` shows `/usr/lib64`.

@@ -320,3 +320,19 @@ fn an_unplayable_song_is_reported_and_silent() {
     );
     assert!(bank.sound(SONG).unwrap().song.is_none());
 }
+
+#[test]
+fn a_sound_knows_how_long_it_rings() {
+    use backstage_audio::Bank;
+    use backstage_core::{AssetFiles, Envelope, Pitch, Sound, Synth, Voice, Wave};
+    let mut project = backstage_core::sample::bounce();
+    let envelope = Envelope { hold: Time::from_ratio(1, 2), ..Envelope::default() };
+    let synth = Synth::voice(Voice::new(Wave::Sine, Pitch::Hz(440.0), envelope));
+    let sound = Sound { pitch_variation: 12.0, ..Sound::synth("hum", synth) };
+    let id = SoundId::from_raw(1);
+    project.sounds.insert(id, sound);
+    let (bank, problems) = Bank::load(&project, &AssetFiles::new());
+    assert!(problems.is_empty());
+    let seconds = bank.sound(id).unwrap().seconds();
+    assert!((seconds - 1.0).abs() < 1e-3, "an octave lower lasts twice as long: {seconds}");
+}

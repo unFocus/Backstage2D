@@ -8,6 +8,7 @@ repository.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+backstage_audio.workspace = true
 backstage_core.workspace = true
 backstage_edit.workspace = true
 backstage_protocol.workspace = true

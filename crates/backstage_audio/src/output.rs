@@ -15,6 +15,7 @@ use crate::mixer::{Bank, Message, Mixer, RATE};
 use backstage_core::Time;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample, StreamConfig};
+use std::hash::{BuildHasher, RandomState};
 use std::sync::Arc;
 
 /// How far ahead of the device the mixer places ticks: 50 ms. Long enough
@@ -58,7 +59,9 @@ impl Output {
         let device = host.default_output_device().ok_or(OutputError::NoDevice)?;
         let (config, format) = choose_config(&device)?;
         let (producer, consumer) = rtrb::RingBuffer::new(QUEUE);
-        let mixer = Mixer::new(Arc::clone(&bank), tick, LATENCY);
+        let mut mixer = Mixer::new(Arc::clone(&bank), tick, LATENCY);
+        // Other choices of source, pitch, and volume each time.
+        mixer.seed(RandomState::new().hash_one(0));
         let adapter = Adapter::new(config.sample_rate, config.channels as usize);
         let state = Callback { mixer, queue: consumer, adapter };
         let stream = match format {

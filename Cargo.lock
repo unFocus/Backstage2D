@@ -268,6 +268,7 @@ name = "backstage_stage"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "backstage_audio",
  "backstage_core",
  "backstage_edit",
  "backstage_protocol",

@@ -29,6 +29,7 @@ use crate::recovery::{self, Candidate, Recovery};
 use crate::scenes;
 use crate::selection::{self, Deletes, SelectionSync};
 use crate::smoke::{self, FieldInput, MenuBarStep, SmokeStep, SmokeTest};
+use crate::sounds;
 use crate::stage_view::StageView;
 use crate::starter::{self, Engine};
 use crate::supervisor::{StageEvent, Supervisor};
@@ -47,7 +48,7 @@ use crate::working_copy::{self, CommitError, PutError, SaveToError, WorkingCopy}
 use crate::zoom::{self, Framing, PanAction, PanBy, PanInput, Panning, TouchPress, ZoomBy, ZoomState};
 use backstage_core::{
     AnimId, Animation, AssetFiles, AssetId, ClockId, CompId, EditorPrefs, MaterialId, NodeId, NodeKind,
-    Project, StateId, Time, TimeGrid, Vec2, ViewMode,
+    Project, SoundId, StateId, Time, TimeGrid, Vec2, ViewMode,
 };
 use backstage_edit::{self as edit, At, Combine, CompositionError, DrawMode, Entry};
 use backstage_protocol::{
@@ -2241,6 +2242,9 @@ impl App {
             Do::NewMaterial => self.on_library(LibraryOutput::NewMaterial),
             Do::RemoveMaterial(id) => self.on_library(LibraryOutput::RemoveMaterial(id)),
             Do::EditScene(id) => self.on_library(LibraryOutput::EditScene(id)),
+            Do::Listen(id) => self.on_library(LibraryOutput::Listen(id)),
+            Do::NewSound => self.on_library(LibraryOutput::NewSound),
+            Do::RemoveSound(id) => self.on_library(LibraryOutput::RemoveSound(id)),
             Do::NewScene => self.on_library(LibraryOutput::NewScene),
             Do::RemoveScene(id) => self.on_library(LibraryOutput::RemoveScene(id)),
             Do::NewAction => self.on_library(LibraryOutput::NewAction),
@@ -2277,6 +2281,19 @@ impl App {
                 self.pending_enter =
                     self.request(entry).map(|request| (request, LibraryOutput::EditScene(id)));
             }
+            LibraryOutput::NewSound if self.document.is_ready() => {
+                let id = SoundId::new();
+                let entry = sounds::add_sound(project, id);
+                self.inspected = Some(library::Item::Sound(id));
+                self.submit(entry);
+            }
+            LibraryOutput::RemoveSound(id) => {
+                if let Some(entry) = sounds::remove_sound(project, id) {
+                    self.submit(entry);
+                    self.library.emit(LibraryMsg::Removing(library::Item::Sound(id)));
+                }
+            }
+            LibraryOutput::Listen(id) => self.supervisor.send(&ToStage::Listen(Some(id))),
             LibraryOutput::RemoveScene(id) => match scenes::remove_scene(project, id) {
                 Ok(entry) => {
                     self.submit(entry);
@@ -2330,6 +2347,7 @@ impl App {
                 self.submit(entry);
             }
             LibraryOutput::NewMaterial
+            | LibraryOutput::NewSound
             | LibraryOutput::NewScene
             | LibraryOutput::NewAction
             | LibraryOutput::NewClock => {}
@@ -2954,6 +2972,9 @@ impl App {
         if let PropertiesOutput::Hold(at) = out {
             return self.hold(at);
         }
+        if let PropertiesOutput::Listen(sound) = out {
+            return self.supervisor.send(&ToStage::Listen(sound));
+        }
         let Some(copy) = self.document.copy() else { return };
         let project = copy.document().project();
         let comp = self.path.last().copied().unwrap_or(project.home());
@@ -2975,7 +2996,9 @@ impl App {
             PropertiesOutput::Hold(_) => unreachable!("handled above: it's no edit"),
             PropertiesOutput::Rename { node, name } => properties::rename(project, comp, node, &name),
             PropertiesOutput::EditSettings(field) => properties::settings_edit(project, field),
-            PropertiesOutput::EditGrid(_) => unreachable!("handled above: prefs aren't entries"),
+            PropertiesOutput::EditGrid(_) | PropertiesOutput::Listen(_) => {
+                unreachable!("handled above: they aren't entries")
+            }
             PropertiesOutput::EditPublish { title, output } => {
                 properties::publish_edit(project, title.as_deref(), output.as_deref())
             }
@@ -2991,6 +3014,10 @@ impl App {
             PropertiesOutput::NewMaterialFor { node } => {
                 properties::assign_new_material(project, comp, node, MaterialId::new())
             }
+            PropertiesOutput::EditSound { id, field } => match sounds::sound_edit(project, id, field) {
+                Ok(entry) => entry,
+                Err(why) => return self.say_field(why),
+            },
             PropertiesOutput::EditScene { id, edit } => match scenes::scene_edit(project, id, edit) {
                 Ok(entry) => entry,
                 Err(why) => return self.say_field(why),
@@ -5799,7 +5826,7 @@ fn open_copy(dir: &Path) -> anyhow::Result<WorkingCopy> {
 }
 
 /// What game code finds by name that `command` renames, and to what: a scene,
-/// an input action, or a clock. `project` is from before it.
+/// an input action, a sound, or a clock. `project` is from before it.
 fn renamed(project: &Project, command: &edit::Command) -> Option<(String, String)> {
     use edit::Command;
     let (name, to) = match command {
@@ -5807,6 +5834,7 @@ fn renamed(project: &Project, command: &edit::Command) -> Option<(String, String
         Command::Batch(commands) => return commands.iter().find_map(|c| renamed(project, c)),
         Command::RenameAction { name, to } => (name, to),
         Command::SetScene { id, scene: Some(scene) } => (&project.director.states.get(id)?.name, &scene.name),
+        Command::SetSound { id, sound: Some(sound) } => (&project.sounds.get(id)?.name, &sound.name),
         Command::SetClock { id, clock: Some(clock) } => (&project.clocks.get(id)?.name, &clock.name),
         _ => return None,
     };

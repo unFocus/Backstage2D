@@ -64,7 +64,7 @@ pub fn pick(p: &Project, seed: &Seed) -> Command {
     };
     let children = c.nodes[&other].children.len();
     let assets: Vec<_> = p.assets.keys().copied().collect();
-    match which % 29 {
+    match which % 30 {
         0 => SetRest { comp, node, rest: Props::at(x, -x) },
         1 => SetKey { comp, anim, node, property, key: Key::new(at, value, Ease::Linear) },
         2 => {
@@ -245,6 +245,18 @@ pub fn pick(p: &Project, seed: &Seed) -> Command {
                 Transition { from, to: state(n[1].wrapping_add(i)), on }
             };
             SetTransitions((0..n[3] % 4).map(one).collect())
+        }
+        28 => {
+            use backstage_core::{Envelope, Pitch, Sound, SoundId, Synth, Voice, Wave};
+            // Few names and IDs, and some that don't last or are too quiet.
+            let envelope = Envelope { decay: Time::from_ratio((n[2] % 5) as i64, 10), ..Envelope::default() };
+            let voice = Voice { volume: x + 90.0, ..Voice::new(Wave::Noise, Pitch::Hz(440.0), envelope) };
+            let sound = Sound {
+                clock: p.clocks.keys().next().copied().filter(|_| n[1] % 2 == 1),
+                ..Sound::synth(format!("snd{}", n[1] % 6), Synth::voice(voice))
+            };
+            let id = SoundId::from_raw(0x0050_0000 + n[0] as u64 % 4);
+            SetSound { id, sound: (n[3] % 3 != 0).then(|| Box::new(sound)) }
         }
         _ => SetAnimationTiming {
             comp,

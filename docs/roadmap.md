@@ -630,7 +630,7 @@ install Rust to run game code. In order, each planned on its own:
   out of what `games/starter/guide.md` says the editor can't make yet.
   - [x] Input actions and clocks (EP-39, EP-40)
   - [x] New scenes, the start scene, and transitions (EP-41)
-  - [ ] Synth sound effects
+  - [x] Synth sound effects (EP-42)
   - [ ] Songs
 - [ ] **Level layouts:** a grid painter that places and names instances,
   brought forward from 0.7.0's tile painter for the brick breaker's levels. Game
@@ -811,6 +811,21 @@ planned the day before is dropped, and the Mac build comes with 0.1.0).
   samples pages.
 
 #### Loose ends
+- **A quick second edit to a scene's transitions can miss** (noted
+  2026-12-30, from the review of #119; `place` in `scenes.rs` in
+  `backstage_tools`): transitions have no IDs, so an edit made before the
+  stage has answered the last one finds its transition by what it was. After
+  a reorder, removing one of two identical transitions can take the other
+  one, and an edit just after "From any scene" is switched is dropped. Done:
+  each edit reaches its own transition, by an ID (a format change) or by
+  following the edits still waiting.
+- **A sound's sources can't be added or removed in the editor** (noted
+  2026-12-30; `sounds.rs` in `backstage_tools`): a sound can pick one of
+  several at random each time, but only the first synth is edited. Done:
+  sources are listed, added, and removed, and each synth among them is edited.
+- **Listen hasn't been tried on Windows or macOS** (noted 2026-12-30;
+  `listen.rs` in `backstage_stage`): on Linux it opens the default device from
+  a thread of its own. Done: a sound is heard from the editor on both.
 - **Pressing a key for an action hasn't been tried on Windows or macOS**
   (noted 2026-12-30; `pressed_key` in `backstage_tools/src/actions.rs`):
   the tables of GTK's key numbers there come from the systems' own lists.

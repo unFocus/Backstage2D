@@ -5,9 +5,9 @@
 //! imported SVG is a composition here and a source file there.
 //! Double-click (or Enter on) a composition to edit it; the one being
 //! edited is highlighted. Drag one onto the stage to place it there. F2
-//! renames one. Click a material, scene, action, or clock to show it in
+//! renames one. Click a material, sound, scene, action, or clock to show it in
 //! Properties. + adds any of these. Delete removes an unused one, or an unused
-//! bitmap or font. Bitmaps, fonts, and sounds can't be opened yet. Last come the project's code files,
+//! bitmap or font. Bitmaps and fonts can't be opened yet. Double-clicking a sound plays it. Last come the project's code files,
 //! which open in the user's code editor.
 
 use crate::actions;
@@ -73,12 +73,13 @@ pub enum Item {
 impl Item {
     /// Whether Properties shows it while it's picked here.
     pub fn is_inspected(&self) -> bool {
-        matches!(self, Item::Material(_) | Item::Scene(_) | Item::Action(_) | Item::Clock(_))
+        matches!(self, Item::Material(_) | Item::Sound(_) | Item::Scene(_) | Item::Action(_) | Item::Clock(_))
     }
 
     fn is_in(&self, project: &Project) -> bool {
         match self {
             Item::Material(id) => project.materials.contains_key(id),
+            Item::Sound(id) => project.sounds.contains_key(id),
             Item::Scene(id) => project.director.states.contains_key(id),
             Item::Action(name) => project.actions.contains_key(name),
             Item::Clock(id) => project.clocks.contains_key(id),
@@ -150,7 +151,7 @@ fn file_name(project: &Project, asset: AssetId) -> Option<String> {
 
 /// What a sound is made of: "from zap.wav", "Synth", "Song", or how many
 /// variations it picks from.
-fn sound_detail(project: &Project, sources: &[SoundSource]) -> String {
+pub(crate) fn sound_detail(project: &Project, sources: &[SoundSource]) -> String {
     match sources {
         [] => "Silent".to_owned(),
         [SoundSource::File(a)] => {
@@ -360,6 +361,10 @@ pub enum LibraryOutput {
     /// Edit the composition this scene shows, with the scene in Properties.
     EditScene(StateId),
     NewScene,
+    NewSound,
+    RemoveSound(SoundId),
+    /// Play it.
+    Listen(SoundId),
     RemoveScene(StateId),
     NewAction,
     RemoveAction(String),
@@ -417,7 +422,7 @@ impl SimpleComponent for Library {
         heading.add_css_class("backstage-panel-title");
         let add = gtk::Button::from_icon_name("list-add-symbolic");
         add.add_css_class("flat");
-        add.set_tooltip_text(Some("New composition, material, scene, action, or clock"));
+        add.set_tooltip_text(Some("New composition, material, sound, scene, action, or clock"));
         let s = sender.clone();
         add.connect_clicked(move |b| {
             let below = context_menu::in_window(b, 0.0, b.height().into());
@@ -540,6 +545,7 @@ impl SimpleComponent for Library {
             LibraryMsg::DoubleClicked(i) => {
                 let _ = match self.model.rows.get(i).map(|r| &r.item) {
                     Some(Item::Code(file)) => sender.output(LibraryOutput::OpenCode(*file)),
+                    Some(Item::Sound(sound)) => sender.output(LibraryOutput::Listen(*sound)),
                     Some(Item::Scene(scene)) => sender.output(LibraryOutput::EditScene(*scene)),
                     _ => Ok(()),
                 };
@@ -566,7 +572,8 @@ impl SimpleComponent for Library {
                     Some(Item::Scene(id)) => sender.output(LibraryOutput::RemoveScene(id)),
                     Some(Item::Action(name)) => sender.output(LibraryOutput::RemoveAction(name)),
                     Some(Item::Clock(id)) => sender.output(LibraryOutput::RemoveClock(id)),
-                    Some(Item::Sound(_) | Item::Code(_)) | None => Ok(()),
+                    Some(Item::Sound(id)) => sender.output(LibraryOutput::RemoveSound(id)),
+                    Some(Item::Code(_)) | None => Ok(()),
                 };
             }
             LibraryMsg::Removing(item) => {
@@ -661,7 +668,8 @@ impl SimpleComponent for Library {
                         "{}\nDelete removes it if nothing uses it",
                         row.name
                     ))),
-                    Item::Sound(_) => {}
+                    Item::Sound(_) => line
+                        .set_tooltip_text(Some("Click to edit in Properties, double-click to listen to it")),
                 }
                 w.list.append(&line);
             }

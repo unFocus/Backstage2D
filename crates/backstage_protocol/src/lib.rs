@@ -30,7 +30,7 @@ pub use host::DocumentHost;
 pub use link::{TOKEN_ENV, Token};
 
 use backstage_core::{
-    AnimId, AssetFiles, AssetId, CompId, EditorPrefs, LoadError, NodeId, Project, SaveError, Time,
+    AnimId, AssetFiles, AssetId, CompId, EditorPrefs, LoadError, NodeId, Project, SaveError, SoundId, Time,
 };
 use backstage_edit::{DrawMode, DrawPaint, Entry, Figure};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -38,7 +38,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
 /// Bumped on any incompatible change to the messages below.
-pub const PROTOCOL_VERSION: u32 = 30;
+pub const PROTOCOL_VERSION: u32 = 31;
 
 /// Upper bound on a single control message, to reject garbage early. Big
 /// enough for a project snapshot.
@@ -198,6 +198,9 @@ pub enum ToStage {
     /// selection), then answers `Menu`. Ignored during a press or while a
     /// path is being drawn.
     Menu(PointerAt),
+    /// Plays this sound once, in place of one still playing, or stops that
+    /// (`None`). Answered with a `Notice` if it can't be heard.
+    Listen(Option<SoundId>),
 }
 
 /// What of the stage the stage section shows.
@@ -674,6 +677,7 @@ mod tests {
             proptest::sample::select(Tool::ALL.to_vec()).prop_map(ToStage::Tool),
             (-1e6f32..1e6, -1e6f32..1e6).prop_map(|(x, y)| ToStage::DoubleClick(PointerAt::new(x, y))),
             (-1e6f32..1e6, -1e6f32..1e6).prop_map(|(x, y)| ToStage::Menu(PointerAt::new(x, y))),
+            proptest::option::of(any::<u64>()).prop_map(|id| ToStage::Listen(id.map(SoundId::from_raw))),
             // Colours travel as files keep them: 8 bits a channel.
             (any::<([u8; 4], bool)>(), any::<[u8; 4]>(), any::<bool>(), 0.0f32..1e3).prop_map(
                 |((fill, filled), stroke, outlined, width)| {
@@ -990,6 +994,8 @@ mod tests {
             ToStage::DrawMode(DrawMode::Separate),
             ToStage::Sync(9),
             ToStage::Menu(PointerAt::new(12.0, 34.5)),
+            ToStage::Listen(Some(SoundId::from_raw(7))),
+            ToStage::Listen(None),
         ] {
             out += &format!("{msg:?} => {}\n", hex(&msg));
         }
