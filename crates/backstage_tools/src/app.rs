@@ -362,15 +362,21 @@ pub struct App {
     /// What was asked for since then that acts on the document or the
     /// selection (`waits`). It waits for them: two quick presses of
     /// Duplicate make a copy of the copy.
-    waiting: VecDeque<AppMsg>,
+    waiting: VecDeque<Waiting>,
     /// `update` is running what waited, not something new.
     replaying: bool,
     /// Saving, closing, playing, and publishing (`commits_first`), asked for
-    /// while the stage had yet to answer an edit. A stage that's gone never
-    /// will, so then they go on without it.
+    /// while the stage had yet to answer an edit.
     settled: VecDeque<AppMsg>,
     /// `update` is running one of those: what was being typed is committed.
     settling: bool,
+    /// What arrives now is from the field that one of those had commit.
+    committing: bool,
+    /// The edits that field made, until the stage has answered. One that
+    /// starts again gets them again.
+    typed: Vec<Entry>,
+    /// There's no stage that takes edits, and none on its way.
+    stage_over: bool,
     /// The last thing asked for was a right-click menu: it may open.
     menu_wanted: bool,
     menu: Option<context_menu::Shown>,
@@ -1082,6 +1088,9 @@ impl SimpleComponent for App {
             replaying: false,
             settled: VecDeque::new(),
             settling: false,
+            committing: false,
+            typed: Vec::new(),
+            stage_over: false,
             menu_wanted: false,
             menu: None,
             library: Library::builder().launch(()).forward(sender.input_sender(), AppMsg::Library),
@@ -1243,7 +1252,7 @@ impl SimpleComponent for App {
             self.note_menu(&msg);
         }
         if self.syncing && waits(&msg, self.stage_held || self.keys_held) {
-            self.waiting.push_back(msg);
+            self.waiting.push_back(Waiting { msg, typed: self.committing });
             return;
         }
         if !self.settling && commits_first(&msg) {
@@ -1416,7 +1425,10 @@ impl SimpleComponent for App {
                 let path = path::go_to(&self.path, depth);
                 self.edit_path(path);
             }
-            AppMsg::Settled(msg) => self.settled.push_back(*msg),
+            AppMsg::Settled(msg) => {
+                self.committing = false;
+                self.settled.push_back(*msg);
+            }
             AppMsg::New => self.check_unsaved(Then::New, &sender),
             AppMsg::Open => self.check_unsaved(Then::Open, &sender),
             AppMsg::OpenSample => self.check_unsaved(Then::Sample, &sender),
@@ -2131,14 +2143,14 @@ impl App {
         }
         // A press goes straight to the stage, so it would be picked first.
         if matches!(msg, AppMsg::Press(PointerEvent::Down(_), _)) {
-            self.waiting.retain(|m| !matches!(m, AppMsg::RightClick(_)));
+            self.waiting.retain(|w| !matches!(w.msg, AppMsg::RightClick(_)));
         }
     }
 
     /// Whether a menu may open now: nothing was asked for since, and it's not
     /// an earlier right-click's.
     fn menu_allowed(&self) -> bool {
-        self.menu_wanted && !self.waiting.iter().any(|m| asks_for_menu(m) == Some(true))
+        self.menu_wanted && !self.waiting.iter().any(|w| asks_for_menu(&w.msg) == Some(true))
     }
 
     /// What a right-click menu is for, with a project open.
@@ -2693,10 +2705,15 @@ impl App {
     /// Commits the field being typed in, then asks for `msg` again. The edit
     /// gets here through its panel's messages and then this one's, which all
     /// run before anything idle does.
-    fn commit_field_first(&self, msg: AppMsg, sender: &ComponentSender<Self>) {
-        properties::commit_focused(&self.window);
+    fn commit_field_first(&mut self, msg: AppMsg, sender: &ComponentSender<Self>) {
+        self.committing = true;
+        let field = properties::commit_focused(&self.window).filter(|_| !leaves(&msg));
         let (sender, mut msg) = (sender.clone(), Some(msg));
         glib::idle_add_local_full(glib::Priority::HIGH_IDLE, move || {
+            // Typing goes on where it was.
+            if let Some(field) = &field {
+                field.resume();
+            }
             if let Some(msg) = msg.take() {
                 sender.input(AppMsg::Settled(Box::new(msg)));
             }
@@ -2704,23 +2721,70 @@ impl App {
         });
     }
 
-    /// Runs what waited for the stage to answer every edit, once it has.
+    /// Runs what waited for the stage to answer every edit, once it has. If
+    /// no stage will, what was typed is lost: a save goes on without it, and
+    /// leaving the document is left for the user to ask again.
     fn run_settled(&mut self, sender: &ComponentSender<Self>) {
+        let mut lost = false;
+        if self.stage_over && !self.settled.is_empty() {
+            lost = !self.typed.is_empty() || !self.waiting.is_empty();
+            self.typed.clear();
+            self.waiting.clear();
+        }
         while !self.syncing
             && self.waiting.is_empty()
+            && self.typed.is_empty()
             && let Some(msg) = self.settled.pop_front()
         {
+            if lost && leaves(&msg) {
+                self.alert(
+                    "The last change couldn't be made",
+                    "What was being typed needs the stage, which has stopped. Use Restart Stage and type it \
+                     again, or close again to go on without it.",
+                );
+                continue;
+            }
             self.settling = true;
             SimpleComponent::update(self, msg, sender.clone());
             self.settling = false;
+            if lost {
+                self.status = "Went on without what was being typed: the stage has stopped".into();
+            }
         }
     }
 
-    /// Nothing sent so far will be answered: the stage or the document it
-    /// was for is gone.
+    /// Runs what waited for the stage, up to the next edit it's sent.
+    fn run_waiting(&mut self, sender: &ComponentSender<Self>) {
+        while !self.syncing
+            && let Some(Waiting { msg, typed }) = self.waiting.pop_front()
+        {
+            self.replaying = true;
+            let committing = std::mem::replace(&mut self.committing, typed);
+            SimpleComponent::update(self, msg, sender.clone());
+            self.committing = committing;
+            self.replaying = false;
+        }
+        if !self.syncing {
+            self.typed.clear();
+        }
+    }
+
+    /// Gives a stage that has just loaded the document what was typed while
+    /// there was none, or was sent to one that stopped before it answered.
+    fn send_typed(&mut self, sender: &ComponentSender<Self>) {
+        let committing = std::mem::replace(&mut self.committing, true);
+        for entry in std::mem::take(&mut self.typed) {
+            self.submit(entry);
+        }
+        self.committing = committing;
+        self.run_waiting(sender);
+    }
+
+    /// Nothing sent so far will be answered: the stage it was for is gone.
+    /// What was typed just before a save is kept for the next one.
     fn forget_requests(&mut self) {
         self.syncing = false;
-        self.waiting.clear();
+        self.waiting.retain(|w| w.typed);
         self.pending_select = None;
         self.pending_words = None;
         self.pending_keys = None;
@@ -2728,6 +2792,12 @@ impl App {
         self.pending_enter = None;
         // Moved keys would otherwise stay where they were let go.
         self.timeline.emit(TimelineMsg::CancelDrag);
+    }
+
+    /// What was typed was for a document that's gone.
+    fn forget_typed(&mut self) {
+        self.typed.clear();
+        self.waiting.clear();
     }
 
     /// Carves the selected lines into the filled shape selected with them,
@@ -3049,6 +3119,8 @@ impl App {
         self.playhead = Playhead::new(pick_animation(project, project.home(), None));
         self.path = vec![project.home()];
         let handover = self.document.replace(copy, discard);
+        self.forget_typed();
+        self.stage_over = false;
         // A font's file may have changed on disk since.
         self.font_weights.borrow_mut().clear();
         self.forget_requests();
@@ -3088,6 +3160,7 @@ impl App {
         self.close_build_report();
         // With no copy, its last events are ignored: its exit won't restart it.
         self.supervisor.stop();
+        self.forget_typed();
         self.forget_requests();
         self.clipboard.clear();
         self.stage_held = false;
@@ -3767,6 +3840,10 @@ impl App {
 
     /// `submit`, giving the request's number if it was sent.
     fn request(&mut self, entry: Entry) -> Option<u64> {
+        // Asking to save twice while there's no stage is still one edit.
+        if self.committing && !self.typed.contains(&entry) {
+            self.typed.push(entry.clone());
+        }
         let (request, message) = self.document.submit(entry)?;
         self.send_edit(&message);
         Some(request)
@@ -3976,13 +4053,18 @@ impl App {
                 });
             }
             Some(SmokeStep::Field(input)) => {
+                if input == FieldInput::Down {
+                    self.supervisor.kill();
+                }
                 if let Err(why) = self.smoke_field(input) {
                     return self.run_smoke_step(Some(SmokeStep::Fail(why)), sender);
                 }
                 // Long enough for the stage to commit, and for an edit that
                 // shouldn't have been sent to arrive too.
+                // A stage that was stopped has to start again first.
+                let wait = if input == FieldInput::Down { 5000 } else { 500 };
                 let s = sender.clone();
-                glib::timeout_add_local_once(Duration::from_millis(500), move || {
+                glib::timeout_add_local_once(Duration::from_millis(wait), move || {
                     s.input(AppMsg::SmokeCheckField(input))
                 });
             }
@@ -4101,7 +4183,7 @@ impl App {
     fn smoke_field(&mut self, input: FieldInput) -> Result<(), String> {
         let panel = self.properties.widget();
         let field: gtk::Widget = match input {
-            FieldInput::Title | FieldInput::Save => {
+            FieldInput::Title | FieldInput::Save | FieldInput::Down => {
                 shown_inside::<gtk::Entry>(panel.upcast_ref()).map(|w| w.upcast())
             }
             _ => shown_inside::<gtk::SpinButton>(panel.upcast_ref()).map(|w| w.upcast()),
@@ -4135,7 +4217,7 @@ impl App {
             }
             driver.send("key ctrl up")?;
         }
-        if input == FieldInput::Save {
+        if matches!(input, FieldInput::Save | FieldInput::Down) {
             for command in ["key ctrl down", "key s down", "key s up", "key ctrl up"] {
                 driver.send(command)?;
             }
@@ -4254,7 +4336,7 @@ impl App {
                 project.settings.stage_width.to_string()
             }
             FieldInput::Title => project.publish.title.clone(),
-            FieldInput::Save => {
+            FieldInput::Save | FieldInput::Down => {
                 let dir = self.document.copy().and_then(|c| c.path()).ok_or("the project has no folder")?;
                 backstage_core::load(dir).map_err(|e| e.to_string())?.publish.title
             }
@@ -4268,11 +4350,16 @@ impl App {
         if input == FieldInput::FocusedWheel {
             return Ok(()); // The field keeps the focus.
         }
+        if matches!(input, FieldInput::Save | FieldInput::Down) {
+            let field = focused_text(&self.window).ok_or(format!("{input:?}: the field lost the focus"))?;
+            let end = input.text().len() as i32;
+            if input == FieldInput::Save && (field.position(), field.selection_bounds()) != (end, None) {
+                return Err(format!("{input:?}: the cursor moved to {}", field.position()));
+            }
+            return Ok(());
+        }
         if !self.stage_view.has_focus() {
             return Err(format!("{input:?}: the field kept the focus"));
-        }
-        if input == FieldInput::Save {
-            return Ok(()); // No key was pressed after.
         }
         let key = crate::tools::info(self.tools.tool()).key;
         if !key.eq_ignore_ascii_case(input.tool_key()) {
@@ -4501,6 +4588,7 @@ impl App {
 
     fn start_stage(&mut self, sender: &ComponentSender<Self>, manual: bool) {
         self.document.stage_gone();
+        self.stage_over = false;
         self.forget_requests();
         self.points = PointsState::default();
         self.set_pen(PenState::default());
@@ -4512,6 +4600,7 @@ impl App {
         self.document.started(self.supervisor.session());
         if let Err(e) = result {
             self.document.stage_gone();
+            self.stage_over = true;
             self.status = "Stage failed to start".into();
             self.banner = Some(format!("Could not start stage: {e}"));
         }
@@ -4566,13 +4655,7 @@ impl App {
             StageEvent::Notice(text) => self.status = text,
             StageEvent::Synced(id) if self.syncing && id == self.sync => {
                 self.syncing = false;
-                while !self.syncing
-                    && let Some(msg) = self.waiting.pop_front()
-                {
-                    self.replaying = true;
-                    SimpleComponent::update(self, msg, sender.clone());
-                    self.replaying = false;
-                }
+                self.run_waiting(sender);
             }
             StageEvent::Synced(_) => {} // more was sent since
             StageEvent::Log(line) => eprintln!("stage: {line}"),
@@ -4584,6 +4667,9 @@ impl App {
                     // editor's copy stays the reference.
                     eprintln!("stage document differs from the editor's: {e}");
                     self.banner = Some(format!("The stage's document differs from the editor's.\n{e}"));
+                    self.stage_over = true;
+                } else {
+                    self.send_typed(sender);
                 }
                 let Some(copy) = self.document.copy() else { return };
                 let loaded = smoke::Loaded {
@@ -4730,6 +4816,7 @@ impl App {
                 self.supervisor.reap();
                 self.stage_view.clear_frame();
                 if self.health.exited(Instant::now()) == AfterExit::GiveUp {
+                    self.stage_over = true;
                     self.status = "Stage stopped".into();
                     self.banner =
                         Some(format!("Stage keeps crashing:\n{reason}\nUse Restart Stage to retry."));
@@ -4977,6 +5064,13 @@ fn waits(msg: &AppMsg, held: bool) -> bool {
     }
 }
 
+/// A message that waits for the stage, and whether it's from a field that
+/// was left for a save or the like (`App::committing`).
+struct Waiting {
+    msg: AppMsg,
+    typed: bool,
+}
+
 /// Whether `msg` saves, plays, publishes, or leaves the document, and so
 /// needs what's still being typed in a field to be in it.
 fn commits_first(msg: &AppMsg) -> bool {
@@ -4994,6 +5088,11 @@ fn commits_first(msg: &AppMsg) -> bool {
             | AppMsg::Publish
             | AppMsg::PublishWeb
     )
+}
+
+/// Whether `msg`, one that `commits_first`, leaves the document.
+fn leaves(msg: &AppMsg) -> bool {
+    matches!(msg, AppMsg::New | AppMsg::Open | AppMsg::OpenSample | AppMsg::Close | AppMsg::CloseRequested)
 }
 
 /// Whether `msg` asks for a right-click menu, or for something else that a
@@ -5682,8 +5781,8 @@ mod tests {
     use super::{
         AppMsg, Arrange, At, COMBINE_ITEMS, Do, LayersOutput, PointerAt, PointerEvent, PropertiesOutput,
         TimelineOutput, asks_for_menu, cant_place, commits_first, cursor_name, file_menu, file_menu_sections,
-        frame_rate, menubar, point_in, primary_accel, primary_accel_for, primary_shortcut_for, top_menubar,
-        uses_native_menubar, view_status, waits,
+        frame_rate, leaves, menubar, point_in, primary_accel, primary_accel_for, primary_shortcut_for,
+        top_menubar, uses_native_menubar, view_status, waits,
     };
     use backstage_core::{EditorPrefs, Vec2, ViewMode};
     use backstage_protocol::CursorKind;
@@ -5797,6 +5896,7 @@ mod tests {
             assert!(!waits(&msg, false), "{msg:?}");
         }
         assert!(!commits_first(&AppMsg::Undo), "it's the field's own, there");
+        assert!(leaves(&AppMsg::CloseRequested) && !leaves(&AppMsg::Save));
     }
 
     #[test]

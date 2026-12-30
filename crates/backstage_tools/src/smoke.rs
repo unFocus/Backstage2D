@@ -42,8 +42,10 @@
 //!
 //! - `BACKSTAGE_SMOKE=fields` (only under `backstage_uidriver`) checks the
 //!   keys and wheel of Properties' fields: the wheel over a number scrolls
-//!   the panel and edits nothing until the field has the focus, and Enter or Escape commits a field once
-//!   and gives the stage the keys back. Saving commits the one being typed in.
+//!   the panel and edits nothing until the field has the focus, and Enter or
+//!   Escape commits a field once and gives the stage the keys back. Saving
+//!   commits the one being typed in and leaves the cursor there, also when
+//!   the stage has just stopped.
 //! - `BACKSTAGE_SMOKE=menubar` (only under `backstage_uidriver`, with the top
 //!   menu bar shown) checks that after F10, arrow keys and Enter drive the
 //!   menu bar instead of nudging or playing, Escape returns focus to the
@@ -140,6 +142,8 @@ pub enum FieldInput {
     Title,
     /// The game's title, not left: Ctrl+S saves it all the same.
     Save,
+    /// The same with the stage just stopped: the save waits for the next one.
+    Down,
 }
 
 impl FieldInput {
@@ -150,7 +154,8 @@ impl FieldInput {
             Self::Enter => Some(Self::Escape),
             Self::Escape => Some(Self::Title),
             Self::Title => Some(Self::Save),
-            Self::Save => None,
+            Self::Save => Some(Self::Down),
+            Self::Down => None,
         }
     }
 
@@ -164,6 +169,7 @@ impl FieldInput {
             Self::Escape => "700",
             Self::Title => "fields",
             Self::Save => "saved",
+            Self::Down => "down",
         }
     }
 
@@ -172,7 +178,7 @@ impl FieldInput {
         match self {
             Self::Wheel | Self::FocusedWheel | Self::Escape => "v",
             Self::Enter => "a",
-            Self::Title | Self::Save => "l",
+            Self::Title | Self::Save | Self::Down => "l",
         }
     }
 
@@ -185,6 +191,7 @@ impl FieldInput {
             Self::Escape => 3,
             Self::Title => 4,
             Self::Save => 5,
+            Self::Down => 6,
         }
     }
 }
@@ -887,7 +894,7 @@ impl SmokeTest {
                 self.phase = Phase::AwaitUndo;
                 Some(SmokeStep::Undo)
             }
-            (Phase::AwaitReportGone | Phase::AwaitField(FieldInput::Save), true) => None,
+            (Phase::AwaitReportGone | Phase::AwaitField(FieldInput::Save | FieldInput::Down), true) => None,
             (phase, ok) => Some(SmokeStep::Fail(format!("unexpected save (ok: {ok}) in phase {phase:?}"))),
         }
     }
@@ -1215,6 +1222,9 @@ mod tests {
         assert_eq!(smoke.field_checked(Ok(())), Some(SmokeStep::Field(FieldInput::Title)));
         assert_eq!(smoke.field_checked(Ok(())), Some(SmokeStep::Field(FieldInput::Save)));
         assert_eq!(smoke.saved(true), None, "the check reads the file");
+        assert_eq!(smoke.field_checked(Ok(())), Some(SmokeStep::Field(FieldInput::Down)));
+        assert_eq!(smoke.loaded(2, ok(5)), None, "the next stage gets what was typed");
+        assert_eq!(smoke.saved(true), None);
         assert_eq!(smoke.field_checked(Ok(())), Some(SmokeStep::Pass));
 
         let mut smoke = SmokeTest::fields();

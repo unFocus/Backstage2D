@@ -2315,11 +2315,35 @@ pub(crate) fn commit_typing(widget: &impl IsA<gtk::Widget>) {
     }
 }
 
-/// Commits the field being typed in, wherever in `window` it is.
-pub(crate) fn commit_focused(window: &impl IsA<gtk::Root>) {
-    if let Some(focus) = window.as_ref().focus().filter(|focus| focus.is::<gtk::Text>()) {
-        leave_field(&focus);
+/// A field that was left only to commit it, and where its cursor was.
+pub(crate) struct LeftField {
+    text: gtk::Text,
+    selected: Option<(i32, i32)>,
+    cursor: i32,
+}
+
+impl LeftField {
+    /// Goes on typing there, if it's still shown: a row's name isn't, once
+    /// it's committed.
+    pub(crate) fn resume(&self) {
+        if !self.text.is_mapped() {
+            return;
+        }
+        self.text.grab_focus_without_selecting();
+        match self.selected {
+            Some((from, to)) => self.text.select_region(from, to),
+            None => self.text.set_position(self.cursor),
+        }
     }
+}
+
+/// Commits the field being typed in, wherever in `window` it is, by leaving
+/// it.
+pub(crate) fn commit_focused(window: &impl IsA<gtk::Root>) -> Option<LeftField> {
+    let text = window.as_ref().focus()?.downcast::<gtk::Text>().ok()?;
+    let (selected, cursor) = (text.selection_bounds(), text.position());
+    leave_field(&text);
+    Some(LeftField { text, selected, cursor })
 }
 
 /// Decimals a colour's strength shows.
