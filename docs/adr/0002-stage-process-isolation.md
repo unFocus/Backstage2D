@@ -439,8 +439,9 @@ editor's copy out of the ring, and "paint" is GTK's frame.
   but AMD's RADV and lavapipe is tested. It's a loose end in the roadmap.
 
 ### Option C on Windows: measured and started (2026-12-30)
-Kevin approved the plan below. Both halves are built, but it's off unless
-`BACKSTAGE_FRAMES=shared` asks for it, until Kevin has tried it.
+Kevin approved the plan below. Both halves are built, and it's on by default
+where GTK draws with Vulkan, since Kevin tried it on the Yoga and saw a steady 60
+frames a second. `BACKSTAGE_FRAMES=copied` turns it off.
 
 **What it can save.** Screen updates a second on the Yoga (Windows 11, 4K at
 200%, plugged in, release builds), counted with Desktop Duplication, two runs
@@ -458,12 +459,12 @@ stage is a separate process:
 - **Sharing wins only with everything on the fast GPU,** and then by about twice
   maximized. "One GPU is slower here than two", above, holds only while frames
   are copied.
-- **The real editor gains less, so far.** Maximized, playing `bounce`, with a
-  busy browser beside it: 32 to 37 screen updates a second shared, against 26 to
-  28 for most runs copied (one reached 39). The brick breaker showed no gain in
-  its one run. The stand-in itself reached only 37 and 38 then, not 55, so
-  measure again on a quiet computer. Drawing the timeline costs part of the rest
-  (a loose end in the roadmap).
+- **The real editor** gained as much in the one run where the computer was
+  quiet: 53 screen updates a second shared, against 31 copied, maximized and
+  playing `bounce`. With a busy browser beside it, it was 32 to 37 against 26 to
+  28 for most runs copied (one reached 39), the brick breaker didn't gain in its
+  one run, and the stand-in itself reached only 37 and 38. Drawing the timeline
+  costs some of it (a loose end in the roadmap).
 - **Not measured:** battery use, which GTK on the GeForce may raise.
 
 The throwaway is `scratch/d3d12` in commit a207520.

@@ -51,10 +51,10 @@ samples, and replays (`BACKSTAGE_BLESS=1`; look first).
   DX12 WARP on Windows); macOS ignores it because Metal has no software
   adapter. `BACKSTAGE_AUDIO=off`
   keeps the player silent; `scripts/check.sh` and the smoke tests set it.
-- On Linux the editor shows the stage's textures without copying them (ADR
-  0002), except when GTK draws with Cairo; on Windows only with
-  `BACKSTAGE_FRAMES=shared`, for now. `copied` forces the other way. The log
-  says which it does.
+- On Linux and Windows the editor shows the stage's textures without copying
+  them (ADR 0002), except when GTK draws with Cairo (on Windows, with anything
+  but Vulkan). `BACKSTAGE_FRAMES=copied` forces copying. The log says which it
+  does.
 - **Editor behaviour and keys** (File menu, shortcuts, clicking on the
   stage, the player's keys): `docs/dev-setup.md`. Panels:
   `docs/specs/editor-panels.md`. The stage protocol (`Transport`,

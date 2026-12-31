@@ -631,13 +631,12 @@ measurements: ADR 0002, "Option C on Linux".
     `BACKSTAGE_FRAMES=copied` forces the ring.
   - [ ] Frames at the screen's refresh rate while playing, not 60 a second
     (`FRAME_INTERVAL` in `backstage_stage`): 120 Hz and up.
-- [ ] **Windows** (Direct3D 12). Why, how, and the measurements: ADR 0002,
+- [x] **Windows** (Direct3D 12). Why, how, and the measurements: ADR 0002,
   "Option C on Windows: measured and started".
   - [x] The stage's side: it draws with Direct3D 12, and can share.
   - [x] The editor's side: GTK on the stage's GPU, and showing the textures.
-    Only with `BACKSTAGE_FRAMES=shared`.
-  - [ ] On by default, once Kevin has tried it, and it's been measured on the
-    Yoga with nothing else running.
+  - [x] On by default where GTK draws with Vulkan. `BACKSTAGE_FRAMES=copied`
+    forces the ring.
 - [ ] **macOS** (IOSurface), planned on its own. Last, because an M5 Max copies
   a 4K frame in about 0.6 ms, but it's in: not every Mac is an M5 Max.
 

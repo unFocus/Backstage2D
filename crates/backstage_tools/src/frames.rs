@@ -49,7 +49,7 @@ pub fn offer(display: &gdk::Display) -> Option<ToStage> {
 /// fast one, as sharing needs. `Some(None)` where GTK does already, or can't.
 pub fn gtk_driver() -> Option<Option<&'static str>> {
     #[cfg(windows)]
-    if Wanted::from_env() == Wanted::Shared {
+    if Wanted::from_env() != Wanted::Copied {
         return Some(backstage_show::fast_gpu_driver());
     }
     None
@@ -112,12 +112,8 @@ fn shareable(display: &gdk::Display, _wanted: Wanted) -> Option<ToStage> {
     Some(ToStage::ShareFrames { modifiers })
 }
 
-/// Only when asked to, until it's been tried more (ADR 0002).
 #[cfg(windows)]
-fn shareable(_display: &gdk::Display, wanted: Wanted) -> Option<ToStage> {
-    if wanted != Wanted::Shared {
-        return None;
-    }
+fn shareable(_display: &gdk::Display, _wanted: Wanted) -> Option<ToStage> {
     match backstage_show::gtk_gpu() {
         Ok(adapter) => Some(ToStage::ShareD3d12 { adapter }),
         Err(why) => {

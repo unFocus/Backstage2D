@@ -145,6 +145,10 @@ fn attempts(
         return vec![Attempt { changes: first, otherwise: None }];
     }
     let mut attempts = Vec::new();
+    // Only Vulkan shows them.
+    let vulkan =
+        first.iter().any(|(name, value)| name == RENDERER && value.as_deref() == Some("vulkan".as_ref()));
+    let sharing = sharing.filter(|_| vulkan);
     if let Some(driver) = sharing {
         let otherwise = Some(("BACKSTAGE_FRAMES=copied", "copying the stage's frames"));
         attempts.push(Attempt { changes: changes(&current, native_title_bar, driver), otherwise });
@@ -371,6 +375,8 @@ mod tests {
         for own in [variables(&[(DRIVERS, "*igvk*")]), variables(&[(RENDERER, "gl")])] {
             assert_eq!(after(&own)[0], started_again(&own));
         }
+        // Without Vulkan there's nothing to share.
+        assert!(after(&variables(&[(RENDERER, "gl")])).iter().all(|v| !v.contains_key("BACKSTAGE_FRAMES")));
     }
 
     #[test]
