@@ -258,7 +258,8 @@ fn nothing_depends_on_a_game() {
 
 /// The crates whose own code uses `unsafe`: the protocol crate and the UI
 /// driver to map shared memory, the first also to call Windows for the editor,
-/// `backstage_share` to call Vulkan and Direct3D 12, and `backstage_show` to call GTK, Direct3D 12, and Vulkan.
+/// `backstage_share` to call Vulkan, Direct3D 12, Metal, and IOSurface, and
+/// `backstage_show` to call GTK, Direct3D 12, Vulkan, OpenGL, and IOSurface.
 const UNSAFE_CRATES: &[&str] =
     &["backstage_protocol", "backstage_share", "backstage_show", "backstage_uidriver"];
 

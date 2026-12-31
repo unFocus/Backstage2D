@@ -388,13 +388,13 @@ fn next_shared(stage: &mut StageHarness) -> u32 {
     })
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 fn rows(frame: &common::Frame) -> Vec<&[u8]> {
     let row = frame.width as usize * 4;
     frame.pixels.chunks(frame.stride as usize).map(|r| &r[..row]).collect()
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 #[test]
 fn shared_frames_are_the_ones_the_ring_carries() {
     if !common::can_share() {
@@ -432,7 +432,7 @@ fn shared_frames_are_the_ones_the_ring_carries() {
     assert!(rows(&stage.next_frame()) == rows(&copied));
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 #[test]
 fn a_shared_texture_is_left_alone_until_its_released() {
     if !common::can_share() {

@@ -147,15 +147,43 @@ fn raw(device: &wgpu::Device) -> Result<Retained<ProtocolObject<dyn MTLDevice>>,
     Ok(hal.raw_device().clone())
 }
 
-/// Looks up `id` and copies its pixels out, for tests.
+/// Looks up `id`, locks it read-only, validates its layout, and copies its
+/// pixels out for tests.
+#[cfg(any(test, feature = "testing"))]
 pub fn lookup_and_read(id: u32) -> Option<(u32, u32, Vec<u8>)> {
+    use objc2_io_surface::IOSurfaceLockOptions;
+
     let surface = IOSurfaceRef::lookup(id)?;
     let (w, h) = (surface.width(), surface.height());
+    if w == 0 || h == 0 || surface.bytes_per_element() != 4 {
+        return None;
+    }
+    let width = u32::try_from(w).ok()?;
+    let height = u32::try_from(h).ok()?;
+    let row_bytes = w.checked_mul(4)?;
     let bpr = surface.bytes_per_row();
-    let row_bytes = w * 4;
-    let mut pixels = vec![0u8; row_bytes * h];
-    // SAFETY: `surface` is a live 4-bytes-per-pixel IOSurface whose rows are
-    // `bpr` bytes apart.
+    if bpr < row_bytes {
+        return None;
+    }
+    let total = row_bytes.checked_mul(h)?;
+
+    // SAFETY: `surface` is a valid live `IOSurfaceRef`, and `seed` may be null.
+    if unsafe { surface.lock(IOSurfaceLockOptions::ReadOnly, std::ptr::null_mut()) } != 0 {
+        return None;
+    }
+    struct Unlock<'a>(&'a IOSurfaceRef);
+    impl Drop for Unlock<'_> {
+        fn drop(&mut self) {
+            // SAFETY: paired with the successful `lock` above.
+            let _ = unsafe { self.0.unlock(IOSurfaceLockOptions::ReadOnly, std::ptr::null_mut()) };
+        }
+    }
+    let _unlock = Unlock(&surface);
+
+    let mut pixels = vec![0u8; total];
+    // SAFETY: `surface` is locked read-only, has 4 bytes per pixel, and each
+    // of its `h` rows has at least `row_bytes` readable bytes spaced `bpr`
+    // bytes apart (`bpr >= row_bytes`).
     unsafe {
         let base = surface.base_address().as_ptr().cast::<u8>();
         for y in 0..h {
@@ -164,7 +192,7 @@ pub fn lookup_and_read(id: u32) -> Option<(u32, u32, Vec<u8>)> {
             std::ptr::copy_nonoverlapping(src, dst, row_bytes);
         }
     }
-    Some((w as u32, h as u32, pixels))
+    Some((width, height, pixels))
 }
 
 #[cfg(test)]
@@ -214,12 +242,9 @@ mod tests {
             [([1.0, 0.0, 0.0], [255u8, 0, 0, 255]), ([0.2, 0.4, 0.8], [51, 102, 204, 255])]
         {
             fill(&device, &queue, &shared.texture, color);
-            // SAFETY: `looked_up` is a valid live IOSurface of at least 4 bytes.
-            let px = unsafe {
-                let ptr = looked_up.base_address().as_ptr().cast::<u8>();
-                [*ptr, *ptr.add(1), *ptr.add(2), *ptr.add(3)]
-            };
-            assert_eq!(px, expected);
+            let (w, h, pixels) = lookup_and_read(shared.surface.id).expect("locked read by id");
+            assert_eq!((w, h), size);
+            assert!(pixels.as_chunks::<4>().0.iter().all(|px| *px == expected), "{:?}", &pixels[..4]);
         }
     }
 

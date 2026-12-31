@@ -29,5 +29,6 @@ pollster.workspace = true
 backstage_share = { path = ".", features = ["testing"] }
 
 [features]
-# What another process does with a texture (`testing.rs`), for tests on Windows.
+# What another process does with a texture, for integration tests on Windows
+# (`testing.rs`) and macOS (`iosurface::lookup_and_read`).
 testing = ["windows/Win32_System_Threading"]

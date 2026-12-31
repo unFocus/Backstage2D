@@ -433,7 +433,10 @@ pub fn show(
 ) -> Result<gdk::Texture, String> {
     BLITTER.with(|cell| {
         let mut slot = cell.borrow_mut();
-        if slot.is_none() {
+        let needs_new = slot
+            .as_ref()
+            .is_none_or(|b| gdk::prelude::GLContextExt::display(&b.context).as_ref() != Some(display));
+        if needs_new {
             *slot = Some(Blitter::new(display)?);
         }
         let blitter = slot.as_mut().unwrap();

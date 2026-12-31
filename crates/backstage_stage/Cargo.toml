@@ -23,5 +23,5 @@ backstage_share.workspace = true
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 memmap2.workspace = true
 
-[target.'cfg(windows)'.dev-dependencies]
+[target.'cfg(any(windows, target_os = "macos"))'.dev-dependencies]
 backstage_share = { workspace = true, features = ["testing"] }

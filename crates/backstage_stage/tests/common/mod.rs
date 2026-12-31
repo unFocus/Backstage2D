@@ -84,7 +84,7 @@ impl StageHarness {
     }
 
     /// As on Linux, though here every stage can share.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     pub fn spawn_sharing() -> Self {
         Self::spawn()
     }
@@ -190,8 +190,8 @@ impl StageHarness {
             #[cfg(target_os = "macos")]
             if let ToTools::SharedIoSurface { generation, width, height, ids } = &msg {
                 for &id in ids {
-                    let (w, h, _) =
-                        backstage_share::lookup_and_read(id).unwrap_or_else(|| panic!("IOSurface {id} gone"));
+                    let (w, h, _) = backstage_share::testing::lookup_and_read(id)
+                        .unwrap_or_else(|| panic!("IOSurface {id} gone"));
                     assert_eq!((w, h), (*width, *height));
                 }
                 self.send(&ToStage::IoSurfaceOpened { generation: *generation });
@@ -309,8 +309,8 @@ pub fn can_share() -> bool {
     there.is_ok()
 }
 
-/// Windows' software drawing always can.
-#[cfg(windows)]
+/// Windows and macOS stages can always share.
+#[cfg(any(windows, target_os = "macos"))]
 pub fn can_share() -> bool {
     true
 }
@@ -350,7 +350,7 @@ impl SharedFrames {
     /// Copies the frame in `slot`.
     pub fn read(&self, slot: u32) -> Frame {
         let id = self.ids[slot as usize];
-        let (width, height, pixels) = backstage_share::lookup_and_read(id).unwrap();
+        let (width, height, pixels) = backstage_share::testing::lookup_and_read(id).unwrap();
         assert_eq!((width, height), (self.width, self.height));
         Frame { pixels, width, height, stride: width * 4 }
     }
