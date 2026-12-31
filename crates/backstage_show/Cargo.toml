@@ -17,7 +17,6 @@ gtk.workspace = true
 windows = { workspace = true, features = ["Win32_System_Threading"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-backstage_protocol.workspace = true
 gtk.workspace = true
 objc2-core-foundation.workspace = true
 objc2-io-surface.workspace = true

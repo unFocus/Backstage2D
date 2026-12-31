@@ -189,7 +189,7 @@ executable. A stage that exits before connecting, such as one built before
 a protocol change, shows its error in the banner at once. The stage logs the GPU it picked, for example
 `backstage_stage: using AMD Radeon RX 6800 (RADV NAVI21) (Vulkan)`.
 
-On Linux, Windows, and macOS, the stage draws into textures that the editor shows directly, instead
+On Linux and Windows, the stage draws into textures that the editor shows directly, instead
 of copying each frame (ADR 0002). The log says `frames are shared` or `frames
 are copied`, and why if sharing didn't work; the editor then copies by itself.
 It also copies when GTK draws without the GPU. If the stage looks wrong, try

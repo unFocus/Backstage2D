@@ -6,7 +6,6 @@
 //! `GdkGLTextureBuilder` expects a normal `GL_TEXTURE_2D`. One GPU-side
 //! fullscreen pass bridges the two without touching CPU memory.
 
-use backstage_protocol::mach_ports::SendRight;
 use gtk::{gdk, prelude::*};
 use objc2_core_foundation::CFRetained;
 use objc2_io_surface::IOSurfaceRef;
@@ -30,15 +29,15 @@ struct Surface(CFRetained<IOSurfaceRef>);
 unsafe impl Send for Surface {}
 unsafe impl Sync for Surface {}
 
-/// Opens the IOSurface carried by `port`, deallocates the Mach send right
-/// immediately, and checks that its size and element size match.
-pub fn lookup(port: SendRight, (width, height): (u32, u32)) -> Result<SharedTexture, String> {
-    let surface = IOSurfaceRef::lookup_from_mach_port(port.as_raw());
-    drop(port);
-    let surface = surface.ok_or("shared IOSurface Mach port could not be opened")?;
+/// Looks up the IOSurface named by `id` and checks that its size and element
+/// size match.
+pub fn lookup(id: u32, (width, height): (u32, u32)) -> Result<SharedTexture, String> {
+    let surface = IOSurfaceRef::lookup(id).ok_or_else(|| format!("IOSurface {id} could not be opened"))?;
     let (w, h, bpe) = (surface.width(), surface.height(), surface.bytes_per_element());
     if (w, h, bpe) != (width as usize, height as usize, 4) {
-        return Err(format!("shared IOSurface is {w}x{h} ({bpe} B/px), expected {width}x{height} (4 B/px)"));
+        return Err(format!(
+            "shared IOSurface {id} is {w}x{h} ({bpe} B/px), expected {width}x{height} (4 B/px)"
+        ));
     }
     Ok(SharedTexture { surface: Arc::new(Surface(surface)), width, height })
 }

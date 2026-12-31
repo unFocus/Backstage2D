@@ -170,6 +170,8 @@ impl Sharing {
         self.asked = true;
     }
 
+    pub fn ack_iosurface(&mut self, _generation: u64) {}
+
     fn target(
         &mut self,
         _device: &wgpu::Device,

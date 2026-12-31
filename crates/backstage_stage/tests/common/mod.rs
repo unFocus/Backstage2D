@@ -54,9 +54,6 @@ pub struct StageHarness {
     /// Our end of the socket for shared textures.
     #[cfg(target_os = "linux")]
     sharing: Option<std::os::fd::OwnedFd>,
-    /// Our Mach receive port for shared IOSurface textures.
-    #[cfg(target_os = "macos")]
-    sharing: Option<backstage_protocol::mach_ports::Receiver>,
     /// The current shared textures.
     #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     pub shared: Option<SharedFrames>,
@@ -86,17 +83,8 @@ impl StageHarness {
         stage
     }
 
-    /// Starts the stage on the software adapter, able to share textures.
-    #[cfg(target_os = "macos")]
-    pub fn spawn_sharing() -> Self {
-        let receiver = backstage_protocol::mach_ports::channel().unwrap();
-        let mut stage = Self::start(Launch::with_mach(true, Some(&TOKEN.to_hex()), &receiver));
-        stage.sharing = Some(receiver);
-        stage
-    }
-
     /// As on Linux, though here every stage can share.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     pub fn spawn_sharing() -> Self {
         Self::spawn()
     }
@@ -108,7 +96,7 @@ impl StageHarness {
             stream: Some(stream),
             launch,
             surface: None,
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(target_os = "linux")]
             sharing: None,
             #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
             shared: None,
@@ -192,6 +180,7 @@ impl StageHarness {
             }
             #[cfg(windows)]
             if let ToTools::SharedD3d12 { generation, width, height, handles } = &msg {
+                use std::os::windows::io::AsHandle;
                 let process = self.launch.child.as_handle();
                 let take = |&number| backstage_share::testing::take(process, number).unwrap();
                 let handles = handles.iter().map(take).collect();
@@ -199,19 +188,19 @@ impl StageHarness {
                     Some(SharedFrames { generation: *generation, handles, width: *width, height: *height });
             }
             #[cfg(target_os = "macos")]
-            if let ToTools::SharedIoSurface { generation, width, height, slots } = &msg {
-                let receiver = self.sharing.as_ref().expect("shared without a Mach port");
-                let ports = receiver.receive(*generation, *slots as usize).unwrap();
-                let surfaces = ports
-                    .into_iter()
-                    .map(|port| {
-                        let surface = backstage_share::testing::open(port).expect("IOSurface Mach port gone");
-                        assert_eq!(surface.size(), Some((*width, *height)));
-                        surface
-                    })
-                    .collect();
-                self.shared =
-                    Some(SharedFrames { generation: *generation, surfaces, width: *width, height: *height });
+            if let ToTools::SharedIoSurface { generation, width, height, ids } = &msg {
+                for &id in ids {
+                    let (w, h, _) = backstage_share::testing::lookup_and_read(id)
+                        .unwrap_or_else(|| panic!("IOSurface {id} gone"));
+                    assert_eq!((w, h), (*width, *height));
+                }
+                self.send(&ToStage::IoSurfaceOpened { generation: *generation });
+                self.shared = Some(SharedFrames {
+                    generation: *generation,
+                    ids: ids.clone(),
+                    width: *width,
+                    height: *height,
+                });
             }
             if let ToTools::Points(state) = &msg {
                 self.points = Some(*state);
@@ -351,7 +340,7 @@ impl SharedFrames {
 #[cfg(target_os = "macos")]
 pub struct SharedFrames {
     pub generation: u64,
-    surfaces: Vec<backstage_share::testing::Surface>,
+    ids: Vec<u32>,
     width: u32,
     height: u32,
 }
@@ -360,7 +349,8 @@ pub struct SharedFrames {
 impl SharedFrames {
     /// Copies the frame in `slot`.
     pub fn read(&self, slot: u32) -> Frame {
-        let (width, height, pixels) = self.surfaces[slot as usize].read().unwrap();
+        let id = self.ids[slot as usize];
+        let (width, height, pixels) = backstage_share::testing::lookup_and_read(id).unwrap();
         assert_eq!((width, height), (self.width, self.height));
         Frame { pixels, width, height, stride: width * 4 }
     }
@@ -396,51 +386,10 @@ impl SharedFrames {
     }
 }
 
-/// A launched stage child process.
-pub enum StageChild {
-    Std(Child),
-    #[cfg(target_os = "macos")]
-    Mach(backstage_protocol::mach_ports::Child),
-}
-
-impl StageChild {
-    pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
-        match self {
-            Self::Std(c) => c.try_wait(),
-            #[cfg(target_os = "macos")]
-            Self::Mach(c) => c.try_wait(),
-        }
-    }
-
-    pub fn kill(&mut self) -> io::Result<()> {
-        match self {
-            Self::Std(c) => c.kill(),
-            #[cfg(target_os = "macos")]
-            Self::Mach(c) => c.kill(),
-        }
-    }
-
-    pub fn wait(&mut self) -> io::Result<ExitStatus> {
-        match self {
-            Self::Std(c) => c.wait(),
-            #[cfg(target_os = "macos")]
-            Self::Mach(c) => c.wait(),
-        }
-    }
-
-    #[cfg(windows)]
-    pub fn as_handle(&self) -> std::os::windows::io::BorrowedHandle<'_> {
-        use std::os::windows::io::AsHandle;
-        match self {
-            Self::Std(c) => c.as_handle(),
-        }
-    }
-}
-
 /// A stage started against a loopback listener, before anything is accepted.
 pub struct Launch {
     pub listener: TcpListener,
-    pub child: StageChild,
+    pub child: Child,
     pub runtime_dir: PathBuf,
 }
 
@@ -450,7 +399,8 @@ impl Launch {
         Self::with(fallback, token, None)
     }
 
-    fn prepare(fallback: bool, token: Option<&str>) -> (TcpListener, PathBuf, Command) {
+    /// `new`, with the socket for shared textures as its standard input.
+    pub fn with(fallback: bool, token: Option<&str>, sharing: Option<Stdio>) -> Self {
         static COUNTER: AtomicU32 = AtomicU32::new(0);
         let runtime_dir = std::env::temp_dir().join(format!(
             "backstage-stage-it-{}-{}",
@@ -473,28 +423,10 @@ impl Launch {
         if fallback {
             cmd.env(backstage_render::FALLBACK_ENV, "1");
         }
-        (listener, runtime_dir, cmd)
-    }
-
-    /// `new`, with the socket for shared textures as its standard input.
-    pub fn with(fallback: bool, token: Option<&str>, sharing: Option<Stdio>) -> Self {
-        let (listener, runtime_dir, mut cmd) = Self::prepare(fallback, token);
         if let Some(socket) = sharing {
             cmd.arg("--share-frames").stdin(socket);
         }
-        let child = StageChild::Std(cmd.spawn().unwrap());
-        Self { listener, child, runtime_dir }
-    }
-
-    /// `new`, handing the stage a Mach send right for shared IOSurface textures.
-    #[cfg(target_os = "macos")]
-    pub fn with_mach(
-        fallback: bool,
-        token: Option<&str>,
-        receiver: &backstage_protocol::mach_ports::Receiver,
-    ) -> Self {
-        let (listener, runtime_dir, cmd) = Self::prepare(fallback, token);
-        let child = StageChild::Mach(receiver.spawn_child(&cmd, false).unwrap());
+        let child = cmd.spawn().unwrap();
         Self { listener, child, runtime_dir }
     }
 

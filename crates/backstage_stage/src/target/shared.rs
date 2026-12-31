@@ -32,6 +32,8 @@ pub struct Pool {
     pub size: (u32, u32),
     slots: Vec<Slot>,
     announcement: ToTools,
+    #[cfg(target_os = "macos")]
+    _surfaces: Vec<backstage_share::OwnedIoSurface>,
 }
 
 struct Slot {
@@ -43,6 +45,7 @@ struct Slot {
 
 impl Pool {
     /// `textures` are announced to the editor by `announcement`.
+    #[cfg(not(target_os = "macos"))]
     fn new(
         size: (u32, u32),
         generation: u64,
@@ -54,6 +57,29 @@ impl Pool {
             Slot { texture, view, used: false }
         };
         Self { generation, size, slots: textures.into_iter().map(slot).collect(), announcement }
+    }
+
+    /// `textures` are announced to the editor by `announcement`, keeping their
+    /// backing IOSurfaces alive for the life of this pool.
+    #[cfg(target_os = "macos")]
+    fn new(
+        size: (u32, u32),
+        generation: u64,
+        textures: impl IntoIterator<Item = wgpu::Texture>,
+        surfaces: Vec<backstage_share::OwnedIoSurface>,
+        announcement: ToTools,
+    ) -> Self {
+        let slot = |texture: wgpu::Texture| {
+            let view = texture.create_view(&Default::default());
+            Slot { texture, view, used: false }
+        };
+        Self {
+            generation,
+            size,
+            slots: textures.into_iter().map(slot).collect(),
+            announcement,
+            _surfaces: surfaces,
+        }
     }
 
     pub fn announcement(&self) -> ToTools {

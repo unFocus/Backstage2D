@@ -16,7 +16,6 @@ windows.workspace = true
 wgpu.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
-backstage_protocol.workspace = true
 objc2.workspace = true
 objc2-core-foundation.workspace = true
 objc2-io-surface.workspace = true
@@ -31,5 +30,5 @@ backstage_share = { path = ".", features = ["testing"] }
 
 [features]
 # What another process does with a texture, for integration tests on Windows
-# (`testing.rs`) and macOS (`iosurface::open`).
+# (`testing.rs`) and macOS (`iosurface::lookup_and_read`).
 testing = ["windows/Win32_System_Threading"]

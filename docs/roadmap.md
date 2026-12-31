@@ -637,19 +637,17 @@ measurements: ADR 0002, "Option C on Linux".
   - [x] The editor's side: GTK on the stage's GPU, and showing the textures.
   - [x] On by default where GTK draws with Vulkan. `BACKSTAGE_FRAMES=copied`
     forces the ring.
-- [x] **macOS** (IOSurface). Why and how: ADR 0002, "Option C on macOS".
-  - [x] The stage's side: private IOSurface-backed Metal textures in
-    `backstage_share`, transferred as Mach send rights over a private
-    parent-child Mach channel (`backstage_protocol::mach_ports`,
-    `ShareIoSurface` / `SharedIoSurface`, protocol version 36). The kernel
-    keeps in-flight surfaces alive until the editor opens them.
-  - [x] The editor's side (`backstage_show`): `IOSurfaceLookupFromMachPort`
-    with prompt `mach_port_deallocate`, OpenGL `GL_TEXTURE_RECTANGLE` to
+- [ ] **macOS** (IOSurface). Why and how: ADR 0002, "Option C on macOS".
+  - [x] The stage's side: IOSurface-backed Metal textures in `backstage_share`,
+    and `ShareIoSurface` / `SharedIoSurface` / `IoSurfaceOpened` (protocol
+    version 35). Superseded surfaces stay alive until the editor acknowledges
+    opening them.
+  - [x] The editor's side (`backstage_show`): OpenGL `GL_TEXTURE_RECTANGLE` to
     `GL_TEXTURE_2D` GPU blit with `GdkGLTextureBuilder`, releasing the stage
     slot only after the blit finishes (`glFinish()`), and falling back to the
     ring if GTK can't use it or draws without the GPU.
-  - [x] On by default, except where GTK draws without the GPU.
-    `BACKSTAGE_FRAMES=copied` forces the ring.
+  - [ ] On by default once Mach-port handoff replaces `kIOSurfaceIsGlobal`.
+    Opt-in for now with `BACKSTAGE_FRAMES=shared`.
 
 #### Loose ends
 - **Shared textures are only tested on AMD and lavapipe** (noted 2026-12-30,
@@ -663,6 +661,12 @@ measurements: ADR 0002, "Option C on Linux".
   calls one the fast one and wgpu picks the other for the stage. The frames are
   copied, and GTK has moved for nothing. Done: the editor tells the stage which
   GPU to draw on (0.8.0's "A GPU preference").
+- **macOS shared frames use deprecated `kIOSurfaceIsGlobal`** (noted
+  2026-12-30, `backstage_share/src/iosurface.rs`). It works on macOS 27 without
+  a Mach bootstrap service, but a sandboxed app would need Mach port transfer
+  via `IOSurfaceCreateMachPort` / `IOSurfaceLookupFromMachPort` instead. Done:
+  pass the IOSurface Mach port over a rendezvous port when sandboxing is
+  introduced.
 - **The timeline redraws all its keys for every frame while playing** (noted
   2026-12-30, `queue_draw` in `backstage_tools/src/timeline.rs`), on the CPU,
   just to move the playhead. On the Yoga, maximized, with shared frames, the
