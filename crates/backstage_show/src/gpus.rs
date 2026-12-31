@@ -43,20 +43,23 @@ pub fn gpus() -> Vec<Gpu> {
 }
 
 /// What `VK_LOADER_DRIVERS_SELECT` has to be for GTK, which takes the first GPU
-/// that Vulkan lists, to get the fast one. `None` if there's no choice, or no
-/// known way to make it.
+/// that Vulkan lists, to get the fast one. `None` if it does already, if Vulkan
+/// doesn't have that one, or if there's no known way.
 pub fn fast_gpu_driver() -> Option<&'static str> {
-    driver(&gpus())
+    driver(&gpus(), &vulkan_gpus().ok()?)
 }
 
-fn driver(gpus: &[Gpu]) -> Option<&'static str> {
-    let mut real = gpus.iter().filter(|gpu| !gpu.software).map(|gpu| gpu.vendor);
-    let fast = real.next()?;
-    if real.all(|vendor| vendor == fast) {
-        return None; // one driver has them all
+fn driver(gpus: &[Gpu], vulkan: &[Option<u64>]) -> Option<&'static str> {
+    let fast = gpus.iter().find(|gpu| !gpu.software)?;
+    if !vulkan.contains(&Some(fast.luid)) || vulkan[0] == Some(fast.luid) {
+        return None;
+    }
+    let others = gpus.iter().filter(|gpu| !gpu.software && gpu.luid != fast.luid);
+    if others.clone().any(|gpu| gpu.vendor == fast.vendor) {
+        return None; // one driver has them both
     }
     // The drivers' files are called `nv-vk64.json` and `amd-vulkan64.json`.
-    match fast {
+    match fast.vendor {
         NVIDIA => Some("*nv-vk*"),
         AMD => Some("*amd-vulkan*"),
         _ => None,
@@ -64,8 +67,15 @@ fn driver(gpus: &[Gpu]) -> Option<&'static str> {
 }
 
 /// The number of the GPU that GTK's Vulkan renderer draws with: the first that
-/// Vulkan lists. The error says why there's none.
+/// Vulkan lists. The error says why there's none that can show shared textures.
 pub fn gtk_gpu() -> Result<u64, String> {
+    let first = vulkan_gpus()?.first().copied().ok_or("Vulkan has no GPU")?;
+    first.ok_or_else(|| "GTK's GPU can't show Direct3D's textures".into())
+}
+
+/// The GPUs as Vulkan lists them, by number. `None` for one that can't open
+/// Direct3D's textures: GTK would copy each, without telling.
+fn vulkan_gpus() -> Result<Vec<Option<u64>>, String> {
     let failed = |e: vk::Result| format!("Vulkan doesn't start: {e}");
     // SAFETY: the loader is the system's, or the one that GTK loaded. The
     // instance is destroyed once, after its last use.
@@ -74,18 +84,25 @@ pub fn gtk_gpu() -> Result<u64, String> {
         let app = vk::ApplicationInfo::default().api_version(vk::API_VERSION_1_1);
         let info = vk::InstanceCreateInfo::default().application_info(&app);
         let instance = entry.create_instance(&info, None).map_err(failed)?;
-        let first = instance.enumerate_physical_devices().map(|devices| {
-            let gpu = *devices.first()?;
+        let number = |gpu: vk::PhysicalDevice| {
             if instance.get_physical_device_properties(gpu).api_version < vk::API_VERSION_1_1 {
+                return None;
+            }
+            let extensions = instance.enumerate_device_extension_properties(gpu).ok()?;
+            let opens = |e: &vk::ExtensionProperties| {
+                e.extension_name_as_c_str() == Ok(ash::khr::external_memory_win32::NAME)
+            };
+            if !extensions.iter().any(opens) {
                 return None;
             }
             let mut id = vk::PhysicalDeviceIDProperties::default();
             let mut properties = vk::PhysicalDeviceProperties2::default().push_next(&mut id);
             instance.get_physical_device_properties2(gpu, &mut properties);
             (id.device_luid_valid == vk::TRUE).then(|| u64::from_le_bytes(id.device_luid))
-        });
+        };
+        let gpus = instance.enumerate_physical_devices().map(|all| all.into_iter().map(number).collect());
         instance.destroy_instance(None);
-        first.map_err(failed)?.ok_or_else(|| "Vulkan names no GPU that Direct3D has too".into())
+        gpus.map_err(failed)
     }
 }
 
@@ -94,17 +111,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn picks_a_driver_only_where_there_is_a_choice() {
-        let gpu = |vendor| Gpu { luid: 0, vendor, software: false };
-        let intel = gpu(0x8086);
-        let warp = Gpu { software: true, ..gpu(0x1414) };
-        assert_eq!(driver(&[gpu(NVIDIA), intel, warp]), Some("*nv-vk*"));
-        assert_eq!(driver(&[gpu(AMD), intel]), Some("*amd-vulkan*"));
-        for alone in [vec![], vec![warp], vec![gpu(NVIDIA), warp], vec![gpu(AMD), gpu(AMD)]] {
-            assert_eq!(driver(&alone), None, "{alone:?}");
-        }
-        // The fast one's driver has no known name.
-        assert_eq!(driver(&[intel, gpu(NVIDIA)]), None);
+    fn picks_a_driver_only_to_move_gtk_to_the_fast_gpu() {
+        let gpu = |luid, vendor| Gpu { luid, vendor, software: false };
+        let intel = gpu(1, 0x8086);
+        let warp = Gpu { software: true, ..gpu(9, 0x1414) };
+        let (nvidia, amd) = (gpu(2, NVIDIA), gpu(3, AMD));
+        assert_eq!(driver(&[nvidia, intel, warp], &[Some(1), Some(2)]), Some("*nv-vk*"));
+        assert_eq!(driver(&[amd, intel], &[Some(1), Some(3)]), Some("*amd-vulkan*"));
+        // GTK has it already.
+        assert_eq!(driver(&[nvidia, intel], &[Some(2), Some(1)]), None);
+        // Vulkan doesn't, so picking it would leave none.
+        assert_eq!(driver(&[nvidia, intel], &[Some(1)]), None);
+        assert_eq!(driver(&[nvidia, intel], &[]), None);
+        // One driver has both, or its name isn't known.
+        assert_eq!(driver(&[amd, gpu(4, AMD)], &[Some(4), Some(3)]), None);
+        assert_eq!(driver(&[intel, nvidia], &[Some(2), Some(1)]), None);
+        assert_eq!(driver(&[warp], &[]), None);
     }
 
     #[test]

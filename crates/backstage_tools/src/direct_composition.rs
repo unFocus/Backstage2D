@@ -128,13 +128,14 @@ struct Attempt {
 }
 
 /// The ways to start the editor again, each for when the one before crashes at
-/// the start: with Vulkan on the GPU of `driver`, and on GTK's own choice, with
+/// the start: showing the stage's textures, then copying its frames, with
 /// Cairo, and without Direct Composition. Empty when there's nothing to do.
-/// `native_title_bar` and `driver`: as for [`changes`].
+/// `native_title_bar`: as for [`changes`]. `sharing`: whether to start with the
+/// first, and the driver for it ([`crate::frames::gtk_driver`]).
 fn attempts(
     current: impl Fn(&str) -> Option<OsString>,
     native_title_bar: bool,
-    driver: Option<&str>,
+    sharing: Option<Option<&str>>,
 ) -> Vec<Attempt> {
     let first = changes(&current, native_title_bar, None);
     if first.is_empty() {
@@ -144,10 +145,9 @@ fn attempts(
         return vec![Attempt { changes: first, otherwise: None }];
     }
     let mut attempts = Vec::new();
-    let on_driver = changes(&current, native_title_bar, driver);
-    if on_driver != first {
-        let otherwise = Some(("BACKSTAGE_FRAMES=copied", "with GTK on the GPU it picks itself"));
-        attempts.push(Attempt { changes: on_driver, otherwise });
+    if let Some(driver) = sharing {
+        let otherwise = Some(("BACKSTAGE_FRAMES=copied", "copying the stage's frames"));
+        attempts.push(Attempt { changes: changes(&current, native_title_bar, driver), otherwise });
     }
     // The same when the user chose the renderer.
     let cairo = changes(&current, false, None);
@@ -160,6 +160,11 @@ fn attempts(
     let mut without = restored(&current);
     without.push((SWITCH.to_owned(), Some("off".into())));
     attempts.push(Attempt { changes: without, otherwise: None });
+    if sharing.is_some() {
+        for attempt in &mut attempts[1..] {
+            attempt.changes.push((crate::frames::FRAMES_ENV.to_owned(), Some("copied".into())));
+        }
+    }
     attempts
 }
 
@@ -188,8 +193,8 @@ pub fn relaunch(exe: &Path, native_title_bar: bool) -> std::io::Result<Option<i3
     if !cfg!(windows) {
         return Ok(None);
     }
-    let driver = crate::frames::gtk_driver();
-    let attempts = attempts(|name| std::env::var_os(name), native_title_bar, driver);
+    let sharing = crate::frames::gtk_driver();
+    let attempts = attempts(|name| std::env::var_os(name), native_title_bar, sharing);
     if attempts.is_empty() {
         return Ok(None);
     }
@@ -345,16 +350,21 @@ mod tests {
     }
 
     #[test]
-    fn gtk_gets_the_driver_asked_for_until_that_crashes() {
-        let after = |own: &Variables| -> Vec<Variables> {
-            let attempts = attempts(|name| own.get(name).cloned(), true, Some("*nv*"));
+    fn frames_are_shared_on_the_driver_asked_for_until_that_crashes() {
+        let shares = |own: &Variables, driver| -> Vec<Variables> {
+            let attempts = attempts(|name| own.get(name).cloned(), true, Some(driver));
             attempts.into_iter().map(|a| with(own.clone(), a.changes)).collect()
         };
+        let after = |own: &Variables| shares(own, Some("*nv*"));
         let none = variables(&[]);
         let tries = after(&none);
         assert_eq!(tries.len(), 4);
         assert_eq!(tries[0], with(started_again(&none), vec![(DRIVERS.into(), Some("*nv*".into()))]));
-        assert_eq!(tries[1], started_again(&none));
+        let copies = |v: Variables| with(v, vec![("BACKSTAGE_FRAMES".into(), Some("copied".into()))]);
+        assert_eq!(tries[1], copies(started_again(&none)));
+        assert!(tries[1..].iter().all(|v| v["BACKSTAGE_FRAMES"] == "copied"));
+        // The same where GTK needs no other driver.
+        assert_eq!(shares(&none, None)[..2], [started_again(&none), copies(started_again(&none))]);
         // Nothing else that's started gets it.
         assert_eq!(with(tries[0].clone(), restored(&|name| tries[0].get(name).cloned())), none);
         // The user's own choice of driver or renderer stays.

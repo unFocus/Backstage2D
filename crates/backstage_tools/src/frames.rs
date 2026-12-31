@@ -44,12 +44,13 @@ pub fn offer(display: &gdk::Display) -> Option<ToStage> {
     }
 }
 
-/// On Windows, what `VK_LOADER_DRIVERS_SELECT` has to be for GTK to draw on the
-/// stage's GPU, the fast one, as sharing needs. `None` to leave GTK alone.
-pub fn gtk_driver() -> Option<&'static str> {
+/// On Windows, whether sharing will be tried, and if so, what
+/// `VK_LOADER_DRIVERS_SELECT` has to be for GTK to draw on the stage's GPU, the
+/// fast one, as sharing needs. `Some(None)` where GTK does already, or can't.
+pub fn gtk_driver() -> Option<Option<&'static str>> {
     #[cfg(windows)]
     if Wanted::from_env() == Wanted::Shared {
-        return backstage_show::fast_gpu_driver();
+        return Some(backstage_show::fast_gpu_driver());
     }
     None
 }

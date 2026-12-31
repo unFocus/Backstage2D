@@ -485,7 +485,9 @@ fn run_session(
                     return "the stage shared textures unasked".into();
                 };
                 let take = |&handle| reader.take(stage.as_handle(), handle, (width, height));
-                surface = match handles.iter().map(take).collect() {
+                // All of them, even if one fails: the stage leaves closing them to us.
+                let taken: Vec<_> = handles.iter().map(take).collect();
+                surface = match taken.into_iter().collect() {
                     Ok(slots) => {
                         say("shared".into());
                         Some(Surface::Shared { generation, slots })

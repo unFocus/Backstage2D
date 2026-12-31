@@ -648,6 +648,11 @@ measurements: ADR 0002, "Option C on Linux".
   show wrong pixels without it. Done: `cargo test -p backstage_share --
   --ignored` passes on an Intel GPU and an NVIDIA one, or the handover is made.
 
+- **Two graphics cards of different makers never share on Windows** (noted
+  2026-12-30, `fast_gpu_driver` in `backstage_show/src/gpus.rs`), if Windows
+  calls one the fast one and wgpu picks the other for the stage. The frames are
+  copied, and GTK has moved for nothing. Done: the editor tells the stage which
+  GPU to draw on (0.8.0's "A GPU preference").
 - **The timeline redraws all its keys for every frame while playing** (noted
   2026-12-30, `queue_draw` in `backstage_tools/src/timeline.rs`), on the CPU,
   just to move the playhead. On the Yoga, maximized, with shared frames, the

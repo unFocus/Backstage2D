@@ -483,9 +483,9 @@ The throwaway is `scratch/d3d12` in commit a207520.
   stage never closes a handle itself, and a quick resize can't close one before
   the editor gets to it.
 - **GTK moves to the fast GPU** by starting with `VK_LOADER_DRIVERS_SELECT`
-  set to that GPU's driver, when the computer has GPUs of more than one maker.
+  set to that GPU's driver, when Vulkan lists another first.
   The editor already starts itself again to set variables for GTK. If that
-  crashes, it starts once more without. (`VK_LOADER_VENDOR_ID_FILTER` made GTK
+  crashes, it starts once more without, copying frames. (`VK_LOADER_VENDOR_ID_FILTER` made GTK
   crash.) The editor asks Vulkan which GPU it lists first, since that's what GTK
   takes, and gives the stage that one's LUID.
 - **`backstage_show` opens the textures** and gives them to GTK, with
