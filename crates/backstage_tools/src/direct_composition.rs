@@ -10,6 +10,10 @@
 //! ([`opaque`]). With the editor's own header bar that border would stay, so
 //! GTK draws with Cairo then.
 //!
+//! To show the stage's textures without copying them, GTK also has to draw on
+//! the stage's GPU ([`crate::frames::gtk_driver`]). It takes the first that
+//! Vulkan lists, so then Vulkan lists only that one.
+//!
 //! GTK takes all this from environment variables, which a running program can't
 //! set safely, so the editor starts itself again with them ([`relaunch`])
 //! and waits. The first process stands for the second: it passes on its exit
@@ -47,7 +51,9 @@ const DEBUG: &str = "GDK_DEBUG";
 const RENDERER: &str = "GSK_RENDERER";
 /// `0` has Windows draw the title bars.
 const TITLE_BARS: &str = "GTK_CSD";
-const VARIABLES: [&str; 3] = [DEBUG, RENDERER, TITLE_BARS];
+/// Which of the computer's Vulkan drivers there are, for its loader.
+const DRIVERS: &str = "VK_LOADER_DRIVERS_SELECT";
+const VARIABLES: [&str; 4] = [DEBUG, RENDERER, TITLE_BARS, DRIVERS];
 
 /// A crash this soon is blamed on Vulkan or Direct Composition.
 const START: Duration = Duration::from_secs(30);
@@ -72,10 +78,16 @@ fn restored(current: &impl Fn(&str) -> Option<OsString>) -> Changes {
 /// What to change to turn Direct Composition on, or, where it's to stay off,
 /// to undo an editor's settings this one inherited. Empty when there's
 /// nothing to do. `native_title_bar`: Windows draws the main window's.
-fn changes(current: impl Fn(&str) -> Option<OsString>, native_title_bar: bool) -> Changes {
+/// `driver`: the Vulkan driver GTK is to use, if it matters.
+fn changes(
+    current: impl Fn(&str) -> Option<OsString>,
+    native_title_bar: bool,
+    driver: Option<&str>,
+) -> Changes {
     let mut changes = restored(&current);
     let own = |name: &str| if changes.is_empty() { current(name) } else { current(&format!("{KEPT}{name}")) };
     let (debug, renderer, title_bars) = (own(DEBUG), own(RENDERER), own(TITLE_BARS));
+    let drivers = own(DRIVERS);
     let named = debug.as_ref().is_some_and(|debug| {
         // With `all`, the others named are the ones left out.
         debug.to_string_lossy().split([':', ';', ',', ' ', '\t']).any(|v| v == "dcomp" || v == "all")
@@ -88,6 +100,7 @@ fn changes(current: impl Fn(&str) -> Option<OsString>, native_title_bar: bool) -
     changes.push((format!("{KEPT}{DEBUG}"), debug.clone()));
     changes.push((format!("{KEPT}{RENDERER}"), renderer.clone()));
     changes.push((format!("{KEPT}{TITLE_BARS}"), title_bars.clone()));
+    changes.push((format!("{KEPT}{DRIVERS}"), drivers.clone()));
     let mut debug = debug.unwrap_or_default();
     if !named {
         if !debug.is_empty() {
@@ -98,6 +111,8 @@ fn changes(current: impl Fn(&str) -> Option<OsString>, native_title_bar: bool) -
     changes.push((DEBUG.to_owned(), Some(debug)));
     let renderer = renderer.unwrap_or_else(|| if native_title_bar { "vulkan" } else { "cairo" }.into());
     let title_bars = title_bars.or_else(|| (renderer != "cairo").then(|| "0".into()));
+    let drivers = drivers.or_else(|| driver.filter(|_| renderer == "vulkan").map(Into::into));
+    changes.push((DRIVERS.to_owned(), drivers));
     changes.push((RENDERER.to_owned(), Some(renderer)));
     changes.push((TITLE_BARS.to_owned(), title_bars));
     changes
@@ -113,10 +128,15 @@ struct Attempt {
 }
 
 /// The ways to start the editor again, each for when the one before crashes at
-/// the start: with Vulkan, with Cairo, and without Direct Composition. Empty
-/// when there's nothing to do. `native_title_bar`: as for [`changes`].
-fn attempts(current: impl Fn(&str) -> Option<OsString>, native_title_bar: bool) -> Vec<Attempt> {
-    let first = changes(&current, native_title_bar);
+/// the start: with Vulkan on the GPU of `driver`, and on GTK's own choice, with
+/// Cairo, and without Direct Composition. Empty when there's nothing to do.
+/// `native_title_bar` and `driver`: as for [`changes`].
+fn attempts(
+    current: impl Fn(&str) -> Option<OsString>,
+    native_title_bar: bool,
+    driver: Option<&str>,
+) -> Vec<Attempt> {
+    let first = changes(&current, native_title_bar, None);
     if first.is_empty() {
         return Vec::new();
     }
@@ -124,8 +144,13 @@ fn attempts(current: impl Fn(&str) -> Option<OsString>, native_title_bar: bool) 
         return vec![Attempt { changes: first, otherwise: None }];
     }
     let mut attempts = Vec::new();
+    let on_driver = changes(&current, native_title_bar, driver);
+    if on_driver != first {
+        let otherwise = Some(("BACKSTAGE_FRAMES=copied", "with GTK on the GPU it picks itself"));
+        attempts.push(Attempt { changes: on_driver, otherwise });
+    }
     // The same when the user chose the renderer.
-    let cairo = changes(&current, false);
+    let cairo = changes(&current, false, None);
     if cairo != first {
         let otherwise = Some(("GSK_RENDERER=cairo", "without Vulkan"));
         attempts.push(Attempt { changes: first, otherwise });
@@ -163,7 +188,8 @@ pub fn relaunch(exe: &Path, native_title_bar: bool) -> std::io::Result<Option<i3
     if !cfg!(windows) {
         return Ok(None);
     }
-    let attempts = attempts(|name| std::env::var_os(name), native_title_bar);
+    let driver = crate::frames::gtk_driver();
+    let attempts = attempts(|name| std::env::var_os(name), native_title_bar, driver);
     if attempts.is_empty() {
         return Ok(None);
     }
@@ -247,7 +273,7 @@ mod tests {
 
     /// The variables of an editor started again by a user with `own`.
     fn started_again(own: &Variables) -> Variables {
-        with(own.clone(), changes(|name| own.get(name).cloned(), true))
+        with(own.clone(), changes(|name| own.get(name).cloned(), true, None))
     }
 
     #[test]
@@ -259,7 +285,7 @@ mod tests {
 
     #[test]
     fn keeps_cairo_with_the_editors_own_header_bar() {
-        let ours = with(variables(&[]), changes(|_| None, false));
+        let ours = with(variables(&[]), changes(|_| None, false, Some("*nv*")));
         assert_eq!(ours, variables(&[(OURS, "1"), (DEBUG, "dcomp"), (RENDERER, "cairo")]));
     }
 
@@ -294,7 +320,7 @@ mod tests {
     #[test]
     fn a_crash_tries_cairo_before_turning_direct_composition_off() {
         let after = |own: &Variables, native_title_bar| -> Vec<Variables> {
-            let attempts = attempts(|name| own.get(name).cloned(), native_title_bar);
+            let attempts = attempts(|name| own.get(name).cloned(), native_title_bar, None);
             let last = attempts.len().saturating_sub(1);
             assert!(attempts.iter().enumerate().all(|(i, a)| a.otherwise.is_none() == (i == last)));
             attempts.into_iter().map(|a| with(own.clone(), a.changes)).collect()
@@ -316,6 +342,25 @@ mod tests {
         assert_eq!(after(&off, true), Vec::<Variables>::new());
         let inherited = with(vulkan, vec![(SWITCH.into(), Some("off".into()))]);
         assert_eq!(after(&inherited, true), [off]);
+    }
+
+    #[test]
+    fn gtk_gets_the_driver_asked_for_until_that_crashes() {
+        let after = |own: &Variables| -> Vec<Variables> {
+            let attempts = attempts(|name| own.get(name).cloned(), true, Some("*nv*"));
+            attempts.into_iter().map(|a| with(own.clone(), a.changes)).collect()
+        };
+        let none = variables(&[]);
+        let tries = after(&none);
+        assert_eq!(tries.len(), 4);
+        assert_eq!(tries[0], with(started_again(&none), vec![(DRIVERS.into(), Some("*nv*".into()))]));
+        assert_eq!(tries[1], started_again(&none));
+        // Nothing else that's started gets it.
+        assert_eq!(with(tries[0].clone(), restored(&|name| tries[0].get(name).cloned())), none);
+        // The user's own choice of driver or renderer stays.
+        for own in [variables(&[(DRIVERS, "*igvk*")]), variables(&[(RENDERER, "gl")])] {
+            assert_eq!(after(&own)[0], started_again(&own));
+        }
     }
 
     #[test]

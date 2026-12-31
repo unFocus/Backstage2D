@@ -70,11 +70,13 @@ wgpu = "30.0.1"
 # Vulkan itself, for textures shared between processes (backstage_share): the
 # version wgpu uses. MIT/Apache.
 ash = "0.38.0"
-# Direct3D 12 itself, for the same on Windows (backstage_share): the version
-# wgpu uses. MIT/Apache.
+# Direct3D 12 itself, for the same on Windows (backstage_share, and
+# backstage_show for the editor): the version wgpu uses. MIT/Apache.
 windows = { version = "0.62.2", default-features = false, features = [
     "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D12",
+    "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
     "Win32_Security",
 ] }

@@ -193,6 +193,14 @@ are copied`, and why if sharing didn't work; the editor then copies by itself.
 It also copies when GTK draws without the GPU. If the stage looks wrong, try
 `BACKSTAGE_FRAMES=copied`.
 
+On Windows it shares only when asked to, until that has been tried more:
+```powershell
+$env:BACKSTAGE_FRAMES = "shared"; cargo run --release -p backstage_tools -- samples/bounce.bs2d
+```
+GTK then draws on the same GPU as the stage, the fast one, and has to have
+Vulkan (`scripts/build-gtk-windows.ps1`, above). The log says why if it doesn't
+work, and `Remove-Item Env:BACKSTAGE_FRAMES` goes back to copying.
+
 By default the editor opens no project and shows the welcome screen (EP-36),
 whose Open Sample opens the built-in bounce sample, untitled. To open a project
 folder at startup instead, name it on the command line (or set

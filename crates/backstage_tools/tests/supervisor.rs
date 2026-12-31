@@ -97,24 +97,37 @@ fn streams_frames_to_take_frame() {
     sup.send(&ToStage::Resize { width: 200, height: 100, scale: 1.0 });
     wait_for(&events, |_, e| matches!(e, StageEvent::FrameAvailable).then_some(()));
     let frame = sup.take_frame().expect("frame after FrameAvailable");
-    #[cfg_attr(not(target_os = "linux"), allow(irrefutable_let_patterns))]
+    #[cfg_attr(not(any(target_os = "linux", windows)), allow(irrefutable_let_patterns))]
     let Frame::Copied { pixels, width, height, stride } = frame else { panic!("shared unasked") };
     assert_eq!((width, height), (200, 100));
     assert!(stride >= 800);
     assert_eq!(pixels.len(), (stride * height) as usize);
 }
 
+/// What asks the stage to share, on the software adapter.
+#[cfg(target_os = "linux")]
+fn offer() -> ToStage {
+    ToStage::ShareFrames { modifiers: vec![0] }
+}
+
+#[cfg(windows)]
+fn offer() -> ToStage {
+    let software = backstage_show::gpus().into_iter().find(|gpu| gpu.software).unwrap();
+    ToStage::ShareD3d12 { adapter: software.luid }
+}
+
 /// Shared frames, for as long as they're wanted. Those never shown go back to the
 /// stage, or it would soon have nothing to draw into.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 #[test]
 fn shares_frames_until_told_to_copy() {
+    #[cfg(target_os = "linux")]
     if !common::can_share() {
         return;
     }
     setup();
     let mut sup = Supervisor::new(common::stage_binary());
-    sup.share_frames(vec![0]);
+    sup.share_frames(Some(offer()));
     let (session, events) = start(&mut sup);
     connected_pid(&events, session);
     load_sample(&sup);
@@ -130,8 +143,21 @@ fn shares_frames_until_told_to_copy() {
     let mut shared = 0;
     while shared < 12 {
         match next() {
+            #[cfg(target_os = "linux")]
             Frame::Shared { texture, .. } => {
                 assert_eq!((texture.width, texture.height), (200, 100));
+                shared += 1;
+            }
+            // GTK can read these without a display, and gives them back.
+            #[cfg(windows)]
+            Frame::Shared { texture, in_use } => {
+                use relm4::gtk::prelude::*;
+                let shown = backstage_show::show(&texture, move || drop(in_use)).unwrap();
+                assert_eq!((shown.width(), shown.height()), (200, 100));
+                let mut pixels = vec![0; 200 * 100 * 4];
+                shown.download(&mut pixels, 200 * 4);
+                assert!(pixels.chunks(4).all(|p| p[3] == 255));
+                assert!(pixels.chunks(4).any(|p| p != &pixels[..4]), "one flat colour");
                 shared += 1;
             }
             Frame::Copied { .. } => panic!("copied a frame"),
@@ -151,15 +177,16 @@ fn shares_frames_until_told_to_copy() {
     drop(held);
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 #[test]
 fn a_starting_stage_can_be_told_to_copy() {
+    #[cfg(target_os = "linux")]
     if !common::can_share() {
         return;
     }
     setup();
     let mut sup = Supervisor::new(common::stage_binary());
-    sup.share_frames(vec![0]);
+    sup.share_frames(Some(offer()));
     let (session, events) = start(&mut sup);
     assert!(sup.stop_sharing()); // before it has connected
     connected_pid(&events, session);

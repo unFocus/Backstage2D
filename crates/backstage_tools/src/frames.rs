@@ -2,6 +2,7 @@
 //! the stage, or copied through shared memory.
 
 use crate::supervisor::Frame;
+use backstage_protocol::ToStage;
 use gtk::{gdk, gsk, prelude::*};
 use relm4::gtk;
 
@@ -35,12 +36,22 @@ impl Wanted {
     }
 }
 
-/// The texture layouts to offer the stage. None: copy.
-pub fn layouts(display: &gdk::Display) -> Vec<u64> {
+/// What asks the stage to share its textures. `None`: copy.
+pub fn offer(display: &gdk::Display) -> Option<ToStage> {
     match Wanted::from_env() {
-        Wanted::Copied => Vec::new(),
+        Wanted::Copied => None,
         wanted => shareable(display, wanted),
     }
+}
+
+/// On Windows, what `VK_LOADER_DRIVERS_SELECT` has to be for GTK to draw on the
+/// stage's GPU, the fast one, as sharing needs. `None` to leave GTK alone.
+pub fn gtk_driver() -> Option<&'static str> {
+    #[cfg(windows)]
+    if Wanted::from_env() == Wanted::Shared {
+        return backstage_show::fast_gpu_driver();
+    }
+    None
 }
 
 /// Checks the first shared frame, which `renderer` is to draw. The error says
@@ -53,30 +64,74 @@ pub fn check(texture: &gdk::Texture, renderer: Option<&gsk::Renderer>) -> Result
     // GTK may find that it can't read a texture only once it draws it, and then
     // it tells nobody: it warns in the log, and shows nothing. Reading one back
     // tries the same, and leaves `pixels` as they are if it fails.
+    let pixels = pixels(texture);
+    if pixels.iter().all(|&byte| byte == 0) {
+        return Err("GTK can't read the stage's textures".into()); // a real frame is opaque
+    }
+    #[cfg(windows)]
+    drawn(texture, &pixels, renderer)?;
+    Ok(())
+}
+
+fn pixels(texture: &gdk::Texture) -> Vec<u8> {
     let stride = texture.width() as usize * 4;
     let mut pixels = vec![0; stride * texture.height() as usize];
     texture.download(&mut pixels, stride);
-    if pixels.iter().all(|&byte| byte == 0) {
-        return Err("GTK can't read the stage's textures".into()); // a real frame is opaque
+    pixels
+}
+
+/// Reading a texture back goes through Direct3D here, not through Vulkan, which
+/// GTK draws with and which could be on another GPU. So this draws it too, and
+/// compares that with its `pixels`.
+#[cfg(windows)]
+fn drawn(texture: &gdk::Texture, pixels: &[u8], renderer: Option<&gsk::Renderer>) -> Result<(), String> {
+    let vulkan = renderer.filter(|r| r.type_().name() == "GskVulkanRenderer");
+    let renderer = vulkan.ok_or("GTK doesn't draw with Vulkan")?;
+    let area = gtk::graphene::Rect::new(0.0, 0.0, texture.width() as f32, texture.height() as f32);
+    let drawn = renderer.render_texture(gsk::TextureNode::new(texture, &area), Some(&area));
+    if !alike(pixels, &self::pixels(&drawn)) {
+        return Err("GTK draws the stage's textures wrong".into());
     }
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
-fn shareable(display: &gdk::Display, _wanted: Wanted) -> Vec<u64> {
-    let layouts = backstage_show::modifiers(display);
-    if layouts.is_empty() {
-        eprintln!("copying frames: GTK can't show shared textures here");
-    }
-    layouts
+/// Whether two images are the same, but for rounding.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn alike(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.abs_diff(*b) <= 2)
 }
 
-#[cfg(not(target_os = "linux"))]
-fn shareable(_display: &gdk::Display, wanted: Wanted) -> Vec<u64> {
+#[cfg(target_os = "linux")]
+fn shareable(display: &gdk::Display, _wanted: Wanted) -> Option<ToStage> {
+    let modifiers = backstage_show::modifiers(display);
+    if modifiers.is_empty() {
+        eprintln!("copying frames: GTK can't show shared textures here");
+        return None;
+    }
+    Some(ToStage::ShareFrames { modifiers })
+}
+
+/// Only when asked to, until it's been tried more (ADR 0002).
+#[cfg(windows)]
+fn shareable(_display: &gdk::Display, wanted: Wanted) -> Option<ToStage> {
+    if wanted != Wanted::Shared {
+        return None;
+    }
+    match backstage_show::gtk_gpu() {
+        Ok(adapter) => Some(ToStage::ShareD3d12 { adapter }),
+        Err(why) => {
+            eprintln!("copying frames: {why}");
+            None
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+fn shareable(_display: &gdk::Display, wanted: Wanted) -> Option<ToStage> {
     if wanted == Wanted::Shared {
         eprintln!("copying frames: sharing them isn't built for this system yet");
     }
-    Vec::new()
+    None
 }
 
 /// The frame for GTK. Only a shared one can fail.
@@ -90,12 +145,21 @@ pub fn texture(frame: Frame, display: &gdk::Display) -> Result<gdk::Texture, Str
         }
         #[cfg(target_os = "linux")]
         Frame::Shared { texture, in_use } => backstage_show::show(display, &texture, move || drop(in_use)),
+        #[cfg(windows)]
+        Frame::Shared { texture, in_use } => backstage_show::show(&texture, move || drop(in_use)),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Wanted;
+    use super::{Wanted, alike};
+
+    #[test]
+    fn images_are_alike_but_for_rounding() {
+        assert!(alike(&[0, 100, 255], &[2, 99, 254]));
+        assert!(!alike(&[0, 100, 255], &[0, 103, 255]));
+        assert!(!alike(&[0, 100], &[0, 100, 255]));
+    }
 
     #[test]
     fn the_variable_decides_and_a_wrong_one_does_not() {
