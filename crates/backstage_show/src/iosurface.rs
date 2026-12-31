@@ -29,12 +29,15 @@ struct Surface(CFRetained<IOSurfaceRef>);
 unsafe impl Send for Surface {}
 unsafe impl Sync for Surface {}
 
-/// Looks up the IOSurface named by `id` and checks that its size matches.
+/// Looks up the IOSurface named by `id` and checks that its size and element
+/// size match.
 pub fn lookup(id: u32, (width, height): (u32, u32)) -> Result<SharedTexture, String> {
     let surface = IOSurfaceRef::lookup(id).ok_or_else(|| format!("IOSurface {id} could not be opened"))?;
-    let (w, h) = (surface.width(), surface.height());
-    if (w, h) != (width as usize, height as usize) {
-        return Err(format!("shared IOSurface {id} is {w}x{h}, expected {width}x{height}"));
+    let (w, h, bpe) = (surface.width(), surface.height(), surface.bytes_per_element());
+    if (w, h, bpe) != (width as usize, height as usize, 4) {
+        return Err(format!(
+            "shared IOSurface {id} is {w}x{h} ({bpe} B/px), expected {width}x{height} (4 B/px)"
+        ));
     }
     Ok(SharedTexture { surface: Arc::new(Surface(surface)), width, height })
 }
@@ -287,6 +290,9 @@ impl Blitter {
             if cgl.is_null() {
                 return Err("GTK's OpenGL context is not backed by CGL".into());
             }
+            // Clear any stale error left on the context so `glGetError()` at
+            // the end only reports failures from this blit.
+            while glGetError() != GL_NO_ERROR {}
             glActiveTexture(GL_TEXTURE0);
             glBindTexture(GL_TEXTURE_RECTANGLE, self.src_tex);
             let surface_ptr = (surface as *const IOSurfaceRef).cast_mut().cast::<c_void>();
@@ -353,14 +359,21 @@ impl Blitter {
 
 impl Drop for Blitter {
     fn drop(&mut self) {
+        // `BLITTER` is thread-local, so this can run during exit after GTK has
+        // closed the display. Skip GL teardown if the display is already gone.
+        if gdk::prelude::GLContextExt::display(&self.context).is_none_or(|d| d.is_closed()) {
+            return;
+        }
         self.context.make_current();
         self.drain_retired(None);
         // SAFETY: `self.context` is current and owns these objects.
         unsafe {
-            glDeleteTextures(1, &self.src_tex);
-            glDeleteFramebuffers(1, &self.fbo);
-            glDeleteVertexArrays(1, &self.vao);
-            glDeleteProgram(self.program);
+            if !CGLGetCurrentContext().is_null() {
+                glDeleteTextures(1, &self.src_tex);
+                glDeleteFramebuffers(1, &self.fbo);
+                glDeleteVertexArrays(1, &self.vao);
+                glDeleteProgram(self.program);
+            }
         }
     }
 }
