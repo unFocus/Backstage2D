@@ -631,7 +631,11 @@ measurements: ADR 0002, "Option C on Linux".
     `BACKSTAGE_FRAMES=copied` forces the ring.
   - [ ] Frames at the screen's refresh rate while playing, not 60 a second
     (`FRAME_INTERVAL` in `backstage_stage`): 120 Hz and up.
-- [ ] **Windows** (Direct3D 12), planned on its own.
+- [ ] **Windows** (Direct3D 12). Why, how, and the measurements: ADR 0002,
+  "Option C on Windows: measured and started".
+  - [x] The stage's side: it draws with Direct3D 12, and can share.
+  - [ ] The editor's side: GTK on the stage's GPU, and showing the textures.
+  - [ ] On by default, once Kevin has tried it.
 - [ ] **macOS** (IOSurface), planned on its own. Last, because an M5 Max copies
   a 4K frame in about 0.6 ms, but it's in: not every Mac is an M5 Max.
 
@@ -1285,10 +1289,6 @@ small release.
   that GTK uses, instead of always asking for the fast one. On the Yoga on
   Windows that's slower, on either GPU (ADR 0002): measure one against two
   again once frames are zero-copy, and decide then.
-- [ ] **Look at the stage on Direct3D 12 on Windows,** with GTK on Vulkan.
-  Kevin's idea (2026-12-30), to explore later: Direct3D is likely to be what
-  Windows games use by default, and Intel's Vulkan driver crashes in the stage
-  (ADR 0002).
 - [ ] **A GPU preference** (EP-38), for computers with more than one.
 - [x] **Vulkan for GTK on Windows:** twice as fast as Cairo maximized (ADR
   0002). Windows draws the title bars, and menus are flat, since Vulkan has no

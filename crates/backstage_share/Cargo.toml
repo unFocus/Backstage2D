@@ -5,11 +5,22 @@ edition.workspace = true
 license = "GPL-3.0-only"
 publish.workspace = true
 repository.workspace = true
-description = "Textures that wgpu draws into and another process can show (DMA-BUF on Linux)"
+description = "Textures that wgpu draws into and another process can show (DMA-BUF on Linux, Direct3D 12 on Windows)"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ash.workspace = true
 wgpu.workspace = true
 
-[target.'cfg(target_os = "linux")'.dev-dependencies]
+[target.'cfg(windows)'.dependencies]
+windows.workspace = true
+wgpu.workspace = true
+
+[target.'cfg(any(target_os = "linux", windows))'.dev-dependencies]
 pollster.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+backstage_share = { path = ".", features = ["testing"] }
+
+[features]
+# What another process does with a texture (`testing.rs`), for tests on Windows.
+testing = ["windows/Win32_System_Threading"]

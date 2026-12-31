@@ -191,7 +191,8 @@ size limit to choose for each chip.
 The benchmark is `scratch/ringcopy` in commit a232aee.
 
 ### One GPU, and frames that stay on it (planned 2026-12-30)
-Only Vulkan for GTK on Windows is built. The [roadmap](../roadmap.md) (0.8.0)
+Of this, Vulkan for GTK on Windows is built, and
+option C on Linux, with Windows started (both below). The [roadmap](../roadmap.md) (0.8.0)
 has the other steps.
 
 **Why:** on the Yoga (Windows 11, 4K at 200%), the stage alone draws 60 frames
@@ -436,6 +437,48 @@ editor's copy out of the ring, and "paint" is GTK's frame.
   driver may have to write that data out. wgpu can't do it. Layouts with one plane mostly have none
   to write, but newest GPUs (Intel's Arc, AMD's RX 9000) have some that do, and nothing
   but AMD's RADV and lavapipe is tested. It's a loose end in the roadmap.
+
+### Option C on Windows: measured and started (2026-12-30)
+Kevin approved the plan below. The stage's half is built; the editor's half is
+next.
+
+**What it can save.** Screen updates a second on the Yoga (Windows 11, 4K at
+200%, plugged in, release builds), counted with Desktop Duplication, two runs
+each. GTK draws with Vulkan, in a stand-in for the editor's window, and the
+stage is a separate process:
+
+| | Maximized | Default size | Brick breaker, maximized |
+|---|---|---|---|
+| Copied: GTK on the Intel, stage on the GeForce (Vulkan) | 29, 30 | 40, 45 | 33, 31 |
+| **Shared: both on the GeForce** | **55, 58** | **60, 61** | **50, 53** |
+| From GPU to GPU, through a heap both can use | 32, 31 | 39, 35 | 31, 32 |
+| Shared: both on the Intel | 31, 31 | 46, 41 | |
+| Copied: both on the GeForce | 31, 31 | 59, 60 | |
+
+- **Sharing wins only with everything on the fast GPU,** and then by about twice
+  maximized. "One GPU is slower here than two", above, holds only while frames
+  are copied.
+- **Not measured:** battery use, which GTK on the GeForce may raise, and the
+  real editor.
+
+The throwaway is `scratch/d3d12` in commit a207520.
+
+**How it works:**
+- **The stage draws with Direct3D 12 on Windows,** and with Vulkan only where
+  there's none. Games keep wgpu's own choice.
+- **`backstage_share` makes the textures,** as on Linux: it asks Direct3D for
+  one that can be shared, and gives it to wgpu. "Simultaneous access" lets the
+  other process read it without a barrier of its own.
+- **GPUs are named by their LUID.** The editor sends the one GTK draws with
+  (`ShareD3d12`). The stage shares if it's on the same one, and copies
+  otherwise, and says so in the log.
+- **Handles need no socket.** The stage sends their numbers (`SharedD3d12`), and
+  the editor takes each out of the stage's process (`DuplicateHandle`, which it
+  may do to a process it started). Taking one closes it in the stage. So the
+  stage never closes a handle itself, and a quick resize can't close one before
+  the editor gets to it.
+- **The rest is as on Linux:** four textures a size, the stage waits for the
+  GPU before it says a frame is ready, and `Release` gives a texture back.
 
 ### Transport (2026-12-11)
 The link started as a Unix domain socket in the runtime directory. That

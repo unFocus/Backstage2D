@@ -270,8 +270,10 @@ name = "backstage_share"
 version = "0.1.0"
 dependencies = [
  "ash",
+ "backstage_share",
  "pollster",
  "wgpu",
+ "windows",
 ]
 
 [[package]]

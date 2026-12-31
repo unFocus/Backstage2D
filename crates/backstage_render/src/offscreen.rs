@@ -45,8 +45,14 @@ pub struct HeadlessGpu {
 #[cfg(not(target_arch = "wasm32"))]
 impl HeadlessGpu {
     /// The GPU [`adapter_options`] picks (the software adapter when
-    /// `BACKSTAGE_WGPU_FALLBACK=1`).
+    /// `BACKSTAGE_WGPU_FALLBACK=1`). On Windows that's Direct3D 12's, whose
+    /// textures the editor can open (ADR 0002), or any if it has none.
     pub async fn new(label: &str) -> Result<Self, Error> {
+        if cfg!(windows)
+            && let Ok(gpu) = Self::on(wgpu::Backends::DX12, label, adapter_options(None)).await
+        {
+            return Ok(gpu);
+        }
         Self::with(label, adapter_options(None)).await
     }
 
@@ -62,8 +68,17 @@ impl HeadlessGpu {
     }
 
     async fn with(label: &str, options: wgpu::RequestAdapterOptions<'_, '_>) -> Result<Self, Error> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let adapter = instance.request_adapter(&options).await?;
+        Self::on(wgpu::Backends::all(), label, options).await
+    }
+
+    async fn on(
+        backends: wgpu::Backends,
+        label: &str,
+        options: wgpu::RequestAdapterOptions<'_, '_>,
+    ) -> Result<Self, Error> {
+        let desc =
+            wgpu::InstanceDescriptor { backends, ..wgpu::InstanceDescriptor::new_without_display_handle() };
+        let adapter = wgpu::Instance::new(desc).request_adapter(&options).await?;
         let info = adapter.get_info();
         let adapter_name = format!("{} ({:?})", info.name, info.backend);
         let (device, queue) = adapter

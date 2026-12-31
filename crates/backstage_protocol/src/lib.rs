@@ -44,7 +44,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
 /// Bumped on any incompatible change to the messages below.
-pub const PROTOCOL_VERSION: u32 = 33;
+pub const PROTOCOL_VERSION: u32 = 34;
 
 /// Upper bound on a single control message, to reject garbage early. Big
 /// enough for a project snapshot.
@@ -219,6 +219,12 @@ pub enum ToStage {
     Release {
         generation: u64,
         slot: u32,
+    },
+    /// `ShareFrames` for Windows: the tools process can read textures of the
+    /// GPU with this LUID. `SharedD3d12` answers it, or `Surface`, and an empty
+    /// `ShareFrames` ends it.
+    ShareD3d12 {
+        adapter: u64,
     },
 }
 
@@ -531,6 +537,16 @@ pub enum ToTools {
         offset: u32,
         stride: u32,
     },
+    /// `Shared` for Windows: Direct3D 12 textures of R, G, B, and A bytes, one
+    /// for each slot. Each is a handle of the stage's process that the tools
+    /// process takes over: it copies the handle and closes the stage's, which
+    /// stays open until then, however soon the next `SharedD3d12` follows.
+    SharedD3d12 {
+        generation: u64,
+        width: u32,
+        height: u32,
+        handles: Vec<u64>,
+    },
 }
 
 /// Pointer cursors the stage asks for.
@@ -751,6 +767,7 @@ mod tests {
             proptest::collection::vec(any::<u64>(), 0..4)
                 .prop_map(|modifiers| ToStage::ShareFrames { modifiers }),
             (any::<u64>(), any::<u32>()).prop_map(|(generation, slot)| ToStage::Release { generation, slot }),
+            any::<u64>().prop_map(|adapter| ToStage::ShareD3d12 { adapter }),
             (any::<u64>(), any::<(f32, f32)>(), 0.01f32..100.0)
                 .prop_map(|(id, center, scale)| ToStage::Zoom { id, zoom: Zoom::At { center, scale } }),
         ]
@@ -814,6 +831,14 @@ mod tests {
                     modifier,
                     offset,
                     stride,
+                }
+            ),
+            (any::<u64>(), any::<(u32, u32)>(), proptest::collection::vec(any::<u64>(), 0..5)).prop_map(
+                |(generation, (width, height), handles)| ToTools::SharedD3d12 {
+                    generation,
+                    width,
+                    height,
+                    handles,
                 }
             ),
             ".*".prop_map(ToTools::Log),
@@ -1069,6 +1094,7 @@ mod tests {
             ToStage::Listen(None),
             ToStage::ShareFrames { modifiers: vec![0, 0x0200_0000_0080_1603] },
             ToStage::Release { generation: 2, slot: 1 },
+            ToStage::ShareD3d12 { adapter: 0x1_2345 },
         ] {
             out += &format!("{msg:?} => {}\n", hex(&msg));
         }
@@ -1117,6 +1143,7 @@ mod tests {
                 offset: 0,
                 stride: 2560,
             },
+            ToTools::SharedD3d12 { generation: 3, width: 640, height: 480, handles: vec![0x1a4, 0x1a8] },
         ] {
             out += &format!("{msg:?} => {}\n", hex(&msg));
         }
