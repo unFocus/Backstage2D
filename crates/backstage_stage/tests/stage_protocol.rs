@@ -507,11 +507,12 @@ fn textures_can_be_taken_after_the_next_ones_are_made() {
     for i in 0..20 {
         stage.send(&ToStage::Resize { width: 100 + i, height: 80, scale: 1.0 });
     }
-    stage.send(&ToStage::Sync(5));
     // The harness takes each as it reads of it, long after the stage moved on.
     std::thread::sleep(Duration::from_millis(500));
-    stage.recv_until(|m| matches!(m, ToTools::Synced(5)).then_some(()));
-    assert_eq!(stage.shared.as_ref().unwrap().read(0).width, 119);
+    stage.recv_until(|m| announced(m).filter(|(_, size)| *size == (119, 80)));
+    // One it has finished drawing, by now.
+    let slot = next_shared(&mut stage);
+    assert_eq!(stage.shared.as_ref().unwrap().read(slot).width, 119);
 }
 
 #[test]

@@ -58,22 +58,19 @@ impl HeadlessGpu {
         {
             return Ok(gpu);
         }
-        Self::with(label, adapter_options(None)).await
+        Self::on(wgpu::Backends::all(), label, adapter_options(None)).await
     }
 
-    /// The software adapter (lavapipe) whatever the environment says, for
-    /// tests, which then never need to set it. macOS, where Metal has no
+    /// The software adapter (lavapipe, or Direct3D 12's on Windows) whatever
+    /// the environment says, for tests, which then never need to set it. macOS, where Metal has no
     /// software adapter, gets its GPU.
     pub async fn software(label: &str) -> Result<Self, Error> {
         let options = wgpu::RequestAdapterOptions {
             force_fallback_adapter: !cfg!(target_os = "macos"),
             ..adapter_options(None)
         };
-        Self::with(label, options).await
-    }
-
-    async fn with(label: &str, options: wgpu::RequestAdapterOptions<'_, '_>) -> Result<Self, Error> {
-        Self::on(wgpu::Backends::all(), label, options).await
+        let backends = if cfg!(windows) { wgpu::Backends::DX12 } else { wgpu::Backends::all() };
+        Self::on(backends, label, options).await
     }
 
     async fn on(
