@@ -176,10 +176,60 @@ struct LatestFrame {
     pending: AtomicBool,
 }
 
+/// A running stage child process: on macOS, stages with shared textures are
+/// spawned via `posix_spawn` so the Mach send right is child-specific.
+enum StageChild {
+    Std(Child),
+    #[cfg(target_os = "macos")]
+    Mach(backstage_protocol::mach_ports::Child),
+}
+
+impl StageChild {
+    fn id(&self) -> u32 {
+        match self {
+            Self::Std(c) => c.id(),
+            #[cfg(target_os = "macos")]
+            Self::Mach(c) => c.id(),
+        }
+    }
+
+    fn take_stderr(&mut self) -> Option<Box<dyn io::Read + Send>> {
+        match self {
+            Self::Std(c) => c.stderr.take().map(|s| Box::new(s) as Box<dyn io::Read + Send>),
+            #[cfg(target_os = "macos")]
+            Self::Mach(c) => c.take_stderr().map(|s| Box::new(s) as Box<dyn io::Read + Send>),
+        }
+    }
+
+    fn kill(&mut self) -> io::Result<()> {
+        match self {
+            Self::Std(c) => c.kill(),
+            #[cfg(target_os = "macos")]
+            Self::Mach(c) => c.kill(),
+        }
+    }
+
+    fn try_wait(&mut self) -> io::Result<Option<std::process::ExitStatus>> {
+        match self {
+            Self::Std(c) => c.try_wait(),
+            #[cfg(target_os = "macos")]
+            Self::Mach(c) => c.try_wait(),
+        }
+    }
+
+    fn wait(&mut self) -> io::Result<std::process::ExitStatus> {
+        match self {
+            Self::Std(c) => c.wait(),
+            #[cfg(target_os = "macos")]
+            Self::Mach(c) => c.wait(),
+        }
+    }
+}
+
 pub struct Supervisor {
     stage_binary: PathBuf,
     session: u64,
-    child: Option<Child>,
+    child: Option<StageChild>,
     writer: Writer,
     latest: Arc<LatestFrame>,
     offer: Offer,
@@ -237,15 +287,23 @@ impl Supervisor {
             .arg(listener.local_addr()?.to_string())
             .env(TOKEN_ENV, token.to_hex())
             .stderr(Stdio::piped());
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "macos")))]
         let sharing = Sharing::new(&self.offer, &mut command);
-        let mut child =
-            command.spawn().map_err(|e| crate::cli::spawn_error(&self.stage_binary, "backstage_stage", e))?;
-        #[cfg(windows)]
-        let sharing = Sharing::new(&self.offer, &child);
+        #[cfg(not(target_os = "macos"))]
+        let (sharing, mut child) = {
+            let child = command
+                .spawn()
+                .map_err(|e| crate::cli::spawn_error(&self.stage_binary, "backstage_stage", e))?;
+            #[cfg(windows)]
+            let sharing = Sharing::new(&self.offer, &child);
+            (sharing, StageChild::Std(child))
+        };
+        #[cfg(target_os = "macos")]
+        let (sharing, mut child) = Sharing::spawn(&self.offer, &mut command)
+            .map_err(|e| crate::cli::spawn_error(&self.stage_binary, "backstage_stage", e))?;
         drop(command); // the stage's end of the socket is the stage's alone
         let stage_pid = child.id();
-        let stderr = child.stderr.take().expect("stderr is piped");
+        let stderr = child.take_stderr().expect("stderr is piped");
         let stderr = StderrTail::follow(
             stderr,
             format!("stage-stderr-{session}"),
@@ -352,6 +410,9 @@ struct Sharing {
     /// The stage's process, to take them out of, and the GPU to open them on.
     #[cfg(windows)]
     source: Option<(std::os::windows::io::OwnedHandle, backstage_show::Reader)>,
+    /// Where the IOSurface Mach send rights arrive. The stage holds a send right.
+    #[cfg(target_os = "macos")]
+    channel: Option<backstage_protocol::mach_ports::Receiver>,
 }
 
 impl Sharing {
@@ -390,9 +451,30 @@ impl Sharing {
         }
     }
 
+    /// Allocates a private Mach receive port and hands the stage a child-only
+    /// send right at spawn time, if there's an `offer`. Without a channel,
+    /// frames are copied.
     #[cfg(target_os = "macos")]
-    fn new(offer: &Offer, _command: &mut Command) -> Self {
-        Self { offer: offer.clone() }
+    fn spawn(offer: &Offer, command: &mut Command) -> io::Result<(Self, StageChild)> {
+        if offer.lock().unwrap().is_some() {
+            match backstage_protocol::mach_ports::channel() {
+                Ok(channel) => match channel.spawn_child(command, true) {
+                    Ok(child) => {
+                        return Ok((
+                            Self { offer: offer.clone(), channel: Some(channel) },
+                            StageChild::Mach(child),
+                        ));
+                    }
+                    Err(backstage_protocol::mach_ports::SpawnError::Mach(e)) => {
+                        eprintln!("copying frames: no Mach port for shared textures: {e}");
+                    }
+                    Err(backstage_protocol::mach_ports::SpawnError::Spawn(e)) => return Err(e),
+                },
+                Err(e) => eprintln!("copying frames: no Mach port for shared textures: {e}"),
+            }
+        }
+        let child = command.spawn()?;
+        Ok((Self { offer: Arc::default(), channel: None }, StageChild::Std(child)))
     }
 
     #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
@@ -506,20 +588,29 @@ fn run_session(
             #[cfg(not(windows))]
             ToTools::SharedD3d12 { .. } => return "the stage shared textures unasked".into(),
             #[cfg(target_os = "macos")]
-            ToTools::SharedIoSurface { generation, width, height, ids } => {
-                if !offered {
+            ToTools::SharedIoSurface { generation, width, height, slots } => {
+                let Some(channel) = &sharing.channel else {
                     return "the stage shared textures unasked".into();
-                }
-                let looked_up: Result<Vec<_>, _> =
-                    ids.into_iter().map(|id| backstage_show::lookup(id, (width, height))).collect();
-                send(writer, &ToStage::IoSurfaceOpened { generation });
-                surface = match looked_up {
-                    Ok(slots) => {
-                        say("shared IOSurface".into());
-                        Some(Surface::Shared { generation, slots })
+                };
+                surface = match channel.receive(generation, slots as usize) {
+                    Ok(ports) => {
+                        let opened: Result<Vec<_>, _> = ports
+                            .into_iter()
+                            .map(|port| backstage_show::lookup(port, (width, height)))
+                            .collect();
+                        match opened {
+                            Ok(slots) => {
+                                say("shared IOSurface".into());
+                                Some(Surface::Shared { generation, slots })
+                            }
+                            Err(e) => {
+                                emit(StageEvent::CannotShare(e));
+                                None
+                            }
+                        }
                     }
                     Err(e) => {
-                        emit(StageEvent::CannotShare(e));
+                        emit(StageEvent::CannotShare(format!("receiving shared textures: {e}")));
                         None
                     }
                 };

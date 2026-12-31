@@ -97,7 +97,7 @@ fn streams_frames_to_take_frame() {
     sup.send(&ToStage::Resize { width: 200, height: 100, scale: 1.0 });
     wait_for(&events, |_, e| matches!(e, StageEvent::FrameAvailable).then_some(()));
     let frame = sup.take_frame().expect("frame after FrameAvailable");
-    #[cfg_attr(not(any(target_os = "linux", windows)), allow(irrefutable_let_patterns))]
+    #[cfg_attr(not(any(target_os = "linux", windows, target_os = "macos")), allow(irrefutable_let_patterns))]
     let Frame::Copied { pixels, width, height, stride } = frame else { panic!("shared unasked") };
     assert_eq!((width, height), (200, 100));
     assert!(stride >= 800);
@@ -182,7 +182,7 @@ fn shares_frames_until_told_to_copy() {
     drop(held);
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 #[test]
 fn a_starting_stage_can_be_told_to_copy() {
     #[cfg(target_os = "linux")]

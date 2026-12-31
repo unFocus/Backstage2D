@@ -1,11 +1,10 @@
-//! Metal textures backed by an IOSurface that another process can look up by
-//! its ID.
+//! Metal textures backed by a private IOSurface exported as a Mach send
+//! right (`IOSurfaceCreateMachPort`).
 
+use backstage_protocol::mach_ports::SendRight;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
-use objc2_core_foundation::{
-    CFBoolean, CFDictionary, CFMutableDictionary, CFNumber, CFRetained, CFString, CFType,
-};
+use objc2_core_foundation::{CFDictionary, CFMutableDictionary, CFNumber, CFRetained, CFString, CFType};
 use objc2_io_surface::{
     IOSurfaceRef, kIOSurfaceBytesPerElement, kIOSurfaceHeight, kIOSurfacePixelFormat, kIOSurfaceWidth,
 };
@@ -25,29 +24,15 @@ const LARGEST: u32 = 16384;
 /// `CGLTexImageIOSurface2D` accepts on macOS.
 const PIXEL_FORMAT_BGRA: i32 = i32::from_be_bytes(*b"BGRA");
 
-/// Keeps an [`IOSurfaceRef`] alive for as long as the stage may announce or
-/// draw into it.
-#[derive(Debug, Clone)]
-pub struct OwnedIoSurface {
-    /// Kept alive so the kernel doesn't reclaim the surface while announced.
-    #[allow(dead_code)]
-    surface: CFRetained<IOSurfaceRef>,
-    /// The surface's system-wide ID, passed to the editor.
-    pub id: u32,
-}
-
-// SAFETY: `IOSurfaceRef` is a kernel-backed immutable handle safe to move and
-// share across threads (CoreFoundation retain/release are atomic).
-unsafe impl Send for OwnedIoSurface {}
-unsafe impl Sync for OwnedIoSurface {}
-
 /// A texture to draw into, and what another process needs to show it.
 #[derive(Debug)]
 pub struct SharedTexture {
-    /// Can only be drawn into, as a render target.
+    /// Can only be drawn into, as a render target. Metal retains the backing
+    /// IOSurface for as long as this texture is alive.
     pub texture: wgpu::Texture,
-    /// The backing IOSurface, kept alive while the stage owns this slot.
-    pub surface: OwnedIoSurface,
+    /// A Mach send right (`IOSurfaceCreateMachPort`) that keeps the backing
+    /// IOSurface alive in the kernel while in flight.
+    pub port: SendRight,
 }
 
 /// Makes an IOSurface-backed Metal texture wrapped for `device`. The error says
@@ -61,7 +46,6 @@ pub fn create(device: &wgpu::Device, (width, height): (u32, u32)) -> Result<Shar
     }
     let mtl_device = raw(device)?;
     let surface = create_surface(width, height)?;
-    let id = surface.id();
 
     // SAFETY: `MTLTextureDescriptor` is a plain value-like builder object.
     let desc = unsafe {
@@ -80,6 +64,12 @@ pub fn create(device: &wgpu::Device, (width, height): (u32, u32)) -> Result<Shar
     let mtl_texture = mtl_device
         .newTextureWithDescriptor_iosurface_plane(&desc, &surface, 0)
         .ok_or_else(|| format!("Metal refused a {width}x{height} IOSurface texture"))?;
+
+    let raw_port = surface.create_mach_port();
+    // SAFETY: `IOSurfaceCreateMachPort` returns a new Mach send right owned by
+    // this task (or `MACH_PORT_NULL` on failure).
+    let port = unsafe { SendRight::from_raw(raw_port) }
+        .ok_or_else(|| format!("IOSurfaceCreateMachPort failed for {width}x{height}"))?;
 
     let wgpu_desc = wgpu::TextureDescriptor {
         label: Some("shared frame"),
@@ -111,28 +101,25 @@ pub fn create(device: &wgpu::Device, (width, height): (u32, u32)) -> Result<Shar
             wgpu::TextureUses::COLOR_TARGET,
         )
     };
-    Ok(SharedTexture { texture, surface: OwnedIoSurface { surface, id } })
+    Ok(SharedTexture { texture, port })
 }
 
 fn create_surface(width: u32, height: u32) -> Result<CFRetained<IOSurfaceRef>, String> {
-    let dict = CFMutableDictionary::<CFString, CFType>::with_capacity(5);
+    let dict = CFMutableDictionary::<CFString, CFType>::with_capacity(4);
     let w = CFNumber::new_i32(width as i32);
     let h = CFNumber::new_i32(height as i32);
     let bpe = CFNumber::new_i32(4);
     let fmt = CFNumber::new_i32(PIXEL_FORMAT_BGRA);
-    let global = CFBoolean::new(true);
 
     // SAFETY: each key is a static `CFString` constant from IOSurface and each
-    // value is the CoreFoundation type IOSurface expects for that key.
-    // `kIOSurfaceIsGlobal` is deprecated in favor of Mach ports, but our stage
-    // link is loopback TCP with no Mach bootstrap service.
+    // value is the CoreFoundation type IOSurface expects for that key. No
+    // `kIOSurfaceIsGlobal` is set: surfaces are private and handed off only as
+    // Mach port send rights.
     unsafe {
         dict.set(kIOSurfaceWidth, w.as_ref());
         dict.set(kIOSurfaceHeight, h.as_ref());
         dict.set(kIOSurfaceBytesPerElement, bpe.as_ref());
         dict.set(kIOSurfacePixelFormat, fmt.as_ref());
-        #[allow(deprecated)]
-        dict.set(objc2_io_surface::kIOSurfaceIsGlobal, global.as_ref());
     }
     let dict_ref: &CFDictionary<CFString, CFType> = dict.as_ref();
     // SAFETY: `dict_ref` contains valid IOSurface creation keys and values.
@@ -147,52 +134,76 @@ fn raw(device: &wgpu::Device) -> Result<Retained<ProtocolObject<dyn MTLDevice>>,
     Ok(hal.raw_device().clone())
 }
 
-/// Looks up `id`, locks it read-only, validates its layout, and copies its
-/// pixels out for tests.
+/// An opened IOSurface held for test pixel readback after its Mach port has
+/// been deallocated.
 #[cfg(any(test, feature = "testing"))]
-pub fn lookup_and_read(id: u32) -> Option<(u32, u32, Vec<u8>)> {
-    use objc2_io_surface::IOSurfaceLockOptions;
+#[derive(Debug)]
+pub struct Surface(CFRetained<IOSurfaceRef>);
 
-    let surface = IOSurfaceRef::lookup(id)?;
-    let (w, h) = (surface.width(), surface.height());
-    if w == 0 || h == 0 || surface.bytes_per_element() != 4 {
-        return None;
-    }
-    let width = u32::try_from(w).ok()?;
-    let height = u32::try_from(h).ok()?;
-    let row_bytes = w.checked_mul(4)?;
-    let bpr = surface.bytes_per_row();
-    if bpr < row_bytes {
-        return None;
-    }
-    let total = row_bytes.checked_mul(h)?;
+/// Opens `port` via `IOSurfaceLookupFromMachPort` and deallocates the Mach
+/// send right immediately.
+#[cfg(any(test, feature = "testing"))]
+pub fn open(port: SendRight) -> Option<Surface> {
+    let surface = IOSurfaceRef::lookup_from_mach_port(port.as_raw());
+    drop(port);
+    surface.map(Surface)
+}
 
-    // SAFETY: `surface` is a valid live `IOSurfaceRef`, and `seed` may be null.
-    if unsafe { surface.lock(IOSurfaceLockOptions::ReadOnly, std::ptr::null_mut()) } != 0 {
-        return None;
+#[cfg(any(test, feature = "testing"))]
+impl Surface {
+    /// The surface's `(width, height)` in pixels.
+    pub fn size(&self) -> Option<(u32, u32)> {
+        let width = u32::try_from(self.0.width()).ok()?;
+        let height = u32::try_from(self.0.height()).ok()?;
+        Some((width, height))
     }
-    struct Unlock<'a>(&'a IOSurfaceRef);
-    impl Drop for Unlock<'_> {
-        fn drop(&mut self) {
-            // SAFETY: paired with the successful `lock` above.
-            let _ = unsafe { self.0.unlock(IOSurfaceLockOptions::ReadOnly, std::ptr::null_mut()) };
+
+    /// Locks the surface read-only, validates its layout, and copies its pixels
+    /// out for tests.
+    pub fn read(&self) -> Option<(u32, u32, Vec<u8>)> {
+        use objc2_io_surface::IOSurfaceLockOptions;
+
+        let surface = &self.0;
+        let (w, h) = (surface.width(), surface.height());
+        if w == 0 || h == 0 || surface.bytes_per_element() != 4 {
+            return None;
         }
-    }
-    let _unlock = Unlock(&surface);
-
-    let mut pixels = vec![0u8; total];
-    // SAFETY: `surface` is locked read-only, has 4 bytes per pixel, and each
-    // of its `h` rows has at least `row_bytes` readable bytes spaced `bpr`
-    // bytes apart (`bpr >= row_bytes`).
-    unsafe {
-        let base = surface.base_address().as_ptr().cast::<u8>();
-        for y in 0..h {
-            let src = base.add(y * bpr);
-            let dst = pixels.as_mut_ptr().add(y * row_bytes);
-            std::ptr::copy_nonoverlapping(src, dst, row_bytes);
+        let width = u32::try_from(w).ok()?;
+        let height = u32::try_from(h).ok()?;
+        let row_bytes = w.checked_mul(4)?;
+        let bpr = surface.bytes_per_row();
+        if bpr < row_bytes {
+            return None;
         }
+        let total = row_bytes.checked_mul(h)?;
+
+        // SAFETY: `surface` is a valid live `IOSurfaceRef`, and `seed` may be null.
+        if unsafe { surface.lock(IOSurfaceLockOptions::ReadOnly, std::ptr::null_mut()) } != 0 {
+            return None;
+        }
+        struct Unlock<'a>(&'a IOSurfaceRef);
+        impl Drop for Unlock<'_> {
+            fn drop(&mut self) {
+                // SAFETY: paired with the successful `lock` above.
+                let _ = unsafe { self.0.unlock(IOSurfaceLockOptions::ReadOnly, std::ptr::null_mut()) };
+            }
+        }
+        let _unlock = Unlock(surface);
+
+        let mut pixels = vec![0u8; total];
+        // SAFETY: `surface` is locked read-only, has 4 bytes per pixel, and each
+        // of its `h` rows has at least `row_bytes` readable bytes spaced `bpr`
+        // bytes apart (`bpr >= row_bytes`).
+        unsafe {
+            let base = surface.base_address().as_ptr().cast::<u8>();
+            for y in 0..h {
+                let src = base.add(y * bpr);
+                let dst = pixels.as_mut_ptr().add(y * row_bytes);
+                std::ptr::copy_nonoverlapping(src, dst, row_bytes);
+            }
+        }
+        Some((width, height, pixels))
     }
-    Some((width, height, pixels))
 }
 
 #[cfg(test)]
@@ -235,17 +246,33 @@ mod tests {
         let (device, queue) = gpu();
         let size = (64, 48);
         let shared = create(&device, size).unwrap();
-        let looked_up = IOSurfaceRef::lookup(shared.surface.id).expect("lookup by id");
-        assert_eq!((looked_up.width(), looked_up.height()), (64, 48));
+        // Private IOSurface: global ID lookup must not expose it.
+        let surface = open(shared.port).expect("lookup from Mach port");
+        assert_eq!(surface.size(), Some(size));
 
         for (color, expected) in
             [([1.0, 0.0, 0.0], [255u8, 0, 0, 255]), ([0.2, 0.4, 0.8], [51, 102, 204, 255])]
         {
             fill(&device, &queue, &shared.texture, color);
-            let (w, h, pixels) = lookup_and_read(shared.surface.id).expect("locked read by id");
+            let (w, h, pixels) = surface.read().expect("locked read from IOSurface");
             assert_eq!((w, h), size);
             assert!(pixels.as_chunks::<4>().0.iter().all(|px| *px == expected), "{:?}", &pixels[..4]);
         }
+    }
+
+    #[test]
+    fn mach_port_keeps_surface_alive_after_texture_is_dropped() {
+        let (device, queue) = gpu();
+        let size = (32, 24);
+        let shared = create(&device, size).unwrap();
+        fill(&device, &queue, &shared.texture, [0.2, 0.6, 0.8]);
+        let port = shared.port;
+        drop(shared.texture);
+
+        let surface = open(port).expect("Mach port kept surface alive");
+        let (w, h, pixels) = surface.read().expect("locked read");
+        assert_eq!((w, h), size);
+        assert!(pixels.as_chunks::<4>().0.iter().all(|px| *px == [51, 153, 204, 255]));
     }
 
     #[test]
