@@ -14,6 +14,13 @@ the editor.
 
 ## What this lets us assume
 - Vulkan 1.3 / Metal 3 / DX12-class GPUs. We can require compute shaders.
+- **On Windows, games and the stage draw with Direct3D 12,** and with Vulkan
+  only where Direct3D has no GPU (`backstage_render::backends`; Kevin,
+  2026-12-30), so that a game looks the same published as in the editor. On the
+  Yoga, Intel's Vulkan driver (31.0.101.2140) also crashes our games, and
+  Direct3D 12 works on that GPU in the stage. The cost: on its GTX 1050 the brick
+  breaker ran at about 200 frames a second with no limit, against 268 with
+  Vulkan. Both hold 60.
 - Wayland protocols: `xdg-shell`, `linux-dmabuf`, fractional scaling,
   `xdg-foreign` (both KWin and Mutter support it).
 - DMA-BUF texture sharing on Linux, IOSurface on macOS, and DXGI shared

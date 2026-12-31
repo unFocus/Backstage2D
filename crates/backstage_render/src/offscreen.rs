@@ -34,6 +34,31 @@ pub fn adapter_options<'a, 'w>(
     }
 }
 
+/// The graphics APIs to choose a GPU from, shared by the stage and games so that
+/// they draw alike. On Windows that's Direct3D 12, whose textures the editor
+/// can open (ADR 0002), or any if only another has a GPU.
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn backends() -> wgpu::Backends {
+    let direct3d = wgpu::Backends::DX12;
+    if !cfg!(windows) {
+        return wgpu::Backends::all();
+    }
+    if adapter_options(None).force_fallback_adapter {
+        return direct3d;
+    }
+    let desc = wgpu::InstanceDescriptor {
+        backends: direct3d,
+        ..wgpu::InstanceDescriptor::new_without_display_handle()
+    };
+    // Direct3D always has a software adapter, which a GPU with only Vulkan beats.
+    let gpus = wgpu::Instance::new(desc).enumerate_adapters(direct3d).await;
+    if gpus.iter().any(|gpu| gpu.get_info().device_type != wgpu::DeviceType::Cpu) {
+        direct3d
+    } else {
+        wgpu::Backends::all()
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub struct HeadlessGpu {
     pub device: wgpu::Device,
@@ -45,20 +70,9 @@ pub struct HeadlessGpu {
 #[cfg(not(target_arch = "wasm32"))]
 impl HeadlessGpu {
     /// The GPU [`adapter_options`] picks (the software adapter when
-    /// `BACKSTAGE_WGPU_FALLBACK=1`). On Windows that's Direct3D 12's, whose
-    /// textures the editor can open (ADR 0002), or any if it has none.
+    /// `BACKSTAGE_WGPU_FALLBACK=1`).
     pub async fn new(label: &str) -> Result<Self, Error> {
-        let options = adapter_options(None);
-        let software = options.force_fallback_adapter;
-        if cfg!(windows)
-            && let Ok(gpu) = Self::on(wgpu::Backends::DX12, label, options).await
-            // Direct3D always has a software adapter, which a GPU with only
-            // Vulkan beats.
-            && (software || gpu.device.adapter_info().device_type != wgpu::DeviceType::Cpu)
-        {
-            return Ok(gpu);
-        }
-        Self::on(wgpu::Backends::all(), label, adapter_options(None)).await
+        Self::on(backends().await, label, adapter_options(None)).await
     }
 
     /// The software adapter (lavapipe, or Direct3D 12's on Windows) whatever

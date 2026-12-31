@@ -18,7 +18,7 @@ pub mod tessellate;
 pub mod text;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use offscreen::{Error, HeadlessGpu, OFFSCREEN_FORMAT, OffscreenTarget};
+pub use offscreen::{Error, HeadlessGpu, OFFSCREEN_FORMAT, OffscreenTarget, backends};
 pub use offscreen::{FALLBACK_ENV, adapter_options};
 
 use backstage_core::{AssetFiles, AssetId, Color, DrawContent, MaterialId, Project, Scene, Shape, ViewMode};

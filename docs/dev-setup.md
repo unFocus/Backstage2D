@@ -33,7 +33,8 @@ containers or `rpm-ostree` layering.
   `wasm-bindgen-cli` matching the `wasm-bindgen` version in `Cargo.lock`
   (e.g. `cargo install --locked wasm-bindgen-cli@0.2.128`).
 - A Vulkan 1.3 driver (Linux; Mesa RADV works) or Metal (macOS); wgpu picks
-  the GPU itself. On Windows wgpu uses Vulkan or DX12.
+  the GPU itself. On Windows we ask for Direct3D 12, and for Vulkan only where
+  Direct3D has no GPU ([platforms](platforms.md#what-this-lets-us-assume)).
 
 ### Keeping system packages and CI in sync
 When adding or bumping a crate that

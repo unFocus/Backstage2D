@@ -592,9 +592,14 @@ impl<G: Game> App<G> {
         #[cfg(target_arch = "wasm32")] web_canvas: Option<web_sys::HtmlCanvasElement>,
         #[cfg(target_arch = "wasm32")] on_error: Option<Box<dyn FnOnce(String)>>,
     ) -> Self {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle(Box::new(
-            event_loop.owned_display_handle(),
-        )));
+        let display = Box::new(event_loop.owned_display_handle());
+        let instance = wgpu::InstanceDescriptor::new_with_display_handle(display);
+        #[cfg(not(target_arch = "wasm32"))]
+        let instance = wgpu::InstanceDescriptor {
+            backends: pollster::block_on(backstage_render::backends()),
+            ..instance
+        };
+        let instance = wgpu::Instance::new(instance);
         // The game from its start: the director's start scene, and the
         // game's start hooks.
         let world = backstage_core::game::start(&project, &mut game);
