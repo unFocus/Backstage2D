@@ -7,12 +7,10 @@ use objc2_core_foundation::{
     CFBoolean, CFDictionary, CFMutableDictionary, CFNumber, CFRetained, CFString, CFType,
 };
 use objc2_io_surface::{
-    IOSurfaceRef, kIOSurfaceBytesPerElement, kIOSurfaceHeight, kIOSurfacePixelFormat,
-    kIOSurfaceWidth,
+    IOSurfaceRef, kIOSurfaceBytesPerElement, kIOSurfaceHeight, kIOSurfacePixelFormat, kIOSurfaceWidth,
 };
 use objc2_metal::{
-    MTLDevice, MTLPixelFormat, MTLResourceOptions, MTLTextureDescriptor, MTLTextureType,
-    MTLTextureUsage,
+    MTLDevice, MTLPixelFormat, MTLResourceOptions, MTLTextureDescriptor, MTLTextureType, MTLTextureUsage,
 };
 
 /// The format of every shared texture: one byte each of red, green, blue, and
@@ -145,8 +143,7 @@ fn create_surface(width: u32, height: u32) -> Result<CFRetained<IOSurfaceRef>, S
 fn raw(device: &wgpu::Device) -> Result<Retained<ProtocolObject<dyn MTLDevice>>, String> {
     // SAFETY: nothing in this crate destroys the device or anything of wgpu's
     // through it.
-    let hal =
-        unsafe { device.as_hal::<wgpu::hal::api::Metal>() }.ok_or("the stage isn't on Metal")?;
+    let hal = unsafe { device.as_hal::<wgpu::hal::api::Metal>() }.ok_or("the stage isn't on Metal")?;
     Ok(hal.raw_device().clone())
 }
 
@@ -193,10 +190,9 @@ mod tests {
         let looked_up = IOSurfaceRef::lookup(shared.surface.id).expect("lookup by id");
         assert_eq!((looked_up.width(), looked_up.height()), (64, 48));
 
-        for (color, expected) in [
-            ([1.0, 0.0, 0.0], [255u8, 0, 0, 255]),
-            ([0.2, 0.4, 0.8], [51, 102, 204, 255]),
-        ] {
+        for (color, expected) in
+            [([1.0, 0.0, 0.0], [255u8, 0, 0, 255]), ([0.2, 0.4, 0.8], [51, 102, 204, 255])]
+        {
             fill(&device, &queue, &shared.texture, color);
             // SAFETY: `looked_up` is a valid live IOSurface of at least 4 bytes.
             let px = unsafe {

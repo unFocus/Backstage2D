@@ -31,8 +31,7 @@ unsafe impl Sync for Surface {}
 
 /// Looks up the IOSurface named by `id` and checks that its size matches.
 pub fn lookup(id: u32, (width, height): (u32, u32)) -> Result<SharedTexture, String> {
-    let surface = IOSurfaceRef::lookup(id)
-        .ok_or_else(|| format!("IOSurface {id} could not be opened"))?;
+    let surface = IOSurfaceRef::lookup(id).ok_or_else(|| format!("IOSurface {id} could not be opened"))?;
     let (w, h) = (surface.width(), surface.height());
     if (w, h) != (width as usize, height as usize) {
         return Err(format!("shared IOSurface {id} is {w}x{h}, expected {width}x{height}"));
@@ -189,9 +188,8 @@ struct Blitter {
 
 impl Blitter {
     fn new(display: &gdk::Display) -> Result<Self, String> {
-        let context = display
-            .create_gl_context()
-            .map_err(|e| format!("GTK can't create an OpenGL context: {e}"))?;
+        let context =
+            display.create_gl_context().map_err(|e| format!("GTK can't create an OpenGL context: {e}"))?;
         context.set_forward_compatible(true);
         context.realize().map_err(|e| format!("GTK can't realize an OpenGL context: {e}"))?;
         context.make_current();
@@ -408,12 +406,7 @@ unsafe fn link_program(vert: &CStr, frag: &CStr) -> Result<GLuint, String> {
         if ok == 0 {
             let mut log = vec![0u8; 512];
             let mut len: GLsizei = 0;
-            glGetProgramInfoLog(
-                program,
-                log.len() as GLsizei,
-                &mut len,
-                log.as_mut_ptr().cast::<c_char>(),
-            );
+            glGetProgramInfoLog(program, log.len() as GLsizei, &mut len, log.as_mut_ptr().cast::<c_char>());
             glDeleteProgram(program);
             log.truncate(len.max(0) as usize);
             return Err(format!("GL program link failed: {}", String::from_utf8_lossy(&log)));
