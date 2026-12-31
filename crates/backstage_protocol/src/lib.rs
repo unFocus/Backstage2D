@@ -230,6 +230,11 @@ pub enum ToStage {
     /// IDs. `SharedIoSurface` answers it, or `Surface`, and an empty
     /// `ShareFrames` ends it.
     ShareIoSurface,
+    /// The tools process has finished looking up the IOSurfaces announced for
+    /// `generation`, so the stage may drop any superseded pool's references.
+    IoSurfaceOpened {
+        generation: u64,
+    },
 }
 
 /// What the editor listens to.
@@ -781,6 +786,7 @@ mod tests {
             (any::<u64>(), any::<u32>()).prop_map(|(generation, slot)| ToStage::Release { generation, slot }),
             any::<u64>().prop_map(|adapter| ToStage::ShareD3d12 { adapter }),
             Just(ToStage::ShareIoSurface),
+            any::<u64>().prop_map(|generation| ToStage::IoSurfaceOpened { generation }),
             (any::<u64>(), any::<(f32, f32)>(), 0.01f32..100.0)
                 .prop_map(|(id, center, scale)| ToStage::Zoom { id, zoom: Zoom::At { center, scale } }),
         ]
@@ -1117,6 +1123,7 @@ mod tests {
             ToStage::Release { generation: 2, slot: 1 },
             ToStage::ShareD3d12 { adapter: 0x1_2345 },
             ToStage::ShareIoSurface,
+            ToStage::IoSurfaceOpened { generation: 3 },
         ] {
             out += &format!("{msg:?} => {}\n", hex(&msg));
         }

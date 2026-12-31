@@ -512,6 +512,7 @@ fn run_session(
                 }
                 let looked_up: Result<Vec<_>, _> =
                     ids.into_iter().map(|id| backstage_show::lookup(id, (width, height))).collect();
+                send(writer, &ToStage::IoSurfaceOpened { generation });
                 surface = match looked_up {
                     Ok(slots) => {
                         say("shared IOSurface".into());

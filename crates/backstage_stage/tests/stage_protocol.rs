@@ -347,22 +347,30 @@ fn offer() -> ToStage {
     ToStage::ShareD3d12 { adapter: backstage_share::adapter(&common::software_gpu().device).unwrap() }
 }
 
+#[cfg(target_os = "macos")]
+fn offer() -> ToStage {
+    ToStage::ShareIoSurface
+}
+
 /// The generation and size of the shared textures `msg` announces.
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 fn announced(msg: &ToTools) -> Option<(u64, (u32, u32))> {
     match msg {
         ToTools::Shared { generation, width, height, .. }
-        | ToTools::SharedD3d12 { generation, width, height, .. } => Some((*generation, (*width, *height))),
+        | ToTools::SharedD3d12 { generation, width, height, .. }
+        | ToTools::SharedIoSurface { generation, width, height, .. } => {
+            Some((*generation, (*width, *height)))
+        }
         _ => None,
     }
 }
 
 /// Asks for shared textures, and returns their generation.
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 fn share(stage: &mut StageHarness) -> u64 {
     stage.send(&offer());
     stage.recv_until(|m| match m {
-        ToTools::Shared { .. } | ToTools::SharedD3d12 { .. } => {
+        ToTools::Shared { .. } | ToTools::SharedD3d12 { .. } | ToTools::SharedIoSurface { .. } => {
             announced(m).map(|(generation, _)| generation)
         }
         ToTools::Surface { .. } => panic!("the stage didn't share its frames"),
@@ -371,7 +379,7 @@ fn share(stage: &mut StageHarness) -> u64 {
 }
 
 /// The slot of the next frame in a shared texture.
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 fn next_shared(stage: &mut StageHarness) -> u32 {
     let current = stage.shared.as_ref().unwrap().generation;
     stage.recv_until(|m| match m {
@@ -496,7 +504,7 @@ fn a_stage_that_cannot_share_copies() {
 }
 
 /// However fast the size changes, every announced texture can still be opened.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 #[test]
 fn textures_can_be_taken_after_the_next_ones_are_made() {
     let mut stage = StageHarness::spawn();

@@ -1,6 +1,5 @@
 ---
 source: crates/backstage_protocol/src/lib.rs
-assertion_line: 1173
 expression: out
 ---
 PROTOCOL_VERSION = 35
@@ -52,6 +51,7 @@ ShareFrames { modifiers: [0, 144115188084250115] } => 15020083ac80848080808002
 Release { generation: 2, slot: 1 } => 160201
 ShareD3d12 { adapter: 74565 } => 17c5c604
 ShareIoSurface => 18
+IoSurfaceOpened { generation: 3 } => 1903
 Hello { version: 35, pid: 4242, adapter: "gpu" } => 0023922103677075
 Surface { generation: 2, path: "/run/x", width: 640, height: 480, stride: 2560 } => 0102062f72756e2f788005e0038014
 FrameReady { generation: 2, slot: 1, seq: 300 } => 020201ac02

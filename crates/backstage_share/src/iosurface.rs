@@ -27,7 +27,7 @@ const PIXEL_FORMAT_BGRA: i32 = i32::from_be_bytes(*b"BGRA");
 
 /// Keeps an [`IOSurfaceRef`] alive for as long as the stage may announce or
 /// draw into it.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct OwnedIoSurface {
     /// Kept alive so the kernel doesn't reclaim the surface while announced.
     #[allow(dead_code)]
@@ -145,6 +145,26 @@ fn raw(device: &wgpu::Device) -> Result<Retained<ProtocolObject<dyn MTLDevice>>,
     // through it.
     let hal = unsafe { device.as_hal::<wgpu::hal::api::Metal>() }.ok_or("the stage isn't on Metal")?;
     Ok(hal.raw_device().clone())
+}
+
+/// Looks up `id` and copies its pixels out, for tests.
+pub fn lookup_and_read(id: u32) -> Option<(u32, u32, Vec<u8>)> {
+    let surface = IOSurfaceRef::lookup(id)?;
+    let (w, h) = (surface.width(), surface.height());
+    let bpr = surface.bytes_per_row();
+    let row_bytes = w * 4;
+    let mut pixels = vec![0u8; row_bytes * h];
+    // SAFETY: `surface` is a live 4-bytes-per-pixel IOSurface whose rows are
+    // `bpr` bytes apart.
+    unsafe {
+        let base = surface.base_address().as_ptr().cast::<u8>();
+        for y in 0..h {
+            let src = base.add(y * bpr);
+            let dst = pixels.as_mut_ptr().add(y * row_bytes);
+            std::ptr::copy_nonoverlapping(src, dst, row_bytes);
+        }
+    }
+    Some((w as u32, h as u32, pixels))
 }
 
 #[cfg(test)]

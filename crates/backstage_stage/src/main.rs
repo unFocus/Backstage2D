@@ -323,6 +323,9 @@ impl Stage {
                     self.new_target(size)?;
                 }
             }
+            ToStage::IoSurfaceOpened { generation } => {
+                self.sharing.ack_iosurface(generation);
+            }
             ToStage::Release { generation, slot } => {
                 if let Some(target) = self.target.as_mut().filter(|t| t.generation() == generation) {
                     target.release(slot);

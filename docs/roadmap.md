@@ -637,13 +637,17 @@ measurements: ADR 0002, "Option C on Linux".
   - [x] The editor's side: GTK on the stage's GPU, and showing the textures.
   - [x] On by default where GTK draws with Vulkan. `BACKSTAGE_FRAMES=copied`
     forces the ring.
-- [x] **macOS** (IOSurface). Why and how: ADR 0002, "Option C on macOS".
+- [ ] **macOS** (IOSurface). Why and how: ADR 0002, "Option C on macOS".
   - [x] The stage's side: IOSurface-backed Metal textures in `backstage_share`,
-    and `ShareIoSurface` / `SharedIoSurface` (protocol version 35).
+    and `ShareIoSurface` / `SharedIoSurface` / `IoSurfaceOpened` (protocol
+    version 35). Superseded surfaces stay alive until the editor acknowledges
+    opening them.
   - [x] The editor's side (`backstage_show`): OpenGL `GL_TEXTURE_RECTANGLE` to
-    `GL_TEXTURE_2D` GPU blit with `GdkGLTextureBuilder`, falling back to the
+    `GL_TEXTURE_2D` GPU blit with `GdkGLTextureBuilder`, releasing the stage
+    slot only after the blit finishes (`glFinish()`), and falling back to the
     ring if GTK can't use it or draws without the GPU.
-  - [x] On by default. `BACKSTAGE_FRAMES=copied` forces the ring.
+  - [ ] On by default once Mach-port handoff replaces `kIOSurfaceIsGlobal`.
+    Opt-in for now with `BACKSTAGE_FRAMES=shared`.
 
 #### Loose ends
 - **Shared textures are only tested on AMD and lavapipe** (noted 2026-12-30,

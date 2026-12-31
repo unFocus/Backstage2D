@@ -22,7 +22,7 @@ pub use d3d12::{FORMAT, SharedTexture, adapter, create, hand_over};
 mod iosurface;
 
 #[cfg(target_os = "macos")]
-pub use iosurface::{FORMAT, OwnedIoSurface, SharedTexture, create};
+pub use iosurface::{FORMAT, OwnedIoSurface, SharedTexture, create, lookup_and_read};
 
 #[cfg(all(windows, feature = "testing"))]
 pub mod testing;

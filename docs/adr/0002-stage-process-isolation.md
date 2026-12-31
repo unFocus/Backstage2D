@@ -512,21 +512,25 @@ OpenGL `GL_TEXTURE_2D` texture for `GdkGLTextureBuilder` (`backstage_show`).
   `MTLDevice::newTextureWithDescriptor:iosurface:plane:`, and gives it to wgpu
   through `wgpu-hal`'s Metal backend.
 - **IDs travel over the protocol (`ShareIoSurface` / `SharedIoSurface`).**
-  No Mach bootstrap service or extra socket is needed. `kIOSurfaceIsGlobal` is
-  deprecated in favor of Mach ports; if the editor ever runs inside the macOS
-  App Sandbox, switching to Mach port handoff goes here (noted in the roadmap).
+  No Mach bootstrap service or extra socket is needed. The stage retains each
+  announced generation's IOSurfaces until the editor acknowledges looking them
+  up (`IoSurfaceOpened`), so a burst of resizes can't destroy a surface before
+  lookup. `kIOSurfaceIsGlobal` is deprecated and allows other local processes
+  to look up surfaces by ID without the stage-link token, so macOS sharing
+  stays opt-in (`BACKSTAGE_FRAMES=shared`) until Mach-port handoff replaces it.
 - **The editor bridges OpenGL's rectangle-texture and BGRA quirks on the GPU.**
   On macOS 27, `CGLTexImageIOSurface2D` accepts only `GL_TEXTURE_RECTANGLE` and
   `GL_BGRA` / `GL_UNSIGNED_INT_8_8_8_8_REV`, while `GdkGLTextureBuilder` expects
   `GL_TEXTURE_2D`. A single fullscreen triangle pass on a shared `GdkGLContext`
   samples `sampler2DRect` with `.bgra` (restoring Metal's `RGBA8Unorm` channel
-  order) into a `GL_RGBA8` `GL_TEXTURE_2D`, attaches a `glFenceSync`, and hands
-  it to `GdkGLTextureBuilder`.
+  order) into a `GL_RGBA8` `GL_TEXTURE_2D`, calls `glFinish()`, releases the
+  stage slot right away (even after a post-draw error, so Metal never
+  overwrites the IOSurface while OpenGL is still reading it), and hands the
+  completed texture to `GdkGLTextureBuilder`.
 - **The rest is as on Linux and Windows:** the stage waits for the GPU before
-  announcing a frame, `Release` frees a slot after GTK drops the texture, and
-  up to four `GL_TEXTURE_2D` destinations per size are pooled and reused so
-  resizing doesn't reallocate a 33 MB 4K texture every frame.
-  `BACKSTAGE_FRAMES=copied` forces the ring.
+  announcing a frame, and up to four `GL_TEXTURE_2D` destinations per size are
+  pooled and reused so resizing doesn't reallocate a 33 MB 4K texture every
+  frame. `BACKSTAGE_FRAMES=shared` opts in on macOS.
 
 **Measured (Apple M5 Max, release, macOS 27.3.1, GTK 4.24.2, 60 frames after 10 warmup):**
 - **Pixel equality (550×400, t=0):** `copied` vs `shared.download()` and

@@ -124,8 +124,9 @@ fn shareable(_display: &gdk::Display, _wanted: Wanted) -> Option<ToStage> {
 }
 
 #[cfg(target_os = "macos")]
-fn shareable(_display: &gdk::Display, _wanted: Wanted) -> Option<ToStage> {
-    Some(ToStage::ShareIoSurface)
+fn shareable(_display: &gdk::Display, wanted: Wanted) -> Option<ToStage> {
+    // Opt-in until Mach-port handoff replaces `kIOSurfaceIsGlobal`.
+    (wanted == Wanted::Shared).then_some(ToStage::ShareIoSurface)
 }
 
 #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]

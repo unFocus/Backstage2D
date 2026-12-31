@@ -2,11 +2,15 @@
 //! the editor by their global IOSurface IDs.
 
 use super::*;
+use backstage_share::OwnedIoSurface;
+use std::collections::BTreeMap;
 
-/// Whether the editor asked for shared IOSurface textures.
+/// Whether the editor asked for shared IOSurface textures, plus any announced
+/// generations not yet acknowledged by the editor.
 #[derive(Default)]
 pub struct Sharing {
     asked: bool,
+    pending: BTreeMap<u64, Vec<OwnedIoSurface>>,
 }
 
 impl Sharing {
@@ -29,6 +33,12 @@ impl Sharing {
         self.asked = true;
     }
 
+    /// The editor has finished looking up `generation`'s IOSurfaces, so the
+    /// stage no longer needs to keep superseded references for it.
+    pub fn ack_iosurface(&mut self, generation: u64) {
+        self.pending.remove(&generation);
+    }
+
     /// `None` if the editor didn't ask for sharing. After a failure,
     /// that's until it asks again.
     pub fn target(
@@ -46,6 +56,9 @@ impl Sharing {
         let ids: Vec<u32> = shared.iter().map(|s| s.surface.id).collect();
         let (textures, surfaces): (Vec<_>, Vec<_>) =
             shared.into_iter().map(|s| (s.texture, s.surface)).unzip();
+        // Keep extra references until the editor acknowledges looking up these
+        // IDs, so a burst of resizes can't destroy a surface before lookup.
+        self.pending.insert(generation, surfaces.clone());
         let announcement = ToTools::SharedIoSurface { generation, width: size.0, height: size.1, ids };
         Ok(Some(Target::Shared(Pool::new(size, generation, textures, surfaces, announcement))))
     }

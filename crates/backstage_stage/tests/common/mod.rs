@@ -55,7 +55,7 @@ pub struct StageHarness {
     #[cfg(target_os = "linux")]
     sharing: Option<std::os::fd::OwnedFd>,
     /// The current shared textures.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     pub shared: Option<SharedFrames>,
     /// The latest `ToTools::Points`. The stage sends one only when it
     /// changes, so a test waiting for something else mustn't lose it.
@@ -98,7 +98,7 @@ impl StageHarness {
             surface: None,
             #[cfg(target_os = "linux")]
             sharing: None,
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
             shared: None,
             points: None,
             pen: PenState::default(),
@@ -186,6 +186,21 @@ impl StageHarness {
                 let handles = handles.iter().map(take).collect();
                 self.shared =
                     Some(SharedFrames { generation: *generation, handles, width: *width, height: *height });
+            }
+            #[cfg(target_os = "macos")]
+            if let ToTools::SharedIoSurface { generation, width, height, ids } = &msg {
+                for &id in ids {
+                    let (w, h, _) =
+                        backstage_share::lookup_and_read(id).unwrap_or_else(|| panic!("IOSurface {id} gone"));
+                    assert_eq!((w, h), (*width, *height));
+                }
+                self.send(&ToStage::IoSurfaceOpened { generation: *generation });
+                self.shared = Some(SharedFrames {
+                    generation: *generation,
+                    ids: ids.clone(),
+                    width: *width,
+                    height: *height,
+                });
             }
             if let ToTools::Points(state) = &msg {
                 self.points = Some(*state);
@@ -318,6 +333,26 @@ impl SharedFrames {
             backstage_share::testing::read(&gpu.device, &gpu.queue, &self.handles[slot as usize]);
         assert_eq!((width, height), (self.width, self.height));
         Frame { pixels: pixels.concat(), width, height, stride: width * 4 }
+    }
+}
+
+/// The textures a stage shares.
+#[cfg(target_os = "macos")]
+pub struct SharedFrames {
+    pub generation: u64,
+    ids: Vec<u32>,
+    width: u32,
+    height: u32,
+}
+
+#[cfg(target_os = "macos")]
+impl SharedFrames {
+    /// Copies the frame in `slot`.
+    pub fn read(&self, slot: u32) -> Frame {
+        let id = self.ids[slot as usize];
+        let (width, height, pixels) = backstage_share::lookup_and_read(id).unwrap();
+        assert_eq!((width, height), (self.width, self.height));
+        Frame { pixels, width, height, stride: width * 4 }
     }
 }
 

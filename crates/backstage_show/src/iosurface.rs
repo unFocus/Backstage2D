@@ -47,8 +47,6 @@ type GLuint = u32;
 type GLint = i32;
 type GLsizei = i32;
 type GLboolean = u8;
-type GLbitfield = u32;
-type GLsync = *mut c_void;
 type CGLContextObj = *mut c_void;
 type CGLError = i32;
 
@@ -77,7 +75,6 @@ const GL_BLEND: GLenum = 0x0BE2;
 const GL_DEPTH_TEST: GLenum = 0x0B71;
 const GL_SCISSOR_TEST: GLenum = 0x0C11;
 const GL_CULL_FACE: GLenum = 0x0B44;
-const GL_SYNC_GPU_COMMANDS_COMPLETE: GLenum = 0x9117;
 const GL_TEXTURE0: GLenum = 0x84C0;
 const GL_NO_ERROR: GLenum = 0;
 
@@ -145,9 +142,7 @@ unsafe extern "C" {
     fn glDisable(cap: GLenum);
     fn glColorMask(r: GLboolean, g: GLboolean, b: GLboolean, a: GLboolean);
     fn glDrawArrays(mode: GLenum, first: GLint, count: GLsizei);
-    fn glFenceSync(condition: GLenum, flags: GLbitfield) -> GLsync;
-    fn glDeleteSync(sync: GLsync);
-    fn glFlush();
+    fn glFinish();
     fn glGetError() -> GLenum;
 }
 
@@ -172,7 +167,6 @@ struct Retired {
     width: u32,
     height: u32,
     tex: GLuint,
-    sync: usize,
 }
 
 struct Blitter {
@@ -233,9 +227,6 @@ impl Blitter {
         // SAFETY: `self.context` is current on this thread.
         unsafe {
             for item in items {
-                if item.sync != 0 {
-                    glDeleteSync(item.sync as GLsync);
-                }
                 if keep_size == Some((item.width, item.height)) && self.free_dst.len() < 4 {
                     self.free_dst.push((item.width, item.height, item.tex));
                 } else {
@@ -278,7 +269,7 @@ impl Blitter {
         dst_tex
     }
 
-    fn blit(&mut self, surface: &IOSurfaceRef, width: u32, height: u32) -> Result<(GLuint, GLsync), String> {
+    fn blit(&mut self, surface: &IOSurfaceRef, width: u32, height: u32) -> Result<GLuint, String> {
         self.context.make_current();
         self.drain_retired(Some((width, height)));
 
@@ -341,18 +332,18 @@ impl Blitter {
             glBindTexture(GL_TEXTURE_RECTANGLE, 0);
             glBindTexture(GL_TEXTURE_2D, 0);
 
-            let sync = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
-            glFlush();
+            // Wait for the blit to complete before returning: this guarantees
+            // OpenGL is done reading the source IOSurface before the stage slot
+            // is released (even if GTK drops the GdkTexture unused), and that
+            // `dst_tex` is complete for GTK's shared GL context.
+            glFinish();
 
             let gl_err = glGetError();
             if gl_err != GL_NO_ERROR {
-                if !sync.is_null() {
-                    glDeleteSync(sync);
-                }
                 glDeleteTextures(1, &dst_tex);
                 return Err(format!("OpenGL error while copying shared frame: {gl_err:#x}"));
             }
-            Ok((dst_tex, sync))
+            Ok(dst_tex)
         }
     }
 }
@@ -432,8 +423,9 @@ thread_local! {
     static BLITTER: RefCell<Option<Blitter>> = const { RefCell::new(None) };
 }
 
-/// Shows `texture` on `display` as a GTK texture, calling `released` once GTK
-/// is done with it (possibly on another thread).
+/// Copies `texture` on the GPU into a `GL_TEXTURE_2D` for GTK on `display`,
+/// and calls `released` once OpenGL has finished reading the source IOSurface
+/// (including after a post-draw error).
 pub fn show(
     display: &gdk::Display,
     texture: &SharedTexture,
@@ -446,27 +438,24 @@ pub fn show(
         }
         let blitter = slot.as_mut().unwrap();
         let (width, height) = (texture.width, texture.height);
-        let (dst_tex, sync) = blitter.blit(&texture.surface.0, width, height)?;
+        let result = blitter.blit(&texture.surface.0, width, height);
+        // `blit()` calls `glFinish()` before returning, so the stage slot may
+        // be reused safely right away whether it succeeded or failed after draw.
+        released();
+        let dst_tex = result?;
         let retired = blitter.retired.clone();
-        let sync_addr = sync as usize;
-        let mut builder = gdk::GLTextureBuilder::new()
+        let builder = gdk::GLTextureBuilder::new()
             .set_context(Some(&blitter.context))
             .set_id(dst_tex)
             .set_width(width as i32)
             .set_height(height as i32)
             .set_format(gdk::MemoryFormat::R8g8b8a8);
-        if !sync.is_null() {
-            // SAFETY: `sync` is a live `GLsync` object from `glFenceSync` that
-            // stays alive until the texture's destroy callback retires it.
-            builder = builder.set_sync(Some(sync));
-        }
-        // SAFETY: `dst_tex` and `sync` are valid objects owned by `blitter`'s
-        // shared GL context, and are retired only after GTK calls the destroy
+        // SAFETY: `dst_tex` is a complete, valid texture owned by `blitter`'s
+        // shared GL context, and is retired only after GTK calls the destroy
         // callback below.
         let made = unsafe {
             builder.build_with_release_func(move || {
-                retired.lock().unwrap().push(Retired { width, height, tex: dst_tex, sync: sync_addr });
-                released();
+                retired.lock().unwrap().push(Retired { width, height, tex: dst_tex });
             })
         };
         Ok(made)
