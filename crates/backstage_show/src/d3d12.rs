@@ -86,6 +86,8 @@ impl Reader {
 }
 
 // gtk4-rs has these only in a crate of their own (gdk4-win32), for one builder.
+// They're why the editor needs GTK 4.20 on Windows (docs/dev-setup.md), where we
+// build and ship GTK ourselves.
 #[link(name = "gtk-4")]
 unsafe extern "C" {
     fn gdk_d3d12_texture_builder_new() -> *mut glib::gobject_ffi::GObject;

@@ -461,7 +461,9 @@ stage is a separate process:
   are copied.
 - **The real editor** gained as much in the one run where the computer was
   quiet: 53 screen updates a second shared, against 31 copied, maximized and
-  playing `bounce`. With a busy browser beside it, it was 32 to 37 against 26 to
+  playing `bounce`. The editor's own count, once it had warmed up, was 59 frames
+  a second shared and 42 copied. Counting the screen's updates probably costs some
+  itself. With a busy browser beside it, it was 32 to 37 against 26 to
   28 for most runs copied (one reached 39), the brick breaker didn't gain in its
   one run, and the stand-in itself reached only 37 and 38. Drawing the timeline
   costs some of it (a loose end in the roadmap).
