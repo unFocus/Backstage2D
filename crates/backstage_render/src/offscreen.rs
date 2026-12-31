@@ -48,8 +48,13 @@ impl HeadlessGpu {
     /// `BACKSTAGE_WGPU_FALLBACK=1`). On Windows that's Direct3D 12's, whose
     /// textures the editor can open (ADR 0002), or any if it has none.
     pub async fn new(label: &str) -> Result<Self, Error> {
+        let options = adapter_options(None);
+        let software = options.force_fallback_adapter;
         if cfg!(windows)
-            && let Ok(gpu) = Self::on(wgpu::Backends::DX12, label, adapter_options(None)).await
+            && let Ok(gpu) = Self::on(wgpu::Backends::DX12, label, options).await
+            // Direct3D always has a software adapter, which a GPU with only
+            // Vulkan beats.
+            && (software || gpu.device.adapter_info().device_type != wgpu::DeviceType::Cpu)
         {
             return Ok(gpu);
         }
