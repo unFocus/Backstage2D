@@ -501,23 +501,39 @@ The throwaway is `scratch/d3d12` in commit a207520.
   GPU before it says a frame is ready, and `Release` gives a texture back.
 
 ### Option C on macOS (2026-12-30)
-The stage draws into IOSurface-backed Metal textures (`backstage_share`), and
-the editor opens them by their global IDs and blits them on the GPU into an
-OpenGL `GL_TEXTURE_2D` texture for `GdkGLTextureBuilder` (`backstage_show`).
+The stage draws into private IOSurface-backed Metal textures
+(`backstage_share`), hands them off as Mach port send rights
+(`backstage_protocol::mach_ports`), and the editor opens them via
+`IOSurfaceLookupFromMachPort` and blits them on the GPU into an OpenGL
+`GL_TEXTURE_2D` texture for `GdkGLTextureBuilder` (`backstage_show`). On by
+default (`BACKSTAGE_FRAMES=copied` forces the ring).
 
 **How it works:**
-- **The stage creates four IOSurfaces per size** with `kIOSurfaceIsGlobal` and
-  `kIOSurfacePixelFormat = 'BGRA'` (4 bytes/pixel), wraps each as an
-  `MTLPixelFormat::RGBA8Unorm` texture via
+- **The stage creates four private IOSurfaces per size** (no
+  `kIOSurfaceIsGlobal`) with `kIOSurfacePixelFormat = 'BGRA'` (4 bytes/pixel),
+  wraps each as an `MTLPixelFormat::RGBA8Unorm` texture via
   `MTLDevice::newTextureWithDescriptor:iosurface:plane:`, and gives it to wgpu
   through `wgpu-hal`'s Metal backend.
-- **IDs travel over the protocol (`ShareIoSurface` / `SharedIoSurface`).**
-  No Mach bootstrap service or extra socket is needed. The stage retains each
-  announced generation's IOSurfaces until the editor acknowledges looking them
-  up (`IoSurfaceOpened`), so a burst of resizes can't destroy a surface before
-  lookup. `kIOSurfaceIsGlobal` is deprecated and allows other local processes
-  to look up surfaces by ID without the stage-link token, so macOS sharing
-  stays opt-in (`BACKSTAGE_FRAMES=shared`) until Mach-port handoff replaces it.
+- **Private Mach-port handoff (`backstage_protocol::mach_ports`).** At spawn
+  time, the editor allocates a Mach receive port (queue limit 64, above
+  `MACH_PORT_QLIMIT_DEFAULT = 5` so a burst of resizes doesn't stall the
+  stage) and passes a child-specific send right to the stage via
+  `posix_spawnattr_setexceptionports_np` on `EXC_MASK_RPC_ALERT` (never
+  mutating the parent's task ports, so concurrent spawns in other threads
+  cannot inherit it), without deprecated `bootstrap_register` or a launchd
+  plist. The stage claims the send right on startup via
+  `task_get_exception_ports` and clears `EXC_MASK_RPC_ALERT` so grandchildren
+  don't inherit it. For each new generation, the stage creates Mach send rights
+  with `IOSurfaceCreateMachPort` and sends them in one `mach_msg` out-of-line
+  port descriptor (`MACH_MSG_OOL_PORTS_DESCRIPTOR`, `MACH_MSG_TYPE_COPY_SEND`),
+  destroying any pseudo-received message on timeout/interrupt, then drops its
+  own send rights and announces `ToTools::SharedIoSurface { generation, width,
+  height, slots }`. The kernel keeps every in-flight IOSurface alive inside
+  the queued Mach message even across rapid resizes. The editor validates the
+  received message (requiring `MACH_MSG_TYPE_PORT_SEND` and null reply/voucher
+  ports, destroying unsupported messages via `mach_msg_destroy`), calls
+  `IOSurfaceLookupFromMachPort`, and deallocates each Mach port right
+  immediately (`mach_port_deallocate`).
 - **The editor bridges OpenGL's rectangle-texture and BGRA quirks on the GPU.**
   On macOS 27, `CGLTexImageIOSurface2D` accepts only `GL_TEXTURE_RECTANGLE` and
   `GL_BGRA` / `GL_UNSIGNED_INT_8_8_8_8_REV`, while `GdkGLTextureBuilder` expects
@@ -528,9 +544,10 @@ OpenGL `GL_TEXTURE_2D` texture for `GdkGLTextureBuilder` (`backstage_show`).
   overwrites the IOSurface while OpenGL is still reading it), and hands the
   completed texture to `GdkGLTextureBuilder`.
 - **The rest is as on Linux and Windows:** the stage waits for the GPU before
-  announcing a frame, and up to four `GL_TEXTURE_2D` destinations per size are
+  announcing a frame, up to four `GL_TEXTURE_2D` destinations per size are
   pooled and reused so resizing doesn't reallocate a 33 MB 4K texture every
-  frame. `BACKSTAGE_FRAMES=shared` opts in on macOS.
+  frame, and the editor falls back to the ring automatically if sharing fails
+  or GTK draws with Cairo. `BACKSTAGE_FRAMES=copied` forces the ring.
 
 **Measured (Apple M5 Max, release, macOS 27.3.1, GTK 4.24.2, 60 frames after 10 warmup):**
 - **Pixel equality (550×400, t=0):** `copied` vs `shared.download()` and

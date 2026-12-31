@@ -270,6 +270,7 @@ name = "backstage_share"
 version = "0.1.0"
 dependencies = [
  "ash",
+ "backstage_protocol",
  "backstage_share",
  "objc2 0.6.4",
  "objc2-core-foundation",
@@ -285,6 +286,7 @@ name = "backstage_show"
 version = "0.1.0"
 dependencies = [
  "ash",
+ "backstage_protocol",
  "gtk4",
  "objc2-core-foundation",
  "objc2-io-surface",
