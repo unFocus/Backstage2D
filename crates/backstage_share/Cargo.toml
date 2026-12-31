@@ -5,7 +5,7 @@ edition.workspace = true
 license = "GPL-3.0-only"
 publish.workspace = true
 repository.workspace = true
-description = "Textures that wgpu draws into and another process can show (DMA-BUF on Linux, Direct3D 12 on Windows)"
+description = "Textures that wgpu draws into and another process can show (DMA-BUF on Linux, Direct3D 12 on Windows, IOSurface on macOS)"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ash.workspace = true
@@ -15,12 +15,20 @@ wgpu.workspace = true
 windows.workspace = true
 wgpu.workspace = true
 
-[target.'cfg(any(target_os = "linux", windows))'.dev-dependencies]
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2.workspace = true
+objc2-core-foundation.workspace = true
+objc2-io-surface.workspace = true
+objc2-metal.workspace = true
+wgpu.workspace = true
+
+[target.'cfg(any(target_os = "linux", windows, target_os = "macos"))'.dev-dependencies]
 pollster.workspace = true
 
 [target.'cfg(windows)'.dev-dependencies]
 backstage_share = { path = ".", features = ["testing"] }
 
 [features]
-# What another process does with a texture (`testing.rs`), for tests on Windows.
+# What another process does with a texture, for integration tests on Windows
+# (`testing.rs`) and macOS (`iosurface::lookup_and_read`).
 testing = ["windows/Win32_System_Threading"]

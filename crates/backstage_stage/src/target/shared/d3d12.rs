@@ -28,6 +28,14 @@ impl Sharing {
         self.adapter = Some(adapter);
     }
 
+    /// macOS's way.
+    pub fn offer_iosurface(&mut self) {
+        self.adapter = None;
+    }
+
+    /// macOS's way.
+    pub fn ack_iosurface(&mut self, _generation: u64) {}
+
     /// `None` if the editor didn't ask for sharing. After a failure,
     /// that's until it asks again.
     pub fn target(

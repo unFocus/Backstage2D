@@ -80,6 +80,12 @@ windows = { version = "0.62.2", default-features = false, features = [
     "Win32_Graphics_Dxgi_Common",
     "Win32_Security",
 ] }
+# Metal and IOSurface, for the same on macOS (backstage_share, and
+# backstage_show for the editor): the versions wgpu uses. MIT/Apache.
+objc2 = { version = "0.6.4", default-features = false, features = ["std"] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFBase", "CFDictionary", "CFNumber", "CFString"] }
+objc2-io-surface = { version = "0.3.2", default-features = false, features = ["std", "IOSurfaceRef", "IOSurfaceTypes", "libc", "objc2-core-foundation"] }
+objc2-metal = { version = "0.3.2", default-features = false, features = ["std", "MTLDevice", "MTLPixelFormat", "MTLResource", "MTLTexture", "objc2-io-surface"] }
 # Wayland only on Linux (docs/platforms.md): no X11 backend.
 # A message box, on Windows only: a published game has no console there to
 # print an error to (backstage_player). MIT.

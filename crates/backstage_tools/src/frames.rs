@@ -123,7 +123,13 @@ fn shareable(_display: &gdk::Display, _wanted: Wanted) -> Option<ToStage> {
     }
 }
 
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(target_os = "macos")]
+fn shareable(_display: &gdk::Display, wanted: Wanted) -> Option<ToStage> {
+    // Opt-in until Mach-port handoff replaces `kIOSurfaceIsGlobal`.
+    (wanted == Wanted::Shared).then_some(ToStage::ShareIoSurface)
+}
+
+#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
 fn shareable(_display: &gdk::Display, wanted: Wanted) -> Option<ToStage> {
     if wanted == Wanted::Shared {
         eprintln!("copying frames: sharing them isn't built for this system yet");
@@ -132,7 +138,7 @@ fn shareable(_display: &gdk::Display, wanted: Wanted) -> Option<ToStage> {
 }
 
 /// The frame for GTK. Only a shared one can fail.
-#[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
+#[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(unused_variables))]
 pub fn texture(frame: Frame, display: &gdk::Display) -> Result<gdk::Texture, String> {
     match frame {
         Frame::Copied { pixels, width, height, stride } => {
@@ -140,7 +146,7 @@ pub fn texture(frame: Frame, display: &gdk::Display) -> Result<gdk::Texture, Str
             Ok(gdk::MemoryTexture::new(width as i32, height as i32, format, &pixels, stride as usize)
                 .upcast())
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         Frame::Shared { texture, in_use } => backstage_show::show(display, &texture, move || drop(in_use)),
         #[cfg(windows)]
         Frame::Shared { texture, in_use } => backstage_show::show(&texture, move || drop(in_use)),
