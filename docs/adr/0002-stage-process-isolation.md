@@ -439,8 +439,9 @@ editor's copy out of the ring, and "paint" is GTK's frame.
   but AMD's RADV and lavapipe is tested. It's a loose end in the roadmap.
 
 ### Option C on Windows: measured and started (2026-12-30)
-Kevin approved the plan below. The stage's half is built; the editor's half is
-next.
+Kevin approved the plan below. Both halves are built, and it's on by default
+where GTK draws with Vulkan, since Kevin tried it on the Yoga and saw a steady 60
+frames a second. `BACKSTAGE_FRAMES=copied` turns it off.
 
 **What it can save.** Screen updates a second on the Yoga (Windows 11, 4K at
 200%, plugged in, release builds), counted with Desktop Duplication, two runs
@@ -458,8 +459,15 @@ stage is a separate process:
 - **Sharing wins only with everything on the fast GPU,** and then by about twice
   maximized. "One GPU is slower here than two", above, holds only while frames
   are copied.
-- **Not measured:** battery use, which GTK on the GeForce may raise, and the
-  real editor.
+- **The real editor** gained as much in the one run where the computer was
+  quiet: 53 screen updates a second shared, against 31 copied, maximized and
+  playing `bounce`. The editor's own count, once it had warmed up, was 59 frames
+  a second shared and 42 copied. Counting the screen's updates probably costs some
+  itself. With a busy browser beside it, it was 32 to 37 against 26 to
+  28 for most runs copied (one reached 39), the brick breaker didn't gain in its
+  one run, and the stand-in itself reached only 37 and 38. Drawing the timeline
+  costs some of it (a loose end in the roadmap).
+- **Not measured:** battery use, which GTK on the GeForce may raise.
 
 The throwaway is `scratch/d3d12` in commit a207520.
 
@@ -477,6 +485,18 @@ The throwaway is `scratch/d3d12` in commit a207520.
   may do to a process it started). Taking one closes it in the stage. So the
   stage never closes a handle itself, and a quick resize can't close one before
   the editor gets to it.
+- **GTK moves to the fast GPU** by starting with `VK_LOADER_DRIVERS_SELECT`
+  set to that GPU's driver, when Vulkan lists another first.
+  The editor already starts itself again to set variables for GTK. If that
+  crashes, it starts once more without, copying frames. (`VK_LOADER_VENDOR_ID_FILTER` made GTK
+  crash.) The editor asks Vulkan which GPU it lists first, since that's what GTK
+  takes, and gives the stage that one's LUID.
+- **`backstage_show` opens the textures** and gives them to GTK, with
+  `GdkD3D12TextureBuilder`.
+- **The first frame is checked by drawing it.** Reading a texture back, as on
+  Linux, goes through Direct3D, and GTK draws with Vulkan. So the editor also has
+  GTK's renderer draw it, and copies unless both give the same picture, or if
+  GTK doesn't draw with Vulkan.
 - **The rest is as on Linux:** four textures a size, the stage waits for the
   GPU before it says a frame is ready, and `Release` gives a texture back.
 

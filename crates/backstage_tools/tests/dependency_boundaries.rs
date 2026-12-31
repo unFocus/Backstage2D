@@ -128,7 +128,7 @@ fn only_the_editor_shares_textures() {
     // draw to their own window.
     let graph = graph();
     for (share, by) in [("backstage_share", "backstage_stage"), ("backstage_show", "backstage_tools")] {
-        let used = cfg!(target_os = "linux") || (cfg!(windows) && share == "backstage_share");
+        let used = cfg!(any(target_os = "linux", windows));
         assert!(graph.closure(by).contains(share) || !used);
         for root in graph.workspace.iter().map(|id| graph.names[id].as_str()) {
             if root != share && root != by {
@@ -258,7 +258,7 @@ fn nothing_depends_on_a_game() {
 
 /// The crates whose own code uses `unsafe`: the protocol crate and the UI
 /// driver to map shared memory, the first also to call Windows for the editor,
-/// `backstage_share` to call Vulkan and Direct3D 12, and `backstage_show` to call GTK.
+/// `backstage_share` to call Vulkan and Direct3D 12, and `backstage_show` to call GTK, Direct3D 12, and Vulkan.
 const UNSAFE_CRATES: &[&str] =
     &["backstage_protocol", "backstage_share", "backstage_show", "backstage_uidriver"];
 

@@ -115,26 +115,26 @@ pub enum Frame {
     /// Our copy, out of the ring.
     Copied { pixels: glib::Bytes, width: u32, height: u32, stride: u32 },
     /// The stage's own texture.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     Shared { texture: backstage_show::SharedTexture, in_use: InUse },
 }
 
 /// Keeps the stage from drawing into a shared texture until it's dropped.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub struct InUse {
     writer: Writer,
     generation: u64,
     slot: u32,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 impl std::fmt::Debug for InUse {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "InUse({}, {})", self.generation, self.slot)
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 impl Drop for InUse {
     fn drop(&mut self) {
         send(&self.writer, &ToStage::Release { generation: self.generation, slot: self.slot });
@@ -144,9 +144,9 @@ impl Drop for InUse {
 /// The connection to one session's stage, while there is one.
 type Writer = Arc<Mutex<Option<TcpStream>>>;
 
-/// The texture layouts to offer each stage; none to copy frames. Locked while
-/// the stage is told, so that a session starting meanwhile offers what holds.
-type Layouts = Arc<Mutex<Vec<u64>>>;
+/// What asks each stage to share its textures; `None` to copy frames. Locked
+/// while the stage is told, so that a session starting meanwhile asks what holds.
+type Offer = Arc<Mutex<Option<ToStage>>>;
 
 fn send(writer: &Writer, msg: &ToStage) {
     if let Some(stream) = writer.lock().unwrap().as_mut() {
@@ -163,7 +163,7 @@ enum Surface {
         height: u32,
         stride: u32,
     },
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     Shared {
         generation: u64,
         slots: Vec<backstage_show::SharedTexture>,
@@ -182,7 +182,7 @@ pub struct Supervisor {
     child: Option<Child>,
     writer: Writer,
     latest: Arc<LatestFrame>,
-    layouts: Layouts,
+    offer: Offer,
 }
 
 impl Supervisor {
@@ -195,24 +195,23 @@ impl Supervisor {
             child: None,
             writer: Arc::default(),
             latest: Arc::default(),
-            layouts: Arc::default(),
+            offer: Arc::default(),
         }
     }
 
-    /// Asks stages started from now on for frames in shared textures, laid
-    /// out in one of these ways.
-    pub fn share_frames(&mut self, layouts: Vec<u64>) {
-        *self.layouts.lock().unwrap() = layouts;
+    /// Asks stages started from now on for frames in shared textures, with
+    /// this message ([`crate::frames::offer`]).
+    pub fn share_frames(&mut self, offer: Option<ToStage>) {
+        *self.offer.lock().unwrap() = offer;
     }
 
     /// Has the stage copy its frames from now on, and those started later.
     /// False if it was already told to.
     pub fn stop_sharing(&mut self) -> bool {
-        let mut layouts = self.layouts.lock().unwrap();
-        if layouts.is_empty() {
+        let mut offer = self.offer.lock().unwrap();
+        if offer.take().is_none() {
             return false;
         }
-        layouts.clear();
         self.send(&ToStage::ShareFrames { modifiers: Vec::new() });
         true
     }
@@ -238,9 +237,12 @@ impl Supervisor {
             .arg(listener.local_addr()?.to_string())
             .env(TOKEN_ENV, token.to_hex())
             .stderr(Stdio::piped());
-        let sharing = Sharing::new(&self.layouts, &mut command);
+        #[cfg(not(windows))]
+        let sharing = Sharing::new(&self.offer, &mut command);
         let mut child =
             command.spawn().map_err(|e| crate::cli::spawn_error(&self.stage_binary, "backstage_stage", e))?;
+        #[cfg(windows)]
+        let sharing = Sharing::new(&self.offer, &child);
         drop(command); // the stage's end of the socket is the stage's alone
         let stage_pid = child.id();
         let stderr = child.stderr.take().expect("stderr is piped");
@@ -343,32 +345,54 @@ fn new_token() -> io::Result<[u8; 16]> {
 
 /// What a session needs for shared textures.
 struct Sharing {
-    layouts: Layouts,
+    offer: Offer,
     /// Where the textures arrive. The stage has the other end.
     #[cfg(target_os = "linux")]
     socket: Option<std::os::fd::OwnedFd>,
+    /// The stage's process, to take them out of, and the GPU to open them on.
+    #[cfg(windows)]
+    source: Option<(std::os::windows::io::OwnedHandle, backstage_show::Reader)>,
 }
 
 impl Sharing {
-    /// Gives the stage that `command` starts its end of the socket, if there
-    /// are any `layouts`. Without a socket, frames are copied.
+    /// Gives the stage that `command` starts its end of the socket, if there's
+    /// an `offer`. Without a socket, frames are copied.
     #[cfg(target_os = "linux")]
-    fn new(layouts: &Layouts, command: &mut Command) -> Self {
-        if !layouts.lock().unwrap().is_empty() {
+    fn new(offer: &Offer, command: &mut Command) -> Self {
+        if offer.lock().unwrap().is_some() {
             match backstage_protocol::fds::pair() {
                 Ok((ours, stages)) => {
                     command.arg("--share-frames").stdin(stages);
-                    return Self { layouts: layouts.clone(), socket: Some(ours) };
+                    return Self { offer: offer.clone(), socket: Some(ours) };
                 }
                 Err(e) => eprintln!("copying frames: no socket for shared textures: {e}"),
             }
         }
-        Self { layouts: Arc::default(), socket: None }
+        Self { offer: Arc::default(), socket: None }
     }
 
-    #[cfg(not(target_os = "linux"))]
-    fn new(_layouts: &Layouts, _command: &mut Command) -> Self {
-        Self { layouts: Arc::default() }
+    /// To share with `stage`, if there's an `offer`. If its GPU can't be
+    /// opened, frames are copied.
+    #[cfg(windows)]
+    fn new(offer: &Offer, stage: &Child) -> Self {
+        use std::os::windows::io::AsHandle;
+        let gpu = match *offer.lock().unwrap() {
+            Some(ToStage::ShareD3d12 { adapter }) => adapter,
+            _ => return Self { offer: Arc::default(), source: None },
+        };
+        let process = stage.as_handle().try_clone_to_owned().map_err(|e| e.to_string());
+        match process.and_then(|process| Ok((process, backstage_show::Reader::new(gpu)?))) {
+            Ok(source) => Self { offer: offer.clone(), source: Some(source) },
+            Err(e) => {
+                eprintln!("copying frames: {e}");
+                Self { offer: Arc::default(), source: None }
+            }
+        }
+    }
+
+    #[cfg(not(any(target_os = "linux", windows)))]
+    fn new(_offer: &Offer, _command: &mut Command) -> Self {
+        Self { offer: Arc::default() }
     }
 }
 
@@ -388,22 +412,19 @@ fn run_session(
         return format!("handshake failed: {e}");
     }
     let offered = {
-        let layouts = sharing.layouts.lock().unwrap();
+        let offer = sharing.offer.lock().unwrap();
         *writer.lock().unwrap() = Some(write_half);
-        if !layouts.is_empty() {
-            send(writer, &ToStage::ShareFrames { modifiers: layouts.clone() });
+        if let Some(ask) = &*offer {
+            send(writer, ask);
         }
-        !layouts.is_empty()
+        offer.is_some()
     };
     // Which way frames travel, for the log, once it's not the only way.
     let mut said = None;
-    let mut say = |shared: Option<u64>| {
-        if offered && said != Some(shared) {
-            said = Some(shared);
-            emit(StageEvent::Log(match shared {
-                Some(layout) => format!("frames are shared, in layout {layout:#x}"),
-                None => "frames are copied".into(),
-            }));
+    let mut say = |how: String| {
+        if offered && said.as_ref() != Some(&how) {
+            emit(StageEvent::Log(format!("frames are {how}")));
+            said = Some(how);
         }
     };
 
@@ -422,7 +443,7 @@ fn run_session(
             ToTools::Surface { generation, path, width, height, stride } => {
                 surface = match FrameRing::open(Path::new(&path), stride, height) {
                     Ok(ring) => {
-                        say(None);
+                        say("copied".into());
                         Some(Surface::Ring { generation, ring, width, height, stride })
                     }
                     Err(e) => {
@@ -438,7 +459,7 @@ fn run_session(
                 };
                 surface = match backstage_protocol::fds::receive(socket, generation, slots as usize) {
                     Ok(fds) => {
-                        say(Some(modifier));
+                        say(format!("shared, in layout {modifier:#x}"));
                         let slot = |fd| backstage_show::SharedTexture {
                             fd: Arc::new(fd),
                             width,
@@ -457,6 +478,27 @@ fn run_session(
             }
             #[cfg(not(target_os = "linux"))]
             ToTools::Shared { .. } => return "the stage shared textures unasked".into(),
+            #[cfg(windows)]
+            ToTools::SharedD3d12 { generation, width, height, handles } => {
+                use std::os::windows::io::AsHandle;
+                let Some((stage, reader)) = &sharing.source else {
+                    return "the stage shared textures unasked".into();
+                };
+                let take = |&handle| reader.take(stage.as_handle(), handle, (width, height));
+                // All of them, even if one fails: the stage leaves closing them to us.
+                let taken: Vec<_> = handles.iter().map(take).collect();
+                surface = match taken.into_iter().collect() {
+                    Ok(slots) => {
+                        say("shared".into());
+                        Some(Surface::Shared { generation, slots })
+                    }
+                    Err(e) => {
+                        emit(StageEvent::CannotShare(e));
+                        None
+                    }
+                };
+            }
+            #[cfg(not(windows))]
             ToTools::SharedD3d12 { .. } => return "the stage shared textures unasked".into(),
             ToTools::FrameReady { generation, slot, seq } => {
                 let frame = match &surface {
@@ -471,7 +513,7 @@ fn run_session(
                             stride: *stride,
                         })
                     }
-                    #[cfg(target_os = "linux")]
+                    #[cfg(any(target_os = "linux", windows))]
                     Some(Surface::Shared { generation: current, slots }) if *current == generation => {
                         slots.get(slot as usize).map(|texture| Frame::Shared {
                             texture: texture.clone(),

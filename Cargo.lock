@@ -280,7 +280,9 @@ dependencies = [
 name = "backstage_show"
 version = "0.1.0"
 dependencies = [
+ "ash",
  "gtk4",
+ "windows",
 ]
 
 [[package]]

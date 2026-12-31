@@ -118,7 +118,8 @@ powershell -ExecutionPolicy Bypass -File scripts/build-gtk-windows.ps1 -Gvsbuild
 `gvsbuild` looks for Visual Studio 2022 (version 17) by default; with
 Visual Studio 2026, add `-VsVer vs2026` (CI does). To add Vulkan to a GTK
 built without it, add `-Only gtk4` (a few minutes). The editor also runs with
-a GTK without Vulkan, more slowly.
+a GTK without Vulkan, more slowly. On Windows it needs GTK 4.20 or later, for
+Direct3D 12 textures; elsewhere 4.14 will do.
 Once `gvsbuild` finishes, only `C:\gtk-build\gtk\x64\release` (~140 MB) is
 needed (`build`, `src`, `tools`, and `vulkan` in `C:\gtk-build` can be deleted
 to reclaim ~6 GB). Point your user environment variables at it,
@@ -187,11 +188,15 @@ executable. A stage that exits before connecting, such as one built before
 a protocol change, shows its error in the banner at once. The stage logs the GPU it picked, for example
 `backstage_stage: using AMD Radeon RX 6800 (RADV NAVI21) (Vulkan)`.
 
-On Linux, the stage draws into textures that the editor shows directly, instead
+On Linux and Windows, the stage draws into textures that the editor shows directly, instead
 of copying each frame (ADR 0002). The log says `frames are shared` or `frames
 are copied`, and why if sharing didn't work; the editor then copies by itself.
 It also copies when GTK draws without the GPU. If the stage looks wrong, try
 `BACKSTAGE_FRAMES=copied`.
+
+On Windows, GTK draws on the same GPU as the stage for this, the fast one, and
+has to draw with Vulkan: with a GTK built without it, frames are copied
+(`scripts/build-gtk-windows.ps1`, above, adds it).
 
 By default the editor opens no project and shows the welcome screen (EP-36),
 whose Open Sample opens the built-in bounce sample, untitled. To open a project

@@ -1046,7 +1046,7 @@ impl SimpleComponent for App {
             may_close: may_close.clone(),
             supervisor: {
                 let mut supervisor = Supervisor::new(stage_binary);
-                supervisor.share_frames(crate::frames::layouts(&gtk::prelude::WidgetExt::display(&root)));
+                supervisor.share_frames(crate::frames::offer(&gtk::prelude::WidgetExt::display(&root)));
                 supervisor
             },
             checked_sharing: false,

@@ -631,11 +631,12 @@ measurements: ADR 0002, "Option C on Linux".
     `BACKSTAGE_FRAMES=copied` forces the ring.
   - [ ] Frames at the screen's refresh rate while playing, not 60 a second
     (`FRAME_INTERVAL` in `backstage_stage`): 120 Hz and up.
-- [ ] **Windows** (Direct3D 12). Why, how, and the measurements: ADR 0002,
+- [x] **Windows** (Direct3D 12). Why, how, and the measurements: ADR 0002,
   "Option C on Windows: measured and started".
   - [x] The stage's side: it draws with Direct3D 12, and can share.
-  - [ ] The editor's side: GTK on the stage's GPU, and showing the textures.
-  - [ ] On by default, once Kevin has tried it.
+  - [x] The editor's side: GTK on the stage's GPU, and showing the textures.
+  - [x] On by default where GTK draws with Vulkan. `BACKSTAGE_FRAMES=copied`
+    forces the ring.
 - [ ] **macOS** (IOSurface), planned on its own. Last, because an M5 Max copies
   a 4K frame in about 0.6 ms, but it's in: not every Mac is an M5 Max.
 
@@ -645,6 +646,17 @@ measurements: ADR 0002, "Option C on Linux".
   process, which wgpu can't do, and a driver that keeps compression data could
   show wrong pixels without it. Done: `cargo test -p backstage_share --
   --ignored` passes on an Intel GPU and an NVIDIA one, or the handover is made.
+
+- **Two graphics cards of different makers never share on Windows** (noted
+  2026-12-30, `fast_gpu_driver` in `backstage_show/src/gpus.rs`), if Windows
+  calls one the fast one and wgpu picks the other for the stage. The frames are
+  copied, and GTK has moved for nothing. Done: the editor tells the stage which
+  GPU to draw on (0.8.0's "A GPU preference").
+- **The timeline redraws all its keys for every frame while playing** (noted
+  2026-12-30, `queue_draw` in `backstage_tools/src/timeline.rs`), on the CPU,
+  just to move the playhead. On the Yoga, maximized, with shared frames, the
+  window showed 34 to 47 frames a second with it and 46 without. Done: only the
+  playhead is drawn again.
 
 ### 0.1.0: make a brick breaker
 
