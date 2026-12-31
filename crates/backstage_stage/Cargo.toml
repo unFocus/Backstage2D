@@ -17,8 +17,11 @@ glam.workspace = true
 pollster.workspace = true
 wgpu.workspace = true
 
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(any(target_os = "linux", windows))'.dependencies]
 backstage_share.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 memmap2.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+backstage_share = { workspace = true, features = ["testing"] }

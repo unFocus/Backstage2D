@@ -51,10 +51,11 @@ pub struct StageHarness {
     pub stream: Option<TcpStream>,
     launch: Launch,
     surface: Option<(u64, FrameRing, u32, u32, u32)>,
-    /// Our end of the socket for shared textures, and the current ones.
+    /// Our end of the socket for shared textures.
     #[cfg(target_os = "linux")]
     sharing: Option<std::os::fd::OwnedFd>,
-    #[cfg(target_os = "linux")]
+    /// The current shared textures.
+    #[cfg(any(target_os = "linux", windows))]
     pub shared: Option<SharedFrames>,
     /// The latest `ToTools::Points`. The stage sends one only when it
     /// changes, so a test waiting for something else mustn't lose it.
@@ -82,6 +83,12 @@ impl StageHarness {
         stage
     }
 
+    /// As on Linux, though here every stage can share.
+    #[cfg(windows)]
+    pub fn spawn_sharing() -> Self {
+        Self::spawn()
+    }
+
     fn start(launch: Launch) -> Self {
         let stream = link::accept(&launch.listener, &TOKEN, TIMEOUT).expect("stage did not connect");
         stream.set_read_timeout(Some(TIMEOUT)).unwrap();
@@ -91,7 +98,7 @@ impl StageHarness {
             surface: None,
             #[cfg(target_os = "linux")]
             sharing: None,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             shared: None,
             points: None,
             pen: PenState::default(),
@@ -170,6 +177,15 @@ impl StageHarness {
                 let fds = backstage_protocol::fds::receive(socket, generation, slots as usize).unwrap();
                 assert_eq!(modifier, 0, "only plain rows can be read here");
                 self.shared = Some(SharedFrames { generation, fds, width, height, offset, stride });
+            }
+            #[cfg(windows)]
+            if let ToTools::SharedD3d12 { generation, width, height, handles } = &msg {
+                use std::os::windows::io::AsHandle;
+                let process = self.launch.child.as_handle();
+                let take = |&number| backstage_share::testing::take(process, number).unwrap();
+                let handles = handles.iter().map(take).collect();
+                self.shared =
+                    Some(SharedFrames { generation: *generation, handles, width: *width, height: *height });
             }
             if let ToTools::Points(state) = &msg {
                 self.points = Some(*state);
@@ -276,6 +292,39 @@ pub fn can_share() -> bool {
         eprintln!("skipped: /dev/udmabuf: {e}");
     }
     there.is_ok()
+}
+
+/// Windows' software drawing always can.
+#[cfg(windows)]
+pub fn can_share() -> bool {
+    true
+}
+
+/// The textures a stage shares.
+#[cfg(windows)]
+pub struct SharedFrames {
+    pub generation: u64,
+    handles: Vec<std::os::windows::io::OwnedHandle>,
+    width: u32,
+    height: u32,
+}
+
+#[cfg(windows)]
+impl SharedFrames {
+    /// Copies the frame in `slot`.
+    pub fn read(&self, slot: u32) -> Frame {
+        let gpu = software_gpu();
+        let (width, height, pixels) =
+            backstage_share::testing::read(&gpu.device, &gpu.queue, &self.handles[slot as usize]);
+        assert_eq!((width, height), (self.width, self.height));
+        Frame { pixels: pixels.concat(), width, height, stride: width * 4 }
+    }
+}
+
+/// The GPU the harness's stages draw on.
+#[cfg(windows)]
+pub fn software_gpu() -> backstage_render::HeadlessGpu {
+    pollster::block_on(backstage_render::HeadlessGpu::software("test")).unwrap()
 }
 
 /// The textures a stage shares, in plain rows.

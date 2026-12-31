@@ -45,25 +45,42 @@ pub struct HeadlessGpu {
 #[cfg(not(target_arch = "wasm32"))]
 impl HeadlessGpu {
     /// The GPU [`adapter_options`] picks (the software adapter when
-    /// `BACKSTAGE_WGPU_FALLBACK=1`).
+    /// `BACKSTAGE_WGPU_FALLBACK=1`). On Windows that's Direct3D 12's, whose
+    /// textures the editor can open (ADR 0002), or any if it has none.
     pub async fn new(label: &str) -> Result<Self, Error> {
-        Self::with(label, adapter_options(None)).await
+        let options = adapter_options(None);
+        let software = options.force_fallback_adapter;
+        if cfg!(windows)
+            && let Ok(gpu) = Self::on(wgpu::Backends::DX12, label, options).await
+            // Direct3D always has a software adapter, which a GPU with only
+            // Vulkan beats.
+            && (software || gpu.device.adapter_info().device_type != wgpu::DeviceType::Cpu)
+        {
+            return Ok(gpu);
+        }
+        Self::on(wgpu::Backends::all(), label, adapter_options(None)).await
     }
 
-    /// The software adapter (lavapipe) whatever the environment says, for
-    /// tests, which then never need to set it. macOS, where Metal has no
+    /// The software adapter (lavapipe, or Direct3D 12's on Windows) whatever
+    /// the environment says, for tests, which then never need to set it. macOS, where Metal has no
     /// software adapter, gets its GPU.
     pub async fn software(label: &str) -> Result<Self, Error> {
         let options = wgpu::RequestAdapterOptions {
             force_fallback_adapter: !cfg!(target_os = "macos"),
             ..adapter_options(None)
         };
-        Self::with(label, options).await
+        let backends = if cfg!(windows) { wgpu::Backends::DX12 } else { wgpu::Backends::all() };
+        Self::on(backends, label, options).await
     }
 
-    async fn with(label: &str, options: wgpu::RequestAdapterOptions<'_, '_>) -> Result<Self, Error> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let adapter = instance.request_adapter(&options).await?;
+    async fn on(
+        backends: wgpu::Backends,
+        label: &str,
+        options: wgpu::RequestAdapterOptions<'_, '_>,
+    ) -> Result<Self, Error> {
+        let desc =
+            wgpu::InstanceDescriptor { backends, ..wgpu::InstanceDescriptor::new_without_display_handle() };
+        let adapter = wgpu::Instance::new(desc).request_adapter(&options).await?;
         let info = adapter.get_info();
         let adapter_name = format!("{} ({:?})", info.name, info.backend);
         let (device, queue) = adapter

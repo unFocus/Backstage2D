@@ -336,20 +336,42 @@ fn resize_starts_a_new_generation_and_drops_the_old_ring() {
     assert!(files[0].ends_with(&format!("-{second}.frames")), "{files:?}");
 }
 
-/// Asks for shared textures (plain rows, which software drawing uses), and
-/// returns their generation.
+/// Asks for shared textures that software drawing can make.
 #[cfg(target_os = "linux")]
+fn offer() -> ToStage {
+    ToStage::ShareFrames { modifiers: vec![0] } // plain rows
+}
+
+#[cfg(windows)]
+fn offer() -> ToStage {
+    ToStage::ShareD3d12 { adapter: backstage_share::adapter(&common::software_gpu().device).unwrap() }
+}
+
+/// The generation and size of the shared textures `msg` announces.
+#[cfg(any(target_os = "linux", windows))]
+fn announced(msg: &ToTools) -> Option<(u64, (u32, u32))> {
+    match msg {
+        ToTools::Shared { generation, width, height, .. }
+        | ToTools::SharedD3d12 { generation, width, height, .. } => Some((*generation, (*width, *height))),
+        _ => None,
+    }
+}
+
+/// Asks for shared textures, and returns their generation.
+#[cfg(any(target_os = "linux", windows))]
 fn share(stage: &mut StageHarness) -> u64 {
-    stage.send(&ToStage::ShareFrames { modifiers: vec![0] });
+    stage.send(&offer());
     stage.recv_until(|m| match m {
-        ToTools::Shared { generation, .. } => Some(*generation),
+        ToTools::Shared { .. } | ToTools::SharedD3d12 { .. } => {
+            announced(m).map(|(generation, _)| generation)
+        }
         ToTools::Surface { .. } => panic!("the stage didn't share its frames"),
         _ => None,
     })
 }
 
 /// The slot of the next frame in a shared texture.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 fn next_shared(stage: &mut StageHarness) -> u32 {
     let current = stage.shared.as_ref().unwrap().generation;
     stage.recv_until(|m| match m {
@@ -358,13 +380,13 @@ fn next_shared(stage: &mut StageHarness) -> u32 {
     })
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 fn rows(frame: &common::Frame) -> Vec<&[u8]> {
     let row = frame.width as usize * 4;
     frame.pixels.chunks(frame.stride as usize).map(|r| &r[..row]).collect()
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 #[test]
 fn shared_frames_are_the_ones_the_ring_carries() {
     if !common::can_share() {
@@ -389,9 +411,8 @@ fn shared_frames_are_the_ones_the_ring_carries() {
     // A resize keeps sharing.
     stage.send(&ToStage::Resize { width: 128, height: 96, scale: 1.0 });
     let third = stage.recv_until(|m| match m {
-        ToTools::Shared { generation, width: 128, height: 96, .. } => Some(*generation),
         ToTools::Surface { .. } => panic!("a resize ended sharing"),
-        _ => None,
+        _ => announced(m).filter(|(_, size)| *size == (128, 96)).map(|(generation, _)| generation),
     });
     assert!(third > second);
     next_shared(&mut stage);
@@ -403,7 +424,7 @@ fn shared_frames_are_the_ones_the_ring_carries() {
     assert!(rows(&stage.next_frame()) == rows(&copied));
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 #[test]
 fn a_shared_texture_is_left_alone_until_its_released() {
     if !common::can_share() {
@@ -440,32 +461,58 @@ fn a_shared_texture_is_left_alone_until_its_released() {
 
 /// Frames go on through the ring when they can't be shared, and the log says
 /// why.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 #[test]
 fn a_stage_that_cannot_share_copies() {
     if !common::can_share() {
         return;
     }
-    let falls_back = |mut stage: StageHarness, modifiers: Vec<u64>, reason: &str| {
+    let falls_back = |mut stage: StageHarness, offer: ToStage, reason: &str| {
         stage.handshake();
         stage.load_sample();
         resize(&mut stage, 64, 64);
-        stage.send(&ToStage::ShareFrames { modifiers });
+        stage.send(&offer);
         let mut said = String::new();
         stage.recv_until(|m| match m {
             ToTools::Log(line) => {
                 said.clone_from(line);
                 None
             }
-            ToTools::Shared { .. } => panic!("shared anyway"),
+            ToTools::Shared { .. } | ToTools::SharedD3d12 { .. } => panic!("shared anyway"),
             ToTools::Surface { .. } => Some(()),
             _ => None,
         });
         assert!(said.starts_with("copying frames: ") && said.contains(reason), "{said:?}");
         stage.next_frame();
     };
-    falls_back(StageHarness::spawn_sharing(), vec![0xdead], "can't read any texture layout");
-    falls_back(StageHarness::spawn(), vec![0], "no socket");
+    #[cfg(target_os = "linux")]
+    {
+        let unknown = ToStage::ShareFrames { modifiers: vec![0xdead] };
+        falls_back(StageHarness::spawn_sharing(), unknown, "can't read any texture layout");
+        falls_back(StageHarness::spawn(), offer(), "no socket");
+    }
+    #[cfg(windows)]
+    falls_back(StageHarness::spawn(), ToStage::ShareD3d12 { adapter: u64::MAX }, "different GPUs");
+}
+
+/// However fast the size changes, every announced texture can still be opened.
+#[cfg(windows)]
+#[test]
+fn textures_can_be_taken_after_the_next_ones_are_made() {
+    let mut stage = StageHarness::spawn();
+    stage.handshake();
+    stage.load_sample();
+    resize(&mut stage, 64, 64);
+    share(&mut stage);
+    for i in 0..20 {
+        stage.send(&ToStage::Resize { width: 100 + i, height: 80, scale: 1.0 });
+    }
+    // The harness takes each as it reads of it, long after the stage moved on.
+    std::thread::sleep(Duration::from_millis(500));
+    stage.recv_until(|m| announced(m).filter(|(_, size)| *size == (119, 80)));
+    // One it has finished drawing, by now.
+    let slot = next_shared(&mut stage);
+    assert_eq!(stage.shared.as_ref().unwrap().read(slot).width, 119);
 }
 
 #[test]

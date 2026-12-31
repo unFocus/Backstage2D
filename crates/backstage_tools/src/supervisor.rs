@@ -457,6 +457,7 @@ fn run_session(
             }
             #[cfg(not(target_os = "linux"))]
             ToTools::Shared { .. } => return "the stage shared textures unasked".into(),
+            ToTools::SharedD3d12 { .. } => return "the stage shared textures unasked".into(),
             ToTools::FrameReady { generation, slot, seq } => {
                 let frame = match &surface {
                     Some(Surface::Ring { generation: current, ring, width, height, stride })
