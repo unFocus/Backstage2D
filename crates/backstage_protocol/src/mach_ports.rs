@@ -2,28 +2,28 @@
 //! process, which the TCP link can't do.
 //!
 //! The tools process makes a [`channel`] (a Mach receive right) and hands a
-//! send right to the stage at spawn time through a free slot of the task's
-//! registered initial ports (`mach_ports_register` / `mach_ports_lookup`),
-//! without deprecated `bootstrap_register` or a launchd plist. Only IOSurface
-//! send rights travel here, as out-of-line port descriptors (`mach_msg`);
-//! `ToTools::SharedIoSurface` says what they are. The stage sends them before
-//! that message, so they're waiting when it's read, and the kernel keeps each
-//! in-flight IOSurface alive until the editor looks it up and deallocates the
-//! port right.
+//! send right to the stage at spawn time through a child-specific
+//! `posix_spawnattr_setexceptionports_np` slot (`EXC_MASK_RPC_ALERT`), without
+//! mutating the parent's task ports, without deprecated `bootstrap_register`,
+//! and without a launchd plist. Only IOSurface send rights travel here, as
+//! out-of-line port descriptors (`mach_msg`); `ToTools::SharedIoSurface` says
+//! what they are. The stage sends them before that message, so they're waiting
+//! when it's read, and the kernel keeps each in-flight IOSurface alive until
+//! the editor looks it up and deallocates the port right.
 
-use std::ffi::c_void;
+use std::collections::BTreeMap;
+use std::ffi::{CString, OsString, c_char, c_int, c_void};
+use std::fs::File;
 use std::io;
 use std::mem::{MaybeUninit, size_of};
-use std::process::{Child, Command};
-use std::sync::Mutex;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::process::ExitStatusExt;
+use std::process::{Command, ExitStatus};
 use std::time::{Duration, Instant};
 
 /// The most ports that go in one message.
 pub const MAX_PORTS: usize = 8;
-
-/// Environment variable naming which `mach_ports_register` slot carries the
-/// stage's send right.
-pub const SLOT_ENV: &str = "BACKSTAGE_MACH_PORT_SLOT";
 
 /// How long [`Receiver::receive`] waits: they should already be there.
 const TIMEOUT: Duration = Duration::from_secs(2);
@@ -49,11 +49,17 @@ type MachMsgTimeout = u32;
 type MachMsgTypeNumber = u32;
 type VmAddress = usize;
 type VmSize = usize;
+type ExceptionMask = u32;
+type ExceptionBehavior = i32;
+type ThreadStateFlavor = i32;
+type PosixSpawnAttr = *mut c_void;
+type PosixSpawnFileActions = *mut c_void;
 
 const KERN_SUCCESS: KernReturn = 0;
 const MACH_PORT_NULL: MachPort = 0;
 const MACH_PORT_DEAD: MachPort = u32::MAX;
 const MACH_PORT_RIGHT_RECEIVE: u32 = 1;
+const MACH_MSG_TYPE_PORT_SEND: u8 = 17;
 const MACH_MSG_TYPE_COPY_SEND: u8 = 19;
 const MACH_MSG_TYPE_MAKE_SEND: u32 = 20;
 const MACH_MSGH_BITS_COMPLEX: MachMsgBits = 0x8000_0000;
@@ -75,7 +81,24 @@ const MACH_RCV_INTERRUPTED: KernReturn = 0x1000_4005;
 
 const MACH_PORT_LIMITS_INFO: i32 = 1;
 const MACH_PORT_LIMITS_INFO_COUNT: MachMsgTypeNumber = 1;
-const TASK_PORT_REGISTER_MAX: usize = 3;
+
+// `EXC_RPC_ALERT` (9) is unused on macOS and untouched by debuggers/crash
+// reporters, and `posix_spawnattr_setexceptionports_np` sets it atomically on
+// the child task only.
+const EXC_MASK_RPC_ALERT: ExceptionMask = 1 << 9;
+const EXCEPTION_DEFAULT: ExceptionBehavior = 1;
+#[cfg(target_arch = "aarch64")]
+const THREAD_STATE_NONE: ThreadStateFlavor = 5;
+#[cfg(target_arch = "x86_64")]
+const THREAD_STATE_NONE: ThreadStateFlavor = 13;
+const EXC_TYPES_CAP: usize = 32;
+
+const WNOHANG: c_int = 1;
+const SIGKILL: c_int = 9;
+const F_SETFD: c_int = 2;
+const FD_CLOEXEC: c_int = 1;
+const ESRCH: c_int = 3;
+const EINTR: c_int = 4;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -159,17 +182,26 @@ unsafe extern "C" {
         port_info: *const i32,
         port_info_cnt: MachMsgTypeNumber,
     ) -> KernReturn;
+    #[cfg(test)]
+    fn mach_port_get_refs(task: MachPort, name: MachPort, right: u32, refs: *mut u32) -> KernReturn;
 
-    fn mach_ports_register(
-        target_task: MachPort,
-        init_port_set: *const MachPort,
-        init_port_set_cnt: MachMsgTypeNumber,
+    fn task_get_exception_ports(
+        task: MachPort,
+        exception_mask: ExceptionMask,
+        masks: *mut ExceptionMask,
+        masks_cnt: *mut MachMsgTypeNumber,
+        old_handlers: *mut MachPort,
+        old_behaviors: *mut ExceptionBehavior,
+        old_flavors: *mut ThreadStateFlavor,
     ) -> KernReturn;
-    fn mach_ports_lookup(
-        target_task: MachPort,
-        init_port_set: *mut *mut MachPort,
-        init_port_set_cnt: *mut MachMsgTypeNumber,
+    fn task_set_exception_ports(
+        task: MachPort,
+        exception_mask: ExceptionMask,
+        new_port: MachPort,
+        behavior: ExceptionBehavior,
+        new_flavor: ThreadStateFlavor,
     ) -> KernReturn;
+
     fn vm_deallocate(target_task: MachPort, address: VmAddress, size: VmSize) -> KernReturn;
 
     fn mach_msg(
@@ -182,6 +214,37 @@ unsafe extern "C" {
         notify: MachPort,
     ) -> KernReturn;
     fn mach_msg_destroy(msg: *mut MachMsgHeader);
+
+    fn posix_spawnattr_init(attr: *mut PosixSpawnAttr) -> c_int;
+    fn posix_spawnattr_destroy(attr: *mut PosixSpawnAttr) -> c_int;
+    fn posix_spawnattr_setexceptionports_np(
+        attr: *mut PosixSpawnAttr,
+        mask: ExceptionMask,
+        new_port: MachPort,
+        behavior: ExceptionBehavior,
+        flavor: ThreadStateFlavor,
+    ) -> c_int;
+    fn posix_spawn_file_actions_init(actions: *mut PosixSpawnFileActions) -> c_int;
+    fn posix_spawn_file_actions_destroy(actions: *mut PosixSpawnFileActions) -> c_int;
+    fn posix_spawn_file_actions_adddup2(
+        actions: *mut PosixSpawnFileActions,
+        fd: c_int,
+        new_fd: c_int,
+    ) -> c_int;
+    fn posix_spawn_file_actions_addclose(actions: *mut PosixSpawnFileActions, fd: c_int) -> c_int;
+    fn posix_spawnp(
+        pid: *mut c_int,
+        file: *const c_char,
+        file_actions: *const PosixSpawnFileActions,
+        attrp: *const PosixSpawnAttr,
+        argv: *const *const c_char,
+        envp: *const *const c_char,
+    ) -> c_int;
+
+    fn pipe(fds: *mut c_int) -> c_int;
+    fn fcntl(fd: c_int, cmd: c_int, ...) -> c_int;
+    fn kill(pid: c_int, sig: c_int) -> c_int;
+    fn waitpid(pid: c_int, status: *mut c_int, options: c_int) -> c_int;
 }
 
 fn self_task() -> MachPort {
@@ -192,11 +255,6 @@ fn self_task() -> MachPort {
 fn mach_err(what: &str, kr: KernReturn) -> io::Error {
     io::Error::other(format!("{what} failed (kern_return {kr:#x})"))
 }
-
-/// Serializes temporarily placing a send right into `itk_registered` across
-/// `Command::spawn` so concurrent spawns in the same process (such as parallel
-/// tests) never step on one another's slot.
-static SPAWN_LOCK: Mutex<()> = Mutex::new(());
 
 /// Owns a single Mach port send right and deallocates it on drop.
 #[derive(Debug)]
@@ -244,6 +302,76 @@ impl Drop for Receiver {
 #[derive(Debug)]
 pub struct Sender(SendRight);
 
+/// A child process spawned by [`Receiver::spawn_child`] with a child-specific
+/// Mach send right.
+pub struct Child {
+    pid: c_int,
+    stderr: Option<File>,
+    status: Option<ExitStatus>,
+}
+
+impl Child {
+    pub fn id(&self) -> u32 {
+        self.pid as u32
+    }
+
+    pub fn take_stderr(&mut self) -> Option<File> {
+        self.stderr.take()
+    }
+
+    pub fn kill(&mut self) -> io::Result<()> {
+        if self.status.is_some() {
+            return Ok(());
+        }
+        // SAFETY: `self.pid` has not been reaped yet.
+        let rc = unsafe { kill(self.pid, SIGKILL) };
+        if rc == 0 {
+            return Ok(());
+        }
+        let err = io::Error::last_os_error();
+        if err.raw_os_error() == Some(ESRCH) { Ok(()) } else { Err(err) }
+    }
+
+    pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        if let Some(status) = self.status {
+            return Ok(Some(status));
+        }
+        let mut raw: c_int = 0;
+        // SAFETY: `self.pid` is our unreaped child process.
+        let rc = unsafe { waitpid(self.pid, &mut raw, WNOHANG) };
+        if rc == 0 {
+            return Ok(None);
+        }
+        if rc < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let status = ExitStatus::from_raw(raw);
+        self.status = Some(status);
+        Ok(Some(status))
+    }
+
+    pub fn wait(&mut self) -> io::Result<ExitStatus> {
+        if let Some(status) = self.status {
+            return Ok(status);
+        }
+        let mut raw: c_int = 0;
+        loop {
+            // SAFETY: `self.pid` is our unreaped child process.
+            let rc = unsafe { waitpid(self.pid, &mut raw, 0) };
+            if rc < 0 {
+                let err = io::Error::last_os_error();
+                if err.raw_os_error() == Some(EINTR) {
+                    continue;
+                }
+                return Err(err);
+            }
+            let status = ExitStatus::from_raw(raw);
+            self.status = Some(status);
+            return Ok(status);
+        }
+    }
+}
+
 /// Allocates a private Mach receive port for one stage session.
 pub fn channel() -> io::Result<Receiver> {
     let task = self_task();
@@ -272,60 +400,89 @@ pub fn channel() -> io::Result<Receiver> {
     Ok(receiver)
 }
 
-/// Reads the current task's `itk_registered` array and frees the VM buffer.
-/// Every non-null entry in the returned vector carries a new send-right user
-/// reference that the caller must deallocate (or transfer).
-fn lookup_registered() -> io::Result<Vec<MachPort>> {
-    let task = self_task();
-    let mut ptr: *mut MachPort = std::ptr::null_mut();
-    let mut count: MachMsgTypeNumber = 0;
-    // SAFETY: `ptr` and `count` are valid out-pointers.
-    let kr = unsafe { mach_ports_lookup(task, &mut ptr, &mut count) };
-    if kr != KERN_SUCCESS {
-        return Err(mach_err("mach_ports_lookup", kr));
-    }
-    let ports = if !ptr.is_null() && count > 0 {
-        // SAFETY: `mach_ports_lookup` returned `count` `MachPort` entries in a
-        // VM-allocated buffer at `ptr`.
-        let slice = unsafe { std::slice::from_raw_parts(ptr, count as usize) };
-        let vec = slice.to_vec();
-        // SAFETY: `ptr` was VM-allocated by `mach_ports_lookup` with size
-        // `count * size_of::<MachPort>()`.
-        let _ = unsafe { vm_deallocate(task, ptr as VmAddress, count as usize * size_of::<MachPort>()) };
-        vec
-    } else {
-        Vec::new()
-    };
-    Ok(ports)
-}
-
-fn deallocate_all(ports: &[MachPort]) {
-    let task = self_task();
-    for &p in ports {
-        if p != MACH_PORT_NULL {
-            // SAFETY: each non-null port in `ports` carries one user reference
-            // owned by the caller.
-            let _ = unsafe { mach_port_deallocate(task, p) };
-        }
-    }
-}
-
 /// Why [`Receiver::spawn_child`] failed.
 #[derive(Debug)]
 pub enum SpawnError {
-    /// Failed to set up the Mach rendezvous before spawning; `command` was not
-    /// modified and the caller may fall back to `command.spawn()`.
+    /// Failed to set up the Mach rendezvous before spawning; the caller may
+    /// fall back to `command.spawn()`.
     Mach(io::Error),
-    /// `command.spawn()` itself failed.
+    /// Spawning the executable itself failed.
     Spawn(io::Error),
 }
 
+struct SpawnAttr(PosixSpawnAttr);
+
+impl SpawnAttr {
+    fn new() -> io::Result<Self> {
+        let mut raw: PosixSpawnAttr = std::ptr::null_mut();
+        // SAFETY: `raw` is a valid out-pointer for `posix_spawnattr_init`.
+        let rc = unsafe { posix_spawnattr_init(&mut raw) };
+        if rc != 0 {
+            return Err(io::Error::from_raw_os_error(rc));
+        }
+        Ok(Self(raw))
+    }
+}
+
+impl Drop for SpawnAttr {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` was initialized by `posix_spawnattr_init`.
+        let _ = unsafe { posix_spawnattr_destroy(&mut self.0) };
+    }
+}
+
+struct SpawnFileActions(PosixSpawnFileActions);
+
+impl SpawnFileActions {
+    fn new() -> io::Result<Self> {
+        let mut raw: PosixSpawnFileActions = std::ptr::null_mut();
+        // SAFETY: `raw` is a valid out-pointer for `posix_spawn_file_actions_init`.
+        let rc = unsafe { posix_spawn_file_actions_init(&mut raw) };
+        if rc != 0 {
+            return Err(io::Error::from_raw_os_error(rc));
+        }
+        Ok(Self(raw))
+    }
+}
+
+impl Drop for SpawnFileActions {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` was initialized by `posix_spawn_file_actions_init`.
+        let _ = unsafe { posix_spawn_file_actions_destroy(&mut self.0) };
+    }
+}
+
+fn cstring_from_os(s: &std::ffi::OsStr) -> io::Result<CString> {
+    CString::new(s.as_bytes()).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "interior NUL byte"))
+}
+
+fn make_cloexec_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
+    let mut fds = [-1 as c_int; 2];
+    // SAFETY: `fds` points to 2 writable `c_int`s.
+    if unsafe { pipe(fds.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `pipe` just returned two fresh open file descriptors.
+    let read_fd = unsafe { OwnedFd::from_raw_fd(fds[0]) };
+    let write_fd = unsafe { OwnedFd::from_raw_fd(fds[1]) };
+    for fd in [&read_fd, &write_fd] {
+        // SAFETY: `fd` is a valid open file descriptor.
+        if unsafe { fcntl(fd.as_raw_fd(), F_SETFD, FD_CLOEXEC) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok((read_fd, write_fd))
+}
+
 impl Receiver {
-    /// Hands the child spawned by `command` a send right to `self` via a free
-    /// `mach_ports_register` slot, adds `--share-frames` and [`SLOT_ENV`] to
-    /// `command`, spawns it, and restores this process's registered ports
-    /// before returning.
-    pub fn spawn_child(&self, command: &mut Command) -> Result<Child, SpawnError> {
+    /// Spawns `command` (appending `--share-frames`) with a child-specific
+    /// Mach send right to `self` attached via
+    /// `posix_spawnattr_setexceptionports_np(EXC_MASK_RPC_ALERT)`.
+    ///
+    /// Never mutates the parent process's task ports, so concurrent spawns in
+    /// other threads never inherit the send right. If `pipe_stderr` is true,
+    /// the child's stderr is piped and available via [`Child::take_stderr`].
+    pub fn spawn_child(&self, command: &Command, pipe_stderr: bool) -> Result<Child, SpawnError> {
         let task = self_task();
         // SAFETY: `self.0` is our live receive right; inserting `MAKE_SEND`
         // creates one send-right user reference to it.
@@ -337,56 +494,104 @@ impl Receiver {
         // send-right reference while keeping `self.0`'s receive right intact.
         let send_right = SendRight(self.0);
 
-        let _lock = SPAWN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let saved = lookup_registered().map_err(SpawnError::Mach)?;
-
-        // Pick a free slot from the back so we stay away from slot 0 (which
-        // macOS / libxpc uses).
-        let (slot, registered) = if let Some(i) = (0..saved.len()).rev().find(|&i| saved[i] == MACH_PORT_NULL)
-        {
-            let mut reg = saved.clone();
-            reg[i] = send_right.as_raw();
-            (i, reg)
-        } else if saved.len() < TASK_PORT_REGISTER_MAX {
-            let i = saved.len();
-            let mut reg = saved.clone();
-            reg.push(send_right.as_raw());
-            (i, reg)
-        } else {
-            deallocate_all(&saved);
-            return Err(SpawnError::Mach(io::Error::other("no free Mach registered port slot")));
+        let mut attr = SpawnAttr::new().map_err(SpawnError::Mach)?;
+        // SAFETY: `attr.0` is initialized and `send_right` is a live send right.
+        let rc = unsafe {
+            posix_spawnattr_setexceptionports_np(
+                &mut attr.0,
+                EXC_MASK_RPC_ALERT,
+                send_right.as_raw(),
+                EXCEPTION_DEFAULT,
+                THREAD_STATE_NONE,
+            )
         };
-
-        struct Restore {
-            saved: Vec<MachPort>,
-            restore_registered: bool,
+        if rc != 0 {
+            return Err(SpawnError::Mach(io::Error::from_raw_os_error(rc)));
         }
-        impl Drop for Restore {
-            fn drop(&mut self) {
-                if self.restore_registered {
-                    let ptr = if self.saved.is_empty() { std::ptr::null() } else { self.saved.as_ptr() };
-                    // SAFETY: `saved` holds valid send rights (or null) from
-                    // `lookup_registered`.
-                    let _ = unsafe { mach_ports_register(self_task(), ptr, self.saved.len() as u32) };
+
+        let program = cstring_from_os(command.get_program()).map_err(SpawnError::Spawn)?;
+        let mut argv_storage = Vec::new();
+        argv_storage.push(program.clone());
+        for arg in command.get_args() {
+            argv_storage.push(cstring_from_os(arg).map_err(SpawnError::Spawn)?);
+        }
+        argv_storage.push(CString::new("--share-frames").unwrap());
+        let mut argv_ptrs: Vec<*const c_char> = argv_storage.iter().map(|s| s.as_ptr()).collect();
+        argv_ptrs.push(std::ptr::null());
+
+        let mut env_map: BTreeMap<OsString, OsString> = std::env::vars_os().collect();
+        for (k, v) in command.get_envs() {
+            match v {
+                Some(val) => {
+                    env_map.insert(k.to_os_string(), val.to_os_string());
                 }
-                deallocate_all(&self.saved);
+                None => {
+                    env_map.remove(k);
+                }
             }
         }
-        let mut restore = Restore { saved, restore_registered: false };
-
-        // SAFETY: `registered` contains only valid send rights (or null), and
-        // `registered.len() <= TASK_PORT_REGISTER_MAX`.
-        let kr = unsafe { mach_ports_register(task, registered.as_ptr(), registered.len() as u32) };
-        if kr != KERN_SUCCESS {
-            return Err(SpawnError::Mach(mach_err("mach_ports_register", kr)));
+        let mut envp_storage = Vec::with_capacity(env_map.len());
+        for (k, v) in env_map {
+            let mut bytes = Vec::with_capacity(k.len() + 1 + v.len());
+            bytes.extend_from_slice(k.as_bytes());
+            bytes.push(b'=');
+            bytes.extend_from_slice(v.as_bytes());
+            let entry = CString::new(bytes)
+                .map_err(|_| SpawnError::Spawn(io::Error::new(io::ErrorKind::InvalidInput, "NUL in env")))?;
+            envp_storage.push(entry);
         }
-        restore.restore_registered = true;
+        let mut envp_ptrs: Vec<*const c_char> = envp_storage.iter().map(|s| s.as_ptr()).collect();
+        envp_ptrs.push(std::ptr::null());
 
-        command.arg("--share-frames").env(SLOT_ENV, slot.to_string());
-        let child = command.spawn().map_err(SpawnError::Spawn);
-        drop(restore);
+        let mut actions = SpawnFileActions::new().map_err(SpawnError::Spawn)?;
+        let stderr_pipe = if pipe_stderr {
+            let (read_fd, write_fd) = make_cloexec_pipe().map_err(SpawnError::Spawn)?;
+            // SAFETY: `actions.0` is initialized and `read_fd`/`write_fd` are
+            // valid open descriptors.
+            unsafe {
+                let rc = posix_spawn_file_actions_adddup2(&mut actions.0, write_fd.as_raw_fd(), 2);
+                if rc != 0 {
+                    return Err(SpawnError::Spawn(io::Error::from_raw_os_error(rc)));
+                }
+                let rc = posix_spawn_file_actions_addclose(&mut actions.0, read_fd.as_raw_fd());
+                if rc != 0 {
+                    return Err(SpawnError::Spawn(io::Error::from_raw_os_error(rc)));
+                }
+                let rc = posix_spawn_file_actions_addclose(&mut actions.0, write_fd.as_raw_fd());
+                if rc != 0 {
+                    return Err(SpawnError::Spawn(io::Error::from_raw_os_error(rc)));
+                }
+            }
+            Some((read_fd, write_fd))
+        } else {
+            None
+        };
+
+        let mut pid: c_int = 0;
+        // SAFETY: `program`, `actions.0`, `attr.0`, `argv_ptrs`, and
+        // `envp_ptrs` are all valid and null-terminated for the duration of
+        // `posix_spawnp`.
+        let rc = unsafe {
+            posix_spawnp(
+                &mut pid,
+                program.as_ptr(),
+                &actions.0,
+                &attr.0,
+                argv_ptrs.as_ptr(),
+                envp_ptrs.as_ptr(),
+            )
+        };
         drop(send_right);
-        child
+        if rc != 0 {
+            return Err(SpawnError::Spawn(io::Error::from_raw_os_error(rc)));
+        }
+        // Drop the parent's write end so reading stderr sees EOF when the child
+        // exits.
+        let stderr = stderr_pipe.map(|(read_fd, write_fd)| {
+            drop(write_fd);
+            File::from(read_fd)
+        });
+        Ok(Child { pid, stderr, status: None })
     }
 
     /// Takes `generation`'s port rights, which must be `count`. Those of older
@@ -451,21 +656,29 @@ impl Receiver {
         // and any body/descriptor bytes within `msg`.
         let mut msg = unsafe { msg.assume_init() };
         let header = msg.header;
+        let ool = msg.ool_ports;
         let complex = (header.msgh_bits & MACH_MSGH_BITS_COMPLEX) != 0;
         let expected_size = size_of::<SendMsg>() as MachMsgSize;
+        let valid_disposition = ool.count == 0 || ool.disposition == MACH_MSG_TYPE_PORT_SEND;
+        // On receive, XNU puts the destination port in `msgh_local_port` and
+        // any reply port right in `msgh_remote_port`.
         if !complex
             || header.msgh_id != MSG_ID
             || header.msgh_size != expected_size
+            || header.msgh_remote_port != MACH_PORT_NULL
+            || header.msgh_local_port != self.0
+            || header.msgh_voucher_port != MACH_PORT_NULL
             || msg.body.msgh_descriptor_count != 1
-            || msg.ool_ports.type_ != MACH_MSG_OOL_PORTS_DESCRIPTOR
+            || ool.type_ != MACH_MSG_OOL_PORTS_DESCRIPTOR
+            || !valid_disposition
         {
             // SAFETY: `msg` is a freshly received Mach message; destroying it
-            // frees any unexpected kernel rights or OOL regions.
+            // frees any unexpected kernel rights (reply/voucher/receive rights)
+            // and OOL regions.
             unsafe { mach_msg_destroy((&raw mut msg).cast::<MachMsgHeader>()) };
             return Ok((None, Vec::new()));
         }
 
-        let ool = msg.ool_ports;
         let count = ool.count as usize;
         let addr = ool.address.cast::<MachPort>();
         let mut ports = Vec::with_capacity(count);
@@ -502,46 +715,69 @@ impl Receiver {
 }
 
 /// Takes the send right handed to this stage process by [`Receiver::spawn_child`]
-/// and clears that slot from `itk_registered` (leaving macOS's own slots
-/// untouched) so no grandchild inherits it.
+/// and clears `EXC_MASK_RPC_ALERT` so no grandchild inherits it.
 pub fn take_inherited() -> io::Result<Sender> {
-    let slot_str = std::env::var(SLOT_ENV)
-        .map_err(|_| io::Error::new(io::ErrorKind::NotFound, format!("{SLOT_ENV} is not set")))?;
-    let slot: usize = slot_str
-        .parse()
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, format!("bad {SLOT_ENV}: {slot_str:?}")))?;
+    let task = self_task();
+    let mut masks = [0 as ExceptionMask; EXC_TYPES_CAP];
+    let mut count = EXC_TYPES_CAP as MachMsgTypeNumber;
+    let mut ports = [MACH_PORT_NULL; EXC_TYPES_CAP];
+    let mut behaviors = [0 as ExceptionBehavior; EXC_TYPES_CAP];
+    let mut flavors = [0 as ThreadStateFlavor; EXC_TYPES_CAP];
 
-    let mut ports = lookup_registered()?;
-    let Some(&raw) = ports.get(slot) else {
-        deallocate_all(&ports);
-        return Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            format!("Mach registered port slot {slot} out of range ({})", ports.len()),
-        ));
+    // SAFETY: all out-arrays have `EXC_TYPES_CAP` elements, matching `count`.
+    let kr = unsafe {
+        task_get_exception_ports(
+            task,
+            EXC_MASK_RPC_ALERT,
+            masks.as_mut_ptr(),
+            &mut count,
+            ports.as_mut_ptr(),
+            behaviors.as_mut_ptr(),
+            flavors.as_mut_ptr(),
+        )
     };
-    if raw == MACH_PORT_NULL || raw == MACH_PORT_DEAD {
-        deallocate_all(&ports);
-        return Err(io::Error::new(io::ErrorKind::NotFound, "no inherited Mach port in slot"));
+    if kr != KERN_SUCCESS {
+        return Err(mach_err("task_get_exception_ports", kr));
     }
 
-    // Clear only our slot so macOS's own registered ports stay intact, and
-    // drop the extra send-right refs that `mach_ports_lookup` returned for the
-    // other slots.
-    ports[slot] = MACH_PORT_NULL;
-    // SAFETY: `ports` contains only valid send rights (or null) from
-    // `lookup_registered`.
-    let _ = unsafe { mach_ports_register(self_task(), ports.as_ptr(), ports.len() as u32) };
-    deallocate_all(&ports);
+    // Clear the slot immediately so the task's exception table is clean and
+    // no grandchild inherits the send right.
+    // SAFETY: resetting `EXC_MASK_RPC_ALERT` to `MACH_PORT_NULL` is always valid.
+    let _ = unsafe {
+        task_set_exception_ports(
+            task,
+            EXC_MASK_RPC_ALERT,
+            MACH_PORT_NULL,
+            EXCEPTION_DEFAULT,
+            THREAD_STATE_NONE,
+        )
+    };
 
-    Ok(Sender(SendRight(raw)))
+    let n = (count as usize).min(EXC_TYPES_CAP);
+    let mut found = None;
+    for &p in &ports[..n] {
+        if p == MACH_PORT_NULL {
+            continue;
+        }
+        if found.is_none() && p != MACH_PORT_DEAD {
+            found = Some(SendRight(p));
+        } else {
+            // SAFETY: `task_get_exception_ports` returned a send-right (or
+            // dead-name) reference for each non-null entry.
+            let _ = unsafe { mach_port_deallocate(task, p) };
+        }
+    }
+    found.map(Sender).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no inherited Mach port"))
 }
 
 impl Sender {
     /// Sends copies of `ports`, marked as `generation`'s.
     ///
     /// Uses `MACH_MSG_TYPE_COPY_SEND`, so the caller's [`SendRight`]s remain
-    /// owned by the caller on both success and failure (avoiding Mach
-    /// pseudo-receive ambiguity) and may be dropped immediately after.
+    /// owned by the caller on both success and failure. When `mach_msg` returns
+    /// via a pseudo-receive (`MACH_SEND_TIMED_OUT` / `MACH_SEND_INTERRUPTED`),
+    /// the pseudo-received message is destroyed with `mach_msg_destroy` so no
+    /// extra send-right references or OOL buffers are leaked.
     pub fn send(&self, generation: u64, ports: &[SendRight]) -> io::Result<()> {
         if ports.len() > MAX_PORTS {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "too many ports"));
@@ -550,29 +786,29 @@ impl Sender {
         for (dst, src) in raw.iter_mut().zip(ports) {
             *dst = src.as_raw();
         }
-        let mut msg = SendMsg {
-            header: MachMsgHeader {
-                msgh_bits: MACH_MSGH_BITS_COMPLEX | u32::from(MACH_MSG_TYPE_COPY_SEND),
-                msgh_size: size_of::<SendMsg>() as MachMsgSize,
-                msgh_remote_port: self.0.as_raw(),
-                msgh_local_port: MACH_PORT_NULL,
-                msgh_voucher_port: MACH_PORT_NULL,
-                msgh_id: MSG_ID,
-            },
-            body: MachMsgBody { msgh_descriptor_count: 1 },
-            ool_ports: MachMsgOolPortsDescriptor {
-                address: if ports.is_empty() { std::ptr::null() } else { raw.as_ptr().cast::<c_void>() },
-                deallocate: 0,
-                copy: MACH_MSG_PHYSICAL_COPY,
-                disposition: MACH_MSG_TYPE_COPY_SEND,
-                type_: MACH_MSG_OOL_PORTS_DESCRIPTOR,
-                count: ports.len() as MachMsgSize,
-            },
-            generation: generation.to_le_bytes(),
-        };
 
         let deadline = Instant::now() + SEND_TIMEOUT;
         loop {
+            let mut msg = SendMsg {
+                header: MachMsgHeader {
+                    msgh_bits: MACH_MSGH_BITS_COMPLEX | u32::from(MACH_MSG_TYPE_COPY_SEND),
+                    msgh_size: size_of::<SendMsg>() as MachMsgSize,
+                    msgh_remote_port: self.0.as_raw(),
+                    msgh_local_port: MACH_PORT_NULL,
+                    msgh_voucher_port: MACH_PORT_NULL,
+                    msgh_id: MSG_ID,
+                },
+                body: MachMsgBody { msgh_descriptor_count: 1 },
+                ool_ports: MachMsgOolPortsDescriptor {
+                    address: if ports.is_empty() { std::ptr::null() } else { raw.as_ptr().cast::<c_void>() },
+                    deallocate: 0,
+                    copy: MACH_MSG_PHYSICAL_COPY,
+                    disposition: MACH_MSG_TYPE_COPY_SEND,
+                    type_: MACH_MSG_OOL_PORTS_DESCRIPTOR,
+                    count: ports.len() as MachMsgSize,
+                },
+                generation: generation.to_le_bytes(),
+            };
             let left = deadline.saturating_duration_since(Instant::now());
             let timeout_ms = left.as_millis().clamp(1, u32::MAX as u128) as MachMsgTimeout;
             // SAFETY: `msg` is a valid complex Mach message of `SendMsg` bytes
@@ -590,8 +826,24 @@ impl Sender {
             };
             match kr {
                 KERN_SUCCESS => return Ok(()),
-                MACH_SEND_INTERRUPTED if Instant::now() < deadline => continue,
-                MACH_SEND_TIMED_OUT | MACH_SEND_NO_BUFFER | MACH_SEND_INTERRUPTED => {
+                MACH_SEND_INTERRUPTED => {
+                    // SAFETY: `MACH_SEND_INTERRUPTED` returns the copied-in
+                    // resources in `msg` via a pseudo-receive; destroy them so
+                    // we don't leak extra send-right refs or the OOL buffer.
+                    unsafe { mach_msg_destroy((&raw mut msg).cast::<MachMsgHeader>()) };
+                    if Instant::now() < deadline {
+                        continue;
+                    }
+                    return Err(io::Error::new(io::ErrorKind::WouldBlock, "shared texture queue is full"));
+                }
+                MACH_SEND_TIMED_OUT => {
+                    // SAFETY: `MACH_SEND_TIMED_OUT` returns the copied-in
+                    // resources in `msg` via a pseudo-receive; destroy them
+                    // without disturbing the caller's original `SendRight`s.
+                    unsafe { mach_msg_destroy((&raw mut msg).cast::<MachMsgHeader>()) };
+                    return Err(io::Error::new(io::ErrorKind::WouldBlock, "shared texture queue is full"));
+                }
+                MACH_SEND_NO_BUFFER => {
                     return Err(io::Error::new(io::ErrorKind::WouldBlock, "shared texture queue is full"));
                 }
                 MACH_SEND_INVALID_DEST => {
@@ -606,6 +858,17 @@ impl Sender {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const MACH_PORT_RIGHT_SEND: u32 = 0;
+    const MACH_MSG_TYPE_MOVE_RECEIVE: u8 = 16;
+    const MACH_MSG_TYPE_MAKE_SEND_ONCE: u32 = 21;
+
+    fn send_refs(port: MachPort) -> u32 {
+        let mut refs = 0;
+        let kr = unsafe { mach_port_get_refs(self_task(), port, MACH_PORT_RIGHT_SEND, &mut refs) };
+        assert_eq!(kr, KERN_SUCCESS);
+        refs
+    }
 
     fn pair() -> (Receiver, Sender) {
         let rx = channel().unwrap();
@@ -672,7 +935,7 @@ mod tests {
     #[test]
     fn a_malformed_message_is_refused() {
         let (rx, tx) = pair();
-        // Send a plain (non-complex) Mach message with the wrong ID.
+        // 1. Plain (non-complex) Mach message with the wrong ID.
         let mut plain = MachMsgHeader {
             msgh_bits: u32::from(MACH_MSG_TYPE_COPY_SEND),
             msgh_size: size_of::<MachMsgHeader>() as MachMsgSize,
@@ -694,17 +957,104 @@ mod tests {
         };
         assert_eq!(kr, KERN_SUCCESS);
         assert_eq!(rx.receive(1, 1).unwrap_err().kind(), io::ErrorKind::InvalidData);
+
+        // 2. Otherwise-matching message carrying an unexpected reply port right.
+        let (reply_rx, _) = dummy_port();
+        let (_d_rx, d_tx) = dummy_port();
+        let raw = [d_tx.as_raw()];
+        let mut with_reply = SendMsg {
+            header: MachMsgHeader {
+                msgh_bits: MACH_MSGH_BITS_COMPLEX
+                    | u32::from(MACH_MSG_TYPE_COPY_SEND)
+                    | (MACH_MSG_TYPE_MAKE_SEND_ONCE << 8),
+                msgh_size: size_of::<SendMsg>() as MachMsgSize,
+                msgh_remote_port: tx.0.as_raw(),
+                msgh_local_port: reply_rx.0,
+                msgh_voucher_port: MACH_PORT_NULL,
+                msgh_id: MSG_ID,
+            },
+            body: MachMsgBody { msgh_descriptor_count: 1 },
+            ool_ports: MachMsgOolPortsDescriptor {
+                address: raw.as_ptr().cast::<c_void>(),
+                deallocate: 0,
+                copy: MACH_MSG_PHYSICAL_COPY,
+                disposition: MACH_MSG_TYPE_COPY_SEND,
+                type_: MACH_MSG_OOL_PORTS_DESCRIPTOR,
+                count: 1,
+            },
+            generation: 1u64.to_le_bytes(),
+        };
+        let kr = unsafe {
+            mach_msg(
+                (&raw mut with_reply).cast::<MachMsgHeader>(),
+                MACH_SEND_MSG | MACH_SEND_TIMEOUT,
+                size_of::<SendMsg>() as MachMsgSize,
+                0,
+                MACH_PORT_NULL,
+                500,
+                MACH_PORT_NULL,
+            )
+        };
+        assert_eq!(kr, KERN_SUCCESS);
+        assert_eq!(rx.receive(1, 1).unwrap_err().kind(), io::ErrorKind::InvalidData);
+
+        // 3. Otherwise-matching message carrying an OOL receive right instead of send rights.
+        let mut recv_only = MACH_PORT_NULL;
+        assert_eq!(
+            unsafe { mach_port_allocate(self_task(), MACH_PORT_RIGHT_RECEIVE, &mut recv_only) },
+            KERN_SUCCESS
+        );
+        let raw_recv = [recv_only];
+        let mut with_recv = SendMsg {
+            header: MachMsgHeader {
+                msgh_bits: MACH_MSGH_BITS_COMPLEX | u32::from(MACH_MSG_TYPE_COPY_SEND),
+                msgh_size: size_of::<SendMsg>() as MachMsgSize,
+                msgh_remote_port: tx.0.as_raw(),
+                msgh_local_port: MACH_PORT_NULL,
+                msgh_voucher_port: MACH_PORT_NULL,
+                msgh_id: MSG_ID,
+            },
+            body: MachMsgBody { msgh_descriptor_count: 1 },
+            ool_ports: MachMsgOolPortsDescriptor {
+                address: raw_recv.as_ptr().cast::<c_void>(),
+                deallocate: 0,
+                copy: MACH_MSG_PHYSICAL_COPY,
+                disposition: MACH_MSG_TYPE_MOVE_RECEIVE,
+                type_: MACH_MSG_OOL_PORTS_DESCRIPTOR,
+                count: 1,
+            },
+            generation: 1u64.to_le_bytes(),
+        };
+        let kr = unsafe {
+            mach_msg(
+                (&raw mut with_recv).cast::<MachMsgHeader>(),
+                MACH_SEND_MSG | MACH_SEND_TIMEOUT,
+                size_of::<SendMsg>() as MachMsgSize,
+                0,
+                MACH_PORT_NULL,
+                500,
+                MACH_PORT_NULL,
+            )
+        };
+        assert_eq!(kr, KERN_SUCCESS);
+        assert_eq!(rx.receive(1, 1).unwrap_err().kind(), io::ErrorKind::InvalidData);
     }
 
-    /// An editor that doesn't read can't hang the stage.
+    /// An editor that doesn't read can't hang the stage, and a timed-out send
+    /// cleans up its Mach pseudo-receive without leaking send-right references.
     #[test]
     fn sending_to_nobody_ends() {
         let (_rx, tx) = pair();
         let (_d_rx, d_tx) = dummy_port();
+        let tx_refs_before = send_refs(tx.0.as_raw());
+        let d_refs_before = send_refs(d_tx.as_raw());
+
         let full = (0..=QUEUE_LIMIT as u64)
             .find_map(|n| tx.send(n, std::slice::from_ref(&d_tx)).err())
             .expect("the queue limit caps queued messages");
         assert_eq!(full.kind(), io::ErrorKind::WouldBlock);
+        assert_eq!(send_refs(tx.0.as_raw()), tx_refs_before, "pseudo-receive leaked destination send right");
+        assert_eq!(send_refs(d_tx.as_raw()), d_refs_before, "pseudo-receive leaked OOL send right");
     }
 
     /// A stage that announces textures without sending them can't hang the
@@ -715,17 +1065,21 @@ mod tests {
         assert_eq!(rx.receive(1, 1).unwrap_err().kind(), io::ErrorKind::WouldBlock);
     }
 
-    /// Spawning with `spawn_child` preserves any pre-existing registered ports.
+    /// Spawning with `spawn_child` never mutates the parent's exception ports
+    /// and pipes stderr when requested.
     #[test]
-    fn spawn_child_preserves_registered_ports() {
-        let before = lookup_registered().unwrap();
+    fn spawn_child_does_not_mutate_parent_ports() {
         let rx = channel().unwrap();
-        let mut cmd = Command::new("/usr/bin/true");
-        let mut child = rx.spawn_child(&mut cmd).unwrap();
-        let _ = child.wait();
-        let after = lookup_registered().unwrap();
-        assert_eq!(before, after);
-        deallocate_all(&before);
-        deallocate_all(&after);
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", "echo hi >&2"]);
+        let mut child = rx.spawn_child(&cmd, true).unwrap();
+        let mut stderr = child.take_stderr().unwrap();
+        let status = child.wait().unwrap();
+        assert!(status.success());
+        let mut out = String::new();
+        io::Read::read_to_string(&mut stderr, &mut out).unwrap();
+        assert_eq!(out.trim(), "hi");
+        // Parent's own `EXC_MASK_RPC_ALERT` slot was never set.
+        assert!(take_inherited().is_err());
     }
 }

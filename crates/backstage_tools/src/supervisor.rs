@@ -176,10 +176,60 @@ struct LatestFrame {
     pending: AtomicBool,
 }
 
+/// A running stage child process: on macOS, stages with shared textures are
+/// spawned via `posix_spawn` so the Mach send right is child-specific.
+enum StageChild {
+    Std(Child),
+    #[cfg(target_os = "macos")]
+    Mach(backstage_protocol::mach_ports::Child),
+}
+
+impl StageChild {
+    fn id(&self) -> u32 {
+        match self {
+            Self::Std(c) => c.id(),
+            #[cfg(target_os = "macos")]
+            Self::Mach(c) => c.id(),
+        }
+    }
+
+    fn take_stderr(&mut self) -> Option<Box<dyn io::Read + Send>> {
+        match self {
+            Self::Std(c) => c.stderr.take().map(|s| Box::new(s) as Box<dyn io::Read + Send>),
+            #[cfg(target_os = "macos")]
+            Self::Mach(c) => c.take_stderr().map(|s| Box::new(s) as Box<dyn io::Read + Send>),
+        }
+    }
+
+    fn kill(&mut self) -> io::Result<()> {
+        match self {
+            Self::Std(c) => c.kill(),
+            #[cfg(target_os = "macos")]
+            Self::Mach(c) => c.kill(),
+        }
+    }
+
+    fn try_wait(&mut self) -> io::Result<Option<std::process::ExitStatus>> {
+        match self {
+            Self::Std(c) => c.try_wait(),
+            #[cfg(target_os = "macos")]
+            Self::Mach(c) => c.try_wait(),
+        }
+    }
+
+    fn wait(&mut self) -> io::Result<std::process::ExitStatus> {
+        match self {
+            Self::Std(c) => c.wait(),
+            #[cfg(target_os = "macos")]
+            Self::Mach(c) => c.wait(),
+        }
+    }
+}
+
 pub struct Supervisor {
     stage_binary: PathBuf,
     session: u64,
-    child: Option<Child>,
+    child: Option<StageChild>,
     writer: Writer,
     latest: Arc<LatestFrame>,
     offer: Offer,
@@ -240,16 +290,20 @@ impl Supervisor {
         #[cfg(not(any(windows, target_os = "macos")))]
         let sharing = Sharing::new(&self.offer, &mut command);
         #[cfg(not(target_os = "macos"))]
-        let mut child =
-            command.spawn().map_err(|e| crate::cli::spawn_error(&self.stage_binary, "backstage_stage", e))?;
+        let (sharing, mut child) = {
+            let child = command
+                .spawn()
+                .map_err(|e| crate::cli::spawn_error(&self.stage_binary, "backstage_stage", e))?;
+            #[cfg(windows)]
+            let sharing = Sharing::new(&self.offer, &child);
+            (sharing, StageChild::Std(child))
+        };
         #[cfg(target_os = "macos")]
         let (sharing, mut child) = Sharing::spawn(&self.offer, &mut command)
             .map_err(|e| crate::cli::spawn_error(&self.stage_binary, "backstage_stage", e))?;
-        #[cfg(windows)]
-        let sharing = Sharing::new(&self.offer, &child);
         drop(command); // the stage's end of the socket is the stage's alone
         let stage_pid = child.id();
-        let stderr = child.stderr.take().expect("stderr is piped");
+        let stderr = child.take_stderr().expect("stderr is piped");
         let stderr = StderrTail::follow(
             stderr,
             format!("stage-stderr-{session}"),
@@ -397,15 +451,20 @@ impl Sharing {
         }
     }
 
-    /// Allocates a private Mach receive port and hands the stage a send right
-    /// at spawn time, if there's an `offer`. Without a channel, frames are
-    /// copied.
+    /// Allocates a private Mach receive port and hands the stage a child-only
+    /// send right at spawn time, if there's an `offer`. Without a channel,
+    /// frames are copied.
     #[cfg(target_os = "macos")]
-    fn spawn(offer: &Offer, command: &mut Command) -> io::Result<(Self, Child)> {
+    fn spawn(offer: &Offer, command: &mut Command) -> io::Result<(Self, StageChild)> {
         if offer.lock().unwrap().is_some() {
             match backstage_protocol::mach_ports::channel() {
-                Ok(channel) => match channel.spawn_child(command) {
-                    Ok(child) => return Ok((Self { offer: offer.clone(), channel: Some(channel) }, child)),
+                Ok(channel) => match channel.spawn_child(command, true) {
+                    Ok(child) => {
+                        return Ok((
+                            Self { offer: offer.clone(), channel: Some(channel) },
+                            StageChild::Mach(child),
+                        ));
+                    }
                     Err(backstage_protocol::mach_ports::SpawnError::Mach(e)) => {
                         eprintln!("copying frames: no Mach port for shared textures: {e}");
                     }
@@ -415,7 +474,7 @@ impl Sharing {
             }
         }
         let child = command.spawn()?;
-        Ok((Self { offer: Arc::default(), channel: None }, child))
+        Ok((Self { offer: Arc::default(), channel: None }, StageChild::Std(child)))
     }
 
     #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]

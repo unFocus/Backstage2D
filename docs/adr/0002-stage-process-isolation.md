@@ -517,20 +517,23 @@ default (`BACKSTAGE_FRAMES=copied` forces the ring).
 - **Private Mach-port handoff (`backstage_protocol::mach_ports`).** At spawn
   time, the editor allocates a Mach receive port (queue limit 64, above
   `MACH_PORT_QLIMIT_DEFAULT = 5` so a burst of resizes doesn't stall the
-  stage) and passes a send right to the stage through a free slot of the
-  task's registered initial ports (`mach_ports_register` /
-  `mach_ports_lookup`, preserving macOS's own slot 0 and restoring the parent's
-  array immediately under a spawn lock), without deprecated
-  `bootstrap_register` or a launchd plist. The stage claims the send right on
-  startup and clears its slot so grandchildren don't inherit it. For each new
-  generation, the stage creates Mach send rights with `IOSurfaceCreateMachPort`
-  and sends them in one `mach_msg` out-of-line port descriptor
-  (`MACH_MSG_OOL_PORTS_DESCRIPTOR`, `MACH_MSG_TYPE_COPY_SEND`), then drops its
+  stage) and passes a child-specific send right to the stage via
+  `posix_spawnattr_setexceptionports_np` on `EXC_MASK_RPC_ALERT` (never
+  mutating the parent's task ports, so concurrent spawns in other threads
+  cannot inherit it), without deprecated `bootstrap_register` or a launchd
+  plist. The stage claims the send right on startup via
+  `task_get_exception_ports` and clears `EXC_MASK_RPC_ALERT` so grandchildren
+  don't inherit it. For each new generation, the stage creates Mach send rights
+  with `IOSurfaceCreateMachPort` and sends them in one `mach_msg` out-of-line
+  port descriptor (`MACH_MSG_OOL_PORTS_DESCRIPTOR`, `MACH_MSG_TYPE_COPY_SEND`),
+  destroying any pseudo-received message on timeout/interrupt, then drops its
   own send rights and announces `ToTools::SharedIoSurface { generation, width,
   height, slots }`. The kernel keeps every in-flight IOSurface alive inside
-  the queued Mach message even across rapid resizes. The editor receives the
-  ports, calls `IOSurfaceLookupFromMachPort`, and deallocates each Mach port
-  right immediately (`mach_port_deallocate`).
+  the queued Mach message even across rapid resizes. The editor validates the
+  received message (requiring `MACH_MSG_TYPE_PORT_SEND` and null reply/voucher
+  ports, destroying unsupported messages via `mach_msg_destroy`), calls
+  `IOSurfaceLookupFromMachPort`, and deallocates each Mach port right
+  immediately (`mach_port_deallocate`).
 - **The editor bridges OpenGL's rectangle-texture and BGRA quirks on the GPU.**
   On macOS 27, `CGLTexImageIOSurface2D` accepts only `GL_TEXTURE_RECTANGLE` and
   `GL_BGRA` / `GL_UNSIGNED_INT_8_8_8_8_REV`, while `GdkGLTextureBuilder` expects

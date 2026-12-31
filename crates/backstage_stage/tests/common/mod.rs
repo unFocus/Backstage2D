@@ -397,10 +397,51 @@ impl SharedFrames {
     }
 }
 
+/// A launched stage child process.
+pub enum StageChild {
+    Std(Child),
+    #[cfg(target_os = "macos")]
+    Mach(backstage_protocol::mach_ports::Child),
+}
+
+impl StageChild {
+    pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        match self {
+            Self::Std(c) => c.try_wait(),
+            #[cfg(target_os = "macos")]
+            Self::Mach(c) => c.try_wait(),
+        }
+    }
+
+    pub fn kill(&mut self) -> io::Result<()> {
+        match self {
+            Self::Std(c) => c.kill(),
+            #[cfg(target_os = "macos")]
+            Self::Mach(c) => c.kill(),
+        }
+    }
+
+    pub fn wait(&mut self) -> io::Result<ExitStatus> {
+        match self {
+            Self::Std(c) => c.wait(),
+            #[cfg(target_os = "macos")]
+            Self::Mach(c) => c.wait(),
+        }
+    }
+
+    #[cfg(windows)]
+    pub fn as_handle(&self) -> std::os::windows::io::BorrowedHandle<'_> {
+        use std::os::windows::io::AsHandle;
+        match self {
+            Self::Std(c) => c.as_handle(),
+        }
+    }
+}
+
 /// A stage started against a loopback listener, before anything is accepted.
 pub struct Launch {
     pub listener: TcpListener,
-    pub child: Child,
+    pub child: StageChild,
     pub runtime_dir: PathBuf,
 }
 
@@ -442,7 +483,7 @@ impl Launch {
         if let Some(socket) = sharing {
             cmd.arg("--share-frames").stdin(socket);
         }
-        let child = cmd.spawn().unwrap();
+        let child = StageChild::Std(cmd.spawn().unwrap());
         Self { listener, child, runtime_dir }
     }
 
@@ -453,8 +494,8 @@ impl Launch {
         token: Option<&str>,
         receiver: &backstage_protocol::mach_ports::Receiver,
     ) -> Self {
-        let (listener, runtime_dir, mut cmd) = Self::prepare(fallback, token);
-        let child = receiver.spawn_child(&mut cmd).unwrap();
+        let (listener, runtime_dir, cmd) = Self::prepare(fallback, token);
+        let child = StageChild::Mach(receiver.spawn_child(&cmd, false).unwrap());
         Self { listener, child, runtime_dir }
     }
 
