@@ -115,26 +115,26 @@ pub enum Frame {
     /// Our copy, out of the ring.
     Copied { pixels: glib::Bytes, width: u32, height: u32, stride: u32 },
     /// The stage's own texture.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     Shared { texture: backstage_show::SharedTexture, in_use: InUse },
 }
 
 /// Keeps the stage from drawing into a shared texture until it's dropped.
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 pub struct InUse {
     writer: Writer,
     generation: u64,
     slot: u32,
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 impl std::fmt::Debug for InUse {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "InUse({}, {})", self.generation, self.slot)
     }
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 impl Drop for InUse {
     fn drop(&mut self) {
         send(&self.writer, &ToStage::Release { generation: self.generation, slot: self.slot });
@@ -163,7 +163,7 @@ enum Surface {
         height: u32,
         stride: u32,
     },
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     Shared {
         generation: u64,
         slots: Vec<backstage_show::SharedTexture>,
@@ -390,7 +390,12 @@ impl Sharing {
         }
     }
 
-    #[cfg(not(any(target_os = "linux", windows)))]
+    #[cfg(target_os = "macos")]
+    fn new(offer: &Offer, _command: &mut Command) -> Self {
+        Self { offer: offer.clone() }
+    }
+
+    #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
     fn new(_offer: &Offer, _command: &mut Command) -> Self {
         Self { offer: Arc::default() }
     }
@@ -500,6 +505,26 @@ fn run_session(
             }
             #[cfg(not(windows))]
             ToTools::SharedD3d12 { .. } => return "the stage shared textures unasked".into(),
+            #[cfg(target_os = "macos")]
+            ToTools::SharedIoSurface { generation, width, height, ids } => {
+                if !offered {
+                    return "the stage shared textures unasked".into();
+                }
+                let looked_up: Result<Vec<_>, _> =
+                    ids.into_iter().map(|id| backstage_show::lookup(id, (width, height))).collect();
+                surface = match looked_up {
+                    Ok(slots) => {
+                        say("shared IOSurface".into());
+                        Some(Surface::Shared { generation, slots })
+                    }
+                    Err(e) => {
+                        emit(StageEvent::CannotShare(e));
+                        None
+                    }
+                };
+            }
+            #[cfg(not(target_os = "macos"))]
+            ToTools::SharedIoSurface { .. } => return "the stage shared textures unasked".into(),
             ToTools::FrameReady { generation, slot, seq } => {
                 let frame = match &surface {
                     Some(Surface::Ring { generation: current, ring, width, height, stride })
@@ -513,7 +538,7 @@ fn run_session(
                             stride: *stride,
                         })
                     }
-                    #[cfg(any(target_os = "linux", windows))]
+                    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
                     Some(Surface::Shared { generation: current, slots }) if *current == generation => {
                         slots.get(slot as usize).map(|texture| Frame::Shared {
                             texture: texture.clone(),

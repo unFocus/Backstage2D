@@ -9,7 +9,7 @@ use std::path::PathBuf;
 /// What frames of one size are drawn into. Recreated on every resize.
 pub enum Target {
     Ring(Box<Ring>),
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     Shared(shared::Pool),
 }
 
@@ -33,7 +33,7 @@ impl Target {
     pub fn generation(&self) -> u64 {
         match self {
             Self::Ring(ring) => ring.generation,
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
             Self::Shared(pool) => pool.generation,
         }
     }
@@ -41,7 +41,7 @@ impl Target {
     pub fn size(&self) -> (u32, u32) {
         match self {
             Self::Ring(ring) => ring.offscreen.size(),
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
             Self::Shared(pool) => pool.size,
         }
     }
@@ -50,7 +50,7 @@ impl Target {
     pub fn announcement(&self) -> ToTools {
         match self {
             Self::Ring(ring) => ring.announcement(),
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
             Self::Shared(pool) => pool.announcement(),
         }
     }
@@ -60,17 +60,17 @@ impl Target {
         match self {
             // The ring drops a frame that is overwritten while it's read.
             Self::Ring(_) => Some((seq % FRAME_SLOTS as u64) as u32),
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
             Self::Shared(pool) => pool.free_slot(),
         }
     }
 
     /// The editor is done with the frame in `slot`.
-    #[cfg_attr(not(any(target_os = "linux", windows)), allow(unused_variables))]
+    #[cfg_attr(not(any(target_os = "linux", windows, target_os = "macos")), allow(unused_variables))]
     pub fn release(&mut self, slot: u32) {
         match self {
             Self::Ring(_) => {}
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
             Self::Shared(pool) => pool.release(slot),
         }
     }
@@ -86,7 +86,7 @@ impl Target {
     ) -> Result<()> {
         match self {
             Self::Ring(ring) => ring.draw(gpu, renderer, frame, slot, seq),
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
             Self::Shared(pool) => pool.draw(gpu, renderer, frame, slot),
         }
     }
@@ -139,20 +139,20 @@ impl Drop for Ring {
     }
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 pub use shared::Sharing;
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 mod shared;
 
 /// No shared textures here yet.
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
 #[derive(Default)]
 pub struct Sharing {
     asked: bool,
 }
 
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
 impl Sharing {
     pub fn new(_on: bool) -> Result<Self> {
         Ok(Self::default())
@@ -163,6 +163,10 @@ impl Sharing {
     }
 
     pub fn offer_d3d12(&mut self, _adapter: u64) {
+        self.asked = true;
+    }
+
+    pub fn offer_iosurface(&mut self) {
         self.asked = true;
     }
 

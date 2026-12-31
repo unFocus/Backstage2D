@@ -500,6 +500,46 @@ The throwaway is `scratch/d3d12` in commit a207520.
 - **The rest is as on Linux:** four textures a size, the stage waits for the
   GPU before it says a frame is ready, and `Release` gives a texture back.
 
+### Option C on macOS (2026-12-30)
+The stage draws into IOSurface-backed Metal textures (`backstage_share`), and
+the editor opens them by their global IDs and blits them on the GPU into an
+OpenGL `GL_TEXTURE_2D` texture for `GdkGLTextureBuilder` (`backstage_show`).
+
+**How it works:**
+- **The stage creates four IOSurfaces per size** with `kIOSurfaceIsGlobal` and
+  `kIOSurfacePixelFormat = 'BGRA'` (4 bytes/pixel), wraps each as an
+  `MTLPixelFormat::RGBA8Unorm` texture via
+  `MTLDevice::newTextureWithDescriptor:iosurface:plane:`, and gives it to wgpu
+  through `wgpu-hal`'s Metal backend.
+- **IDs travel over the protocol (`ShareIoSurface` / `SharedIoSurface`).**
+  No Mach bootstrap service or extra socket is needed. `kIOSurfaceIsGlobal` is
+  deprecated in favor of Mach ports; if the editor ever runs inside the macOS
+  App Sandbox, switching to Mach port handoff goes here (noted in the roadmap).
+- **The editor bridges OpenGL's rectangle-texture and BGRA quirks on the GPU.**
+  On macOS 27, `CGLTexImageIOSurface2D` accepts only `GL_TEXTURE_RECTANGLE` and
+  `GL_BGRA` / `GL_UNSIGNED_INT_8_8_8_8_REV`, while `GdkGLTextureBuilder` expects
+  `GL_TEXTURE_2D`. A single fullscreen triangle pass on a shared `GdkGLContext`
+  samples `sampler2DRect` with `.bgra` (restoring Metal's `RGBA8Unorm` channel
+  order) into a `GL_RGBA8` `GL_TEXTURE_2D`, attaches a `glFenceSync`, and hands
+  it to `GdkGLTextureBuilder`.
+- **The rest is as on Linux and Windows:** the stage waits for the GPU before
+  announcing a frame, `Release` frees a slot after GTK drops the texture, and
+  up to four `GL_TEXTURE_2D` destinations per size are pooled and reused so
+  resizing doesn't reallocate a 33 MB 4K texture every frame.
+  `BACKSTAGE_FRAMES=copied` forces the ring.
+
+**Measured (Apple M5 Max, release, macOS 27.3.1, GTK 4.24.2, 60 frames after 10 warmup):**
+- **Pixel equality (550×400, t=0):** `copied` vs `shared.download()` and
+  `copied` vs `GskGLRenderer(shared)` both had `max_channel_diff=0` and
+  `0/880000` mismatched bytes (exact RGBA order and orientation).
+- **Editor texture + `GskGLRenderer::render_texture` time per frame**
+  (stage wall time is capped at 16.67 ms / 60 fps):
+  - `1280×720`: `copied` 2.52 ms (`0.01 + 2.51`) vs `shared` **1.36 ms** (`0.33 + 1.03`) — **1.85× faster**
+  - `1920×1080`: `copied` 3.09 ms (`0.01 + 3.08`) vs `shared` **1.53 ms** (`0.25 + 1.28`) — **2.02× faster**
+  - `3840×2160`: `copied` 4.22 ms (`0.01 + 4.21`) vs `shared` **3.25 ms** (`0.20 + 3.05`) — **1.30× faster**
+    (before pooling `dst_tex`, 4K `tex/f` was 1.60 ms and total 4.11 ms, tied with copied;
+    pooling cut `tex/f` by 8×).
+
 ### Transport (2026-12-11)
 The link started as a Unix domain socket in the runtime directory. That
 kept the editor off Windows (`std::os::unix`), and cost us socket files,

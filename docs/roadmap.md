@@ -637,8 +637,13 @@ measurements: ADR 0002, "Option C on Linux".
   - [x] The editor's side: GTK on the stage's GPU, and showing the textures.
   - [x] On by default where GTK draws with Vulkan. `BACKSTAGE_FRAMES=copied`
     forces the ring.
-- [ ] **macOS** (IOSurface), planned on its own. Last, because an M5 Max copies
-  a 4K frame in about 0.6 ms, but it's in: not every Mac is an M5 Max.
+- [x] **macOS** (IOSurface). Why and how: ADR 0002, "Option C on macOS".
+  - [x] The stage's side: IOSurface-backed Metal textures in `backstage_share`,
+    and `ShareIoSurface` / `SharedIoSurface` (protocol version 35).
+  - [x] The editor's side (`backstage_show`): OpenGL `GL_TEXTURE_RECTANGLE` to
+    `GL_TEXTURE_2D` GPU blit with `GdkGLTextureBuilder`, falling back to the
+    ring if GTK can't use it or draws without the GPU.
+  - [x] On by default. `BACKSTAGE_FRAMES=copied` forces the ring.
 
 #### Loose ends
 - **Shared textures are only tested on AMD and lavapipe** (noted 2026-12-30,
@@ -652,6 +657,12 @@ measurements: ADR 0002, "Option C on Linux".
   calls one the fast one and wgpu picks the other for the stage. The frames are
   copied, and GTK has moved for nothing. Done: the editor tells the stage which
   GPU to draw on (0.8.0's "A GPU preference").
+- **macOS shared frames use deprecated `kIOSurfaceIsGlobal`** (noted
+  2026-12-30, `backstage_share/src/iosurface.rs`). It works on macOS 27 without
+  a Mach bootstrap service, but a sandboxed app would need Mach port transfer
+  via `IOSurfaceCreateMachPort` / `IOSurfaceLookupFromMachPort` instead. Done:
+  pass the IOSurface Mach port over a rendezvous port when sandboxing is
+  introduced.
 - **The timeline redraws all its keys for every frame while playing** (noted
   2026-12-30, `queue_draw` in `backstage_tools/src/timeline.rs`), on the CPU,
   just to move the playhead. On the Yoga, maximized, with shared frames, the

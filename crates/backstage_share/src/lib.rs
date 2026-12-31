@@ -4,7 +4,7 @@
 //!
 //! It holds the stage's half of the `unsafe` code for that, and nothing else:
 //! which frame is in which texture, and when one may be drawn into again, is up
-//! to the stage. Linux and Windows so far; empty elsewhere.
+//! to the stage.
 
 #[cfg(target_os = "linux")]
 mod dmabuf;
@@ -17,6 +17,12 @@ mod d3d12;
 
 #[cfg(windows)]
 pub use d3d12::{FORMAT, SharedTexture, adapter, create, hand_over};
+
+#[cfg(target_os = "macos")]
+mod iosurface;
+
+#[cfg(target_os = "macos")]
+pub use iosurface::{FORMAT, OwnedIoSurface, SharedTexture, create};
 
 #[cfg(all(windows, feature = "testing"))]
 pub mod testing;

@@ -317,6 +317,12 @@ impl Stage {
                     self.new_target(size)?;
                 }
             }
+            ToStage::ShareIoSurface => {
+                self.sharing.offer_iosurface();
+                if let Some(size) = self.target.as_ref().map(Target::size) {
+                    self.new_target(size)?;
+                }
+            }
             ToStage::Release { generation, slot } => {
                 if let Some(target) = self.target.as_mut().filter(|t| t.generation() == generation) {
                     target.release(slot);

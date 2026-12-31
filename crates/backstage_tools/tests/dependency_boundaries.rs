@@ -128,7 +128,7 @@ fn only_the_editor_shares_textures() {
     // draw to their own window.
     let graph = graph();
     for (share, by) in [("backstage_share", "backstage_stage"), ("backstage_show", "backstage_tools")] {
-        let used = cfg!(any(target_os = "linux", windows));
+        let used = cfg!(any(target_os = "linux", windows, target_os = "macos"));
         assert!(graph.closure(by).contains(share) || !used);
         for root in graph.workspace.iter().map(|id| graph.names[id].as_str()) {
             if root != share && root != by {

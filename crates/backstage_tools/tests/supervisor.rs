@@ -116,9 +116,14 @@ fn offer() -> ToStage {
     ToStage::ShareD3d12 { adapter: software.luid }
 }
 
+#[cfg(target_os = "macos")]
+fn offer() -> ToStage {
+    ToStage::ShareIoSurface
+}
+
 /// Shared frames, for as long as they're wanted. Those never shown go back to the
 /// stage, or it would soon have nothing to draw into.
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 #[test]
 fn shares_frames_until_told_to_copy() {
     #[cfg(target_os = "linux")]
@@ -143,7 +148,7 @@ fn shares_frames_until_told_to_copy() {
     let mut shared = 0;
     while shared < 12 {
         match next() {
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             Frame::Shared { texture, .. } => {
                 assert_eq!((texture.width, texture.height), (200, 100));
                 shared += 1;

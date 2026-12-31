@@ -44,7 +44,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
 /// Bumped on any incompatible change to the messages below.
-pub const PROTOCOL_VERSION: u32 = 34;
+pub const PROTOCOL_VERSION: u32 = 35;
 
 /// Upper bound on a single control message, to reject garbage early. Big
 /// enough for a project snapshot.
@@ -226,6 +226,10 @@ pub enum ToStage {
     ShareD3d12 {
         adapter: u64,
     },
+    /// `ShareFrames` for macOS: the tools process can read IOSurfaces by their
+    /// IDs. `SharedIoSurface` answers it, or `Surface`, and an empty
+    /// `ShareFrames` ends it.
+    ShareIoSurface,
 }
 
 /// What the editor listens to.
@@ -547,6 +551,14 @@ pub enum ToTools {
         height: u32,
         handles: Vec<u64>,
     },
+    /// `Shared` for macOS: IOSurface-backed Metal textures of R, G, B, and A
+    /// bytes, one for each slot, named by their global IOSurface IDs.
+    SharedIoSurface {
+        generation: u64,
+        width: u32,
+        height: u32,
+        ids: Vec<u32>,
+    },
 }
 
 /// Pointer cursors the stage asks for.
@@ -768,6 +780,7 @@ mod tests {
                 .prop_map(|modifiers| ToStage::ShareFrames { modifiers }),
             (any::<u64>(), any::<u32>()).prop_map(|(generation, slot)| ToStage::Release { generation, slot }),
             any::<u64>().prop_map(|adapter| ToStage::ShareD3d12 { adapter }),
+            Just(ToStage::ShareIoSurface),
             (any::<u64>(), any::<(f32, f32)>(), 0.01f32..100.0)
                 .prop_map(|(id, center, scale)| ToStage::Zoom { id, zoom: Zoom::At { center, scale } }),
         ]
@@ -839,6 +852,14 @@ mod tests {
                     width,
                     height,
                     handles,
+                }
+            ),
+            (any::<u64>(), any::<(u32, u32)>(), proptest::collection::vec(any::<u32>(), 0..5)).prop_map(
+                |(generation, (width, height), ids)| ToTools::SharedIoSurface {
+                    generation,
+                    width,
+                    height,
+                    ids,
                 }
             ),
             ".*".prop_map(ToTools::Log),
@@ -1095,6 +1116,7 @@ mod tests {
             ToStage::ShareFrames { modifiers: vec![0, 0x0200_0000_0080_1603] },
             ToStage::Release { generation: 2, slot: 1 },
             ToStage::ShareD3d12 { adapter: 0x1_2345 },
+            ToStage::ShareIoSurface,
         ] {
             out += &format!("{msg:?} => {}\n", hex(&msg));
         }
@@ -1144,6 +1166,7 @@ mod tests {
                 stride: 2560,
             },
             ToTools::SharedD3d12 { generation: 3, width: 640, height: 480, handles: vec![0x1a4, 0x1a8] },
+            ToTools::SharedIoSurface { generation: 3, width: 640, height: 480, ids: vec![42, 43] },
         ] {
             out += &format!("{msg:?} => {}\n", hex(&msg));
         }
