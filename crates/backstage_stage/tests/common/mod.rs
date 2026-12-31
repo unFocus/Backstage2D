@@ -192,7 +192,6 @@ impl StageHarness {
             }
             #[cfg(windows)]
             if let ToTools::SharedD3d12 { generation, width, height, handles } = &msg {
-                use std::os::windows::io::AsHandle;
                 let process = self.launch.child.as_handle();
                 let take = |&number| backstage_share::testing::take(process, number).unwrap();
                 let handles = handles.iter().map(take).collect();
