@@ -51,15 +51,14 @@ samples, and replays (`BACKSTAGE_BLESS=1`; look first).
   DX12 WARP on Windows); macOS ignores it because Metal has no software
   adapter. `BACKSTAGE_AUDIO=off`
   keeps the player silent; `scripts/check.sh` and the smoke tests set it.
-- On Linux and Windows the editor shows the stage's textures without copying
-  them (ADR 0002), except when GTK draws with Cairo (on Windows, with anything
-  but Vulkan). `BACKSTAGE_FRAMES=copied` forces copying. On macOS, IOSurface
-  sharing is opt-in with `BACKSTAGE_FRAMES=shared` until Mach-port handoff
-  replaces `kIOSurfaceIsGlobal`. The log says which it does.
+- On Linux, Windows, and macOS the editor shows the stage's textures without
+  copying them (ADR 0002), except when GTK draws with Cairo (on Windows, with
+  anything but Vulkan). `BACKSTAGE_FRAMES=copied` forces copying. The log says
+  which it does.
 - **Editor behaviour and keys** (File menu, shortcuts, clicking on the
   stage, the player's keys): `docs/dev-setup.md`. Panels:
   `docs/specs/editor-panels.md`. The stage protocol (`Transport`,
-  `Selection`, `Tool`, `Points`, `Paint`, `DrawMode`, `Pen`, `Zoom`, `Pointer`, `DoubleClick`, `Menu`, `Listen`, `Picked`, `Enter`, `AddText`, `EditText`, `Framing`, `Cursor`, `Notice`, `Sync`, `ShareFrames`, `Shared`, `Release`, `ShareD3d12`, `SharedD3d12`, `ShareIoSurface`, `SharedIoSurface`, `IoSurfaceOpened`, gesture commits):
+  `Selection`, `Tool`, `Points`, `Paint`, `DrawMode`, `Pen`, `Zoom`, `Pointer`, `DoubleClick`, `Menu`, `Listen`, `Picked`, `Enter`, `AddText`, `EditText`, `Framing`, `Cursor`, `Notice`, `Sync`, `ShareFrames`, `Shared`, `Release`, `ShareD3d12`, `SharedD3d12`, `ShareIoSurface`, `SharedIoSurface`, gesture commits):
   ADRs 0002, 0005, and 0006.
 
 ## Architecture rules (enforced by `dependency_boundaries.rs`)
@@ -161,7 +160,7 @@ What the runtime does is in the specs: [game runtime](docs/specs/game-runtime.md
   folder), after the payload in movies, in `ToStage::Load`, in the
   renderer's `Frame.assets`, and in the editor's `WorkingCopy`.
 - Protocol changes show up in the insta wire snapshot. Bump
-  `PROTOCOL_VERSION` (now 35) with them.
+  `PROTOCOL_VERSION` (now 36) with them.
 - Core types never go through postcard directly: they skip default fields,
   which postcard can't read back. In protocol messages, document data uses
   `#[serde(with = "ron_text")]` or a `Snapshot` (the project's files).

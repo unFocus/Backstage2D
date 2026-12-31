@@ -469,7 +469,7 @@ fn a_shared_texture_is_left_alone_until_its_released() {
 
 /// Frames go on through the ring when they can't be shared, and the log says
 /// why.
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 #[test]
 fn a_stage_that_cannot_share_copies() {
     if !common::can_share() {
@@ -486,7 +486,9 @@ fn a_stage_that_cannot_share_copies() {
                 said.clone_from(line);
                 None
             }
-            ToTools::Shared { .. } | ToTools::SharedD3d12 { .. } => panic!("shared anyway"),
+            ToTools::Shared { .. } | ToTools::SharedD3d12 { .. } | ToTools::SharedIoSurface { .. } => {
+                panic!("shared anyway")
+            }
             ToTools::Surface { .. } => Some(()),
             _ => None,
         });
@@ -501,13 +503,15 @@ fn a_stage_that_cannot_share_copies() {
     }
     #[cfg(windows)]
     falls_back(StageHarness::spawn(), ToStage::ShareD3d12 { adapter: u64::MAX }, "different GPUs");
+    #[cfg(target_os = "macos")]
+    falls_back(StageHarness::spawn(), offer(), "no Mach port");
 }
 
 /// However fast the size changes, every announced texture can still be opened.
 #[cfg(any(windows, target_os = "macos"))]
 #[test]
 fn textures_can_be_taken_after_the_next_ones_are_made() {
-    let mut stage = StageHarness::spawn();
+    let mut stage = StageHarness::spawn_sharing();
     stage.handshake();
     stage.load_sample();
     resize(&mut stage, 64, 64);

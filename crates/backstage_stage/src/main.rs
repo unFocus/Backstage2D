@@ -5,7 +5,8 @@
 //! Started by `backstage_tools` as `backstage_stage --connect <addr>`, with
 //! the link's token in the environment ([`backstage_protocol::link`]). To
 //! share textures it also needs `--share-frames`, with one end of
-//! `backstage_protocol::fds::pair` as its standard input. Exits
+//! `backstage_protocol::fds::pair` as its standard input on Linux, or an
+//! inherited Mach send right (`backstage_protocol::mach_ports`) on macOS. Exits
 //! when the connection closes, so it never outlives its tools process. The
 //! document arrives with `Load`; the stage is its only writer (see
 //! [`DocumentHost`]). See `docs/adr/0002-stage-process-isolation.md`.
@@ -322,9 +323,6 @@ impl Stage {
                 if let Some(size) = self.target.as_ref().map(Target::size) {
                     self.new_target(size)?;
                 }
-            }
-            ToStage::IoSurfaceOpened { generation } => {
-                self.sharing.ack_iosurface(generation);
             }
             ToStage::Release { generation, slot } => {
                 if let Some(target) = self.target.as_mut().filter(|t| t.generation() == generation) {
@@ -1876,8 +1874,9 @@ impl<'p> Shown<'p> {
 }
 
 /// Command-line arguments: `--connect <addr>`, the tools process's loopback
-/// listener, and `--share-frames` if standard input is the socket to send
-/// shared textures over (`backstage_protocol::fds`).
+/// listener, and `--share-frames` if a texture-sharing channel was handed over
+/// (standard input on Linux via `backstage_protocol::fds`, or an inherited
+/// Mach port on macOS via `backstage_protocol::mach_ports`).
 #[derive(Debug, PartialEq)]
 struct Args {
     connect: SocketAddr,
