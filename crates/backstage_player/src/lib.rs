@@ -724,7 +724,14 @@ impl<G: Game> App<G> {
     #[cfg(not(target_arch = "wasm32"))]
     fn create_gpu(&mut self, event_loop: &ActiveEventLoop) -> Result<Gpu> {
         let window = self.create_window(event_loop)?;
-        pollster::block_on(init_gpu(self.instance.clone(), window))
+        let opened = pollster::block_on(init_gpu(self.instance.clone(), window.clone()));
+        if cfg!(windows) && opened.is_err() {
+            // `backends` chose Direct3D 12, whose driver can list a GPU that it
+            // can't open. Vulkan may.
+            let any = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+            return pollster::block_on(init_gpu(any, window));
+        }
+        opened
     }
 
     fn redraw(&mut self, event_loop: &ActiveEventLoop) {

@@ -72,7 +72,14 @@ impl HeadlessGpu {
     /// The GPU [`adapter_options`] picks (the software adapter when
     /// `BACKSTAGE_WGPU_FALLBACK=1`).
     pub async fn new(label: &str) -> Result<Self, Error> {
-        Self::on(backends().await, label, adapter_options(None)).await
+        let backends = backends().await;
+        match Self::on(backends, label, adapter_options(None)).await {
+            // A driver that lists its GPU but can't open it.
+            Err(_) if backends != wgpu::Backends::all() => {
+                Self::on(wgpu::Backends::all(), label, adapter_options(None)).await
+            }
+            opened => opened,
+        }
     }
 
     /// The software adapter (lavapipe, or Direct3D 12's on Windows) whatever
