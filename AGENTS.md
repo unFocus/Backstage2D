@@ -227,7 +227,7 @@ their roles, pure models, and how they submit edits.
   PR's commits as a set. How, and what to watch for: `CONTRIBUTING.md#merging`.
 - **CI must pass before a merge.** Linux (`.github/workflows/ci.yml`, Fedora
   45 container) runs `scripts/check.sh`, and macOS, Windows, and Web CI run on the
-  same changes; docs-only changes skip all three (`docs/testing.md#ci`).
+  same changes; docs-only changes skip them all (`docs/testing.md#ci`).
   Watch them with `gh pr checks --watch`, and fix failures on the branch.
   **macOS is the exception** (decided 2026-12-22): GitHub is often short of
   macOS runners, and cancels a job that waited 15 minutes with no steps run.
