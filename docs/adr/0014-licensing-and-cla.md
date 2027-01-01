@@ -121,6 +121,8 @@ BY 3.0, so CLA.md credits it.
 - The root [LICENSE](../../LICENSE) summarizes the split and points to the
   verbatim texts (`LICENSE-MIT`, `LICENSE-APACHE`, `LICENSE-GPL-3.0`) and
   third-party asset notices (`assets/fonts/atkinson-hyperlegible-next/OFL.txt`).
-- Before enabling branch protection on the `Editor CLA` check, an
-  unprotected `cla-signatures` branch must exist on GitHub so CLA Assistant
-  Lite can store `cla/signatures.json` off `main`.
+- Before enabling branch protection on the `Editor CLA` check, a
+  `cla-signatures` branch must exist on GitHub so CLA Assistant Lite can
+  store `cla/signatures.json` off `main`. The bot pushes to it directly, so
+  its rules may block deletion and force pushes, but must not require pull
+  requests or status checks, or restrict updates.

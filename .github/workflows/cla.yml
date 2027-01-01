@@ -10,9 +10,11 @@
 # permissions for fork PRs, this workflow NEVER checks out or executes PR code.
 #
 # One-time setup after merging to `main`:
-#   Create an unprotected `cla-signatures` branch (e.g. an empty orphan branch)
-#   so CLA Assistant Lite can commit `cla/signatures.json` without cluttering
-#   `main`.
+#   Create a `cla-signatures` branch (e.g. an empty orphan branch) so CLA
+#   Assistant Lite can commit `cla/signatures.json` without cluttering `main`.
+#   The bot pushes to it directly, so never require pull requests or status
+#   checks on it, or restrict updates. Blocking deletion and force pushes is
+#   fine (a repository ruleset does).
 
 name: Editor CLA
 
