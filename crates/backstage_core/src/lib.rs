@@ -59,8 +59,8 @@ pub use node::{
     Align, BlendMode, Drawing, Figures, Instance, Node, NodeFlags, NodeKind, Props, Repeat, Text, TimeMode,
 };
 pub use project::{
-    Asset, AssetKind, ClockDef, Composition, DEFAULT_TICK_RATE, EditorPrefs, FORMAT_VERSION, Project,
-    ProjectSettings, PublishSettings, ViewMode,
+    Asset, AssetKind, ClockDef, Composition, DEFAULT_TICK_RATE, EditorPrefs, FORMAT_VERSION, LevelGrid,
+    Project, ProjectSettings, PublishSettings, ViewMode,
 };
 pub use rate::{Accumulator, ParseRateError, Rate};
 pub use shape::{

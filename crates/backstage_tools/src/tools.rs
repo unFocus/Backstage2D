@@ -12,6 +12,7 @@
 //! - Text (T): a click adds a text, or edits the words of the one there
 //!   (EP-35).
 //! - Light (L): a click places a light, a drag sets its radius (DE-40).
+//! - Grid Paint (G): drag to stamp composition instances on the level grid.
 
 use backstage_edit::Figure;
 use backstage_protocol::{ToStage, Tool};
@@ -68,6 +69,9 @@ pub fn info(tool: Tool) -> ToolInfo {
         Tool::Text => ToolInfo { tool, name: "Text", key: "t", icon: Icon::Letter },
         Tool::Light => {
             ToolInfo { tool, name: "Light", key: "l", icon: Icon::Named("display-brightness-symbolic") }
+        }
+        Tool::Grid => {
+            ToolInfo { tool, name: "Grid Paint", key: "g", icon: Icon::Named("view-grid-symbolic") }
         }
     }
 }
@@ -341,6 +345,7 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), strip.len());
         assert_eq!(tooltip(&info(Tool::Light)), "Light (L)");
+        assert_eq!(tooltip(&info(Tool::Grid)), "Grid Paint (G)");
     }
 
     #[test]

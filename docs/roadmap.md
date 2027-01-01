@@ -682,10 +682,12 @@ install Rust to run game code. In order, each planned on its own:
   - [x] New scenes, the start scene, and transitions (EP-41)
   - [x] Synth sound effects (EP-42)
   - [x] Songs (EP-43)
-- [ ] **Level layouts:** a grid painter that places and names instances,
-  brought forward from 0.7.0's tile painter for the brick breaker's levels. Game
-  code can read a brick's kind from the composition it's an instance of; how
-  a brick is marked as carrying a drop is still to decide.
+- [x] **Level layouts:** Grid Paint tool (`G`, EP-44) places, replaces, and
+  erases composition instances on a per-project `LevelGrid` saved in
+  `EditorPrefs`; `Node.tags` are editable in Properties and stampable by the
+  painter with derived used-tags chips and `NAMES.md` counts; `Cx::children`,
+  `children_in`, `name`, `composition_name`, `tags`, and `has_tag` let game
+  code read placed bricks and tags (`PROTOCOL_VERSION` 37).
 - [ ] **Reordering and grouping in the outliner** (moved up from "Later",
   2026-12-28): drag rows in the timeline's outliner to reorder them and
   move them into or out of groups (`MoveNode` exists; stacking is menu- and

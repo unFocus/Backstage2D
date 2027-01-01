@@ -95,6 +95,12 @@ pub enum Command {
         node: NodeId,
         flags: NodeFlags,
     },
+    /// Replaces a node's semantic tags.
+    SetNodeTags {
+        comp: CompId,
+        node: NodeId,
+        tags: Vec<String>,
+    },
     RenameAnimation {
         comp: CompId,
         anim: AnimId,
@@ -492,6 +498,10 @@ impl Command {
                 let n = node_mut(composition_mut(project, *comp)?, *node)?;
                 SetNodeFlags { comp: *comp, node: *node, flags: std::mem::replace(&mut n.editor, *flags) }
             }
+            SetNodeTags { comp, node, tags } => {
+                let n = node_mut(composition_mut(project, *comp)?, *node)?;
+                SetNodeTags { comp: *comp, node: *node, tags: std::mem::replace(&mut n.tags, tags.clone()) }
+            }
             RenameAnimation { comp, anim, name } => {
                 let a = animation_mut(composition_mut(project, *comp)?, *anim)?;
                 RenameAnimation {
@@ -775,6 +785,7 @@ impl Touched {
             | MoveNode { comp, .. }
             | RenameNode { comp, .. }
             | SetNodeFlags { comp, .. }
+            | SetNodeTags { comp, .. }
             | RenameAnimation { comp, .. }
             | SetAnimationTiming { comp, .. }
             | AddAnimation { comp, .. }
@@ -1224,6 +1235,11 @@ mod tests {
         assert_eq!(p.compositions[&STAGE].nodes[&GROUND].editor, flags);
         assert_eq!(inverse, SetNodeFlags { comp: STAGE, node: GROUND, flags: NodeFlags::default() });
 
+        let tags = vec!["solid".to_owned(), "floor".to_owned()];
+        let (p, inverse) = round_trip(SetNodeTags { comp: STAGE, node: GROUND, tags: tags.clone() });
+        assert_eq!(p.compositions[&STAGE].nodes[&GROUND].tags, tags);
+        assert_eq!(inverse, SetNodeTags { comp: STAGE, node: GROUND, tags: Vec::new() });
+
         let (p, _) = round_trip(RenameAnimation { comp: BALL, anim: BALL_BOUNCE, name: "hop".into() });
         assert_eq!(p.compositions[&BALL].animations[&BALL_BOUNCE].name, "hop");
 
@@ -1317,6 +1333,26 @@ mod tests {
         assert!(matches!(
             fails(SetNodeFlags { comp: STAGE, node: missing, flags: NodeFlags::default() }),
             E::MissingNode { .. }
+        ));
+        assert!(matches!(
+            fails(SetNodeTags { comp: nowhere, node: GROUND, tags: vec!["solid".into()] }),
+            E::MissingComposition(_)
+        ));
+        assert!(matches!(
+            fails(SetNodeTags { comp: STAGE, node: missing, tags: vec!["solid".into()] }),
+            E::MissingNode { .. }
+        ));
+        assert!(matches!(
+            fails(SetNodeTags { comp: STAGE, node: GROUND, tags: vec![String::new()] }),
+            E::Invalid(ref errors) if matches!(errors.as_slice(), [ValidationError::BadTag { .. }])
+        ));
+        assert!(matches!(
+            fails(SetNodeTags { comp: STAGE, node: GROUND, tags: vec![" solid ".into()] }),
+            E::Invalid(ref errors) if matches!(errors.as_slice(), [ValidationError::BadTag { .. }])
+        ));
+        assert!(matches!(
+            fails(SetNodeTags { comp: STAGE, node: GROUND, tags: vec!["solid".into(), "solid".into()] }),
+            E::Invalid(ref errors) if matches!(errors.as_slice(), [ValidationError::DuplicateTag { .. }])
         ));
         assert!(matches!(
             fails(SetKey { comp: BALL, anim: BALL_BOUNCE, node: missing, property: y, key: k }),

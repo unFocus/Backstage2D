@@ -578,6 +578,10 @@ pub struct NodeView {
     pub light: Option<LightSlot>,
     /// What an instance plays; `None` for other kinds.
     pub plays: Option<PlaySlot>,
+    /// Comma-joined semantic tags on the node.
+    pub tags: String,
+    /// All unique tags used across the project, sorted alphabetically.
+    pub used_tags: Vec<String>,
 }
 
 impl NodeView {
@@ -759,7 +763,7 @@ impl PropertiesModel {
             PropertiesModel::Document(DocumentView {
                 name: name.to_owned(),
                 settings: project.settings,
-                prefs: *prefs,
+                prefs: prefs.clone(),
                 publish: project.publish.clone(),
                 lighting: LightingView::build(project, comp),
             })
@@ -802,6 +806,8 @@ impl PropertiesModel {
             text: TextSlot::build(project, &node.kind, |_| None),
             light: LightSlot::build(project, comp_id, &node.kind),
             plays: PlaySlot::build(project, node),
+            tags: node.tags.join(", "),
+            used_tags: project.used_tags(),
         }))
     }
 
@@ -846,6 +852,42 @@ pub fn rename(project: &Project, comp: CompId, node: NodeId, name: &str) -> Opti
     let name = name.trim();
     (!name.is_empty() && name != current)
         .then(|| Entry::Do(Command::RenameNode { comp, node, name: name.to_owned() }))
+}
+
+/// `tags` with `tag` added if absent, or removed if present.
+pub fn toggle_tag(tags: &[String], tag: &str) -> Vec<String> {
+    let tag = tag.trim();
+    if tag.is_empty() {
+        return tags.to_vec();
+    }
+    if tags.iter().any(|existing| existing == tag) {
+        tags.iter().filter(|existing| existing.as_str() != tag).cloned().collect()
+    } else {
+        let mut next = tags.to_vec();
+        next.push(tag.to_owned());
+        next
+    }
+}
+
+/// A `SetNodeTags` from raw comma-separated input, or `None` if the
+/// normalized tags match the node's current tags.
+pub fn tags_edit(project: &Project, comp: CompId, node: NodeId, raw: &str) -> Option<Entry> {
+    let current = &project.compositions.get(&comp)?.nodes.get(&node)?.tags;
+    let tags = edit::normalize_tags(raw);
+    (tags != *current).then_some(Entry::Do(Command::SetNodeTags { comp, node, tags }))
+}
+
+/// A `SetNodeTags` toggling `tag` on `node`, or `None` if unchanged.
+pub fn toggle_tag_edit(project: &Project, comp: CompId, node: NodeId, tag: &str) -> Option<Entry> {
+    let current = &project.compositions.get(&comp)?.nodes.get(&node)?.tags;
+    let tags = toggle_tag(current, tag);
+    (tags != *current).then_some(Entry::Do(Command::SetNodeTags { comp, node, tags }))
+}
+
+/// A `SetNodeTags` setting normalized `tags`, or `None` if unchanged.
+pub fn set_tags_edit(project: &Project, comp: CompId, node: NodeId, tags: Vec<String>) -> Option<Entry> {
+    let current = &project.compositions.get(&comp)?.nodes.get(&node)?.tags;
+    (tags != *current).then_some(Entry::Do(Command::SetNodeTags { comp, node, tags }))
 }
 
 /// A `SetPublishSettings` for a new title and/or movie file (`None` keeps
@@ -1007,6 +1049,8 @@ pub enum PropertiesMsg {
     /// The same with the secondary button, at this point of the window.
     KeyMenu(Property, (f32, f32)),
     Renamed(String),
+    TagsEdited(String),
+    TagToggled(String),
     /// One of the document's settings changed. This and the fields below
     /// travel alone, to be set on the document as it is then: the panel may
     /// not have been shown the last edit yet.
@@ -1131,7 +1175,7 @@ pub enum GridEdit {
 
 /// `prefs` with `edit` applied, or `None` if nothing would change.
 pub fn grid_edit(prefs: &EditorPrefs, edit: GridEdit) -> Option<EditorPrefs> {
-    let mut next = *prefs;
+    let mut next = prefs.clone();
     match edit {
         GridEdit::Spacing(spacing) => next.spatial_grid = spacing,
         GridEdit::Snap(on) => next.spatial_snap = on,
@@ -1169,6 +1213,14 @@ pub enum PropertiesOutput {
     Rename {
         node: NodeId,
         name: String,
+    },
+    SetTags {
+        node: NodeId,
+        tags: Vec<String>,
+    },
+    ToggleTag {
+        node: NodeId,
+        tag: String,
     },
     EditSettings(SettingsField),
     EditGrid(GridEdit),
@@ -1244,6 +1296,9 @@ pub struct PropertiesWidgets {
     heading: gtk::Label,
     name: ShownEntry,
     kind: gtk::Label,
+    tags: ShownEntry,
+    tag_chips: gtk::FlowBox,
+    tag_chip_buttons: RefCell<Vec<(String, gtk::ToggleButton)>>,
     rows: BTreeMap<Property, FieldRow>,
     doc_name: gtk::Label,
     width: gtk::SpinButton,
@@ -2403,7 +2458,7 @@ pub(crate) fn show_switch(switch: &gtk::Switch, on: bool) {
 
 /// Calls `f` when `widget`, or anything in it, is pressed, before it hears of
 /// the press itself.
-fn on_press<W: IsA<gtk::Widget>>(widget: &W, f: impl Fn(&gtk::Widget) + 'static) {
+pub(crate) fn on_press<W: IsA<gtk::Widget>>(widget: &W, f: impl Fn(&gtk::Widget) + 'static) {
     let press = gtk::GestureClick::new();
     press.set_propagation_phase(gtk::PropagationPhase::Capture);
     press.connect_pressed(move |g, _, _, _| {
@@ -2667,6 +2722,46 @@ fn node_material(model: &PropertiesModel) -> Option<&MaterialView> {
     shown_node(model)?.material.as_ref()?.shared.as_ref()
 }
 
+fn sync_flow_chips(
+    flow: &gtk::FlowBox,
+    buttons: &RefCell<Vec<(String, gtk::ToggleButton)>>,
+    used_tags: &[String],
+    active_tags: &[String],
+    sensitive: bool,
+    quiet: &Rc<Cell<bool>>,
+    sender: &ComponentSender<Properties>,
+) {
+    flow.set_visible(!used_tags.is_empty());
+    let mut current = buttons.borrow_mut();
+    let same_tags =
+        current.len() == used_tags.len() && current.iter().zip(used_tags).all(|((a, _), b)| a == b);
+    if !same_tags {
+        flow.remove_all();
+        current.clear();
+        for tag in used_tags {
+            let chip = gtk::ToggleButton::with_label(tag);
+            chip.set_focus_on_click(false);
+            chip.add_css_class("backstage-tag-chip");
+            let (s, q, t) = (sender.clone(), quiet.clone(), tag.clone());
+            on_press(&chip, commit_typing);
+            chip.connect_toggled(move |_| {
+                if !q.get() {
+                    s.input(PropertiesMsg::TagToggled(t.clone()));
+                }
+            });
+            flow.append(&chip);
+            if let Some(child) = chip.parent().and_downcast::<gtk::FlowBoxChild>() {
+                child.set_focusable(false);
+            }
+            current.push((tag.clone(), chip));
+        }
+    }
+    for (tag, chip) in current.iter() {
+        chip.set_active(active_tags.iter().any(|active| active == tag));
+        chip.set_sensitive(sensitive);
+    }
+}
+
 impl SimpleComponent for Properties {
     type Init = ();
     type Input = PropertiesMsg;
@@ -2708,13 +2803,36 @@ impl SimpleComponent for Properties {
         node_grid.attach(&key_label("Kind"), 0, 1, 1, 1);
         node_grid.attach(&kind, 1, 1, 1, 1);
 
+        let tags_entry = gtk::Entry::new();
+        tags_entry.set_hexpand(true);
+        tags_entry.set_placeholder_text(Some("comma-separated tags"));
+        tags_entry.set_tooltip_text(Some("Semantic tags for cx.has_tag / cx.tags, separated by commas"));
+        let (s, entry) = (sender.clone(), tags_entry.clone());
+        commit_on_leave(&tags_entry, move || s.input(PropertiesMsg::TagsEdited(entry.text().to_string())));
+        let tag_chips = gtk::FlowBox::new();
+        tag_chips.set_selection_mode(gtk::SelectionMode::None);
+        tag_chips.set_homogeneous(false);
+        tag_chips.set_row_spacing(4);
+        tag_chips.set_column_spacing(4);
+        tag_chips.set_max_children_per_line(8);
+        tag_chips.set_min_children_per_line(1);
+        tag_chips.set_visible(false);
+        let tags_box = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        tags_box.append(&tags_entry);
+        tags_box.append(&tag_chips);
+        let tags_label = key_label("Tags");
+        tags_label.set_valign(gtk::Align::Start);
+        tags_label.set_margin_top(6);
+        node_grid.attach(&tags_label, 0, 2, 1, 1);
+        node_grid.attach(&tags_box, 1, 2, 1, 1);
+
         let (s, quiet) = (sender.clone(), model.quiet.clone());
-        let text = text_section(&node_grid, 2, move |field| {
+        let text = text_section(&node_grid, 3, move |field| {
             if !quiet.get() {
                 s.input(PropertiesMsg::TextEdited(field));
             }
         });
-        let plays = play_section(&node_grid, 2 + text::ROWS, &sender, &model.quiet);
+        let plays = play_section(&node_grid, 3 + text::ROWS, &sender, &model.quiet);
         let mut rows = BTreeMap::new();
         for (i, p) in FIELDS.into_iter().enumerate() {
             let field = match p {
@@ -2776,7 +2894,7 @@ impl SimpleComponent for Properties {
             // It may have the focus already, and a switch doesn't take it.
             let s = sender.clone();
             on_press(field.widget(), move |_| s.input(PropertiesMsg::Focused(p)));
-            let row = i as i32 + 2 + PLAY_ROWS + text::ROWS;
+            let row = i as i32 + 3 + PLAY_ROWS + text::ROWS;
             node_grid.attach(&label, 0, row, 1, 1);
             node_grid.attach(field.widget(), 1, row, 1, 1);
             node_grid.attach(&key, 2, row, 1, 1);
@@ -2784,7 +2902,7 @@ impl SimpleComponent for Properties {
         }
 
         // The node's material: a dropdown of the palette, then its fields.
-        let row = FIELDS.len() as i32 + 2 + PLAY_ROWS + text::ROWS;
+        let row = FIELDS.len() as i32 + 3 + PLAY_ROWS + text::ROWS;
         let material_choices = gtk::StringList::new(&[]);
         let material = gtk::DropDown::new(Some(material_choices.clone()), None::<gtk::Expression>);
         material.set_hexpand(true);
@@ -2903,7 +3021,7 @@ impl SimpleComponent for Properties {
         let prefs_now = {
             let (model, quiet) = (model.model.clone(), model.quiet.clone());
             move || match &*model.borrow() {
-                PropertiesModel::Document(doc) if !quiet.get() => Some(doc.prefs),
+                PropertiesModel::Document(doc) if !quiet.get() => Some(doc.prefs.clone()),
                 _ => None,
             }
         };
@@ -2947,6 +3065,9 @@ impl SimpleComponent for Properties {
             heading,
             name: name.into(),
             kind,
+            tags: tags_entry.into(),
+            tag_chips,
+            tag_chip_buttons: RefCell::default(),
             rows,
             doc_name,
             width,
@@ -3062,6 +3183,26 @@ impl SimpleComponent for Properties {
                 let Some(view) = shown_node(&model) else { return };
                 if name.trim() != view.name && !name.trim().is_empty() {
                     let _ = sender.output(PropertiesOutput::Rename { node: view.id, name });
+                }
+            }
+            PropertiesMsg::TagsEdited(raw) => {
+                let Some(view) = shown_node(&model) else { return };
+                if view.locked {
+                    return;
+                }
+                let next = edit::normalize_tags(&raw);
+                let current = edit::normalize_tags(&view.tags);
+                if next != current {
+                    let _ = sender.output(PropertiesOutput::SetTags { node: view.id, tags: next });
+                }
+            }
+            PropertiesMsg::TagToggled(tag) => {
+                let Some(view) = shown_node(&model) else { return };
+                if view.locked {
+                    return;
+                }
+                if !tag.trim().is_empty() {
+                    let _ = sender.output(PropertiesOutput::ToggleTag { node: view.id, tag });
                 }
             }
             PropertiesMsg::SettingsEdited(field) => {
@@ -3285,7 +3426,7 @@ impl SimpleComponent for Properties {
         }
     }
 
-    fn update_view(&self, w: &mut Self::Widgets, _sender: ComponentSender<Self>) {
+    fn update_view(&self, w: &mut Self::Widgets, sender: ComponentSender<Self>) {
         if let Some(changed) = &self.values_only {
             if let Some(view) = shown_node(&self.model.borrow()) {
                 self.quiet.set(true);
@@ -3328,6 +3469,18 @@ impl SimpleComponent for Properties {
                 } else {
                     view.kind.clone()
                 });
+                w.tags.show(view.id, &view.tags);
+                w.tags.set_sensitive(!view.locked);
+                let active_tags = edit::normalize_tags(&view.tags);
+                sync_flow_chips(
+                    &w.tag_chips,
+                    &w.tag_chip_buttons,
+                    &view.used_tags,
+                    &active_tags,
+                    !view.locked,
+                    &self.quiet,
+                    &sender,
+                );
                 w.plays.show(view.plays.as_ref(), !view.locked);
                 show_fields(&w.rows, view, |_| true);
                 let slot = view.material.as_ref();
@@ -3817,9 +3970,9 @@ mod tests {
             ..Default::default()
         };
         let spaced = grid_edit(&now, GridEdit::Spacing(25.0)).unwrap();
-        assert_eq!(spaced, EditorPrefs { spatial_grid: 25.0, ..now });
+        assert_eq!(spaced, EditorPrefs { spatial_grid: 25.0, ..now.clone() });
         let snapped = grid_edit(&now, GridEdit::Snap(true)).unwrap();
-        assert_eq!(snapped, EditorPrefs { spatial_snap: true, ..now });
+        assert_eq!(snapped, EditorPrefs { spatial_snap: true, ..now.clone() });
         assert_eq!(grid_edit(&now, GridEdit::Spacing(now.spatial_grid)), None, "unchanged");
         assert_eq!(grid_edit(&now, GridEdit::Snap(now.spatial_snap)), None, "unchanged");
     }
@@ -4133,5 +4286,61 @@ mod tests {
         assert_eq!(material_assign(&project, STAGE, GROUND, Some(GLASS)), None);
         let id = MaterialId::from_raw(0x9100_00ff);
         assert_eq!(assign_new_material(&project, STAGE, GROUND, id), None, "no material made for nothing");
+    }
+
+    #[test]
+    fn node_view_shows_comma_joined_tags_and_project_used_tags() {
+        let mut project = sample::bounce();
+        project.compositions.get_mut(&STAGE).unwrap().nodes.get_mut(&GROUND).unwrap().tags =
+            vec!["solid".into(), "floor".into()];
+        project.compositions.get_mut(&BALL).unwrap().nodes.get_mut(&BALL_BODY).unwrap().tags =
+            vec!["bouncy".into(), "solid".into()];
+
+        let ground = node(PropertiesModel::build(
+            &project,
+            "",
+            &EditorPrefs::default(),
+            STAGE,
+            Some(GROUND),
+            START,
+            None,
+        ));
+        assert_eq!(ground.tags, "solid, floor");
+        assert_eq!(ground.used_tags, ["bouncy", "floor", "solid"]);
+    }
+
+    #[test]
+    fn tag_edits_and_toggles_return_none_when_unchanged_and_command_when_changed() {
+        let mut project = sample::bounce();
+        project.compositions.get_mut(&STAGE).unwrap().nodes.get_mut(&GROUND).unwrap().tags =
+            vec!["solid".into(), "floor".into()];
+
+        assert_eq!(tags_edit(&project, STAGE, GROUND, " solid , floor , solid "), None);
+        assert_eq!(toggle_tag_edit(&project, STAGE, GROUND, "  "), None);
+        assert_eq!(set_tags_edit(&project, STAGE, GROUND, vec!["solid".into(), "floor".into()]), None);
+
+        assert_eq!(
+            tags_edit(&project, STAGE, GROUND, " hazard , solid , hazard "),
+            Some(Entry::Do(Command::SetNodeTags {
+                comp: STAGE,
+                node: GROUND,
+                tags: vec!["hazard".into(), "solid".into()],
+            }))
+        );
+        assert_eq!(
+            toggle_tag_edit(&project, STAGE, GROUND, "solid"),
+            Some(Entry::Do(Command::SetNodeTags { comp: STAGE, node: GROUND, tags: vec!["floor".into()] }))
+        );
+        assert_eq!(
+            toggle_tag_edit(&project, STAGE, GROUND, "hazard"),
+            Some(Entry::Do(Command::SetNodeTags {
+                comp: STAGE,
+                node: GROUND,
+                tags: vec!["solid".into(), "floor".into(), "hazard".into()],
+            }))
+        );
+
+        let edited = apply(&project, tags_edit(&project, STAGE, GROUND, "wall, solid"));
+        assert_eq!(edited.compositions[&STAGE].nodes[&GROUND].tags, ["wall", "solid"]);
     }
 }

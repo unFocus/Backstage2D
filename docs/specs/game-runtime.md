@@ -70,7 +70,7 @@ never references.
 | ID | Requirement | Status | Verifies |
 |---|---|---|---|
 | GR-50 | Game code is a **`Game`** value with `start`, `scene_started` (the start scene and each one entered), and `tick` hooks. Waiting lives in game state. It serializes with the world. | Built | Game tests |
-| GR-51 | **`Cx`** is the engine API: names in (nodes by `/` path, clips, clocks, scenes, actions), handles out. It covers input, time, scenes and events, placement and node properties, clips, clocks, text, sound, and the camera. | Built | Game tests |
+| GR-51 | **`Cx`** is the engine API: names in (nodes by `/` path, clips, clocks, scenes, actions, groups, tags), handles out. It covers input, time, scenes and events, placement, tree and tag queries (`children`, `children_in`, `name`, `composition_name`, `tags`, `has_tag`), node properties, clips, clocks, text, sound, and the camera. | Built | Game tests (`children_queries_respect_dfs_z_order_groups_and_stale_handles`) |
 | GR-52 | **Script overrides** beat animation, which beats rest values. Setting one checks everything first and changes nothing on a bad node, property, value kind, or stale handle. Overrides go with their instance. | Built | `overrides_beat_animation_and_rest`, `a_hidden_override_skips_the_subtree`; world tests |
 | GR-53 | Game code shows another string in a text node (`set_text`), an override that beats the node's own text. | Built | Text tests |
 | GR-54 | A `go_to` from game code takes effect at once, with `scene_started` on the next tick; an event code raises reaches the director the next tick. | Built | Game tests |

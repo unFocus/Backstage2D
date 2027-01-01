@@ -46,7 +46,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
 /// Bumped on any incompatible change to the messages below.
-pub const PROTOCOL_VERSION: u32 = 36;
+pub const PROTOCOL_VERSION: u32 = 37;
 
 /// Upper bound on a single control message, to reject garbage early. Big
 /// enough for a project snapshot.
@@ -233,6 +233,16 @@ pub enum ToStage {
     /// `SharedIoSurface` answers it, or `Surface`, and an empty `ShareFrames`
     /// ends it.
     ShareIoSurface,
+    /// The brush used by the Grid tool to stamp or erase instances.
+    Stamp(StampBrush),
+}
+
+/// What the Grid tool stamps or erases on the stage.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StampBrush {
+    pub comp: Option<CompId>,
+    pub tags: Vec<String>,
+    pub erase: bool,
 }
 
 /// What the editor listens to.
@@ -287,11 +297,13 @@ pub enum Tool {
     /// Put a text where the click is, or edit the words of the one there
     /// (EP-35).
     Text,
+    /// Stamp composition instances onto the level grid.
+    Grid,
 }
 
 impl Tool {
     /// In the strip's order.
-    pub const ALL: [Tool; 9] = [
+    pub const ALL: [Tool; 10] = [
         Tool::Select,
         Tool::Points,
         Tool::Rectangle,
@@ -301,6 +313,7 @@ impl Tool {
         Tool::Bucket,
         Tool::Text,
         Tool::Light,
+        Tool::Grid,
     ];
 
     /// What it draws, if it draws across a drag.
@@ -309,14 +322,20 @@ impl Tool {
             Tool::Rectangle => Some(Figure::Rectangle),
             Tool::Ellipse => Some(Figure::Ellipse),
             Tool::Line => Some(Figure::Line),
-            Tool::Select | Tool::Points | Tool::Pen | Tool::Bucket | Tool::Text | Tool::Light => None,
+            Tool::Select
+            | Tool::Points
+            | Tool::Pen
+            | Tool::Bucket
+            | Tool::Text
+            | Tool::Light
+            | Tool::Grid => None,
         }
     }
 
     /// A press makes something new, and never picks what's there. (A press
     /// with the Text tool can do either.)
     pub fn makes(self) -> bool {
-        matches!(self, Tool::Light | Tool::Pen) || self.figure().is_some()
+        matches!(self, Tool::Light | Tool::Pen | Tool::Grid) || self.figure().is_some()
     }
 }
 
@@ -741,9 +760,17 @@ mod tests {
                 0.0f32..1e4,
                 any::<(bool, bool, bool)>(),
                 proptest::sample::select(backstage_core::ViewMode::ALL.to_vec()),
+                (0.0f32..1e4, 0.0f32..1e4, -1e4f32..1e4, -1e4f32..1e4, ".*", ".*"),
             )
                 .prop_map(
-                    |(tps, time_snap, spatial_grid, (spatial_snap, hide_keys, preview_light), view)| {
+                    |(
+                        tps,
+                        time_snap,
+                        spatial_grid,
+                        (spatial_snap, hide_keys, preview_light),
+                        view,
+                        (cell_w, cell_h, origin_x, origin_y, prefix, group),
+                    )| {
                         ToStage::Prefs {
                             prefs: EditorPrefs {
                                 time_grid: backstage_core::TimeGrid::new(tps),
@@ -753,6 +780,14 @@ mod tests {
                                 hide_keys,
                                 view,
                                 preview_light,
+                                level_grid: backstage_core::LevelGrid {
+                                    cell_w,
+                                    cell_h,
+                                    origin_x,
+                                    origin_y,
+                                    prefix,
+                                    group,
+                                },
                             },
                         }
                     }
@@ -787,6 +822,14 @@ mod tests {
             Just(ToStage::ShareIoSurface),
             (any::<u64>(), any::<(f32, f32)>(), 0.01f32..100.0)
                 .prop_map(|(id, center, scale)| ToStage::Zoom { id, zoom: Zoom::At { center, scale } }),
+            (proptest::option::of(any::<u64>()), proptest::collection::vec(".*", 0..4), any::<bool>())
+                .prop_map(|(comp, tags, erase)| {
+                    ToStage::Stamp(StampBrush {
+                        comp: comp.map(backstage_core::CompId::from_raw),
+                        tags,
+                        erase,
+                    })
+                }),
         ]
     }
 
@@ -817,6 +860,11 @@ mod tests {
                 comp: ids::STAGE,
                 node: ids::GROUND,
                 name
+            })),
+            proptest::collection::vec(".*", 0..4).prop_map(|tags| Entry::Do(Command::SetNodeTags {
+                comp: ids::STAGE,
+                node: ids::GROUND,
+                tags
             })),
         ]
     }
@@ -1098,6 +1146,13 @@ mod tests {
             ToStage::Tool(Tool::Pen),
             ToStage::Tool(Tool::Bucket),
             ToStage::Tool(Tool::Text),
+            ToStage::Tool(Tool::Grid),
+            ToStage::Stamp(StampBrush::default()),
+            ToStage::Stamp(StampBrush {
+                comp: Some(ids::BALL),
+                tags: vec!["solid".into(), "tile".into()],
+                erase: true,
+            }),
             ToStage::Pen(PenAction::Finish),
             ToStage::Pen(PenAction::Close),
             ToStage::Pen(PenAction::RemoveLast),

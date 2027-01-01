@@ -293,3 +293,17 @@ stage like the others, but scrubbing and playback don't.
   the other of whatever is there by then. A number typed and then ◆ pressed
   makes one key with that number: the edit makes it, and adding it again does
   nothing.
+
+## Addendum (2027-01-01): the level grid and stamp brush
+Grid Paint (EP-44) separates what belongs to the project's layout from what
+belongs to the active painting session (`PROTOCOL_VERSION` 37):
+
+- **`ToStage::Stamp(StampBrush)` is session edit state.** The editor owns the
+  brush (composition, tags, and erase mode) and sends it on every change and
+  after every `Load`, like `Tool` and `Paint`. Every session starts with no
+  tags, erase mode off, and a default composition picked from the project.
+- **`EditorPrefs.level_grid` (`LevelGrid`) is view/editor state.** Cell W×H,
+  origin X/Y, name prefix, and optional target group live on `EditorPrefs` in
+  `WorkingCopy`, save in `project.ron`, and mirror to the stage via
+  `ToStage::Prefs` without entering undo history or marking the document
+  dirty.

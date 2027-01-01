@@ -854,4 +854,17 @@ mod tests {
             "payload differs (bless to update):\n--- checked in\n{want}\n--- published\n{got}"
         );
     }
+
+    #[test]
+    fn node_tags_survive_publishing() {
+        let mut project = sample::bounce();
+        let node =
+            project.compositions.get_mut(&STAGE).unwrap().nodes.get_mut(&sample::ids::FREE_BALL).unwrap();
+        node.tags = vec!["ball".into(), "dynamic".into()];
+        node.editor.hidden = true;
+        let movie = read_movie(&publish(&project, &none()).unwrap()).unwrap();
+        let published_node = &movie.project.compositions[&STAGE].nodes[&sample::ids::FREE_BALL];
+        assert_eq!(published_node.tags, ["ball", "dynamic"]);
+        assert_eq!(published_node.editor, NodeFlags::default());
+    }
 }

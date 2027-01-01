@@ -183,7 +183,7 @@ impl WorkingCopy {
 
     /// The prefs as the stage mirrors them, sent after every `Load`.
     pub fn prefs_message(&self) -> ToStage {
-        ToStage::Prefs { prefs: self.prefs }
+        ToStage::Prefs { prefs: self.prefs.clone() }
     }
 
     /// The directory the log is autosaved to, if autosave is on.
@@ -569,8 +569,8 @@ mod tests {
     fn prefs_are_saved_with_the_project_but_are_never_edits() {
         let (mut copy, dir) = with_recovery();
         let snap = EditorPrefs { spatial_snap: true, hide_keys: true, ..Default::default() };
-        assert_eq!(copy.set_prefs(*copy.prefs()), None, "unchanged: nothing to tell the stage");
-        assert_eq!(copy.set_prefs(snap), Some(ToStage::Prefs { prefs: snap }));
+        assert_eq!(copy.set_prefs(copy.prefs().clone()), None, "unchanged: nothing to tell the stage");
+        assert_eq!(copy.set_prefs(snap.clone()), Some(ToStage::Prefs { prefs: snap.clone() }));
         assert!(!copy.is_dirty(), "a view change isn't an edit");
         assert!(!copy.document().can_undo(), "nothing to undo");
         assert_eq!(copy.document().seq(), 0);

@@ -24,6 +24,9 @@ pub struct Node {
     /// but playback never looks at it: `evaluate` ignores it.
     #[serde(default, skip_serializing_if = "is_default")]
     pub editor: NodeFlags,
+    /// Semantic tags for game code queries (`Cx::tags`, `Cx::has_tag`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
 }
 
 /// How the editor treats a node and its subtree. None of this affects
@@ -50,6 +53,7 @@ impl Node {
             rest: Props::default(),
             children: Vec::new(),
             editor: NodeFlags::default(),
+            tags: Vec::new(),
         }
     }
 

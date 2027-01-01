@@ -234,7 +234,7 @@ pub fn to_files_with_prefs(
     let file = ProjectFile {
         format_version: FORMAT_VERSION,
         settings: project.settings,
-        editor: *prefs,
+        editor: prefs.clone(),
         publish: project.publish.clone(),
         director: Some(project.director.clone()),
         root: None,
@@ -822,6 +822,7 @@ mod tests {
             hide_keys: true,
             view: crate::ViewMode::Height,
             preview_light: true,
+            ..Default::default()
         };
         let dir = tempdir("prefs");
         save_with_prefs(&project, &prefs, &dir).unwrap();
@@ -1087,6 +1088,58 @@ mod tests {
         let (project, _) = with_font("./assets/ok.ttf");
         save_asset_files(&project, &files, &dir).unwrap();
         assert_eq!(fs::read(dir.join("assets/ok.ttf")).unwrap(), b"x");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn node_tags_are_saved_only_when_set() {
+        let mut project = sample::bounce();
+        let stage_file = |p: &Project| {
+            to_files(p)
+                .unwrap()
+                .into_iter()
+                .find(|(path, _)| path.ends_with(format!("{}.ron", sample::ids::STAGE)))
+                .unwrap()
+                .1
+        };
+        assert!(!stage_file(&project).contains("tags"), "empty tags aren't written");
+        project
+            .compositions
+            .get_mut(&sample::ids::STAGE)
+            .unwrap()
+            .nodes
+            .get_mut(&sample::ids::FREE_BALL)
+            .unwrap()
+            .tags = vec!["enemy".into(), "solid".into()];
+        let text = stage_file(&project);
+        assert!(
+            text.contains("tags: [\n                \"enemy\",\n                \"solid\",\n            ],"),
+            "{text}"
+        );
+        assert_eq!(from_files(&to_files(&project).unwrap()).unwrap(), project);
+    }
+
+    #[test]
+    fn level_grid_is_saved_only_when_set() {
+        let project = sample::bounce();
+        let text = |p: &EditorPrefs| to_files_with_prefs(&project, p).unwrap().pop().unwrap().1;
+        assert!(!text(&EditorPrefs::default()).contains("level_grid"), "default level_grid isn't written");
+        let prefs = EditorPrefs {
+            level_grid: crate::LevelGrid {
+                cell_w: 16.0,
+                cell_h: 24.0,
+                origin_x: 8.0,
+                origin_y: -4.0,
+                prefix: "brick".into(),
+                group: "tiles".into(),
+            },
+            ..Default::default()
+        };
+        let written = text(&prefs);
+        assert!(written.contains("level_grid:"), "{written}");
+        let dir = tempdir("level_grid");
+        save_with_prefs(&project, &prefs, &dir).unwrap();
+        assert_eq!(load_editor_prefs(&dir).unwrap(), prefs);
         fs::remove_dir_all(dir).unwrap();
     }
 }

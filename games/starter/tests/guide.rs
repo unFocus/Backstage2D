@@ -51,6 +51,24 @@ fn show_at(cx: &mut Cx, handle: Handle, x: f32, y: f32) {
     cx.snap(handle);
 }
 
+#[derive(Default)]
+struct BrickScan {
+    bricks: Vec<(Handle, String, bool, f32, f32)>,
+}
+
+impl BrickScan {
+    fn scene_started(&mut self, cx: &mut Cx) {
+        let Some(root) = cx.root() else { return };
+        for brick in cx.children_in(root, "bricks") {
+            let kind = cx.composition_name(brick).unwrap_or("");
+            let wide = cx.has_tag(brick, "wide");
+            let x = cx.number(brick, Property::X).unwrap_or(0.0);
+            let y = cx.number(brick, Property::Y).unwrap_or(0.0);
+            self.bricks.push((brick, kind.to_owned(), wide, x, y));
+        }
+    }
+}
+
 /// Left is -1, right 1, and both or neither 0.
 fn steering(cx: &Cx) -> f32 {
     let held = |key| f32::from(cx.input().key_held(key));
@@ -149,6 +167,9 @@ fn the_small_examples_work() {
         big_hit(cx);
         slow_motion(cx);
         assert_eq!((steering(cx), fired(cx)), (1.0, true));
+        let mut scan = BrickScan::default();
+        scan.scene_started(cx);
+        assert!(scan.bricks.is_empty());
     });
     // Off a wall 5 pixels to the right, and as far again back.
     let (mut ball, mut velocity) = (Circle::new(Vec2::ZERO, 1.0), Vec2::new(10.0, 0.0));

@@ -98,6 +98,31 @@ impl Game for MyGame {
 `cx.find_in(handle, "score")` starts at another instance, and `cx.root()` is the
 scene's own. Names used twice in a composition find only the first.
 
+To inspect instances laid out in the editor without naming each one:
+
+- `cx.children(handle)` returns the live child instances of `handle` in stacking
+  order.
+- `cx.children_in(handle, "bricks")` returns the live child instances inside a
+  named group.
+- `cx.name(handle)` returns the instance's placement name.
+- `cx.composition_name(handle)` returns the name of the instance's composition
+  (for example `"glass"` or `"stone"`).
+- `cx.tags(handle)` and `cx.has_tag(handle, "wide")` read the string tags set on
+  the node in the editor (listed in `NAMES.md`).
+
+```rust
+    fn scene_started(&mut self, cx: &mut Cx) {
+        let Some(root) = cx.root() else { return };
+        for brick in cx.children_in(root, "bricks") {
+            let kind = cx.composition_name(brick).unwrap_or("");
+            let wide = cx.has_tag(brick, "wide");
+            let x = cx.number(brick, Property::X).unwrap_or(0.0);
+            let y = cx.number(brick, Property::Y).unwrap_or(0.0);
+            self.bricks.push((brick, kind.to_owned(), wide, x, y));
+        }
+    }
+```
+
 Positions are in pixels, with y down, measured in what holds the instance: its
 composition, or the group it's in there, which may itself be moved, turned, or
 scaled. `NAMES.md` says which instances are in groups. To move one by stage
