@@ -87,6 +87,9 @@ pub struct TimelineModel {
     pub locked: BTreeSet<NodeId>,
     /// Only the outliner shows.
     pub hide_keys: bool,
+    /// Nothing here is animated: it's only a list of layers, in the left
+    /// column ([`unanimated`]).
+    pub layers_only: bool,
 }
 
 impl Default for TimelineModel {
@@ -105,8 +108,28 @@ impl Default for TimelineModel {
             picked: BTreeSet::new(),
             locked: BTreeSet::new(),
             hide_keys: false,
+            layers_only: false,
         }
     }
+}
+
+/// Whether no animation of `comp` has a key or a marker. An empty one, as a
+/// new project has, animates nothing.
+pub fn unanimated(comp: &backstage_core::Composition) -> bool {
+    comp.animations.values().all(|a| a.tracks.is_empty() && a.markers.is_empty())
+}
+
+/// Whether to show only the layers of `comp`, the edited composition: it's
+/// `unanimated`, and hasn't shown its timeline since it was opened (then it's
+/// `animating`). So deleting its last key, or undoing its first, doesn't take
+/// the timeline away.
+pub fn layers_only(animating: &mut Option<CompId>, comp: CompId, unanimated: bool) -> bool {
+    if !unanimated {
+        *animating = Some(comp);
+    } else if *animating != Some(comp) {
+        *animating = None;
+    }
+    *animating != Some(comp)
 }
 
 impl TimelineModel {
@@ -493,6 +516,7 @@ pub enum TimelineMsg {
     SnapToggled(bool),
     GridSelected(u32),
     KeysToggled(bool),
+    Animate,
     Animation(AnimationAsk),
     Layers(LayersOutput),
 }
@@ -508,6 +532,8 @@ pub enum TimelineOutput {
     SetGrid(u32),
     /// Show or hide the key area.
     SetHideKeys(bool),
+    /// Show the timeline of a composition that isn't animated yet.
+    Animate,
     PickKeys(AnimId, BTreeSet<KeyAt>),
     /// Keys are held, to drag: Escape is theirs (`TimelineMsg::CancelDrag`).
     KeysHeld(bool),
@@ -539,6 +565,9 @@ pub struct TimelineWidgets {
     timing: [gtk::Widget; 6],
     /// The outliner and the key area.
     body: gtk::Paned,
+    title: gtk::Label,
+    animate: gtk::Button,
+    header: gtk::Paned,
 }
 
 /// Reports presses and drags at x on `area` as scrubs.
@@ -646,6 +675,12 @@ impl SimpleComponent for Timeline {
         bar.set_margin_bottom(4);
         let title = gtk::Label::new(Some("Timeline"));
         title.add_css_class("backstage-panel-title");
+        title.set_hexpand(true);
+        title.set_xalign(0.0);
+        let animate = gtk::Button::with_label("Animate");
+        animate.set_tooltip_text(Some("Show the timeline, to animate these layers"));
+        let s = sender.clone();
+        animate.connect_clicked(move |_| s.input(TimelineMsg::Animate));
         let keys = gtk::ToggleButton::with_label("Keys");
         keys.set_tooltip_text(Some("Show the keys beside the layers"));
         // Each widget's signal is dropped while the view refreshes it.
@@ -694,6 +729,7 @@ impl SimpleComponent for Timeline {
         });
         for w in [
             title.upcast_ref::<gtk::Widget>(),
+            animate.upcast_ref(),
             keys.upcast_ref(),
             play.upcast_ref(),
             animations.upcast_ref(),
@@ -786,7 +822,21 @@ impl SimpleComponent for Timeline {
             snap.clone().upcast(),
             grid.clone().upcast(),
         ];
-        let widgets = TimelineWidgets { ruler, area, play, animations, time, snap, grid, keys, timing, body };
+        let widgets = TimelineWidgets {
+            ruler,
+            area,
+            play,
+            animations,
+            time,
+            snap,
+            grid,
+            keys,
+            timing,
+            body,
+            title,
+            animate,
+            header,
+        };
         ComponentParts { model, widgets }
     }
 
@@ -847,6 +897,9 @@ impl SimpleComponent for Timeline {
                     let _ = sender.output(TimelineOutput::SetGrid(tps));
                 }
             }
+            TimelineMsg::Animate => {
+                let _ = sender.output(TimelineOutput::Animate);
+            }
             TimelineMsg::KeysToggled(shown) => {
                 if shown == drawn.model.hide_keys {
                     let _ = sender.output(TimelineOutput::SetHideKeys(!shown));
@@ -901,8 +954,14 @@ impl SimpleComponent for Timeline {
         }
         widgets.snap.set_active(model.snap);
 
-        let shown = !model.hide_keys;
-        widgets.keys.set_active(shown);
+        let only = model.layers_only;
+        widgets.title.set_label(if only { "Layers" } else { "Timeline" });
+        widgets.title.set_hexpand(only);
+        widgets.animate.set_visible(only);
+        widgets.header.set_visible(!only);
+        widgets.keys.set_visible(!only);
+        widgets.keys.set_active(!model.hide_keys);
+        let shown = !model.hide_keys && !only;
         widgets.ruler.set_visible(shown);
         widgets.area.set_visible(shown);
         for w in &widgets.timing {
@@ -911,8 +970,8 @@ impl SimpleComponent for Timeline {
         // Hidden, the outliner keeps its column's width rather than
         // stretching its flags across the panel, away from the names.
         let list = self.layers.widget();
-        list.set_halign(if shown { gtk::Align::Fill } else { gtk::Align::Start });
-        list.set_width_request(if shown { -1 } else { widgets.body.position() });
+        list.set_halign(if shown || only { gtk::Align::Fill } else { gtk::Align::Start });
+        list.set_width_request(if shown || only { -1 } else { widgets.body.position() });
         widgets.time.set_label(&if model.animation.is_some() {
             format!("{:.2} s / {:.2} s", drawn.playhead.as_secs_f64(), model.duration.as_secs_f64())
         } else {
@@ -1330,6 +1389,32 @@ mod tests {
         let model = build(&project, Some(STAGE_MAIN));
         let nodes: Vec<_> = model.rows.iter().map(|r| r.node).collect();
         assert_eq!(nodes[nodes.len() - 2..], [GROUND, EYES], "a child follows its parent");
+    }
+
+    #[test]
+    fn a_composition_without_keys_or_markers_isnt_animated() {
+        let mut project = backstage_core::Project::blank();
+        let home = project.home();
+        let comp = project.compositions.get_mut(&home).unwrap();
+        assert!(unanimated(comp), "its animation is empty");
+        let animation = comp.animations.values_mut().next().unwrap();
+        animation.markers.push(backstage_core::animation::Marker { at: Time::ZERO, name: "start".into() });
+        assert!(!unanimated(comp), "a marker counts");
+        comp.animations.clear();
+        assert!(unanimated(comp));
+        assert!(!unanimated(&sample::bounce().compositions[&STAGE]));
+    }
+
+    #[test]
+    fn the_timeline_stays_until_another_composition_is_opened() {
+        let mut animating = None;
+        assert!(layers_only(&mut animating, STAGE, true));
+        assert!(!layers_only(&mut animating, STAGE, false), "its first key");
+        assert!(!layers_only(&mut animating, STAGE, true), "that undone");
+        assert!(layers_only(&mut animating, BALL, true));
+        assert!(layers_only(&mut animating, STAGE, true), "opened again");
+        animating = Some(STAGE);
+        assert!(!layers_only(&mut animating, STAGE, true), "Animate");
     }
 
     #[test]

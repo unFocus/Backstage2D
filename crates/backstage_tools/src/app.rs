@@ -36,7 +36,9 @@ use crate::stage_view::StageView;
 use crate::starter::{self, Engine};
 use crate::supervisor::{Frame, StageEvent, Supervisor};
 use crate::text;
-use crate::timeline::{Playhead, Timeline, TimelineModel, TimelineMsg, TimelineOutput, pick_animation};
+use crate::timeline::{
+    Playhead, Timeline, TimelineModel, TimelineMsg, TimelineOutput, layers_only, pick_animation, unanimated,
+};
 use crate::tool_options::{
     self, CurrentPaint, PaintChange, ToolOptions, ToolOptionsModel, ToolOptionsOutput,
 };
@@ -326,6 +328,12 @@ pub struct App {
     song: Option<SoundId>,
     /// The timeline, or the song editor.
     bottom: gtk::Stack,
+    /// Where the timeline goes instead, in the left column, while it has only
+    /// layers to show.
+    layers_slot: gtk::Box,
+    /// The edited composition, once it has shown its timeline: that stays
+    /// until another is edited.
+    animating: Option<CompId>,
     /// The paned they're the bottom of, and where it was before the song.
     main_paned: Option<gtk::Paned>,
     paned_before: Option<i32>,
@@ -830,9 +838,16 @@ impl SimpleComponent for App {
                     #[wrap(Some)]
                     set_start_child = &gtk::Paned {
                         set_orientation: gtk::Orientation::Vertical,
-                        set_position: 260,
-                        set_start_child: Some(&library_widget),
-                        set_end_child: Some(&imports_widget),
+                        set_position: 350,
+                        #[wrap(Some)]
+                        set_start_child = &gtk::Paned {
+                            set_orientation: gtk::Orientation::Vertical,
+                            set_position: 260,
+                            set_start_child: Some(&library_widget),
+                            set_end_child: Some(&imports_widget),
+                        },
+                        set_shrink_end_child: false,
+                        set_end_child: Some(layers_slot),
                     },
 
                     #[wrap(Some)]
@@ -1101,6 +1116,8 @@ impl SimpleComponent for App {
                 .forward(sender.input_sender(), AppMsg::Song),
             song: None,
             bottom: gtk::Stack::new(),
+            layers_slot: gtk::Box::new(gtk::Orientation::Vertical, 0),
+            animating: None,
             main_paned: None,
             paned_before: None,
             song_held: false,
@@ -1233,6 +1250,7 @@ impl SimpleComponent for App {
         delete_key.watch(&root);
         let popover_menubar = &model.popover_menubar;
         wire_menubar_focus(popover_menubar, &root, &model.stage_view);
+        let layers_slot = &model.layers_slot;
         let widgets = view_output!();
         if crate::direct_composition::opaque() {
             // GTK keeps room for an arrow whatever the CSS says.
@@ -2109,6 +2127,8 @@ impl App {
         self.timeline.widget().set_sensitive(self.document.is_open());
         self.library.widget().set_sensitive(self.document.is_open());
         self.show_song();
+        let layers_only = self.layers_only();
+        self.place_timeline(layers_only);
         let Some(copy) = self.document.copy() else {
             self.timeline.emit(TimelineMsg::SetModel(TimelineModel::default()));
             self.timeline.emit(TimelineMsg::SetLayers(LayersModel::default()));
@@ -2146,6 +2166,7 @@ impl App {
         let timeline = TimelineModel {
             selected: selection.clone(),
             picked: self.picked_keys.keys().clone(),
+            layers_only,
             ..TimelineModel::build(project, copy.prefs(), comp, anim, &self.expanded)
         };
         let rows = project
@@ -2183,6 +2204,49 @@ impl App {
         self.show_crumbs();
         self.update_stamp();
         self.show_tool_options();
+    }
+
+    /// Whether the edited composition shows only its layers: nothing in it is
+    /// animated, and it wasn't since it was opened.
+    fn layers_only(&mut self) -> bool {
+        let comp = self.edited().zip(self.document.copy()).and_then(|(comp, copy)| {
+            copy.document().project().compositions.get(&comp).map(|c| (comp, unanimated(c)))
+        });
+        comp.is_some_and(|(comp, unanimated)| layers_only(&mut self.animating, comp, unanimated))
+    }
+
+    /// Puts the timeline under the stage, or in the left column with
+    /// `layers_only`, where it leaves the stage the room.
+    fn place_timeline(&mut self, layers_only: bool) {
+        let timeline = self.timeline.widget();
+        let there = timeline.parent().is_some_and(|p| p == *self.layers_slot.upcast_ref::<gtk::Widget>());
+        if layers_only != there {
+            if layers_only {
+                self.bottom.remove(timeline);
+                self.layers_slot.append(timeline);
+            } else {
+                self.layers_slot.remove(timeline);
+                self.bottom.add_named(timeline, Some("timeline"));
+                if self.song.is_none() {
+                    self.bottom.set_visible_child_name("timeline");
+                }
+            }
+        }
+        self.layers_slot.set_visible(layers_only);
+        self.bottom.set_visible(!layers_only || self.song.is_some());
+    }
+
+    /// Shows the edited composition's timeline, with an animation to edit.
+    fn animate(&mut self) {
+        self.animating = self.edited();
+        let comp = self
+            .edited()
+            .zip(self.document.copy())
+            .and_then(|(comp, copy)| copy.document().project().compositions.get(&comp));
+        if comp.is_some_and(|c| c.animations.is_empty()) {
+            self.edit_animation(&AnimationAsk::New);
+        }
+        self.refresh_panels();
     }
 
     /// The weights font `id` of `copy` can draw.
@@ -3301,7 +3365,11 @@ impl App {
         if was == is {
             return;
         }
-        self.bottom.set_visible_child_name(if is { "song" } else { "timeline" });
+        let shown = if is { "song" } else { "timeline" };
+        // The timeline may be in the left column.
+        if self.bottom.child_by_name(shown).is_some() {
+            self.bottom.set_visible_child_name(shown);
+        }
         self.song_held = false;
         // Also one that's yet to start.
         if !is {
@@ -3342,6 +3410,7 @@ impl App {
                     self.show_menu(at, &menu);
                 }
             }
+            TimelineOutput::Animate => self.animate(),
             TimelineOutput::SetHideKeys(hide) => self.set_prefs(|p| p.hide_keys = hide),
             TimelineOutput::TogglePlay => self.toggle_play(),
             TimelineOutput::PickAnimation(id) => {
@@ -5545,6 +5614,7 @@ fn waits(msg: &AppMsg, held: bool) -> bool {
             | TimelineOutput::DeleteKeys
             | TimelineOutput::PickAnimation(_)
             | TimelineOutput::Animation(_)
+            | TimelineOutput::Animate
             | TimelineOutput::KeysMenu { .. },
         ) => true,
         // A row was clicked: at once, or an edit committed first would show the
