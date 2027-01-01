@@ -63,6 +63,7 @@ checks.
 | Player smoke | `crates/backstage_player/tests/player_smoke.rs` (ignored by default) | The player opens a Wayland window in headless cage and plays `samples/bounce.bs2m` for 30 frames |
 | UI smoke | `crates/backstage_tools/tests/ui_smoke.rs` (ignored by default) | The real editor in headless cage under `backstage_uidriver`, driven by `src/smoke.rs` through the user's paths: real clicks, a marquee, and a drag on the stage; the timeline, outliner, and Library; a stage kill and replay; Save and Undo. Screenshots go to `target/tmp/ui-*-shots/`. More modes, by `BACKSTAGE_SMOKE`: `restore` (the first run exits like a crash; this one restores its unsaved undo with its history), `files` (Ctrl+N, Ctrl+W, open again), `welcome` (no project given: the welcome screen, then its Open Sample clicked, and Enter on it after Close), `play` (Ctrl+Enter starts the real player; playing again replaces it; run again on a project with a tiny game of its own, which is built first), `build` (a slow build stopped from its strip, then one that fails, its errors copied from their window and the first one's place clicked), `publish` (a project with a tiny game published, then run from another folder with the project gone), `norust` (the same project where there's no cargo), `editcode` (a code file opened from the Library, in a stand-in code editor), `import` (`brick.svg`, then a stage kill replaying the import with its bytes), and `fields` (the wheel over a Properties number, Enter and Escape leaving a field, cut and paste inside one, Grid Paint's tags typed and a cell clicked straight after, and Ctrl+S saving one still being typed in, also while the stage restarts). Each session runs isolated from any session D-Bus and with its own `XDG_RUNTIME_DIR`, so the modes run in parallel without handing over to one another or touching the desktop |
 | Experiment | `crates/backstage_render/examples/lit_vectors/` (`test = true` in its `[[example]]`) | The lit vectors experiment (ADR 0010's findings), run by `cargo test --workspace`, comparing pixels on lavapipe without goldens. Deleted with the example |
+| Web smoke | `scripts/web-smoke.mjs` (CI's Web workflow) | The web bundles in headless Chrome, with software WebGPU (SwiftShader): no page error or panic, no error card, and a page that isn't one flat colour; the sample movie must also move. Screenshots go to `target/web-smoke/`. Chrome only: Firefox and Safari have their own WebGPU, and are checked by hand |
 | Probe | `latency_probe` in `stage_protocol.rs` (ignored) | Pointer → published frame latency on a paused stage (prints numbers, asserts nothing) |
 
 What to add next, and which formal methods we passed over and why, is in the
@@ -280,7 +281,7 @@ Panics in Symphonia's Vorbis code are known and caught, so `sound` lets those
 pass (`CAUGHT` in the target).
 
 ## CI
-Four workflows:
+Five workflows:
 - **`ci.yml`, `scripts/check.sh` (`fedora:45` container, `.github/ci-container/`):**
   runs on every push to `main`, on pull requests, weekly on Mondays, and on
   demand. It matches the primary dev host's GTK 4, `cage`, and Mesa lavapipe, so
@@ -326,9 +327,13 @@ Four workflows:
   parallel with a unified `--workspace` MSVC build and tests (`Windows: test`,
   each with its own build cache), including `stage_protocol` and `supervisor` on
   DX12 WARP.
+- **`web.yml` (`ubuntu-latest`):** builds the generic player and the brick
+  breaker with `scripts/build-web.sh` (`Web: bundles`), then opens both in
+  Chrome with `scripts/web-smoke.mjs`. That last step only warns for now, and
+  uploads its screenshots when it fails.
 - **`fuzz.yml` (`ubuntu-latest`):** [fuzzing](#fuzzing), weekly on Mondays and
   by hand only. Its corpus is cached from week to week when GitHub keeps it.
-- **When the other three run:** on every push to `main` and every pull
+- **When the other four run:** on every push to `main` and every pull
   request, except changes to Markdown or `docs/` alone (outside
   `docs/specs/`, plus `AGENTS.md`, `docs/dev-setup.md`, and `docs/testing.md` on
   Linux), and by hand (Actions → the workflow → Run workflow, or

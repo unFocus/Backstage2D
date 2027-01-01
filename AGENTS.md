@@ -226,7 +226,7 @@ their roles, pure models, and how they submit edits.
   locally and force-pushing. Use a merge commit when you'd want to revert the
   PR's commits as a set. How, and what to watch for: `CONTRIBUTING.md#merging`.
 - **CI must pass before a merge.** Linux (`.github/workflows/ci.yml`, Fedora
-  45 container) runs `scripts/check.sh`, and macOS and Windows CI run on the
+  45 container) runs `scripts/check.sh`, and macOS, Windows, and Web CI run on the
   same changes; docs-only changes skip all three (`docs/testing.md#ci`).
   Watch them with `gh pr checks --watch`, and fix failures on the branch.
   **macOS is the exception** (decided 2026-12-22): GitHub is often short of

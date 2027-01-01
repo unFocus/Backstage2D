@@ -522,6 +522,12 @@ fn wasm_bindgen_version_matches_docs() {
         setup.contains(&format!("wasm-bindgen-cli@{ver}")),
         "docs/dev-setup.md must name wasm-bindgen-cli@{ver} to match Cargo.toml"
     );
+    // Web CI reads it, and pins only the download's checksum.
+    let web = std::fs::read_to_string(root.join(".github/workflows/web.yml")).unwrap();
+    assert!(
+        web.contains("Cargo.lock)") && !web.contains(ver),
+        "web.yml must take wasm-bindgen's version from Cargo.lock, not name {ver}"
+    );
 }
 
 #[test]
