@@ -99,7 +99,7 @@ has, written in Rust today (`games/brick_breaker/src/project.rs` and its
 | Fibres on strands picked by a seed, two tint groups, a surge that flares them | Seeded features, tints, an emission clip on the timeline | DE-60, DE-70 |
 | Break clips: shards cut by a seed, a flash, a fall | Shatter and scatter features, the timeline, expand | DE-70, DE-71 |
 | A light per ball and per tech brick; each level's lighting | The light tool; scene lighting in Properties | DE-40, DE-42 |
-| Level layouts (character grids) | A level or tile painter (M9's, brought forward) | — |
+| Level layouts (character grids) | A level or tile painter (M9's, brought forward) | EP-44 |
 | Colours chosen per part | Fills and strokes in Properties | EP-19 |
 | Clips (breaks, the ball's squash), scenes and transitions, actions, clocks, synths and songs, text | Keys on the timeline, and an editor for each kind of data (the roadmap's steps) | — |
 

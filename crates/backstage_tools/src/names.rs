@@ -160,6 +160,21 @@ fn composition_name(project: &Project, id: CompId) -> String {
     project.compositions.get(&id).map_or("a missing composition".into(), |comp| code(&comp.name))
 }
 
+fn format_tags_note(tags: &[String]) -> Option<String> {
+    if tags.is_empty() {
+        return None;
+    }
+    let formatted: Vec<_> = tags.iter().map(|tag| code(tag)).collect();
+    Some(format!("tags: {}", formatted.join(", ")))
+}
+
+fn with_notes(name: String, note: Option<String>) -> String {
+    match note {
+        Some(note) => format!("{name} ({note})"),
+        None => name,
+    }
+}
+
 fn composition(out: &mut String, project: &Project, composition: &Composition) {
     let _ = write!(out, "\n### {}\n\n", code(&composition.name));
     let mut any = false;
@@ -182,14 +197,19 @@ fn composition(out: &mut String, project: &Project, composition: &Composition) {
     let mut count: BTreeMap<&str, usize> = BTreeMap::new();
     let (mut instances, mut texts, mut others) = (BTreeMap::<String, Vec<String>>::new(), vec![], vec![]);
     let mut unreachable = Vec::new();
+    let mut tag_counts: BTreeMap<&str, usize> = BTreeMap::new();
     for &(id, parent) in &nodes {
         let node = &composition.nodes[&id];
+        for tag in &node.tags {
+            *tag_counts.entry(tag.as_str()).or_default() += 1;
+        }
         let uses = count.entry(&node.name).or_default();
         *uses += 1;
         if *uses > 1 {
             continue;
         }
         let name = code(&node.name);
+        let tags_note = format_tags_note(&node.tags);
         match &node.kind {
             // `cx.find` takes a `/` for the end of a name.
             NodeKind::Instance(_) if node.name.contains('/') => unreachable.push(name),
@@ -201,13 +221,16 @@ fn composition(out: &mut String, project: &Project, composition: &Composition) {
                 if let Some(parent) = parent.filter(|parent| *parent != composition.root) {
                     notes.push(format!("in the group {}", code(&composition.nodes[&parent].name)));
                 }
+                if let Some(tags) = tags_note {
+                    notes.push(tags);
+                }
                 let notes = if notes.is_empty() { String::new() } else { format!(" ({})", notes.join(", ")) };
                 let of = instances.entry(composition_name(project, instance.comp)).or_default();
                 of.push(name + &notes);
             }
-            NodeKind::Text(_) => texts.push(name),
+            NodeKind::Text(_) => texts.push(with_notes(name, tags_note)),
             _ if id == composition.root => {}
-            _ => others.push(name),
+            _ => others.push(with_notes(name, tags_note)),
         }
     }
     for (of, names) in &instances {
@@ -221,6 +244,12 @@ fn composition(out: &mut String, project: &Project, composition: &Composition) {
     if !others.is_empty() {
         any = true;
         let _ = writeln!(out, "- Art, groups, and lights, for `cx.set_node`: {}", list(&others));
+    }
+    if !tag_counts.is_empty() {
+        any = true;
+        let summary: Vec<_> =
+            tag_counts.iter().map(|(tag, uses)| format!("{} ({uses})", code(tag))).collect();
+        let _ = writeln!(out, "- Tags, for `cx.has_tag`: {}", list(&summary));
     }
     let twice: Vec<_> = count.iter().filter(|(_, uses)| **uses > 1).collect();
     if !twice.is_empty() {
@@ -326,6 +355,29 @@ mod tests {
         assert_eq!(code("free ball"), "`\"free ball\"`");
         assert_eq!(code("a\"b\n"), r#"`"a\"b\n"`"#);
         assert_eq!(code("a`b"), "``\"a`b\"``");
+    }
+
+    #[test]
+    fn tags_are_noted_per_node_and_counted_per_composition() {
+        let mut project = sample::bounce();
+        assert!(!names(&project).contains("Tags, for `cx.has_tag`"));
+        let home = project.home();
+        let stage = project.compositions.get_mut(&home).unwrap();
+        let synced = stage.node_named("synced ball").unwrap();
+        let ground = stage.node_named("ground").unwrap();
+        stage.nodes.get_mut(&synced).unwrap().tags = vec!["wide".into(), "multi".into()];
+        stage.nodes.get_mut(&ground).unwrap().tags = vec!["wide".into()];
+        // Even a node with a duplicate name contributes to the composition's tag count.
+        let dup_id = NodeId::new();
+        let mut dup = Node::new("ground", NodeKind::Group);
+        dup.tags = vec!["wide".into()];
+        stage.nodes.insert(dup_id, dup);
+        stage.nodes.get_mut(&stage.root).unwrap().children.push(dup_id);
+
+        let text = names(&project);
+        assert!(text.contains("`\"synced ball\"` (in step, tags: `\"wide\"`, `\"multi\"`)"), "{text}");
+        assert!(text.contains("`\"ground\"` (tags: `\"wide\"`)"), "{text}");
+        assert!(text.contains("- Tags, for `cx.has_tag`: `\"multi\"` (1), `\"wide\"` (3)\n"), "{text}");
     }
 
     #[test]

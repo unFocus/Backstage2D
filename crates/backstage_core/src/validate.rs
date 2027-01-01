@@ -134,6 +134,10 @@ pub enum ValidationError {
     BadLighting,
     #[error("scene {0}'s lighting: exposure, and bloom's threshold, strength, and radius, must be 0 or more")]
     BadSceneLighting(StateId),
+    #[error("{comp}: node {node} has an empty or untrimmed tag {tag:?}")]
+    BadTag { comp: CompId, node: NodeId, tag: String },
+    #[error("{comp}: node {node} has duplicate tag {tag:?}")]
+    DuplicateTag { comp: CompId, node: NodeId, tag: String },
 }
 
 fn fmt_cycle(cycle: &[CompId]) -> String {
@@ -446,6 +450,14 @@ fn check_source(project: &Project, comp: &Composition, errors: &mut Vec<Validati
 fn check_nodes(project: &Project, comp: &Composition, errors: &mut Vec<ValidationError>) {
     let c = comp.id;
     for (&id, node) in &comp.nodes {
+        let mut seen_tags = BTreeSet::new();
+        for tag in &node.tags {
+            if tag.is_empty() || tag.trim() != tag {
+                errors.push(ValidationError::BadTag { comp: c, node: id, tag: tag.clone() });
+            } else if !seen_tags.insert(tag.as_str()) {
+                errors.push(ValidationError::DuplicateTag { comp: c, node: id, tag: tag.clone() });
+            }
+        }
         match &node.kind {
             NodeKind::Instance(instance) => {
                 let Some(target) = project.compositions.get(&instance.comp) else {
@@ -1288,6 +1300,29 @@ mod tests {
             p.actions.insert(" ".into(), vec![]);
         });
         assert_eq!(e, [E::EmptyActionName]);
+    }
+
+    #[test]
+    fn node_tags() {
+        let mut valid = sample::bounce();
+        valid.compositions.get_mut(&STAGE).unwrap().nodes.get_mut(&FREE_BALL).unwrap().tags =
+            vec!["solid".into(), "hazard".into()];
+        valid.validate().unwrap();
+        valid.validate_composition(STAGE).unwrap();
+
+        for bad in ["", "   ", " solid", "solid "] {
+            let e = errors(|p| {
+                p.compositions.get_mut(&STAGE).unwrap().nodes.get_mut(&FREE_BALL).unwrap().tags =
+                    vec![bad.into()];
+            });
+            assert_eq!(e, [E::BadTag { comp: STAGE, node: FREE_BALL, tag: bad.into() }], "{bad:?}");
+        }
+
+        let e = errors(|p| {
+            p.compositions.get_mut(&STAGE).unwrap().nodes.get_mut(&FREE_BALL).unwrap().tags =
+                vec!["solid".into(), "solid".into()];
+        });
+        assert_eq!(e, [E::DuplicateTag { comp: STAGE, node: FREE_BALL, tag: "solid".into() }]);
     }
 
     #[test]

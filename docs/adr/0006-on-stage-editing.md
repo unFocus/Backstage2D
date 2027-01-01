@@ -357,3 +357,23 @@ other tool, its press doesn't commit on the stage (protocol v28):
 - **A double-click adds one text.** Its first press adds one, and the grid may
   put that beside the pointer, so the editor takes a second press, by the
   desktop's double-click time and distance, for the text just added.
+
+## Addendum (2027-01-01): Grid Paint
+`Tool::Grid` runs `Gesture::GridPaint` using the same cloned-document preview
+and single-entry commit pattern as other stage gestures:
+
+- **Live preview on a clone:** on press, `GridPaint::start` clones the
+  document and resolves (or auto-creates) the target group; as the pointer
+  visits cells during the drag, each cell is painted (replacing the tiles in
+  that cell, or retouching one of the same composition) or erased (when erase mode or Alt is held) on the
+  preview clone.
+- **One `Batch` on release:** releasing commits all commands accumulated across
+  the stroke as a single undoable `Batch` entry (or commits nothing if no cells
+  changed).
+- **`CancelGesture` cancels cleanly:** Escape while held, or a conflicting
+  commit, `Load`, or tool change, drops the gesture and its preview clone
+  without modifying the document.
+- **What counts as a tile:** every instance in a named target group, but in
+  the root only those named as the painter names them. The root also holds the
+  background, the ball, and the like, which a stroke mustn't take. A tile
+  renamed by hand there is no longer the painter's.

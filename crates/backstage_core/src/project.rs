@@ -11,7 +11,7 @@ use crate::rate::Rate;
 use crate::sound::Sound;
 use crate::time::{Time, TimeGrid};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 /// Current version of the on-disk project format.
@@ -127,6 +127,20 @@ impl Project {
         let name = compositions.get(&comp).map_or_else(|| "Main".into(), |c| c.name.clone());
         Graph::single(StateId::from_raw(comp.raw()), Scene::new(name, comp))
     }
+
+    /// All unique tags used on any node across all compositions, sorted
+    /// alphabetically.
+    pub fn used_tags(&self) -> Vec<String> {
+        let mut tags = BTreeSet::new();
+        for comp in self.compositions.values() {
+            for node in comp.nodes.values() {
+                for tag in &node.tags {
+                    tags.insert(tag.clone());
+                }
+            }
+        }
+        tags.into_iter().collect()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -178,10 +192,41 @@ impl ProjectSettings {
     }
 }
 
+/// Grid settings for level layout stamping in the editor.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LevelGrid {
+    pub cell_w: f32,
+    pub cell_h: f32,
+    pub origin_x: f32,
+    pub origin_y: f32,
+    pub prefix: String,
+    pub group: String,
+}
+
+impl Default for LevelGrid {
+    fn default() -> Self {
+        Self {
+            cell_w: 32.0,
+            cell_h: 32.0,
+            origin_x: 0.0,
+            origin_y: 0.0,
+            prefix: "tile".into(),
+            group: String::new(),
+        }
+    }
+}
+
+impl LevelGrid {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// Editing aids saved in `project.ron` but not part of the [`Project`]:
 /// editor view state (ADR 0005), so changing them is never an edit. None
 /// of these affect playback.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EditorPrefs {
     /// Keys snap to this many ticks per second.
@@ -200,6 +245,9 @@ pub struct EditorPrefs {
     /// scene's own.
     #[serde(skip_serializing_if = "is_false")]
     pub preview_light: bool,
+    /// Grid settings for level layout stamping.
+    #[serde(default, skip_serializing_if = "LevelGrid::is_default")]
+    pub level_grid: LevelGrid,
 }
 
 /// What the editor's stage shows of a lit project (DE-51). The player always
@@ -257,6 +305,7 @@ impl Default for EditorPrefs {
             hide_keys: false,
             view: ViewMode::Lit,
             preview_light: false,
+            level_grid: LevelGrid::default(),
         }
     }
 }
@@ -474,5 +523,18 @@ mod tests {
         let project = Project::blank();
         let files = crate::to_files(&project).unwrap();
         assert_eq!(crate::from_files(&files).unwrap(), project);
+    }
+
+    #[test]
+    fn used_tags_deduplicates_and_sorts_across_compositions() {
+        let mut project = crate::sample::bounce();
+        assert!(project.used_tags().is_empty());
+        let stage = project.compositions.get_mut(&crate::sample::ids::STAGE).unwrap();
+        stage.nodes.get_mut(&crate::sample::ids::FREE_BALL).unwrap().tags =
+            vec!["zeta".into(), "alpha".into()];
+        stage.nodes.get_mut(&crate::sample::ids::GROUND).unwrap().tags = vec!["alpha".into(), "mid".into()];
+        let ball = project.compositions.get_mut(&crate::sample::ids::BALL).unwrap();
+        ball.nodes.get_mut(&crate::sample::ids::BALL_BODY).unwrap().tags = vec!["beta".into(), "zeta".into()];
+        assert_eq!(project.used_tags(), ["alpha", "beta", "mid", "zeta"]);
     }
 }

@@ -64,7 +64,7 @@ pub fn pick(p: &Project, seed: &Seed) -> Command {
     };
     let children = c.nodes[&other].children.len();
     let assets: Vec<_> = p.assets.keys().copied().collect();
-    match which % 30 {
+    match which % 31 {
         0 => SetRest { comp, node, rest: Props::at(x, -x) },
         1 => SetKey { comp, anim, node, property, key: Key::new(at, value, Ease::Linear) },
         2 => {
@@ -257,6 +257,16 @@ pub fn pick(p: &Project, seed: &Seed) -> Command {
             };
             let id = SoundId::from_raw(0x0050_0000 + n[0] as u64 % 4);
             SetSound { id, sound: (n[3] % 3 != 0).then(|| Box::new(sound)) }
+        }
+        29 => {
+            let tags = match n[3] % 5 {
+                0 => Vec::new(),
+                1 => vec!["solid".into()],
+                2 => vec!["solid".into(), format!("t{}", n[2] % 4)],
+                3 => vec!["solid".into(), "solid".into()],
+                _ => vec![" bad ".into()],
+            };
+            SetNodeTags { comp, node, tags }
         }
         _ => SetAnimationTiming {
             comp,

@@ -85,7 +85,7 @@ pub struct Frame<'a> {
 /// edited composition's origin is drawn).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Grid {
-    pub spacing: f32,
+    pub spacing: Vec2,
     pub origin: Vec2,
 }
 
@@ -859,7 +859,17 @@ fn overlay_quads(
         angle: 0.0,
         color: [background.r, background.g, background.b, background.a],
     });
-    if let Some(grid) = frame.grid.filter(|g| editor && g.spacing > 0.0) {
+    if let Some(grid) = frame.grid.filter(|g| {
+        editor
+            && g.spacing.x.is_finite()
+            && g.spacing.y.is_finite()
+            && g.origin.x.is_finite()
+            && g.origin.y.is_finite()
+            && g.spacing.x > 0.0
+            && g.spacing.y > 0.0
+            && scale.is_finite()
+            && scale > 0.0
+    }) {
         grid_quads(&mut quads, framing, viewport, grid, scale);
     }
     let under = quads.len() as u32;
@@ -960,38 +970,70 @@ fn overlay_quads(
 /// `viewport`: zoomed in, a big stage has thousands.
 fn grid_quads(quads: &mut Vec<Quad>, framing: &Framing, viewport: (u32, u32), grid: Grid, scale: f32) {
     let fit = framing.view.matrix2.x_axis.x;
-    let mut step = grid.spacing;
-    while step * fit < GRID_MIN_GAP * scale {
-        step *= 2.0;
+    if !fit.is_finite()
+        || fit <= 0.0
+        || !scale.is_finite()
+        || scale <= 0.0
+        || !grid.spacing.x.is_finite()
+        || !grid.spacing.y.is_finite()
+        || !grid.origin.x.is_finite()
+        || !grid.origin.y.is_finite()
+        || !framing.view.translation.is_finite()
+        || !framing.stage_size.is_finite()
+    {
+        return;
     }
+    let thin = |mut step: f32| {
+        if !step.is_finite() || step <= 0.0 {
+            return 0.0;
+        }
+        let target = GRID_MIN_GAP * scale;
+        while step * fit < target {
+            let next = step * 2.0;
+            if !next.is_finite() {
+                return 0.0;
+            }
+            step = next;
+        }
+        step
+    };
+    let step_x = thin(grid.spacing.x);
+    let step_y = thin(grid.spacing.y);
     let size = framing.stage_size / fit; // in stage units
     let t = scale.max(1.0) / 2.0;
     let top_left = framing.view.translation;
     let mid = top_left + framing.stage_size / 2.0;
     // Lines at origin + i × step inside 0..=size and in view, on each axis.
-    let lines = |origin: f32, extent: f32, corner: f32, pixels: u32| {
+    let lines = |origin: f32, step: f32, extent: f32, corner: f32, pixels: u32| {
         let (from, to) = (-corner / fit, (pixels as f32 - corner) / fit);
-        let first = ((from.max(0.0) - origin) / step).ceil() as i64;
-        let last = ((to.min(extent) - origin) / step).floor() as i64;
-        (first..=last).map(move |i| origin + i as f32 * step)
+        let lo = ((from.max(0.0) - origin) / step).ceil();
+        let hi = ((to.min(extent) - origin) / step).floor();
+        let range =
+            (lo.is_finite() && hi.is_finite() && lo >= i64::MIN as f32 && hi <= i64::MAX as f32 && lo <= hi)
+                .then_some((lo as i64)..=(hi as i64));
+        range.into_iter().flatten().map(move |i| origin + i as f32 * step)
     };
-    for x in lines(grid.origin.x, size.x, top_left.x, viewport.0) {
-        let sx = (top_left.x + x * fit).floor() + 0.5;
-        quads.push(Quad {
-            center: [sx, mid.y],
-            half_size: [t, framing.stage_size.y / 2.0],
-            angle: 0.0,
-            color: GRID,
-        });
+    if step_x > 0.0 {
+        for x in lines(grid.origin.x, step_x, size.x, top_left.x, viewport.0) {
+            let sx = (top_left.x + x * fit).floor() + 0.5;
+            quads.push(Quad {
+                center: [sx, mid.y],
+                half_size: [t, framing.stage_size.y / 2.0],
+                angle: 0.0,
+                color: GRID,
+            });
+        }
     }
-    for y in lines(grid.origin.y, size.y, top_left.y, viewport.1) {
-        let sy = (top_left.y + y * fit).floor() + 0.5;
-        quads.push(Quad {
-            center: [mid.x, sy],
-            half_size: [framing.stage_size.x / 2.0, t],
-            angle: 0.0,
-            color: GRID,
-        });
+    if step_y > 0.0 {
+        for y in lines(grid.origin.y, step_y, size.y, top_left.y, viewport.1) {
+            let sy = (top_left.y + y * fit).floor() + 0.5;
+            quads.push(Quad {
+                center: [mid.x, sy],
+                half_size: [framing.stage_size.x / 2.0, t],
+                angle: 0.0,
+                color: GRID,
+            });
+        }
     }
 }
 
@@ -1174,7 +1216,13 @@ mod tests {
         let stage = (20_000.0, 20_000.0);
         let lines = |viewport, f: &Framing| {
             let mut quads = Vec::new();
-            grid_quads(&mut quads, f, viewport, Grid { spacing: 1.0, origin: Vec2::splat(0.5) }, 1.0);
+            grid_quads(
+                &mut quads,
+                f,
+                viewport,
+                Grid { spacing: Vec2::splat(1.0), origin: Vec2::splat(0.5) },
+                1.0,
+            );
             quads
         };
         let f = Framing::around((800, 600), stage, Vec2::splat(10_000.0), 16.0);
@@ -1186,6 +1234,77 @@ mod tests {
         // Panned off the stage: none.
         let away = Framing::around((800, 600), stage, Vec2::splat(-1000.0), 16.0);
         assert_eq!(lines((800, 600), &away).len(), 0);
+    }
+
+    #[test]
+    fn rectangular_grid_uses_independent_axis_spacings() {
+        let viewport = (400, 300);
+        let stage = (400.0, 300.0);
+        let f = Framing::around(viewport, stage, Vec2::new(200.0, 150.0), 1.0);
+        let mut quads = Vec::new();
+        grid_quads(
+            &mut quads,
+            &f,
+            viewport,
+            Grid { spacing: Vec2::new(52.0, 22.0), origin: Vec2::new(10.0, 7.0) },
+            1.0,
+        );
+        // Vertical lines have width 1 px (half_size[0] == 0.5), horizontal have height 1 px.
+        let xs: Vec<f32> = quads.iter().filter(|q| q.half_size[0] < 1.0).map(|q| q.center[0]).collect();
+        let ys: Vec<f32> = quads.iter().filter(|q| q.half_size[1] < 1.0).map(|q| q.center[1]).collect();
+        assert_eq!(xs, vec![10.5, 62.5, 114.5, 166.5, 218.5, 270.5, 322.5, 374.5]);
+        assert_eq!(ys, (0..14).map(|i| 7.5 + i as f32 * 22.0).collect::<Vec<f32>>());
+
+        // One axis below GRID_MIN_GAP thins independently of the other.
+        let mut thinned = Vec::new();
+        grid_quads(
+            &mut thinned,
+            &f,
+            viewport,
+            Grid { spacing: Vec2::new(5.0, 22.0), origin: Vec2::new(10.0, 7.0) },
+            1.0,
+        );
+        let t_xs: Vec<f32> = thinned.iter().filter(|q| q.half_size[0] < 1.0).map(|q| q.center[0]).collect();
+        let t_ys: Vec<f32> = thinned.iter().filter(|q| q.half_size[1] < 1.0).map(|q| q.center[1]).collect();
+        assert_eq!(t_xs[1] - t_xs[0], 10.0);
+        assert_eq!(t_ys[1] - t_ys[0], 22.0);
+    }
+
+    #[test]
+    fn grid_quads_ignores_non_finite_and_invalid_inputs() {
+        let viewport = (400, 300);
+        let valid_framing = Framing::around(viewport, (400.0, 300.0), Vec2::new(200.0, 150.0), 1.0);
+        let valid_grid = Grid { spacing: Vec2::splat(32.0), origin: Vec2::ZERO };
+
+        for (framing, grid, scale) in [
+            (&valid_framing, Grid { spacing: Vec2::new(f32::NAN, 32.0), ..valid_grid }, 1.0),
+            (&valid_framing, Grid { spacing: Vec2::new(32.0, f32::INFINITY), ..valid_grid }, 1.0),
+            (&valid_framing, Grid { origin: Vec2::new(f32::NAN, 0.0), ..valid_grid }, 1.0),
+            (&valid_framing, Grid { origin: Vec2::new(0.0, f32::NEG_INFINITY), ..valid_grid }, 1.0),
+            (&valid_framing, valid_grid, f32::NAN),
+            (&valid_framing, valid_grid, f32::INFINITY),
+            (&valid_framing, valid_grid, 0.0),
+            (
+                &Framing {
+                    view: Affine2::from_scale(Vec2::splat(f32::NAN)),
+                    stage_size: Vec2::new(400.0, 300.0),
+                },
+                valid_grid,
+                1.0,
+            ),
+            (
+                &Framing {
+                    view: Affine2::from_scale(Vec2::splat(f32::INFINITY)),
+                    stage_size: Vec2::new(400.0, 300.0),
+                },
+                valid_grid,
+                1.0,
+            ),
+        ] {
+            let mut quads = Vec::new();
+            grid_quads(&mut quads, framing, viewport, grid, scale);
+            assert!(quads.is_empty(), "expected no quads for invalid input");
+        }
     }
 
     #[test]

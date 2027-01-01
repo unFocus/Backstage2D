@@ -151,7 +151,10 @@ fn marquee() {
 /// The grid the editor shows with spatial snapping on, every 25 px.
 #[test]
 fn grid() {
-    let grid = backstage_render::Grid { spacing: 25.0, origin: backstage_core::Vec2::ZERO };
+    let grid = backstage_render::Grid {
+        spacing: backstage_core::Vec2::splat(25.0),
+        origin: backstage_core::Vec2::ZERO,
+    };
     let image = render_project_with(
         &sample::bounce(),
         &AssetFiles::new(),
@@ -853,7 +856,7 @@ fn zoomed_in() {
         outlines: &[None, Some(Color::rgb8(0x2f, 0x6f, 0xff))],
         origin_marker: None,
         overlay: &[Overlay::Handle { at: edge, kind: HandleKind::Square }],
-        grid: Some(Grid { spacing: 5.0, origin: Vec2::ZERO }),
+        grid: Some(Grid { spacing: Vec2::splat(5.0), origin: Vec2::ZERO }),
         view: backstage_core::ViewMode::Lit,
         preview_light: None,
     };

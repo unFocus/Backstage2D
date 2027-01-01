@@ -669,6 +669,11 @@ measurements: ADR 0002, "Option C on Linux".
   window showed 34 to 47 frames a second with it and 46 without. Done: only the
   playhead is drawn again.
 
+- **Grid Paint says nothing when a lock stops it** (noted 2027-01-01,
+  `paint_cell` and `erase_cell` in `backstage_edit/src/level_grid.rs`): a
+  stroke over a locked tile, group, or root just does nothing. Done: the first
+  one in a stroke shows a notice.
+
 ### 0.1.0: make a brick breaker
 
 #### In the editor
@@ -682,10 +687,12 @@ install Rust to run game code. In order, each planned on its own:
   - [x] New scenes, the start scene, and transitions (EP-41)
   - [x] Synth sound effects (EP-42)
   - [x] Songs (EP-43)
-- [ ] **Level layouts:** a grid painter that places and names instances,
-  brought forward from 0.7.0's tile painter for the brick breaker's levels. Game
-  code can read a brick's kind from the composition it's an instance of; how
-  a brick is marked as carrying a drop is still to decide.
+- [x] **Level layouts:** Grid Paint tool (`G`, EP-44) places, replaces, and
+  erases composition instances on a per-project `LevelGrid` saved in
+  `EditorPrefs`; `Node.tags` are editable in Properties and stampable by the
+  painter with derived used-tags chips and `NAMES.md` counts; `Cx::children`,
+  `children_in`, `name`, `composition_name`, `tags`, and `has_tag` let game
+  code read placed bricks and tags (`PROTOCOL_VERSION` 37).
 - [ ] **Reordering and grouping in the outliner** (moved up from "Later",
   2026-12-28): drag rows in the timeline's outliner to reorder them and
   move them into or out of groups (`MoveNode` exists; stacking is menu- and

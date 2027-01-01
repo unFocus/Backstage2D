@@ -2716,3 +2716,373 @@ fn a_sound_that_cant_be_heard_says_why() {
     });
     assert!(said[0].contains("Can't play it: audio is off"), "{said:?}");
 }
+
+#[test]
+fn grid_tool_paints_replaces_erases_cancels_and_undoes_as_one_stroke() {
+    use backstage_core::{CompId, Composition, EditorPrefs, LevelGrid, NodeKind, Vec2};
+    use backstage_edit::{At, Command, Document, Entry, level_grid};
+    use backstage_protocol::{CursorKind, Modifiers, StampBrush, Tool};
+
+    let at_zero = At { anim: None, clock: Time::ZERO };
+    let mut stage = ready_to_click();
+
+    // Add a second composition so we can test replacing a cell with a different composition.
+    let alt_comp = CompId::from_raw(0x6701_0001);
+    let alt_root = NodeId::from_raw(0x6701_0002);
+    let add_comp =
+        Entry::Do(Command::AddComposition(Box::new(Composition::new(alt_comp, "AltTile", alt_root))));
+    assert!(matches!(stage.submit(1, add_comp.clone()), ToTools::Committed { .. }));
+    let mut log = vec![add_comp];
+    let mut doc = Document::replay(sample::bounce(), &log).unwrap();
+
+    let level_grid = LevelGrid {
+        cell_w: 52.0,
+        cell_h: 22.0,
+        origin_x: 10.0,
+        origin_y: 20.0,
+        prefix: "brick".into(),
+        group: "bricks".into(),
+    };
+    let prefs = EditorPrefs { level_grid: level_grid.clone(), ..Default::default() };
+    stage.send(&ToStage::Prefs { prefs });
+
+    // Move pointer onto the stage first so switching to Tool::Grid emits CursorKind::Crosshair.
+    let (mx, my) = stage_to_view(VIEW, Vec2::new(36.0, 31.0));
+    stage.send(&move_to(mx, my));
+    stage.send(&ToStage::Tool(Tool::Grid));
+    stage.recv_until(|m| matches!(m, ToTools::Cursor(CursorKind::Crosshair)).then_some(()));
+
+    // Pressing without a selected composition emits a notice and commits nothing.
+    let c00 = level_grid::cell_center(&level_grid, 0, 0);
+    let c10 = level_grid::cell_center(&level_grid, 1, 0);
+    let c01 = level_grid::cell_center(&level_grid, 0, 1);
+    click(&mut stage, c00, Modifiers::default());
+    let notice = stage.recv_until(|m| match m {
+        ToTools::Notice(msg) => Some(msg.clone()),
+        _ => None,
+    });
+    assert_eq!(notice, "Pick a composition to paint.");
+    assert_eq!(edits(&mut stage), []);
+
+    // Painting the current composition into itself sends a notice once per stroke and commits nothing.
+    stage.send(&ToStage::Stamp(StampBrush { comp: Some(ids::STAGE), tags: vec![], erase: false }));
+    drag(&mut stage, c00, c10, Modifiers::default());
+    let mut notices = Vec::new();
+    stage.send(&ToStage::Sync(41));
+    stage.recv_until(|m| match m {
+        ToTools::Notice(msg) => {
+            notices.push(msg.clone());
+            None
+        }
+        ToTools::Synced(41) => Some(()),
+        _ => None,
+    });
+    assert_eq!(notices.len(), 1, "error notice sent once per stroke: {notices:?}");
+    assert!(notices[0].contains("can't go inside itself"), "{notices:?}");
+    assert_eq!(edits(&mut stage), []);
+
+    // Paint across cells (0, 0) and (1, 0) with BALL and tag "wide".
+    stage.send(&ToStage::Stamp(StampBrush {
+        comp: Some(ids::BALL),
+        tags: vec!["wide".into()],
+        erase: false,
+    }));
+    drag(&mut stage, c00, c10, Modifiers::default());
+    let committed = edits(&mut stage);
+    assert_eq!(committed.len(), 1, "whole stroke commits as one entry: {committed:?}");
+    let ToTools::Committed { entry, .. } = &committed[0] else { panic!() };
+    doc.apply(entry).unwrap();
+    log.push(entry.clone());
+
+    let comp = &doc.project().compositions[&ids::STAGE];
+    let group_id = level_grid::target_parent(comp, &level_grid).expect("bricks group auto-created");
+    assert_eq!(comp.nodes[&group_id].name, "bricks");
+    assert!(matches!(comp.nodes[&group_id].kind, NodeKind::Group));
+
+    let (_, id00) =
+        level_grid::instance_in_cell(comp, &at_zero, group_id, &level_grid, 0, 0).expect("cell (0, 0)");
+    let (_, id10) =
+        level_grid::instance_in_cell(comp, &at_zero, group_id, &level_grid, 1, 0).expect("cell (1, 0)");
+    assert_eq!(comp.nodes[&id00].name, "brick 0-0");
+    assert_eq!(comp.nodes[&id00].tags, vec!["wide"]);
+    assert_eq!(comp.nodes[&id00].rest.transform.position, c00);
+    assert!(matches!(&comp.nodes[&id00].kind, NodeKind::Instance(i) if i.comp == ids::BALL));
+
+    assert_eq!(comp.nodes[&id10].name, "brick 0-1");
+    assert_eq!(comp.nodes[&id10].tags, vec!["wide"]);
+    assert_eq!(comp.nodes[&id10].rest.transform.position, c10);
+    assert!(matches!(&comp.nodes[&id10].kind, NodeKind::Instance(i) if i.comp == ids::BALL));
+
+    // Single click on cell (0, 1) without moving also paints.
+    click(&mut stage, c01, Modifiers::default());
+    let click_edits = edits(&mut stage);
+    assert_eq!(click_edits.len(), 1);
+    let ToTools::Committed { entry: click_entry, .. } = &click_edits[0] else { panic!() };
+    doc.apply(click_entry).unwrap();
+    log.push(click_entry.clone());
+    let comp = &doc.project().compositions[&ids::STAGE];
+    let (_, id01) =
+        level_grid::instance_in_cell(comp, &at_zero, group_id, &level_grid, 0, 1).expect("cell (0, 1)");
+    assert_eq!(comp.nodes[&id01].name, "brick 1-0");
+
+    // Replace cell (1, 0) with alt_comp and new tags.
+    stage.send(&ToStage::Stamp(StampBrush {
+        comp: Some(alt_comp),
+        tags: vec!["hard".into(), "bonus".into()],
+        erase: false,
+    }));
+    click(&mut stage, c10, Modifiers::default());
+    let replace_edits = edits(&mut stage);
+    assert_eq!(replace_edits.len(), 1);
+    let ToTools::Committed { entry: replace_entry, .. } = &replace_edits[0] else { panic!() };
+    doc.apply(replace_entry).unwrap();
+    log.push(replace_entry.clone());
+    let comp = &doc.project().compositions[&ids::STAGE];
+    let (_, replaced_id) =
+        level_grid::instance_in_cell(comp, &at_zero, group_id, &level_grid, 1, 0).expect("replaced (1, 0)");
+    assert_eq!(comp.nodes[&replaced_id].name, "brick 0-1");
+    assert_eq!(comp.nodes[&replaced_id].tags, vec!["hard", "bonus"]);
+    assert!(matches!(&comp.nodes[&replaced_id].kind, NodeKind::Instance(i) if i.comp == alt_comp));
+
+    // CancelGesture discards a stroke in progress without committing.
+    let c20 = level_grid::cell_center(&level_grid, 2, 0);
+    let (x20, y20) = stage_to_view(VIEW, c20);
+    let at20 = PointerAt { x: x20, y: y20, modifiers: Modifiers::default() };
+    stage.send(&ToStage::Pointer(PointerEvent::Down(at20)));
+    stage.send(&ToStage::CancelGesture);
+    stage.send(&ToStage::Pointer(PointerEvent::Up(at20)));
+    assert_eq!(edits(&mut stage), []);
+
+    // Erase cell (0, 1) with Alt held (while stamp.erase is false).
+    click(&mut stage, c01, Modifiers { alt: true, ..Default::default() });
+    let alt_erase = edits(&mut stage);
+    assert_eq!(alt_erase.len(), 1);
+    let ToTools::Committed { entry: alt_erase_entry, .. } = &alt_erase[0] else { panic!() };
+    doc.apply(alt_erase_entry).unwrap();
+    log.push(alt_erase_entry.clone());
+    assert!(
+        level_grid::instance_in_cell(
+            &doc.project().compositions[&ids::STAGE],
+            &at_zero,
+            group_id,
+            &level_grid,
+            0,
+            1
+        )
+        .is_none()
+    );
+
+    // Erase cells (0, 0) and (1, 0) in one stroke with erase: true, then undo the whole erase in one Undo.
+    stage.send(&ToStage::Stamp(StampBrush { comp: None, tags: vec![], erase: true }));
+    drag(&mut stage, c00, c10, Modifiers::default());
+    let erase_edits = edits(&mut stage);
+    assert_eq!(erase_edits.len(), 1);
+    let ToTools::Committed { entry: erase_entry, .. } = &erase_edits[0] else { panic!() };
+    doc.apply(erase_entry).unwrap();
+    log.push(erase_entry.clone());
+    let comp = &doc.project().compositions[&ids::STAGE];
+    assert!(level_grid::instance_in_cell(comp, &at_zero, group_id, &level_grid, 0, 0).is_none());
+    assert!(level_grid::instance_in_cell(comp, &at_zero, group_id, &level_grid, 1, 0).is_none());
+
+    // Undo the 2-cell erase stroke in one Undo, restoring both instances.
+    assert!(matches!(stage.submit(99, Entry::Undo), ToTools::Committed { .. }));
+    doc.apply(&Entry::Undo).unwrap();
+    log.push(Entry::Undo);
+    let comp = &doc.project().compositions[&ids::STAGE];
+    assert!(level_grid::instance_in_cell(comp, &at_zero, group_id, &level_grid, 0, 0).is_some());
+    assert!(level_grid::instance_in_cell(comp, &at_zero, group_id, &level_grid, 1, 0).is_some());
+    assert_eq!(stage.load(Snapshot::of(&sample::bounce()).unwrap(), log).1, doc.hash());
+
+    // Also verify undoing the original 2-cell paint stroke removes both instances and the auto-created group.
+    let mut stage2 = ready_to_click();
+    stage2.send(&ToStage::Prefs {
+        prefs: EditorPrefs { level_grid: level_grid.clone(), ..Default::default() },
+    });
+    stage2.send(&ToStage::Tool(Tool::Grid));
+    stage2.send(&ToStage::Stamp(StampBrush {
+        comp: Some(ids::BALL),
+        tags: vec!["wide".into()],
+        erase: false,
+    }));
+    drag(&mut stage2, c00, c10, Modifiers::default());
+    assert_eq!(edits(&mut stage2).len(), 1);
+    assert!(matches!(stage2.submit(100, Entry::Undo), ToTools::Committed { .. }));
+    let empty_hash = Document::new(sample::bounce()).hash();
+    assert_eq!(
+        stage2.submit(101, Entry::Undo),
+        ToTools::Rejected { request: 101, reason: "nothing to undo".into() }
+    );
+    assert_eq!(stage2.load(Snapshot::of(&sample::bounce()).unwrap(), vec![]).1, empty_hash);
+
+    // A fast jump directly from column 0 to column 3 paints (and erases) columns 0, 1, 2, 3 without gaps.
+    let c30 = level_grid::cell_center(&level_grid, 3, 0);
+    let (x00, y00) = stage_to_view(VIEW, c00);
+    let (x30, y30) = stage_to_view(VIEW, c30);
+    let at00 = PointerAt { x: x00, y: y00, modifiers: Modifiers::default() };
+    let at30 = PointerAt { x: x30, y: y30, modifiers: Modifiers::default() };
+    stage2.send(&ToStage::Pointer(PointerEvent::Down(at00)));
+    stage2.send(&ToStage::Pointer(PointerEvent::Move(at30)));
+    stage2.send(&ToStage::Pointer(PointerEvent::Up(at30)));
+    let jump_paint = edits(&mut stage2);
+    assert_eq!(jump_paint.len(), 1);
+    let ToTools::Committed { entry: jump_paint_entry, .. } = &jump_paint[0] else { panic!() };
+    let mut doc2 = Document::replay(sample::bounce(), std::slice::from_ref(jump_paint_entry)).unwrap();
+    let comp2 = &doc2.project().compositions[&ids::STAGE];
+    let group2 = level_grid::target_parent(comp2, &level_grid).unwrap();
+    for col in 0..=3 {
+        assert!(
+            level_grid::instance_in_cell(comp2, &at_zero, group2, &level_grid, col, 0).is_some(),
+            "fast jump paint skipped column {col}"
+        );
+    }
+
+    stage2.send(&ToStage::Stamp(StampBrush { comp: None, tags: vec![], erase: true }));
+    stage2.send(&ToStage::Pointer(PointerEvent::Down(at30)));
+    stage2.send(&ToStage::Pointer(PointerEvent::Move(at00)));
+    stage2.send(&ToStage::Pointer(PointerEvent::Up(at00)));
+    let jump_erase = edits(&mut stage2);
+    assert_eq!(jump_erase.len(), 1);
+    let ToTools::Committed { entry: jump_erase_entry, .. } = &jump_erase[0] else { panic!() };
+    doc2.apply(jump_erase_entry).unwrap();
+    let comp2 = &doc2.project().compositions[&ids::STAGE];
+    for col in 0..=3 {
+        assert!(
+            level_grid::instance_in_cell(comp2, &at_zero, group2, &level_grid, col, 0).is_none(),
+            "fast jump erase skipped column {col}"
+        );
+    }
+}
+
+#[test]
+fn grid_tool_draws_level_grid_cell_hover_and_live_preview() {
+    use backstage_core::{EditorPrefs, LevelGrid, NodeKind, Vec2};
+    use backstage_edit::{At, Document, level_grid};
+    use backstage_protocol::{Modifiers, StampBrush, Tool};
+    use backstage_render::{GRID, MARQUEE};
+
+    let at_zero = At { anim: None, clock: Time::ZERO };
+    let mut stage = ready_to_click();
+    let level_grid = LevelGrid {
+        cell_w: 52.0,
+        cell_h: 22.0,
+        origin_x: 10.0,
+        origin_y: 20.0,
+        prefix: "brick".into(),
+        group: "bricks".into(),
+    };
+    let prefs = EditorPrefs { spatial_snap: false, level_grid: level_grid.clone(), ..Default::default() };
+    stage.send(&ToStage::Prefs { prefs });
+    stage.send(&ToStage::Tool(Tool::Grid));
+
+    let at = |frame: &common::Frame, p: Vec2| {
+        let (x, y) = stage_to_view(VIEW, p);
+        frame.pixel(x.floor() as u32, y as u32)
+    };
+    let white = [1.0; 4];
+    let grid_line_color = mix(GRID, white);
+    // Vertical grid line at origin_x + 1 * cell_w = 62.0, between horizontal lines (y = 31.0).
+    let grid_line = Vec2::new(62.0, 31.0);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let frame = stage.next_frame();
+        if color_close(at(&frame, grid_line), grid_line_color) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "level grid line never appeared: {:?}", at(&frame, grid_line));
+    }
+
+    // Hovering cell (0, 0) fills it with the accent tint while cell (1, 0) stays white.
+    let c00 = level_grid::cell_center(&level_grid, 0, 0);
+    let c10 = level_grid::cell_center(&level_grid, 1, 0);
+    let (hx, hy) = stage_to_view(VIEW, c00);
+    stage.send(&ToStage::Pointer(PointerEvent::Move(PointerAt {
+        x: hx,
+        y: hy,
+        modifiers: Modifiers::default(),
+    })));
+    let hover_paint = mix(MARQUEE, white);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let frame = loop {
+        let frame = stage.next_frame();
+        if color_close(at(&frame, c00), hover_paint) {
+            break frame;
+        }
+        assert!(Instant::now() < deadline, "paint hover fill never appeared: {:?}", at(&frame, c00));
+    };
+    assert!(color_close(at(&frame, c10), white), "unhovered cell stays white");
+
+    // Holding Alt switches hover to the erase tint.
+    stage.send(&ToStage::Pointer(PointerEvent::Move(PointerAt {
+        x: hx,
+        y: hy,
+        modifiers: Modifiers { alt: true, ..Default::default() },
+    })));
+    let erase_tint = mix([0.95, 0.25, 0.25, 0.15], white);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let frame = stage.next_frame();
+        if color_close(at(&frame, c00), erase_tint) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "erase hover fill never appeared: {:?}", at(&frame, c00));
+    }
+
+    // Pressing with BALL shows it before Up is sent. At time zero its body is
+    // 180 above its node, so it's painted in a cell low enough to see it.
+    let low = level_grid::cell_center(&level_grid, 0, 10);
+    let body = low - Vec2::new(0.0, 180.0);
+    assert!(color_close(at(&frame, body), white), "nothing there before");
+    let (lx, ly) = stage_to_view(VIEW, low);
+    let press = PointerAt { x: lx, y: ly, modifiers: Modifiers::default() };
+    stage.send(&ToStage::Stamp(StampBrush { comp: Some(ids::BALL), tags: vec![], erase: false }));
+    stage.send(&ToStage::Pointer(PointerEvent::Down(press)));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let frame = stage.next_frame();
+        // Orange: every tint and the stage are bright in blue.
+        let px = at(&frame, body);
+        if px[2] < 160 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "live preview never appeared at {body:?}: {px:?}");
+    }
+    stage.send(&ToStage::Pointer(PointerEvent::Up(press)));
+    assert_eq!(edits(&mut stage).len(), 1);
+
+    // Entering another composition (non-zero shown.origin) still places at composition-local cell centers.
+    let target_comp = backstage_core::CompId::from_raw(0x6702_0001);
+    let target_root = NodeId::from_raw(0x6702_0002);
+    let add_comp = Entry::Do(Command::AddComposition(Box::new(backstage_core::Composition::new(
+        target_comp,
+        "Level",
+        target_root,
+    ))));
+    assert!(matches!(stage.submit(200, add_comp.clone()), ToTools::Committed { .. }));
+    stage.send(&ToStage::Transport {
+        composition: Some(target_comp),
+        animation: None,
+        time: Time::ZERO,
+        playing: false,
+    });
+    // Zoom::Fit on an empty non-scene composition centers its origin at 100% zoom; switch to explicit At zoom
+    // so stage_to_view matches the framing and click cell (0, 0) shifted by shown.origin.
+    let origin = backstage_edit::shown_origin(&sample::bounce(), target_comp).unwrap();
+    let s = sample::bounce().settings;
+    stage.send(&ToStage::Zoom {
+        id: 1,
+        zoom: backstage_protocol::Zoom::At {
+            center: (s.stage_width as f32 / 2.0, s.stage_height as f32 / 2.0),
+            scale: 1.0,
+        },
+    });
+    click(&mut stage, origin + c00, Modifiers::default());
+    let comp_edits = edits(&mut stage);
+    assert_eq!(comp_edits.len(), 1);
+    let ToTools::Committed { entry: comp_entry, .. } = &comp_edits[0] else { panic!() };
+    let doc = Document::replay(sample::bounce(), &[add_comp, comp_entry.clone()]).unwrap();
+    let comp = &doc.project().compositions[&target_comp];
+    let group_id = level_grid::target_parent(comp, &level_grid).unwrap();
+    let (_, inst_id) = level_grid::instance_in_cell(comp, &at_zero, group_id, &level_grid, 0, 0)
+        .expect("placed at comp-local cell center");
+    assert!(matches!(&comp.nodes[&inst_id].kind, NodeKind::Instance(i) if i.comp == ids::BALL));
+}

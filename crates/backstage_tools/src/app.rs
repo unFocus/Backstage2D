@@ -37,7 +37,9 @@ use crate::starter::{self, Engine};
 use crate::supervisor::{Frame, StageEvent, Supervisor};
 use crate::text;
 use crate::timeline::{Playhead, Timeline, TimelineModel, TimelineMsg, TimelineOutput, pick_animation};
-use crate::tool_options::{CurrentPaint, PaintChange, ToolOptions, ToolOptionsModel, ToolOptionsOutput};
+use crate::tool_options::{
+    self, CurrentPaint, PaintChange, ToolOptions, ToolOptionsModel, ToolOptionsOutput,
+};
 use crate::tools::{self, ToolState, ToolStrip, ToolStripMsg, ToolStripOutput};
 use crate::tree;
 use crate::trust::Trust;
@@ -49,13 +51,13 @@ use crate::welcome::{self, Ask, Start, Welcome, WelcomeModel};
 use crate::working_copy::{self, CommitError, PutError, SaveToError, WorkingCopy};
 use crate::zoom::{self, Framing, PanAction, PanBy, PanInput, Panning, TouchPress, ZoomBy, ZoomState};
 use backstage_core::{
-    AnimId, Animation, AssetFiles, AssetId, ClockId, CompId, EditorPrefs, MaterialId, NodeId, NodeKind,
-    Project, SoundId, StateId, Time, TimeGrid, Vec2, ViewMode,
+    AnimId, Animation, AssetFiles, AssetId, ClockId, CompId, EditorPrefs, LevelGrid, MaterialId, NodeId,
+    NodeKind, Project, SoundId, StateId, Time, TimeGrid, Vec2, ViewMode,
 };
 use backstage_edit::{self as edit, At, Combine, CompositionError, DrawMode, Entry};
 use backstage_protocol::{
     CursorKind, Heard, Modifiers, PenAction, PenState, PointerAt, PointerEvent, PointsAction, PointsState,
-    ToStage, Tool,
+    StampBrush, ToStage, Tool,
 };
 use gtk::{gdk, gio, glib, prelude::*};
 use relm4::actions::{AccelsPlus, ActionName, RelmAction};
@@ -349,6 +351,14 @@ pub struct App {
     paint: CurrentPaint,
     /// What a drawn shape does to those it's over (DE-7).
     draw_mode: DrawMode,
+    /// What the user chose for the Grid Paint tool to stamp or erase.
+    stamp: StampBrush,
+    /// What it stamps in the edited composition, which the stage mirrors:
+    /// `stamp`, unless that can't go there.
+    stamp_shown: StampBrush,
+    /// Presses with the Grid Paint tool, until a field of its bar that they
+    /// left has been heard from.
+    grid_presses: Vec<(PointerEvent, bool)>,
     /// The selected nodes of the edited composition, in order, the last
     /// one primary. The editor owns it; the stage mirrors it (ADR 0005).
     selection: Vec<NodeId>,
@@ -454,6 +464,8 @@ pub enum AppMsg {
     /// The primary button, or a finger, pressed on the stage, moved while
     /// down, or released. `touch`: a finger's press.
     Press(PointerEvent, bool),
+    /// What a press with the Grid Paint tool waited for is done.
+    PressSettled,
     /// Two fingers began to pinch: a finger's press isn't one.
     PinchBegin,
     /// The wheel or two fingers over the stage: pan, or zoom with Ctrl.
@@ -523,6 +535,10 @@ pub enum AppMsg {
     /// The fill or stroke new shapes get, from the tool's bar.
     Paint(PaintChange),
     DrawMode(DrawMode),
+    /// The Grid Paint tool's brush, from its tool options bar.
+    Stamp(StampBrush),
+    /// The level grid settings, from the Grid Paint tool options bar.
+    LevelGrid(LevelGrid),
     /// The primary button was clicked twice on the stage.
     DoubleClick(PointerAt),
     /// Put the cursor in the words of this text, if it's the selection.
@@ -1099,6 +1115,8 @@ impl SimpleComponent for App {
                 ToolOptionsOutput::Pen(action) => AppMsg::Pen(action),
                 ToolOptionsOutput::Paint(change) => AppMsg::Paint(change),
                 ToolOptionsOutput::Mode(mode) => AppMsg::DrawMode(mode),
+                ToolOptionsOutput::Stamp(stamp) => AppMsg::Stamp(stamp),
+                ToolOptionsOutput::LevelGrid(grid) => AppMsg::LevelGrid(grid),
             }),
             points: PointsState::default(),
             pen: PenState::default(),
@@ -1109,6 +1127,9 @@ impl SimpleComponent for App {
             tools: ToolState::default(),
             paint: CurrentPaint::default(),
             draw_mode: DrawMode::default(),
+            stamp: StampBrush::default(),
+            stamp_shown: StampBrush::default(),
+            grid_presses: Vec::new(),
             selection: Vec::new(),
             selection_sync: SelectionSync::default(),
             pending_select: None,
@@ -1317,12 +1338,26 @@ impl SimpleComponent for App {
                 self.supervisor.send(&ToStage::Resize { width, height, scale });
             }
             AppMsg::Pointer(p) => self.on_pointer(p),
-            AppMsg::Press(p, touch) => {
-                for p in self.press.input(p, touch) {
-                    self.on_pointer(p);
+            // The press took the focus from a field of the tool's bar, whose
+            // new value is for this stroke. It gets here as a field's does in
+            // `commit_field_first`: before anything idle runs.
+            AppMsg::Press(p, touch)
+                if !self.grid_presses.is_empty()
+                    || (self.tools.tool() == Tool::Grid && matches!(p, PointerEvent::Down(_))) =>
+            {
+                if self.grid_presses.is_empty() {
+                    let s = sender.clone();
+                    glib::idle_add_local_full(glib::Priority::HIGH_IDLE, move || {
+                        s.input(AppMsg::PressSettled);
+                        glib::ControlFlow::Break
+                    });
                 }
+                self.grid_presses.push((p, touch));
             }
+            AppMsg::Press(p, touch) => self.on_press(p, touch),
+            AppMsg::PressSettled => self.send_grid_presses(),
             AppMsg::PinchBegin => {
+                self.send_grid_presses();
                 if self.press.pinch() {
                     self.supervisor.send(&ToStage::CancelGesture);
                 }
@@ -1387,6 +1422,12 @@ impl SimpleComponent for App {
                     self.show_tool_options();
                 }
             }
+            AppMsg::Stamp(asked) => {
+                self.stamp = tool_options::chosen_stamp(asked, &self.stamp_shown, &self.stamp);
+                self.update_stamp();
+                self.show_tool_options();
+            }
+            AppMsg::LevelGrid(grid) => self.set_prefs(|p| p.level_grid = grid),
             // Space+click pans: the stage never saw these.
             AppMsg::DoubleClick(_) if self.space => {}
             // On a text, the stage picks it.
@@ -1766,6 +1807,19 @@ impl App {
     }
 
     /// The pointer over the stage, or the primary button on it.
+    /// The primary button or a finger on the stage.
+    fn on_press(&mut self, p: PointerEvent, touch: bool) {
+        for p in self.press.input(p, touch) {
+            self.on_pointer(p);
+        }
+    }
+
+    fn send_grid_presses(&mut self) {
+        for (p, touch) in std::mem::take(&mut self.grid_presses) {
+            self.on_press(p, touch);
+        }
+    }
+
     fn on_pointer(&mut self, p: PointerEvent) {
         // Space+drag pans: the press never reaches the stage.
         if !self.pan(PanBy::Primary, p) {
@@ -2061,6 +2115,7 @@ impl App {
             self.library.emit(LibraryMsg::SetModel(LibraryModel::default()));
             self.imports.emit(ImportsMsg::SetModel(ImportsModel::default()));
             self.properties.emit(PropertiesMsg::SetModel(Box::default()));
+            self.show_tool_options();
             return;
         };
         let project = copy.document().project();
@@ -2126,6 +2181,8 @@ impl App {
         self.imports.emit(ImportsMsg::SetModel(ImportsModel::build(project, copy.assets())));
         self.show_playhead();
         self.show_crumbs();
+        self.update_stamp();
+        self.show_tool_options();
     }
 
     /// The weights font `id` of `copy` can draw.
@@ -3048,7 +3105,7 @@ impl App {
         if let PropertiesOutput::EditGrid(edit) = out {
             // Applied to the prefs as they are now, not as Properties last
             // showed them.
-            return self.set_prefs(|p| *p = properties::grid_edit(p, edit).unwrap_or(*p));
+            return self.set_prefs(|p| *p = properties::grid_edit(p, edit).unwrap_or_else(|| p.clone()));
         }
         if let PropertiesOutput::Hold(at) = out {
             return self.hold(at);
@@ -3082,6 +3139,10 @@ impl App {
             }
             PropertiesOutput::Hold(_) => unreachable!("handled above: it's no edit"),
             PropertiesOutput::Rename { node, name } => properties::rename(project, comp, node, &name),
+            PropertiesOutput::SetTags { node, tags } => properties::set_tags_edit(project, comp, node, tags),
+            PropertiesOutput::ToggleTag { node, tag } => {
+                properties::toggle_tag_edit(project, comp, node, &tag)
+            }
             PropertiesOutput::EditSettings(field) => properties::settings_edit(project, field),
             PropertiesOutput::EditGrid(_)
             | PropertiesOutput::Listen(_)
@@ -3369,6 +3430,9 @@ impl App {
     /// strip and the status line.
     fn set_tool(&mut self, tool: Tool) {
         self.tool_strip.emit(ToolStripMsg::Show(tool));
+        if tool == Tool::Grid {
+            self.update_stamp();
+        }
         if let Some(msg) = self.tools.set(tool) {
             self.supervisor.send(&msg);
             self.status = tool_status(tool).to_owned();
@@ -3376,8 +3440,33 @@ impl App {
         }
     }
 
+    /// Works out the brush for the edited composition, and tells the stage if
+    /// it's another.
+    fn update_stamp(&mut self) {
+        let Some((copy, edited)) = self.document.copy().zip(self.edited()) else {
+            return;
+        };
+        let project = copy.document().project();
+        let shown = tool_options::usable_stamp(&mut self.stamp, project, edited);
+        if self.stamp_shown != shown {
+            self.stamp_shown = shown;
+            self.supervisor.send(&ToStage::Stamp(self.stamp_shown.clone()));
+        }
+    }
+
     fn show_tool_options(&self) {
-        let open = self.document.is_open();
+        let (open, level_grid, compositions, used_tags) = match (self.document.copy(), self.edited()) {
+            (Some(copy), Some(edited)) => {
+                let project = copy.document().project();
+                (
+                    true,
+                    copy.prefs().level_grid.clone(),
+                    tool_options::paintable_compositions(project, edited),
+                    project.used_tags(),
+                )
+            }
+            _ => (false, LevelGrid::default(), Vec::new(), Vec::new()),
+        };
         self.tool_options.emit(ToolOptionsModel {
             open,
             tool: self.tools.tool(),
@@ -3385,6 +3474,10 @@ impl App {
             pen: self.pen,
             paint: self.paint,
             mode: self.draw_mode,
+            stamp: self.stamp_shown.clone(),
+            level_grid,
+            compositions,
+            used_tags,
         });
     }
 
@@ -3430,7 +3523,7 @@ impl App {
 
     fn set_prefs(&mut self, change: impl FnOnce(&mut EditorPrefs)) {
         let Some(copy) = self.document.copy_mut() else { return };
-        let mut prefs = *copy.prefs();
+        let mut prefs = copy.prefs().clone();
         change(&mut prefs);
         if let Some(msg) = copy.set_prefs(prefs) {
             self.supervisor.send(&msg);
@@ -3461,6 +3554,8 @@ impl App {
         self.selection.clear();
         self.picked_keys.clear();
         self.inspected = None;
+        self.stamp = StampBrush::default();
+        self.stamp_shown = StampBrush::default();
         self.expand_all();
         self.refresh_panels();
         match handover {
@@ -3475,6 +3570,7 @@ impl App {
                 self.supervisor.send(&self.tools.message());
                 self.supervisor.send(&self.paint.message());
                 self.supervisor.send(&ToStage::DrawMode(self.draw_mode));
+                self.supervisor.send(&ToStage::Stamp(self.stamp_shown.clone()));
                 let zoom = self.zoom.message();
                 self.supervisor.send(&zoom);
                 self.send_transport();
@@ -3498,6 +3594,8 @@ impl App {
         self.stage_held = false;
         self.points = PointsState::default();
         self.set_pen(PenState::default());
+        self.stamp = StampBrush::default();
+        self.stamp_shown = StampBrush::default();
         self.zoom.clear();
         self.panning = Panning::default();
         self.cursor = CursorKind::default();
@@ -4515,12 +4613,15 @@ impl App {
     fn smoke_field(&mut self, input: FieldInput) -> Result<(), String> {
         let panel = self.properties.widget();
         let field: gtk::Widget = match input {
+            FieldInput::Tags => {
+                shown_inside::<gtk::Entry>(self.tool_options.widget().upcast_ref()).map(|w| w.upcast())
+            }
             FieldInput::Title | FieldInput::Save | FieldInput::Down => {
                 shown_inside::<gtk::Entry>(panel.upcast_ref()).map(|w| w.upcast())
             }
             _ => shown_inside::<gtk::SpinButton>(panel.upcast_ref()).map(|w| w.upcast()),
         }
-        .ok_or("Properties shows no such field")?;
+        .ok_or("no such field is shown")?;
         // Near its left end: a spin button's right end has its buttons.
         let at = gtk::graphene::Point::new(20.0, field.height() as f32 / 2.0);
         let native = field.native().ok_or("Properties isn't shown")?;
@@ -4540,6 +4641,10 @@ impl App {
             driver.send(command)?;
         }
         driver.send(&format!("type {}", input.text()))?;
+        if input == FieldInput::Tags {
+            // Clear of the tool's bar.
+            return self.smoke_input(smoke::ClickTarget::Stage(Vec2::new(600.0, 300.0)), None, false);
+        }
         if input == FieldInput::Title {
             // The text's own select all, cut, and paste, not the stage's.
             driver.send("key ctrl down")?;
@@ -4668,6 +4773,7 @@ impl App {
                 project.settings.stage_width.to_string()
             }
             FieldInput::Title => project.publish.title.clone(),
+            FieldInput::Tags => project.used_tags().join(", "),
             FieldInput::Save | FieldInput::Down => {
                 let dir = self.document.copy().and_then(|c| c.path()).ok_or("the project has no folder")?;
                 backstage_core::load(dir).map_err(|e| e.to_string())?.publish.title
@@ -4964,6 +5070,8 @@ impl App {
                 self.supervisor.send(&self.tools.message());
                 self.supervisor.send(&self.paint.message());
                 self.supervisor.send(&ToStage::DrawMode(self.draw_mode));
+                self.update_stamp();
+                self.supervisor.send(&ToStage::Stamp(self.stamp_shown.clone()));
                 let zoom = self.zoom.message();
                 self.supervisor.send(&zoom);
                 self.send_transport();
@@ -5789,6 +5897,7 @@ fn tool_status(tool: Tool) -> &'static str {
         Tool::Bucket => "Bucket: click a path to fill it",
         Tool::Text => "Text: click to add a text, or a text to edit its words",
         Tool::Light => "Light: click to place a light, or drag to set its radius",
+        Tool::Grid => "Grid Paint (G) — drag to stamp instances on the level grid; Alt to erase",
     }
 }
 
@@ -6158,6 +6267,13 @@ paned.backstage-timeline-split > separator {
     min-width: 24px;
     padding: 0 4px;
 }
+.backstage-view-bar button.backstage-tag-chip,
+button.backstage-tag-chip {
+    min-height: 0;
+    min-width: 0;
+    padding: 1px 6px;
+    font-size: 0.85em;
+}
 .backstage-welcome {
     background: @theme_bg_color;
     padding: 16px;
@@ -6320,7 +6436,13 @@ mod tests {
             assert!(waits(&AppMsg::Timeline(out), false), "in the order they were asked for");
         }
         assert!(!waits(&AppMsg::Timeline(TimelineOutput::KeysHeld(true)), false), "Escape needs it");
-        for out in [edited(), keyed()] {
+        let node = backstage_core::NodeId::from_raw(1);
+        for out in [
+            edited(),
+            keyed(),
+            PropertiesOutput::SetTags { node, tags: vec!["solid".into()] },
+            PropertiesOutput::ToggleTag { node, tag: "solid".into() },
+        ] {
             assert!(waits(&AppMsg::Properties(out), false), "each is for the document the last one left");
         }
         assert!(!waits(&AppMsg::Properties(PropertiesOutput::Hold(START)), false), "playback stops at once");

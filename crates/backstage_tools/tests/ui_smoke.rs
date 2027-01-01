@@ -628,6 +628,7 @@ fn import_adds_a_composition_and_a_restarted_stage_replays_it() {
 /// number edits nothing, and Enter or Escape commits a field once and gives
 /// the stage the keys back. Ctrl+S commits the one being typed in and saves it,
 /// leaving the cursor there, and with the stage gone it waits for the next one.
+/// Tags typed for Grid Paint are on the cell clicked next.
 #[test]
 #[ignore = "needs cage; run with --ignored"]
 fn fields_leave_the_wheel_to_the_panel_and_give_the_keys_back() {
@@ -649,7 +650,7 @@ fn fields_leave_the_wheel_to_the_panel_and_give_the_keys_back() {
     let (passed, log) = run_editor("fields", &state, &project_dir, &shots);
     let _ = std::fs::remove_dir_all(&state);
     assert!(passed, "fields smoke test failed:\n{log}");
-    for step in ["Wheel", "FocusedWheel", "Enter", "Escape", "Title", "Save", "Down"] {
+    for step in ["Wheel", "FocusedWheel", "Enter", "Escape", "Title", "Tags", "Save", "Down"] {
         assert!(log.contains(&format!("smoke: field input {step} did")), "no {step:?}:\n{log}");
     }
 }

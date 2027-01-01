@@ -14,6 +14,7 @@
 #![forbid(unsafe_code)]
 
 mod draw;
+mod grid_paint;
 mod handles;
 mod listen;
 mod pen;
@@ -30,7 +31,8 @@ use backstage_edit::outline::PointEdit;
 use backstage_edit::{self as edit, At, Command, DrawMode, DrawPaint, Entry, Figure};
 use backstage_protocol::{
     CursorKind, DocumentHost, Modifiers, PROTOCOL_VERSION, PenAction, PenState, PickMode, PointerAt,
-    PointerEvent, PointsState, TOKEN_ENV, ToStage, ToTools, Token, Tool, Zoom, read_message, write_message,
+    PointerEvent, PointsState, StampBrush, TOKEN_ENV, ToStage, ToTools, Token, Tool, Zoom, read_message,
+    write_message,
 };
 use backstage_render::pick::Rect;
 use backstage_render::{
@@ -38,6 +40,7 @@ use backstage_render::{
     Presentation, Renderer, SELECTION, STAGE_MARGIN, frame_stage,
 };
 use draw::{Drawing, Sketch};
+use grid_paint::GridPaint;
 use handles::{Grip, Handles};
 use pen::{Aim, On, Pen};
 use points::{Grab, PointDrag, Selected, Target as Points};
@@ -211,6 +214,8 @@ struct Stage {
     tool: Tool,
     /// What the drawing tools paint with (ADR 0005).
     paint: DrawPaint,
+    /// What the Grid tool stamps or erases (ADR 0005).
+    stamp: StampBrush,
     /// What a drawn shape does to those it's over (ADR 0005).
     mode: DrawMode,
     /// The Points tool's selected points (stage state).
@@ -259,6 +264,7 @@ impl Stage {
             prefs: EditorPrefs::default(),
             tool: Tool::default(),
             paint: DrawPaint::default(),
+            stamp: StampBrush::default(),
             mode: DrawMode::default(),
             points: Selected::default(),
             points_sent: PointsState::default(),
@@ -331,6 +337,9 @@ impl Stage {
             }
             ToStage::Pointer(event) => self.on_pointer(event)?,
             ToStage::CancelGesture => {
+                if matches!(self.gesture, Some(Gesture::GridPaint(_))) {
+                    self.renderer.clear_cache();
+                }
                 self.gesture = None;
                 self.entering = None;
                 self.cancel_pen_press();
@@ -347,11 +356,16 @@ impl Stage {
                 self.dirty = true;
             }
             ToStage::Transport { composition, animation, time, playing } => {
+                let comp_changed = self.transport.composition() != composition;
                 self.transport =
                     transport::Transport::set(composition, animation, time, playing, Instant::now());
                 self.dirty = true;
                 // Now, not at the next frame: the next message may leave.
                 self.follow_root();
+                if comp_changed && matches!(self.gesture, Some(Gesture::GridPaint(_))) {
+                    self.gesture = None;
+                    self.renderer.clear_cache();
+                }
                 self.leave_pen()?;
             }
             ToStage::Load { base, assets, log } => match self.host.load(&base, &assets, &log) {
@@ -410,6 +424,9 @@ impl Stage {
                     self.finish_pen(false, true)?;
                     self.tool = tool;
                     // A gesture belongs to the tool that started it.
+                    if matches!(self.gesture, Some(Gesture::GridPaint(_))) {
+                        self.renderer.clear_cache();
+                    }
                     self.gesture = None;
                     self.hover = None;
                     self.dirty = true;
@@ -424,6 +441,10 @@ impl Stage {
                 // Another drawing tool's shape shows it at the next move.
                 self.paint = paint;
                 self.show_pen();
+            }
+            ToStage::Stamp(brush) => {
+                self.stamp = brush;
+                self.dirty = true;
             }
             ToStage::DrawMode(mode) => {
                 self.mode = mode;
@@ -503,6 +524,9 @@ impl Stage {
                 }
                 if self.tool == Tool::Text {
                     return self.press_text(&hit, at);
+                }
+                if self.tool == Tool::Grid {
+                    return self.press_grid(&hit, at.modifiers);
                 }
                 if let Some(figure) = self.tool.figure() {
                     self.gesture = self.stage_to_root(hit.comp, hit.origin).map(|into_root| {
@@ -592,6 +616,7 @@ impl Stage {
                 self.entering = self.entering.filter(|(pressed, ..)| !dragged(*pressed, at));
                 let Some(hit) = self.hit(at) else { return Ok(()) };
                 self.drag_pen(&hit, at.modifiers);
+                let mut grid_notice = None;
                 match &mut self.gesture {
                     Some(Gesture::Marquee { from, to, deep, live, .. }) => {
                         *to = hit.point;
@@ -630,7 +655,17 @@ impl Stage {
                             drag.update(document, snap_spacing(&self.prefs), hit.point, at.modifiers);
                         }
                     }
-                    None => {}
+                    Some(Gesture::GridPaint(paint)) if hit.comp == paint.comp => {
+                        let outcome = paint.visit(hit.point - hit.origin);
+                        grid_notice = outcome.notice;
+                        if outcome.changed {
+                            self.renderer.clear_cache();
+                        }
+                    }
+                    _ => {}
+                }
+                if let Some(msg) = grid_notice {
+                    self.send(&ToTools::Notice(msg))?;
                 }
             }
             PointerEvent::Up(at) => {
@@ -648,6 +683,19 @@ impl Stage {
                     }
                     if self.pen.as_mut().is_some_and(Pen::release) {
                         self.finish_pen(true, true)?;
+                    }
+                }
+                if matches!(self.gesture, Some(Gesture::GridPaint(_)))
+                    && let Some(hit) = self.hit(at)
+                    && let Some(Gesture::GridPaint(paint)) = &mut self.gesture
+                    && hit.comp == paint.comp
+                {
+                    let outcome = paint.visit(hit.point - hit.origin);
+                    if outcome.changed {
+                        self.renderer.clear_cache();
+                    }
+                    if let Some(msg) = outcome.notice {
+                        self.send(&ToTools::Notice(msg))?;
                     }
                 }
                 match self.gesture.take() {
@@ -682,12 +730,51 @@ impl Stage {
                         self.renderer.clear_cache();
                         self.send(&reply)?;
                     }
+                    Some(Gesture::GridPaint(paint)) if !paint.commands.is_empty() => {
+                        let command = Command::batch(paint.commands);
+                        let reply = match self.host.commit(&Entry::Do(command)) {
+                            Ok(committed) => committed,
+                            Err(e) => ToTools::Log(format!("the grid paint couldn't be committed: {e}")),
+                        };
+                        self.renderer.clear_cache();
+                        self.send(&reply)?;
+                    }
                     _ => {}
                 }
                 self.hover = self.hover_at(at);
                 self.update_cursor(at)?;
             }
             PointerEvent::Leave => self.hover = None,
+        }
+        Ok(())
+    }
+
+    /// A press with the Grid tool: starts a level-grid paint or erase stroke.
+    fn press_grid(&mut self, hit: &Hit, modifiers: Modifiers) -> Result<()> {
+        let Some(project) = self.host.project() else { return Ok(()) };
+        let at = self.transport.at(Instant::now());
+        match GridPaint::start(
+            project,
+            hit.comp,
+            at,
+            &self.prefs.level_grid,
+            &self.stamp,
+            modifiers,
+            hit.point - hit.origin,
+        ) {
+            grid_paint::Start::Started(paint, notice) => {
+                if let Some(msg) = notice {
+                    self.send(&ToTools::Notice(msg))?;
+                }
+                if !paint.commands.is_empty() {
+                    self.renderer.clear_cache();
+                }
+                self.gesture = Some(Gesture::GridPaint(paint));
+            }
+            grid_paint::Start::Notice(msg) => {
+                self.send(&ToTools::Notice(msg))?;
+            }
+            grid_paint::Start::None => {}
         }
         Ok(())
     }
@@ -1183,9 +1270,15 @@ impl Stage {
         self.set_cursor(cursor)
     }
 
-    /// Drops a move, scale, rotate, or drawing in progress, and its preview.
+    /// Drops a move, scale, rotate, drawing, or grid paint in progress, and its preview.
     fn cancel_edit(&mut self) {
-        if matches!(self.gesture, Some(Gesture::Edit(_) | Gesture::Points(_) | Gesture::Draw(_))) {
+        if matches!(
+            self.gesture,
+            Some(Gesture::Edit(_) | Gesture::Points(_) | Gesture::Draw(_) | Gesture::GridPaint(_))
+        ) {
+            if matches!(self.gesture, Some(Gesture::GridPaint(_))) {
+                self.renderer.clear_cache();
+            }
             self.gesture = None;
             self.dirty = true;
         }
@@ -1466,6 +1559,32 @@ impl Stage {
             overlay.push(Overlay::Fill { rect, color: MARQUEE });
             overlay.push(Overlay::Box { rect, color: SELECTION, outset: 0.0 });
         }
+        let active_grid = match &self.gesture {
+            Some(Gesture::GridPaint(paint)) => &paint.grid,
+            _ => &self.prefs.level_grid,
+        };
+        let comp_origin = shown.origin.unwrap_or(Vec2::ZERO);
+        if self.tool == Tool::Grid
+            && let Some(at) = self.pointer
+            && (!self.held || matches!(self.gesture, Some(Gesture::GridPaint(_))))
+        {
+            let pointer_stage = view.inverse().transform_point2(Vec2::new(at.x, at.y) * self.scale as f32);
+            let erase = match &self.gesture {
+                Some(Gesture::GridPaint(paint)) => paint.erase,
+                _ => self.stamp.erase || at.modifiers.alt,
+            };
+            if let Some(marks) = grid_paint::cell_overlay(active_grid, comp_origin, pointer_stage, erase) {
+                overlay.extend(marks);
+            }
+        }
+        let grid = if self.tool == Tool::Grid {
+            grid_paint::frame_grid(active_grid, comp_origin)
+        } else {
+            self.prefs.spatial_snap.then_some(backstage_render::Grid {
+                spacing: Vec2::splat(self.prefs.spatial_grid),
+                origin: comp_origin,
+            })
+        };
         let frame = Frame {
             project,
             assets: self.host.assets(),
@@ -1476,10 +1595,7 @@ impl Stage {
             outlines: &shown.outlines,
             origin_marker: shown.origin,
             overlay: &overlay,
-            grid: self.prefs.spatial_snap.then_some(backstage_render::Grid {
-                spacing: self.prefs.spatial_grid,
-                origin: shown.origin.unwrap_or(Vec2::ZERO),
-            }),
+            grid,
             view: self.prefs.view,
             preview_light: self
                 .prefs
@@ -1585,6 +1701,9 @@ enum Gesture {
     /// Pressed with the Points tool on a point, handle, or edge (DE-4).
     /// Boxed: it holds the preview project.
     Points(Box<PointsGesture>),
+    /// Pressed with the Grid tool: stamps or erases composition instances across
+    /// visited cells. Boxed: it holds the preview project.
+    GridPaint(Box<GridPaint>),
 }
 
 /// A press or drag with the Points tool, what releasing it commits, and the
@@ -1845,6 +1964,7 @@ fn shown_project<'a>(
         Some(Gesture::Place(placing)) => Some(&placing.preview),
         Some(Gesture::Draw(drawing)) => drawing.sketch.preview().or(host.project()),
         Some(Gesture::Points(drag)) if drag.preview.is_some() => drag.preview.as_ref().map(|p| &p.project),
+        Some(Gesture::GridPaint(paint)) => Some(&paint.preview),
         _ => pen.as_ref().and_then(|pen| pen.sketch.preview()).or(host.project()),
     }
 }

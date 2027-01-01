@@ -14,7 +14,7 @@
 use crate::animation::{Property, Value};
 use crate::id::NodeId;
 use crate::input::InputFrame;
-use crate::node::NodeKind;
+use crate::node::{Node, NodeKind};
 use crate::project::{Composition, Project};
 use crate::rate::Rate;
 use crate::sound::MusicId;
@@ -161,6 +161,67 @@ impl<'a> Cx<'a> {
         self.world.get(handle).is_some()
     }
 
+    /// Live child instance handles of `handle` in deterministic composition
+    /// DFS/z-order. Returns an empty `Vec` for a stale handle.
+    pub fn children(&self, handle: Handle) -> Vec<Handle> {
+        let Some(inst) = self.world.get(handle) else { return Vec::new() };
+        let Some(comp) = self.project.compositions.get(&inst.comp) else { return Vec::new() };
+        self.collect_children(comp, inst, comp.root)
+    }
+
+    /// Live child instance handles nested under the named `Group` node inside
+    /// `handle`'s composition in DFS/z-order. Returns an empty `Vec` if
+    /// `handle` is stale or no matching `Group` is found.
+    pub fn children_in(&self, handle: Handle, group: &str) -> Vec<Handle> {
+        let Some(inst) = self.world.get(handle) else { return Vec::new() };
+        let Some(comp) = self.project.compositions.get(&inst.comp) else { return Vec::new() };
+        let direct = comp.nodes.get(&comp.root).and_then(|root| {
+            root.children.iter().copied().find(|id| {
+                comp.nodes.get(id).is_some_and(|n| n.name == group && matches!(n.kind, NodeKind::Group))
+            })
+        });
+        let group_id = direct.or_else(|| {
+            let mut stack = vec![comp.root];
+            while let Some(id) = stack.pop() {
+                let Some(node) = comp.nodes.get(&id) else { continue };
+                if node.name == group && matches!(node.kind, NodeKind::Group) {
+                    return Some(id);
+                }
+                stack.extend(node.children.iter().rev());
+            }
+            None
+        });
+        let Some(group_id) = group_id else { return Vec::new() };
+        self.collect_children(comp, inst, group_id)
+    }
+
+    /// The placement node's name in its parent composition, or the root node's
+    /// name for the root instance. `None` for a stale handle.
+    pub fn name(&self, handle: Handle) -> Option<&'a str> {
+        let inst = self.world.get(handle)?;
+        if inst.parent.is_some() {
+            self.placement_node(handle).map(|n| n.name.as_str())
+        } else {
+            self.project.compositions.get(&inst.comp)?.root_node().map(|n| n.name.as_str())
+        }
+    }
+
+    /// The name of `handle`'s composition. `None` for a stale handle.
+    pub fn composition_name(&self, handle: Handle) -> Option<&'a str> {
+        self.composition(handle).map(|c| c.name.as_str())
+    }
+
+    /// The tags on `handle`'s placement node, or `&[]` for the root instance
+    /// or a stale handle.
+    pub fn tags(&self, handle: Handle) -> &'a [String] {
+        self.placement_node(handle).map_or(&[], |n| n.tags.as_slice())
+    }
+
+    /// Whether `handle`'s placement node has `tag`.
+    pub fn has_tag(&self, handle: Handle, tag: &str) -> bool {
+        self.tags(handle).iter().any(|t| t == tag)
+    }
+
     /// Spawns the composition of the `Instance` node named `node` in
     /// `parent`'s composition, bound to it. `None` if there's no such node
     /// or something is already bound there.
@@ -219,10 +280,7 @@ impl<'a> Cx<'a> {
         if let Some(v) = self.world.placement_override(handle, prop) {
             return Some(v);
         }
-        let instance = self.world.get(handle)?;
-        let parent = self.world.get(instance.parent?)?;
-        let node = self.project.compositions.get(&parent.comp)?.nodes.get(&instance.node?)?;
-        Some(node.rest.get(prop))
+        Some(self.placement_node(handle)?.rest.get(prop))
     }
 
     /// A number placement property (see [`Cx::get`]).
@@ -365,11 +423,193 @@ impl<'a> Cx<'a> {
         self.world.music().contains_key(&music)
     }
 
+    fn placement_node(&self, handle: Handle) -> Option<&'a Node> {
+        let inst = self.world.get(handle)?;
+        let parent = self.world.get(inst.parent?)?;
+        let comp = self.project.compositions.get(&parent.comp)?;
+        comp.nodes.get(&inst.node?)
+    }
+
+    fn collect_children(
+        &self,
+        comp: &Composition,
+        inst: &crate::world::Instance,
+        start: NodeId,
+    ) -> Vec<Handle> {
+        let mut out = Vec::new();
+        let mut stack = vec![start];
+        while let Some(id) = stack.pop() {
+            let Some(node) = comp.nodes.get(&id) else { continue };
+            if let Some(&child) = inst.children.get(&id)
+                && self.world.get(child).is_some()
+            {
+                out.push(child);
+            }
+            stack.extend(node.children.iter().rev());
+        }
+        out
+    }
+
     fn composition(&self, handle: Handle) -> Option<&'a Composition> {
         self.project.compositions.get(&self.world.get(handle)?.comp)
     }
 
     fn node_id(&self, handle: Handle, node: &str) -> Option<NodeId> {
         self.composition(handle)?.node_named(node)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::id::CompId;
+    use crate::node::{Instance, Node, NodeKind, TimeMode};
+    use crate::project::{Composition, Project, Scene};
+
+    #[test]
+    fn children_queries_respect_dfs_z_order_groups_and_stale_handles() {
+        let mut project = Project::blank();
+        let root_comp = project.home();
+        let child_comp = CompId::from_raw(100);
+        let child_root = NodeId::from_raw(101);
+        project.compositions.insert(child_comp, Composition::new(child_comp, "Tile", child_root));
+
+        let [g_bg, g_fg, g_sub, n_a, n_b, n_c, n_d, n_shape] =
+            [200, 201, 202, 203, 204, 205, 206, 207].map(NodeId::from_raw);
+        let comp = project.compositions.get_mut(&root_comp).unwrap();
+        let comp_root = comp.root;
+        // Root children z-order: g_bg -> n_c -> g_fg
+        // g_bg children: n_a -> g_sub (containing n_b) -> n_shape
+        // g_fg children: n_d
+        comp.nodes.get_mut(&comp_root).unwrap().children = vec![g_bg, n_c, g_fg];
+        comp.nodes.insert(g_bg, Node::new("bg", NodeKind::Group).with_children(vec![n_a, g_sub, n_shape]));
+        comp.nodes.insert(g_sub, Node::new("sub", NodeKind::Group).with_children(vec![n_b]));
+        comp.nodes.insert(g_fg, Node::new("fg", NodeKind::Group).with_children(vec![n_d]));
+        comp.nodes.insert(n_shape, Node::new("plain", NodeKind::Group)); // empty group, not an instance
+        for (id, name, tags) in [
+            (n_a, "tile_a", vec!["solid", "wall"]),
+            (n_b, "tile_b", vec!["hazard"]),
+            (n_c, "tile_c", vec![]),
+            (n_d, "tile_d", vec!["goal"]),
+        ] {
+            let mut node = Node::new(
+                name,
+                NodeKind::Instance(Instance::new(child_comp, TimeMode::Free { animation: None })),
+            );
+            node.tags = tags.into_iter().map(String::from).collect();
+            comp.nodes.insert(id, node);
+        }
+        // Replace n_shape with a non-group non-instance node? No, Text/Mask/Light is simpler:
+        comp.nodes.get_mut(&n_shape).unwrap().kind = NodeKind::Mask;
+        let scene_id = project.director.start;
+        project.director.states.insert(scene_id, Scene::new("Main", root_comp));
+        project.validate().unwrap();
+
+        let mut world = World::start(&project);
+        let root = world.root().unwrap();
+        let [ha, hb, hc, hd] = [n_a, n_b, n_c, n_d].map(|id| world.child(root, id).unwrap());
+
+        {
+            let input = InputFrame::default();
+            let cx = Cx::new(&project, &mut world, &input);
+
+            assert_eq!(cx.children(root), vec![ha, hb, hc, hd]);
+            assert_eq!(cx.children_in(root, "bg"), vec![ha, hb]);
+            assert_eq!(cx.children_in(root, "sub"), vec![hb]);
+            assert_eq!(cx.children_in(root, "fg"), vec![hd]);
+            assert!(cx.children_in(root, "missing").is_empty());
+            assert!(cx.children_in(root, "plain").is_empty(), "non-Group node returns empty");
+            assert!(cx.children_in(root, "tile_a").is_empty(), "Instance node is not a Group");
+
+            assert_eq!(cx.name(root), Some("stage"));
+            assert_eq!(cx.composition_name(root), Some("Stage"));
+            assert_eq!(cx.tags(root), &[] as &[String]);
+            assert!(!cx.has_tag(root, "solid"));
+
+            assert_eq!(cx.name(ha), Some("tile_a"));
+            assert_eq!(cx.composition_name(ha), Some("Tile"));
+            assert_eq!(cx.tags(ha), ["solid", "wall"]);
+            assert!(cx.has_tag(ha, "solid"));
+            assert!(cx.has_tag(ha, "wall"));
+            assert!(!cx.has_tag(ha, "hazard"));
+
+            assert_eq!(cx.name(hc), Some("tile_c"));
+            assert_eq!(cx.tags(hc), &[] as &[String]);
+        }
+
+        // Despawning hb removes it from children/children_in and makes hb stale.
+        assert!(world.despawn(hb));
+        let input = InputFrame::default();
+        let cx = Cx::new(&project, &mut world, &input);
+        assert_eq!(cx.children(root), vec![ha, hc, hd]);
+        assert_eq!(cx.children_in(root, "bg"), vec![ha]);
+        assert!(cx.children(hb).is_empty());
+        assert!(cx.children_in(hb, "bg").is_empty());
+        assert_eq!(cx.name(hb), None);
+        assert_eq!(cx.composition_name(hb), None);
+        assert_eq!(cx.tags(hb), &[] as &[String]);
+        assert!(!cx.has_tag(hb, "hazard"));
+    }
+
+    #[test]
+    fn children_in_skips_non_group_nodes_with_same_name() {
+        let mut project = Project::blank();
+        let root_comp = project.home();
+        let tile_comp = CompId::from_raw(100);
+        let tile_root = NodeId::from_raw(101);
+        project.compositions.insert(tile_comp, Composition::new(tile_comp, "Brick", tile_root));
+
+        let [decoy_root_child, decoy_nested, bricks_group, brick_a, nested_group, brick_b] =
+            [200, 201, 202, 203, 204, 205].map(NodeId::from_raw);
+        let comp = project.compositions.get_mut(&root_comp).unwrap();
+        let comp_root = comp.root;
+        comp.nodes.get_mut(&comp_root).unwrap().children = vec![decoy_root_child, nested_group, bricks_group];
+        // Non-Group nodes named "bricks" earlier in z-order must not shadow the Group.
+        comp.nodes.insert(decoy_root_child, Node::new("bricks", NodeKind::Mask));
+        comp.nodes.insert(decoy_nested, Node::new("bricks", NodeKind::Mask));
+        comp.nodes.insert(
+            nested_group,
+            Node::new("container", NodeKind::Group).with_children(vec![decoy_nested, brick_b]),
+        );
+        comp.nodes.insert(bricks_group, Node::new("bricks", NodeKind::Group).with_children(vec![brick_a]));
+        for (id, name) in [(brick_a, "brick_a"), (brick_b, "brick_b")] {
+            comp.nodes.insert(
+                id,
+                Node::new(
+                    name,
+                    NodeKind::Instance(Instance::new(tile_comp, TimeMode::Free { animation: None })),
+                ),
+            );
+        }
+        let scene_id = project.director.start;
+        project.director.states.insert(scene_id, Scene::new("Main", root_comp));
+        project.validate().unwrap();
+
+        let mut world = World::start(&project);
+        let root = world.root().unwrap();
+        let ha = world.child(root, brick_a).unwrap();
+        let hb = world.child(root, brick_b).unwrap();
+        let input = InputFrame::default();
+        {
+            let cx = Cx::new(&project, &mut world, &input);
+            assert_eq!(cx.children_in(root, "bricks"), vec![ha]);
+            assert_eq!(cx.children_in(root, "container"), vec![hb]);
+        }
+
+        // Also test DFS fallback skipping non-Group nodes when "bricks" is nested.
+        let nested_bricks = NodeId::from_raw(206);
+        let comp = project.compositions.get_mut(&root_comp).unwrap();
+        comp.nodes.get_mut(&comp_root).unwrap().children = vec![decoy_root_child, nested_group];
+        comp.nodes.remove(&bricks_group);
+        comp.nodes.remove(&brick_a);
+        comp.nodes.insert(nested_bricks, Node::new("bricks", NodeKind::Group).with_children(vec![brick_b]));
+        comp.nodes.get_mut(&nested_group).unwrap().children = vec![decoy_nested, nested_bricks];
+        project.validate().unwrap();
+
+        let mut world = World::start(&project);
+        let root = world.root().unwrap();
+        let hb = world.child(root, brick_b).unwrap();
+        let cx = Cx::new(&project, &mut world, &input);
+        assert_eq!(cx.children_in(root, "bricks"), vec![hb]);
     }
 }

@@ -17,13 +17,16 @@
 //!
 //! Tools without options show no bar.
 
-use crate::properties::{escape_leaves_fields, from_rgba, moved, show_color, show_number, spin};
-use backstage_core::Color;
-use backstage_edit::{DrawMode, DrawPaint, Figure};
-use backstage_protocol::{PenAction, PenState, PointsAction, PointsState, ToStage, Tool};
+use crate::properties::{
+    ShownEntry, commit_on_leave, commit_typing, escape_leaves_fields, from_rgba, moved, on_press,
+    show_choices, show_color, show_number, spin,
+};
+use backstage_core::{Color, CompId, LevelGrid, Project};
+use backstage_edit::{DrawMode, DrawPaint, Figure, normalize_tags};
+use backstage_protocol::{PenAction, PenState, PointsAction, PointsState, StampBrush, ToStage, Tool};
 use gtk::prelude::*;
 use relm4::prelude::*;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// The fill and stroke new shapes get. The editor owns them and the stage
@@ -95,7 +98,7 @@ fn as_saved(color: Color) -> Color {
     Color::rgba8(r, g, b, a)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct ToolOptionsModel {
     /// A project is open.
     pub open: bool,
@@ -104,14 +107,66 @@ pub struct ToolOptionsModel {
     pub pen: PenState,
     pub paint: CurrentPaint,
     pub mode: DrawMode,
+    pub stamp: StampBrush,
+    pub level_grid: LevelGrid,
+    pub compositions: Vec<(CompId, String)>,
+    pub used_tags: Vec<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ToolOptionsOutput {
     Points(PointsAction),
     Pen(PenAction),
     Paint(PaintChange),
     Mode(DrawMode),
+    Stamp(StampBrush),
+    LevelGrid(LevelGrid),
+}
+
+/// Compositions that can be stamped into `edited` without creating recursion,
+/// sorted alphabetically by name.
+pub fn paintable_compositions(project: &Project, edited: CompId) -> Vec<(CompId, String)> {
+    let mut comps: Vec<_> = project
+        .compositions
+        .iter()
+        .filter(|(id, _)| !backstage_edit::shows(project, **id, edited))
+        .map(|(&id, comp)| (id, comp.name.clone()))
+        .collect();
+    comps.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()).then(a.0.cmp(&b.0)));
+    comps
+}
+
+/// Picks a sensible default composition to stamp: the first paintable
+/// non-scene composition, else the first paintable composition, else `None`.
+pub fn default_stamp_comp(project: &Project, compositions: &[(CompId, String)]) -> Option<CompId> {
+    let is_scene = |id: CompId| project.director.states.values().any(|s| s.comp == id);
+    compositions.iter().find(|(id, _)| !is_scene(*id)).or_else(|| compositions.first()).map(|(id, _)| *id)
+}
+
+/// The brush to paint with in `edited`: `chosen`, or while its composition
+/// can't go there (it's the one being edited, say), one with a composition
+/// that can. `chosen` keeps its own for when it can again; it's only given one
+/// if it has none yet.
+pub fn usable_stamp(chosen: &mut StampBrush, project: &Project, edited: CompId) -> StampBrush {
+    let comps = paintable_compositions(project, edited);
+    if chosen.comp.is_none() {
+        chosen.comp = default_stamp_comp(project, &comps);
+    }
+    let usable = chosen.comp.filter(|id| comps.iter().any(|(c, _)| c == id));
+    StampBrush { comp: usable.or_else(|| default_stamp_comp(project, &comps)), ..chosen.clone() }
+}
+
+/// What the user has chosen once the bar, showing `shown`, asks for `asked`.
+/// A change to the tags or Erase leaves the composition chosen before, which
+/// `shown` may only be standing in for.
+pub fn chosen_stamp(asked: StampBrush, shown: &StampBrush, chosen: &StampBrush) -> StampBrush {
+    let comp = if asked.comp == shown.comp { chosen.comp } else { asked.comp };
+    StampBrush { comp, ..asked }
+}
+
+/// `tags` with `tag` added if absent, or removed if present.
+pub fn toggle_stamp_tag(tags: &[String], tag: &str) -> Vec<String> {
+    crate::properties::toggle_tag(tags, tag)
 }
 
 /// What a button does, with the tool it belongs to.
@@ -178,8 +233,8 @@ fn mode_text(mode: DrawMode) -> (&'static str, &'static str) {
 }
 
 impl ToolOptionsModel {
-    fn shows(&self) -> bool {
-        self.open && (self.points() || self.fills() || self.strokes())
+    pub fn visible(&self) -> bool {
+        self.open && (self.points() || self.fills() || self.strokes() || self.grid())
     }
 
     fn points(&self) -> bool {
@@ -192,6 +247,10 @@ impl ToolOptionsModel {
 
     fn bucket(&self) -> bool {
         self.tool == Tool::Bucket
+    }
+
+    fn grid(&self) -> bool {
+        self.tool == Tool::Grid
     }
 
     /// The tool draws something with a stroke: all that draw do.
@@ -247,6 +306,15 @@ impl ToolOptionsModel {
     }
 }
 
+const GRID_DIGITS: u32 = 1;
+
+#[derive(Default)]
+struct GridBarState {
+    stamp: StampBrush,
+    level_grid: LevelGrid,
+    comp_ids: Vec<CompId>,
+}
+
 pub struct ToolOptions {
     shown: ToolOptionsModel,
     buttons: Vec<(Action, gtk::Button)>,
@@ -255,9 +323,22 @@ pub struct ToolOptions {
     width: gtk::SpinButton,
     modes: gtk::Box,
     mode_buttons: Vec<(DrawMode, gtk::ToggleButton)>,
-    /// Set while the bar shows values it was told, so its widgets' signals
-    /// don't report them back.
-    showing: Rc<Cell<bool>>,
+    grid_brush_row: gtk::Box,
+    grid_settings_row: gtk::Box,
+    comp_names: gtk::StringList,
+    comp_drop: gtk::DropDown,
+    erase: gtk::ToggleButton,
+    tags_entry: ShownEntry,
+    chips_box: gtk::Box,
+    chip_buttons: RefCell<Vec<(String, gtk::ToggleButton)>>,
+    cell_w: gtk::SpinButton,
+    cell_h: gtk::SpinButton,
+    origin_x: gtk::SpinButton,
+    origin_y: gtk::SpinButton,
+    prefix_entry: ShownEntry,
+    group_entry: ShownEntry,
+    grid_state: Rc<RefCell<GridBarState>>,
+    report: Report,
 }
 
 /// Whether there's a fill (or stroke), and its colour.
@@ -298,6 +379,8 @@ impl PaintControls {
 #[derive(Clone)]
 struct Report {
     sender: ComponentSender<ToolOptions>,
+    /// Set while the bar shows values it was told, so its widgets' signals
+    /// don't report them back.
     showing: Rc<Cell<bool>>,
 }
 
@@ -324,10 +407,11 @@ impl SimpleComponent for ToolOptions {
             add_css_class: "backstage-view-bar",
             set_spacing: 2,
             #[watch]
-            set_visible: model.shown.shows(),
-            // The pen's own buttons leave no room beside them for the modes.
+            set_visible: model.shown.visible(),
+            // The pen's own buttons leave no room beside them for the modes;
+            // Grid Paint has two compact rows (brush and grid settings).
             #[watch]
-            set_orientation: if model.shown.pen() {
+            set_orientation: if model.shown.pen() || model.shown.grid() {
                 gtk::Orientation::Vertical
             } else {
                 gtk::Orientation::Horizontal
@@ -336,6 +420,8 @@ impl SimpleComponent for ToolOptions {
             #[name = "row"]
             gtk::Box {
                 set_spacing: 2,
+                #[watch]
+                set_visible: !model.shown.grid(),
 
                 gtk::Label {
                     set_width_chars: 13,
@@ -404,6 +490,143 @@ impl SimpleComponent for ToolOptions {
         for (_, button) in &mode_buttons[1..] {
             button.set_group(Some(&mode_buttons[0].1));
         }
+
+        let grid_state = Rc::new(RefCell::new(GridBarState::default()));
+        let grid_brush_row = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        let grid_brush_top = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        let comp_names = gtk::StringList::new(&[]);
+        let comp_drop = gtk::DropDown::new(Some(comp_names.clone()), None::<gtk::Expression>);
+        comp_drop.set_tooltip_text(Some("Composition to stamp"));
+        on_press(&comp_drop, commit_typing);
+        {
+            let (r, state) = (report.clone(), grid_state.clone());
+            comp_drop.connect_selected_notify(move |d| {
+                if r.showing.get() || d.selected() == gtk::INVALID_LIST_POSITION {
+                    return;
+                }
+                let mut s = state.borrow_mut();
+                if let Some(&id) = s.comp_ids.get(d.selected() as usize)
+                    && s.stamp.comp != Some(id)
+                {
+                    s.stamp.comp = Some(id);
+                    let stamp = s.stamp.clone();
+                    drop(s);
+                    r.output(ToolOptionsOutput::Stamp(stamp));
+                }
+            });
+        }
+        let erase = gtk::ToggleButton::with_label("Erase");
+        erase.set_focus_on_click(false);
+        erase.set_tooltip_text(Some("Erase cells instead of stamping (or hold Alt while dragging)"));
+        on_press(&erase, commit_typing);
+        {
+            let (r, state) = (report.clone(), grid_state.clone());
+            erase.connect_toggled(move |b| {
+                if r.showing.get() {
+                    return;
+                }
+                let mut s = state.borrow_mut();
+                if s.stamp.erase != b.is_active() {
+                    s.stamp.erase = b.is_active();
+                    let stamp = s.stamp.clone();
+                    drop(s);
+                    r.output(ToolOptionsOutput::Stamp(stamp));
+                }
+            });
+        }
+        let tags_label = compact_label("Tags");
+        let tags_entry = gtk::Entry::new();
+        tags_entry.set_width_chars(14);
+        tags_entry.set_placeholder_text(Some("tags"));
+        tags_entry.set_tooltip_text(Some("Comma-separated tags for stamped instances"));
+        {
+            let (r, state, e) = (report.clone(), grid_state.clone(), tags_entry.clone());
+            commit_on_leave(&tags_entry, move || commit_tags_entry(&e, &state, &r));
+        }
+        let chips_box = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        chips_box.set_visible(false);
+        grid_brush_top.append(&comp_drop);
+        grid_brush_top.append(&erase);
+        grid_brush_top.append(&tags_label);
+        grid_brush_top.append(&tags_entry);
+        grid_brush_row.append(&grid_brush_top);
+        grid_brush_row.append(&chips_box);
+
+        let grid_settings_row = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        let grid_dims_row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        let grid_names_row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        let grid_spin = |min: f64, max: f64, tip: &str| {
+            let s = spin(min, max, 1.0, GRID_DIGITS);
+            s.set_hexpand(false);
+            s.set_width_chars(4);
+            s.set_tooltip_text(Some(tip));
+            s
+        };
+        let cell_w = grid_spin(1.0, 4096.0, "Grid cell width");
+        let cell_h = grid_spin(1.0, 4096.0, "Grid cell height");
+        let origin_x = grid_spin(-100_000.0, 100_000.0, "Grid origin X");
+        let origin_y = grid_spin(-100_000.0, 100_000.0, "Grid origin Y");
+        let wire_grid_spin =
+            |w: &gtk::SpinButton, get: fn(&LevelGrid) -> f32, set: fn(&mut LevelGrid, f32)| {
+                let (r, state) = (report.clone(), grid_state.clone());
+                w.connect_value_changed(move |b| {
+                    if r.showing.get() {
+                        return;
+                    }
+                    let mut s = state.borrow_mut();
+                    let val = b.value();
+                    if moved(get(&s.level_grid), val, GRID_DIGITS) {
+                        set(&mut s.level_grid, val as f32);
+                        let grid = s.level_grid.clone();
+                        drop(s);
+                        r.output(ToolOptionsOutput::LevelGrid(grid));
+                    }
+                });
+            };
+        wire_grid_spin(&cell_w, |g| g.cell_w, |g, v| g.cell_w = v.max(1.0));
+        wire_grid_spin(&cell_h, |g| g.cell_h, |g, v| g.cell_h = v.max(1.0));
+        wire_grid_spin(&origin_x, |g| g.origin_x, |g, v| g.origin_x = v);
+        wire_grid_spin(&origin_y, |g| g.origin_y, |g, v| g.origin_y = v);
+
+        let prefix_entry = gtk::Entry::new();
+        prefix_entry.set_width_chars(8);
+        prefix_entry.set_placeholder_text(Some("comp name"));
+        prefix_entry
+            .set_tooltip_text(Some("Name prefix for stamped instances (blank uses composition name)"));
+        {
+            let (r, state, e) = (report.clone(), grid_state.clone(), prefix_entry.clone());
+            commit_on_leave(&prefix_entry, move || {
+                commit_grid_text(&e, &state, &r, |g| &g.prefix, |g, v| g.prefix = v);
+            });
+        }
+        let group_entry = gtk::Entry::new();
+        group_entry.set_width_chars(8);
+        group_entry.set_placeholder_text(Some("root"));
+        group_entry.set_tooltip_text(Some("Target group name (blank places directly in root)"));
+        {
+            let (r, state, e) = (report.clone(), grid_state.clone(), group_entry.clone());
+            commit_on_leave(&group_entry, move || {
+                commit_grid_text(&e, &state, &r, |g| &g.group, |g, v| g.group = v);
+            });
+        }
+        for (lbl, widget) in [
+            ("W", cell_w.upcast_ref::<gtk::Widget>()),
+            ("H", cell_h.upcast_ref()),
+            ("X", origin_x.upcast_ref()),
+            ("Y", origin_y.upcast_ref()),
+        ] {
+            grid_dims_row.append(&compact_label(lbl));
+            grid_dims_row.append(widget);
+        }
+        for (lbl, widget) in
+            [("Prefix", prefix_entry.upcast_ref::<gtk::Widget>()), ("Group", group_entry.upcast_ref())]
+        {
+            grid_names_row.append(&compact_label(lbl));
+            grid_names_row.append(widget);
+        }
+        grid_settings_row.append(&grid_dims_row);
+        grid_settings_row.append(&grid_names_row);
+
         let model = ToolOptions {
             modes,
             mode_buttons: mode_buttons.to_vec(),
@@ -412,7 +635,22 @@ impl SimpleComponent for ToolOptions {
             fill: PaintControls::new("Fill", &report, PaintChange::Fills, PaintChange::Fill),
             stroke: PaintControls::new("Stroke", &report, PaintChange::Strokes, PaintChange::Stroke),
             width,
-            showing,
+            grid_brush_row,
+            grid_settings_row,
+            comp_names,
+            comp_drop,
+            erase,
+            tags_entry: tags_entry.into(),
+            chips_box,
+            chip_buttons: RefCell::default(),
+            cell_w,
+            cell_h,
+            origin_x,
+            origin_y,
+            prefix_entry: prefix_entry.into(),
+            group_entry: group_entry.into(),
+            grid_state,
+            report,
         };
         model.fill.color.set_tooltip_text(Some("The fill new shapes get, and the Bucket paints"));
         let widgets = view_output!();
@@ -423,21 +661,86 @@ impl SimpleComponent for ToolOptions {
         }
         widgets.row.append(&model.width);
         root.append(&model.modes);
+        root.append(&model.grid_brush_row);
+        root.append(&model.grid_settings_row);
         root.add_controller(escape_leaves_fields());
-        model.show();
+        model.show(&sender);
         ComponentParts { model, widgets }
     }
 
-    fn update(&mut self, shown: ToolOptionsModel, _: ComponentSender<Self>) {
+    fn update(&mut self, shown: ToolOptionsModel, sender: ComponentSender<Self>) {
+        if self.shown.open && self.shown.grid() && shown.open && !shown.grid() {
+            self.commit_grid_entries();
+        }
         self.shown = shown;
-        self.show();
+        self.show(&sender);
     }
 }
 
+fn commit_tags_entry(entry: &gtk::Entry, state: &RefCell<GridBarState>, report: &Report) {
+    if report.showing.get() {
+        return;
+    }
+    let normalized = normalize_tags(&entry.text());
+    let mut s = state.borrow_mut();
+    if s.stamp.tags != normalized {
+        s.stamp.tags = normalized;
+        let stamp = s.stamp.clone();
+        drop(s);
+        report.output(ToolOptionsOutput::Stamp(stamp));
+    } else {
+        let formatted = normalized.join(", ");
+        if entry.text() != formatted {
+            entry.set_text(&formatted);
+        }
+    }
+}
+
+fn commit_grid_text(
+    entry: &gtk::Entry,
+    state: &RefCell<GridBarState>,
+    report: &Report,
+    get: fn(&LevelGrid) -> &str,
+    set: fn(&mut LevelGrid, String),
+) {
+    if report.showing.get() {
+        return;
+    }
+    let value = entry.text().trim().to_owned();
+    let mut s = state.borrow_mut();
+    if get(&s.level_grid) != value {
+        set(&mut s.level_grid, value);
+        let grid = s.level_grid.clone();
+        drop(s);
+        report.output(ToolOptionsOutput::LevelGrid(grid));
+    } else if entry.text() != value {
+        entry.set_text(&value);
+    }
+}
+
+fn compact_label(text: &str) -> gtk::Label {
+    let label = gtk::Label::new(Some(text));
+    label.add_css_class("dim-label");
+    label.set_margin_start(2);
+    label
+}
+
 impl ToolOptions {
-    fn show(&self) {
+    fn commit_grid_entries(&self) {
+        commit_tags_entry(&self.tags_entry, &self.grid_state, &self.report);
+        commit_grid_text(
+            &self.prefix_entry,
+            &self.grid_state,
+            &self.report,
+            |g| &g.prefix,
+            |g, v| g.prefix = v,
+        );
+        commit_grid_text(&self.group_entry, &self.grid_state, &self.report, |g| &g.group, |g, v| g.group = v);
+    }
+
+    fn show(&self, sender: &ComponentSender<Self>) {
         let ToolOptionsModel { paint, .. } = self.shown;
-        self.showing.set(true);
+        self.report.showing.set(true);
         for (action, button) in &self.buttons {
             button.set_visible(self.shown.has(*action));
             button.set_sensitive(self.shown.enabled(*action));
@@ -463,7 +766,90 @@ impl ToolOptions {
                 button.set_active(true);
             }
         }
-        self.showing.set(false);
+
+        let grid = self.shown.grid();
+        self.grid_brush_row.set_visible(grid);
+        self.grid_settings_row.set_visible(grid);
+        {
+            let mut state = self.grid_state.borrow_mut();
+            state.stamp = self.shown.stamp.clone();
+            state.level_grid = self.shown.level_grid.clone();
+            state.comp_ids = self.shown.compositions.iter().map(|(id, _)| *id).collect();
+        }
+        if grid {
+            let names: Vec<String> = self.shown.compositions.iter().map(|(_, n)| n.clone()).collect();
+            show_choices(&self.comp_names, &names);
+            let selected = self
+                .shown
+                .stamp
+                .comp
+                .and_then(|id| self.shown.compositions.iter().position(|(c, _)| *c == id));
+            self.comp_drop.set_selected(selected.map_or(gtk::INVALID_LIST_POSITION, |i| i as u32));
+            self.comp_drop.set_sensitive(!self.shown.compositions.is_empty());
+            if self.erase.is_active() != self.shown.stamp.erase {
+                self.erase.set_active(self.shown.stamp.erase);
+            }
+            let tags_text = self.shown.stamp.tags.join(", ");
+            self.tags_entry.show("stamp", &tags_text);
+            self.sync_chips(sender);
+
+            let g = &self.shown.level_grid;
+            for (spin, value) in [
+                (&self.cell_w, g.cell_w),
+                (&self.cell_h, g.cell_h),
+                (&self.origin_x, g.origin_x),
+                (&self.origin_y, g.origin_y),
+            ] {
+                if moved(spin.value(), value as f64, GRID_DIGITS) {
+                    show_number(spin, value as f64);
+                }
+            }
+            self.prefix_entry.show("grid", &g.prefix);
+            self.group_entry.show("grid", &g.group);
+        }
+        self.report.showing.set(false);
+    }
+
+    fn sync_chips(&self, sender: &ComponentSender<Self>) {
+        let used = &self.shown.used_tags;
+        self.chips_box.set_visible(!used.is_empty());
+        let mut buttons = self.chip_buttons.borrow_mut();
+        let same = buttons.len() == used.len() && buttons.iter().zip(used).all(|((a, _), b)| a == b);
+        if !same {
+            while let Some(child) = self.chips_box.first_child() {
+                self.chips_box.remove(&child);
+            }
+            buttons.clear();
+            for tag in used {
+                let chip = gtk::ToggleButton::with_label(tag);
+                chip.set_focus_on_click(false);
+                chip.add_css_class("backstage-tag-chip");
+                on_press(&chip, commit_typing);
+                let (s, showing, state, t) =
+                    (sender.clone(), self.report.showing.clone(), self.grid_state.clone(), tag.clone());
+                chip.connect_toggled(move |_| {
+                    if showing.get() {
+                        return;
+                    }
+                    let mut st = state.borrow_mut();
+                    let next = toggle_stamp_tag(&st.stamp.tags, &t);
+                    if next != st.stamp.tags {
+                        st.stamp.tags = next;
+                        let stamp = st.stamp.clone();
+                        drop(st);
+                        let _ = s.output(ToolOptionsOutput::Stamp(stamp));
+                    }
+                });
+                self.chips_box.append(&chip);
+                buttons.push((tag.clone(), chip));
+            }
+        }
+        for (tag, chip) in buttons.iter() {
+            let active = self.shown.stamp.tags.iter().any(|t| t == tag);
+            if chip.is_active() != active {
+                chip.set_active(active);
+            }
+        }
     }
 }
 
@@ -530,11 +916,11 @@ mod tests {
     #[test]
     fn the_points_bar_says_whats_next() {
         let mut m = ToolOptionsModel::default();
-        assert!(!m.shows());
+        assert!(!m.visible());
         m.tool = Tool::Points;
-        assert!(!m.shows(), "no project");
+        assert!(!m.visible(), "no project");
         m.open = true;
-        assert!(m.shows());
+        assert!(m.visible());
         assert_eq!(m.label(), "Click a shape");
         m.points.shape = true;
         assert_eq!(m.label(), "Click a point");
@@ -566,7 +952,7 @@ mod tests {
     fn drawing_tools_show_the_paint_they_use() {
         let shown = |tool| {
             let m = ToolOptionsModel { open: true, tool, ..Default::default() };
-            (m.shows(), m.points(), m.fills(), m.strokes())
+            (m.visible(), m.points(), m.fills(), m.strokes())
         };
         assert_eq!(shown(Tool::Select), (false, false, false, false));
         assert_eq!(shown(Tool::Light), (false, false, false, false));
@@ -601,5 +987,94 @@ mod tests {
         assert_eq!(paint.set(PaintChange::Fills(false)), sent(false, 1.0));
         assert_eq!(paint.set(PaintChange::Width(4.5)), sent(false, 4.5));
         assert_eq!(paint.set(PaintChange::Fills(true)), sent(true, 4.5), "the colour was kept");
+    }
+
+    #[test]
+    fn grid_tool_visibility_follows_open_and_tool() {
+        let closed = ToolOptionsModel { open: false, tool: Tool::Grid, ..Default::default() };
+        assert!(!closed.visible());
+
+        let open = ToolOptionsModel { open: true, tool: Tool::Grid, ..Default::default() };
+        assert!(open.visible());
+        assert!(open.grid());
+        assert!(!open.points());
+        assert!(!open.fills());
+        assert!(!open.strokes());
+        assert!(!open.modes());
+    }
+
+    #[test]
+    fn paintable_compositions_exclude_self_and_ancestors_and_pick_default() {
+        use backstage_core::sample::{self, ids::*};
+
+        let project = sample::bounce();
+        // Stage contains Ball (which contains Blinker).
+        let for_stage = paintable_compositions(&project, STAGE);
+        assert_eq!(for_stage, vec![(BALL, "Ball".into()), (BLINKER, "Blinker".into())]);
+        assert_eq!(default_stamp_comp(&project, &for_stage), Some(BALL));
+
+        // Ball cannot paint Stage (Stage contains Ball) or Ball itself, only Blinker.
+        let for_ball = paintable_compositions(&project, BALL);
+        assert_eq!(for_ball, vec![(BLINKER, "Blinker".into())]);
+        assert_eq!(default_stamp_comp(&project, &for_ball), Some(BLINKER));
+
+        // Blinker cannot paint Stage (Stage contains Blinker) or Blinker itself, only Ball.
+        assert_eq!(paintable_compositions(&project, BLINKER), vec![(BALL, "Ball".into())]);
+
+        // Nothing else can go in Blinker once Ball is gone.
+        let mut isolated = project.clone();
+        isolated.compositions.remove(&BALL);
+        assert!(paintable_compositions(&isolated, BLINKER).is_empty());
+        assert_eq!(usable_stamp(&mut StampBrush::default(), &isolated, BLINKER).comp, None);
+    }
+
+    #[test]
+    fn a_brush_that_cant_be_used_here_comes_back_where_it_can() {
+        use backstage_core::sample::{self, ids::*};
+
+        let project = sample::bounce();
+        let mut chosen = StampBrush::default();
+        let shown = usable_stamp(&mut chosen, &project, STAGE);
+        assert_eq!((shown.comp, chosen.comp), (Some(BALL), Some(BALL)), "the first is a choice");
+
+        // Inside the ball, another stands in, also when the tags change.
+        let shown = usable_stamp(&mut chosen, &project, BALL);
+        assert_eq!((shown.comp, chosen.comp), (Some(BLINKER), Some(BALL)));
+        let asked = StampBrush { tags: vec!["solid".into()], ..shown.clone() };
+        chosen = chosen_stamp(asked, &shown, &chosen);
+        assert_eq!(usable_stamp(&mut chosen, &project, BALL).comp, Some(BLINKER));
+        let back = usable_stamp(&mut chosen, &project, STAGE);
+        assert_eq!((back.comp, &back.tags[..]), (Some(BALL), &["solid".to_owned()][..]));
+
+        // Picking another is a new choice.
+        let asked = StampBrush { comp: Some(BLINKER), ..back.clone() };
+        assert_eq!(chosen_stamp(asked, &back, &chosen).comp, Some(BLINKER));
+    }
+
+    #[test]
+    fn default_stamp_comp_prefers_non_scene_composition() {
+        use backstage_core::sample::{self, ids::*};
+
+        let mut project = sample::scenes();
+        // Title is a scene composition; Ball and Blinker are not. Rename them so Title sorts first.
+        project.compositions.get_mut(&BALL).unwrap().name = "Zebra".into();
+        project.compositions.get_mut(&BLINKER).unwrap().name = "Zebra 2".into();
+        let comps = paintable_compositions(&project, STAGE);
+        assert!(comps.iter().any(|(id, _)| *id == TITLE));
+        assert!(comps.iter().any(|(id, _)| *id == BALL));
+        assert_eq!(comps[0].0, TITLE, "scene sorts first alphabetically");
+        assert_eq!(default_stamp_comp(&project, &comps), Some(BALL), "prefers non-scene");
+
+        // When only scene compositions are paintable, falls back to the first paintable one.
+        let only_scene: Vec<_> = comps.into_iter().filter(|(id, _)| *id == TITLE).collect();
+        assert_eq!(default_stamp_comp(&project, &only_scene), Some(TITLE));
+    }
+
+    #[test]
+    fn tag_chip_toggling_adds_and_removes_preserving_order() {
+        let tags = vec!["solid".into(), "floor".into()];
+        assert_eq!(toggle_stamp_tag(&tags, "hazard"), ["solid", "floor", "hazard"]);
+        assert_eq!(toggle_stamp_tag(&tags, "solid"), ["floor"]);
+        assert_eq!(toggle_stamp_tag(&tags, "  "), ["solid", "floor"]);
     }
 }
