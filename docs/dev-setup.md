@@ -32,6 +32,9 @@ containers or `rpm-ostree` layering.
   To build static web bundles with `scripts/build-web.sh`, also install
   `wasm-bindgen-cli` matching the `wasm-bindgen` version in `Cargo.lock`
   (e.g. `cargo install --locked wasm-bindgen-cli@0.2.128`).
+  `scripts/web-smoke.mjs` opens one in headless Chrome; it needs Node 22 and
+  Chrome or Chromium (`CHROME` names the program, for example a script that
+  runs Flatpak's).
 - A Vulkan 1.3 driver (Linux; Mesa RADV works) or Metal (macOS); wgpu picks
   the GPU itself. On Windows we ask for Direct3D 12, and for Vulkan only where
   Direct3D has no GPU ([platforms](platforms.md#what-this-lets-us-assume)).
@@ -48,6 +51,9 @@ the Fedora release, `gvsbuild` version, `wasm-bindgen` CLI version, and the
   and derives its `rust-cache` key from `FROM fedora:<N>`).
 - **Local dev setup:** `docs/dev-setup.md` (Homebrew formulas on Linux/macOS,
   `gvsbuild` version on Windows, `wasm-bindgen-cli` version) and `AGENTS.md`.
+- **Web CI:** `.github/workflows/web.yml` takes `wasm-bindgen`'s version from
+  `Cargo.lock`, and has the checksum of that version's prebuilt CLI
+  (`WASM_BINDGEN_SHA256`).
 - **macOS & Windows CI / bundling:** `.github/workflows/macos.yml`,
   `.github/workflows/macos-app.yml`, `.github/workflows/windows.yml`
   (`gvsbuild==...` and `GTK_CACHE_KEY`), `scripts/bundle-macos.sh`, and

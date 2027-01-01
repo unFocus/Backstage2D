@@ -1,0 +1,104 @@
+name: Web
+
+# Builds the web bundles and opens them in a browser. Linux CI lints the same
+# crates for wasm32 and runs the replays there in Node, but links no bundle.
+# The bundles are the same whatever builds them, so one system is enough. It
+# needs no GTK, ALSA, or lavapipe, so it runs outside ci.yml's container.
+# Runs on the same changes as the other workflows.
+on:
+  pull_request:
+    paths:
+      - "**"
+      - "!docs/**"
+      - "!**/*.md"
+  push:
+    branches: [main]
+    paths:
+      - "**"
+      - "!docs/**"
+      - "!**/*.md"
+  workflow_dispatch:
+
+concurrency:
+  group: web-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # The prebuilt `wasm-bindgen` CLI of the version in Cargo.lock: a new version
+  # needs its checksum here, or "Install wasm-bindgen" fails.
+  WASM_BINDGEN_SHA256: b51f0208fdff83515a787bd8ab9ac5865ed84dabb66d0c709957bb59793c645f
+
+jobs:
+  bundles:
+    name: "Web: bundles"
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Ensure the wasm32 target
+        run: rustup target add wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # As in ci.yml: pull requests restore main's.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install wasm-bindgen
+        run: |
+          version="$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/"/, "", $3); print $3; exit }' Cargo.lock)"
+          name="wasm-bindgen-$version-x86_64-unknown-linux-musl"
+          cd "$RUNNER_TEMP"
+          curl -sSfL --retry 3 -o wasm-bindgen.tar.gz \
+            "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$version/$name.tar.gz"
+          if ! echo "$WASM_BINDGEN_SHA256  wasm-bindgen.tar.gz" | sha256sum -c; then
+            echo "::error::wasm-bindgen $version isn't the download WASM_BINDGEN_SHA256 in web.yml is for."
+            exit 1
+          fi
+          tar xzf wasm-bindgen.tar.gz
+          echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
+
+      - name: Build the bundles
+        run: |
+          scripts/build-web.sh player --movie samples/bounce.bs2m
+          scripts/build-web.sh game brick_breaker
+
+      - name: Check what's in them
+        run: |
+          cd target/web
+          for file in player/{index.html,backstage_player.js,backstage_player_bg.wasm,runtime.txt,movie.bs2m} \
+            brick_breaker/{index.html,game.js,game_bg.wasm}; do
+            if [ ! -s "$file" ]; then
+              echo "::error::target/web/$file is missing or empty."
+              exit 1
+            fi
+          done
+
+      # Only reports until it has proved steady (docs/roadmap.md, 0.1.0's loose
+      # ends): a failure is a warning, and the job passes.
+      - name: Open them in Chrome
+        id: smoke
+        continue-on-error: true
+        timeout-minutes: 12
+        run: |
+          google-chrome --version
+          failed=0
+          node scripts/web-smoke.mjs target/web/player --moves || failed=1
+          node scripts/web-smoke.mjs target/web/brick_breaker || failed=1
+          exit "$failed"
+
+      - name: Warn that one didn't work in Chrome
+        if: steps.smoke.outcome == 'failure'
+        run: echo "::warning::A web bundle didn't start or draw in Chrome. See \"Open them in Chrome\" and the web-smoke screenshots."
+
+      - name: Upload the screenshots
+        if: steps.smoke.outcome == 'failure'
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-smoke
+          path: target/web-smoke/
+          if-no-files-found: ignore

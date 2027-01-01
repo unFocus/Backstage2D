@@ -868,6 +868,10 @@ planned the day before is dropped, and the Mac build comes with 0.1.0).
   samples pages.
 
 #### Loose ends
+- **A web bundle that fails in Chrome only warns in CI** (noted 2027-01-01,
+  `continue-on-error` in `.github/workflows/web.yml`), until software WebGPU
+  has proved steady on GitHub's runners. Done: after about 20 passes in a row
+  on `main`, the step fails the job.
 - **A quick second edit to a scene's transitions can miss** (noted
   2026-12-30, from the review of #119; `place` in `scenes.rs` in
   `backstage_tools`): transitions have no IDs, so an edit made before the

@@ -40,7 +40,7 @@ same way. Editor-only data stays behind.
 | PB-20 | `backstage_player` plays a movie or a project folder; its window is titled from the movie's title, else the file name. | Built | Player tests; player smoke |
 | PB-21 | A **game binary** is the player with a game's code and project built in (`run_project`), shipping neither the editor nor the subset lint. | Built | `dependency_boundaries.rs`; game smoke |
 | PB-25 | A **project's own game** (`run_folder`) plays the movie named on its command line, else `game.bs2m` beside the program, else the project's folder. Beside the program, its window is titled from the movie's title, else the program's name. With none of them, it says that `game.bs2m` is missing. An error that ends a game with no console (published, on Windows) is shown in a message box. | Built (2026-12-28) | `a_game_plays_the_movie_beside_it_or_else_its_project`; `games/starter/tests/smoke.rs` |
-| PB-22 | The **web**: the generic player plays any movie, and a game crate builds into its own static bundle (`scripts/build-web.sh`), WebGPU only. | Built | CI's wasm32 clippy; by hand in a browser |
+| PB-22 | The **web**: the generic player plays any movie, and a game crate builds into its own static bundle (`scripts/build-web.sh`), WebGPU only. | Built | CI's wasm32 clippy; CI's Web workflow builds the player and the brick breaker and opens both in Chrome (`web-smoke.mjs`, which only warns for now); Firefox and Safari by hand |
 | PB-23 | A **projector**: the player with a game appended, as one executable. | Planned (Later) | — |
 | PB-24 | Video export. | Planned (Later) | — |
 

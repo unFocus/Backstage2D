@@ -17,6 +17,7 @@ cargo run -p backstage_player -- samples/lit.bs2d          # lighting: glowing b
 cargo run -p backstage_player -- samples/remade.bs2d       # the game's paddle and stone brick, remade in the editor
 scripts/build-web.sh player [out-dir] [--movie samples/bounce.bs2m]  # generic .bs2m WebGPU web player bundle
 scripts/build-web.sh game brick_breaker [out-dir]                    # static WebGPU web bundle for a Rust game crate
+node scripts/web-smoke.mjs target/web/player --moves                 # open a bundle in headless Chrome, and check that it draws (CHROME names the browser)
 powershell -ExecutionPolicy Bypass -File scripts/bundle-windows.ps1  # Windows x64 editor + stage + player bundle (target/windows/editor)
 scripts/bundle-macos.sh                            # Backstage2D.app and its zip, for Apple Silicon (in target/macos; needs brew's adwaita-icon-theme and librsvg too)
 (cd samples/brick_breaker.bs2d && cargo run)              # the brick breaker as a project with code (its own workspace; also Play in the editor)
