@@ -27,8 +27,9 @@ pub struct TreeRow {
     pub enters: Option<CompId>,
 }
 
-/// The rows to show: depth first in child order below the root node,
-/// descending only into expanded nodes. IDs in `expanded` that aren't in
+/// The rows to show: depth first below the root node, the last child first,
+/// so what's in front is at the top. Only expanded nodes are descended into.
+/// IDs in `expanded` that aren't in
 /// the composition are ignored. An expanded node's properties that `anim`
 /// keys come first, a row each.
 pub fn visible_rows(
@@ -42,10 +43,8 @@ pub fn visible_rows(
     }
     let effective = editor::effective(comp);
     let mut rows = Vec::new();
-    let mut stack: Vec<(NodeId, usize)> = comp
-        .root_node()
-        .map(|root| root.children.iter().rev().map(|&c| (c, 0)).collect())
-        .unwrap_or_default();
+    let mut stack: Vec<(NodeId, usize)> =
+        comp.root_node().map(|root| root.children.iter().map(|&c| (c, 0)).collect()).unwrap_or_default();
     while let Some((id, depth)) = stack.pop() {
         let Some(node) = comp.nodes.get(&id) else { continue };
         let has_children = !node.children.is_empty();
@@ -80,7 +79,7 @@ pub fn visible_rows(
         rows.push(row);
         rows.extend(properties);
         if open {
-            stack.extend(node.children.iter().rev().map(|&c| (c, depth + 1)));
+            stack.extend(node.children.iter().map(|&c| (c, depth + 1)));
         }
     }
     rows
@@ -142,15 +141,15 @@ pub(crate) mod tests {
         assert_eq!(
             summary(&rows),
             [
-                (GROUND, 0, false, false),
-                (EYES, 0, false, false),
+                (SYNCED_BALL, 0, false, false),
                 (FREE_BALL, 0, false, false),
-                (SYNCED_BALL, 0, false, false)
+                (EYES, 0, false, false),
+                (GROUND, 0, false, false)
             ],
             "instances have content, but no children of their own"
         );
-        assert_eq!(rows[0].name, "ground");
-        assert_eq!(rows[0].enters, None);
+        assert_eq!(rows[3].name, "ground");
+        assert_eq!(rows[3].enters, None);
         assert_eq!(rows.iter().find(|r| r.node == FREE_BALL).unwrap().enters, Some(BALL));
         assert!(expandable(comp).is_empty());
     }
@@ -165,17 +164,17 @@ pub(crate) mod tests {
         assert_eq!(
             summary(&open),
             [
-                (GROUP, 0, true, true),
-                (GROUND, 1, false, false),
-                (EYES, 1, false, false),
+                (SYNCED_BALL, 0, false, false),
                 (FREE_BALL, 0, false, false),
-                (SYNCED_BALL, 0, false, false)
+                (GROUP, 0, true, true),
+                (EYES, 1, false, false),
+                (GROUND, 1, false, false)
             ]
         );
         let closed = visible_rows(comp, None, &BTreeSet::new());
         assert_eq!(
             summary(&closed),
-            [(GROUP, 0, true, false), (FREE_BALL, 0, false, false), (SYNCED_BALL, 0, false, false)]
+            [(SYNCED_BALL, 0, false, false), (FREE_BALL, 0, false, false), (GROUP, 0, true, false)]
         );
         let stale = BTreeSet::from([GROUP, NodeId::from_raw(1), GROUND]);
         assert_eq!(visible_rows(comp, None, &stale), open, "unknown or childless IDs change nothing");
@@ -198,20 +197,20 @@ pub(crate) mod tests {
         assert_eq!(
             rows(&[GROUP, SYNCED_BALL, FREE_BALL]),
             [
+                (SYNCED_BALL, None, 0, true),
+                (SYNCED_BALL, Some(Property::X), 1, false),
+                (FREE_BALL, None, 0, false),
                 (GROUP, None, 0, true),
                 (GROUP, Some(Property::Y), 1, false),
                 (GROUP, Some(Property::Opacity), 1, false),
-                (GROUND, None, 1, false),
                 (EYES, None, 1, false),
-                (FREE_BALL, None, 0, false),
-                (SYNCED_BALL, None, 0, true),
-                (SYNCED_BALL, Some(Property::X), 1, false),
+                (GROUND, None, 1, false),
             ],
             "a group's come before its children"
         );
         assert_eq!(
             rows(&[]),
-            [(GROUP, None, 0, true), (FREE_BALL, None, 0, false), (SYNCED_BALL, None, 0, true)],
+            [(SYNCED_BALL, None, 0, true), (FREE_BALL, None, 0, false), (GROUP, None, 0, true)],
             "folded, they can still be opened"
         );
         assert!(!expandable(comp).contains(&SYNCED_BALL), "only what has children starts open");
