@@ -452,25 +452,33 @@ impl Sharing {
     }
 
     /// Allocates a private Mach receive port and hands the stage a child-only
-    /// send right at spawn time, if there's an `offer`. Without a channel,
-    /// frames are copied.
+    /// send right at spawn time, if there's an `offer`. If that fails for any
+    /// reason, the stage is started without one, and frames are copied.
     #[cfg(target_os = "macos")]
     fn spawn(offer: &Offer, command: &mut Command) -> io::Result<(Self, StageChild)> {
+        Self::spawn_with(offer, command, |channel, command| channel.spawn_child(command, true))
+    }
+
+    /// `spawn`, with what starts a stage that has a send right.
+    #[cfg(target_os = "macos")]
+    fn spawn_with(
+        offer: &Offer,
+        command: &mut Command,
+        spawn_child: impl FnOnce(
+            &backstage_protocol::mach_ports::Receiver,
+            &Command,
+        ) -> io::Result<backstage_protocol::mach_ports::Child>,
+    ) -> io::Result<(Self, StageChild)> {
         if offer.lock().unwrap().is_some() {
-            match backstage_protocol::mach_ports::channel() {
-                Ok(channel) => match channel.spawn_child(command, true) {
-                    Ok(child) => {
-                        return Ok((
-                            Self { offer: offer.clone(), channel: Some(channel) },
-                            StageChild::Mach(child),
-                        ));
-                    }
-                    Err(backstage_protocol::mach_ports::SpawnError::Mach(e)) => {
-                        eprintln!("copying frames: no Mach port for shared textures: {e}");
-                    }
-                    Err(backstage_protocol::mach_ports::SpawnError::Spawn(e)) => return Err(e),
-                },
-                Err(e) => eprintln!("copying frames: no Mach port for shared textures: {e}"),
+            let shared = backstage_protocol::mach_ports::channel()
+                .and_then(|channel| spawn_child(&channel, command).map(|child| (channel, child)));
+            match shared {
+                Ok((channel, child)) => {
+                    let sharing = Self { offer: offer.clone(), channel: Some(channel) };
+                    return Ok((sharing, StageChild::Mach(child)));
+                }
+                // If the stage can't run at all, starting it below says so.
+                Err(e) => eprintln!("copying frames: no stage with a Mach port for shared textures: {e}"),
             }
         }
         let child = command.spawn()?;
@@ -681,5 +689,33 @@ fn remove_ring_files(stage_pid: u32) {
         if name.starts_with(&prefix) || name == lock {
             let _ = std::fs::remove_file(entry.path());
         }
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    fn offer() -> Offer {
+        Arc::new(Mutex::new(Some(ToStage::ShareIoSurface)))
+    }
+
+    /// macOS refusing the Mach port costs the shared textures, not the stage.
+    #[test]
+    fn a_refused_mach_port_still_starts_the_stage() {
+        let refuse = |_: &_, _: &Command| Err(io::Error::from(io::ErrorKind::PermissionDenied));
+        let mut command = Command::new("/usr/bin/true");
+        let (sharing, mut child) = Sharing::spawn_with(&offer(), &mut command, refuse).unwrap();
+        assert!(child.wait().unwrap().success());
+        assert!(matches!(child, StageChild::Std(_)));
+        assert!(sharing.channel.is_none());
+        assert!(sharing.offer.lock().unwrap().is_none(), "the stage would be asked to share");
+    }
+
+    #[test]
+    fn a_missing_stage_is_still_an_error() {
+        let mut command = Command::new("/nonexistent/backstage_stage");
+        let error = Sharing::spawn(&offer(), &mut command).err().expect("nothing to start");
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
     }
 }

@@ -400,16 +400,6 @@ pub fn channel() -> io::Result<Receiver> {
     Ok(receiver)
 }
 
-/// Why [`Receiver::spawn_child`] failed.
-#[derive(Debug)]
-pub enum SpawnError {
-    /// Failed to set up the Mach rendezvous before spawning; the caller may
-    /// fall back to `command.spawn()`.
-    Mach(io::Error),
-    /// Spawning the executable itself failed.
-    Spawn(io::Error),
-}
-
 struct SpawnAttr(PosixSpawnAttr);
 
 impl SpawnAttr {
@@ -482,19 +472,26 @@ impl Receiver {
     /// Never mutates the parent process's task ports, so concurrent spawns in
     /// other threads never inherit the send right. If `pipe_stderr` is true,
     /// the child's stderr is piped and available via [`Child::take_stderr`].
-    pub fn spawn_child(&self, command: &Command, pipe_stderr: bool) -> Result<Child, SpawnError> {
+    ///
+    /// Of `command`, only the program, the arguments, and variables set or
+    /// removed one by one are used. Everything else is ignored: its standard
+    /// streams, working directory, `env_clear`, and so on.
+    ///
+    /// An error doesn't say whether the system refused the Mach port or can't
+    /// run the program at all: `command.spawn()` tells them apart.
+    pub fn spawn_child(&self, command: &Command, pipe_stderr: bool) -> io::Result<Child> {
         let task = self_task();
         // SAFETY: `self.0` is our live receive right; inserting `MAKE_SEND`
         // creates one send-right user reference to it.
         let kr = unsafe { mach_port_insert_right(task, self.0, self.0, MACH_MSG_TYPE_MAKE_SEND) };
         if kr != KERN_SUCCESS {
-            return Err(SpawnError::Mach(mach_err("mach_port_insert_right", kr)));
+            return Err(mach_err("mach_port_insert_right", kr));
         }
         // Dropping `send_right` calls `mach_port_deallocate`, releasing our
         // send-right reference while keeping `self.0`'s receive right intact.
         let send_right = SendRight(self.0);
 
-        let mut attr = SpawnAttr::new().map_err(SpawnError::Mach)?;
+        let mut attr = SpawnAttr::new()?;
         // SAFETY: `attr.0` is initialized and `send_right` is a live send right.
         let rc = unsafe {
             posix_spawnattr_setexceptionports_np(
@@ -506,14 +503,14 @@ impl Receiver {
             )
         };
         if rc != 0 {
-            return Err(SpawnError::Mach(io::Error::from_raw_os_error(rc)));
+            return Err(io::Error::from_raw_os_error(rc));
         }
 
-        let program = cstring_from_os(command.get_program()).map_err(SpawnError::Spawn)?;
+        let program = cstring_from_os(command.get_program())?;
         let mut argv_storage = Vec::new();
         argv_storage.push(program.clone());
         for arg in command.get_args() {
-            argv_storage.push(cstring_from_os(arg).map_err(SpawnError::Spawn)?);
+            argv_storage.push(cstring_from_os(arg)?);
         }
         argv_storage.push(CString::new("--share-frames").unwrap());
         let mut argv_ptrs: Vec<*const c_char> = argv_storage.iter().map(|s| s.as_ptr()).collect();
@@ -536,30 +533,30 @@ impl Receiver {
             bytes.extend_from_slice(k.as_bytes());
             bytes.push(b'=');
             bytes.extend_from_slice(v.as_bytes());
-            let entry = CString::new(bytes)
-                .map_err(|_| SpawnError::Spawn(io::Error::new(io::ErrorKind::InvalidInput, "NUL in env")))?;
+            let entry =
+                CString::new(bytes).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "NUL in env"))?;
             envp_storage.push(entry);
         }
         let mut envp_ptrs: Vec<*const c_char> = envp_storage.iter().map(|s| s.as_ptr()).collect();
         envp_ptrs.push(std::ptr::null());
 
-        let mut actions = SpawnFileActions::new().map_err(SpawnError::Spawn)?;
+        let mut actions = SpawnFileActions::new()?;
         let stderr_pipe = if pipe_stderr {
-            let (read_fd, write_fd) = make_cloexec_pipe().map_err(SpawnError::Spawn)?;
+            let (read_fd, write_fd) = make_cloexec_pipe()?;
             // SAFETY: `actions.0` is initialized and `read_fd`/`write_fd` are
             // valid open descriptors.
             unsafe {
                 let rc = posix_spawn_file_actions_adddup2(&mut actions.0, write_fd.as_raw_fd(), 2);
                 if rc != 0 {
-                    return Err(SpawnError::Spawn(io::Error::from_raw_os_error(rc)));
+                    return Err(io::Error::from_raw_os_error(rc));
                 }
                 let rc = posix_spawn_file_actions_addclose(&mut actions.0, read_fd.as_raw_fd());
                 if rc != 0 {
-                    return Err(SpawnError::Spawn(io::Error::from_raw_os_error(rc)));
+                    return Err(io::Error::from_raw_os_error(rc));
                 }
                 let rc = posix_spawn_file_actions_addclose(&mut actions.0, write_fd.as_raw_fd());
                 if rc != 0 {
-                    return Err(SpawnError::Spawn(io::Error::from_raw_os_error(rc)));
+                    return Err(io::Error::from_raw_os_error(rc));
                 }
             }
             Some((read_fd, write_fd))
@@ -583,7 +580,7 @@ impl Receiver {
         };
         drop(send_right);
         if rc != 0 {
-            return Err(SpawnError::Spawn(io::Error::from_raw_os_error(rc)));
+            return Err(io::Error::from_raw_os_error(rc));
         }
         // Drop the parent's write end so reading stderr sees EOF when the child
         // exits.

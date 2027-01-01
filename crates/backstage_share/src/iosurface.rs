@@ -209,6 +209,7 @@ impl Surface {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use objc2_core_foundation::CFBoolean;
 
     fn gpu() -> (wgpu::Device, wgpu::Queue) {
         let desc = wgpu::InstanceDescriptor {
@@ -246,7 +247,6 @@ mod tests {
         let (device, queue) = gpu();
         let size = (64, 48);
         let shared = create(&device, size).unwrap();
-        // Private IOSurface: global ID lookup must not expose it.
         let surface = open(shared.port).expect("lookup from Mach port");
         assert_eq!(surface.size(), Some(size));
 
@@ -258,6 +258,50 @@ mod tests {
             assert_eq!((w, h), size);
             assert!(pixels.as_chunks::<4>().0.iter().all(|px| *px == expected), "{:?}", &pixels[..4]);
         }
+    }
+
+    /// Whether another process (this test again) can open `surface` by its ID.
+    fn found_by_another_process(surface: &IOSurfaceRef) -> bool {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "iosurface::tests::other_processes_cant_look_it_up_by_id"])
+            .env(LOOK_UP, surface.id().to_string())
+            .status()
+            .unwrap();
+        match status.code() {
+            Some(FOUND) => true,
+            Some(HIDDEN) => false,
+            other => panic!("the other process didn't look: {other:?}"),
+        }
+    }
+
+    const LOOK_UP: &str = "BACKSTAGE_TEST_LOOK_UP_IOSURFACE";
+    const FOUND: i32 = 10;
+    const HIDDEN: i32 = 11;
+
+    /// Only the Mach port opens a surface. IDs are easy to guess, so a global
+    /// surface would show the stage's frames to every process.
+    #[test]
+    fn other_processes_cant_look_it_up_by_id() {
+        if let Ok(id) = std::env::var(LOOK_UP) {
+            let found = IOSurfaceRef::lookup(id.parse().unwrap()).is_some();
+            std::process::exit(if found { FOUND } else { HIDDEN });
+        }
+        assert!(!found_by_another_process(&create_surface(64, 48).unwrap()));
+
+        // A global one is found, so the check above can fail.
+        let dict = CFMutableDictionary::<CFString, CFType>::with_capacity(4);
+        let (side, bytes) = (CFNumber::new_i32(16), CFNumber::new_i32(4));
+        // SAFETY: as in `create_surface`; `kIOSurfaceIsGlobal` takes a boolean.
+        #[expect(deprecated, reason = "global surfaces are insecure, which is the point")]
+        let global = unsafe {
+            dict.set(kIOSurfaceWidth, side.as_ref());
+            dict.set(kIOSurfaceHeight, side.as_ref());
+            dict.set(kIOSurfaceBytesPerElement, bytes.as_ref());
+            dict.set(objc2_io_surface::kIOSurfaceIsGlobal, CFBoolean::new(true).as_ref());
+            let dict: &CFDictionary<CFString, CFType> = dict.as_ref();
+            IOSurfaceRef::new(dict.as_opaque()).unwrap()
+        };
+        assert!(found_by_another_process(&global));
     }
 
     #[test]

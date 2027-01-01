@@ -529,7 +529,10 @@ default (`BACKSTAGE_FRAMES=copied` forces the ring).
   destroying any pseudo-received message on timeout/interrupt, then drops its
   own send rights and announces `ToTools::SharedIoSurface { generation, width,
   height, slots }`. The kernel keeps every in-flight IOSurface alive inside
-  the queued Mach message even across rapid resizes. The editor validates the
+  the queued Mach message even across rapid resizes. A port that can't be
+  handed over never costs the stage: if spawning with one fails, the editor
+  starts the stage without it, and a stage that finds none starts anyway;
+  either way, frames are copied. The editor validates the
   received message (requiring `MACH_MSG_TYPE_PORT_SEND` and null reply/voucher
   ports, destroying unsupported messages via `mach_msg_destroy`), calls
   `IOSurfaceLookupFromMachPort`, and deallocates each Mach port right
