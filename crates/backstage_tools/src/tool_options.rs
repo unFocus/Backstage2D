@@ -143,19 +143,25 @@ pub fn default_stamp_comp(project: &Project, compositions: &[(CompId, String)]) 
     compositions.iter().find(|(id, _)| !is_scene(*id)).or_else(|| compositions.first()).map(|(id, _)| *id)
 }
 
-/// Ensures `stamp.comp` is valid for `edited`, picking `default_stamp_comp`
-/// if it is `None` or no longer paintable. Returns whether `stamp.comp` changed.
-pub fn ensure_stamp_comp(stamp: &mut StampBrush, project: &Project, edited: CompId) -> bool {
+/// The brush to paint with in `edited`: `chosen`, or while its composition
+/// can't go there (it's the one being edited, say), one with a composition
+/// that can. `chosen` keeps its own for when it can again; it's only given one
+/// if it has none yet.
+pub fn usable_stamp(chosen: &mut StampBrush, project: &Project, edited: CompId) -> StampBrush {
     let comps = paintable_compositions(project, edited);
-    if stamp.comp.is_some_and(|id| comps.iter().any(|(c, _)| *c == id)) {
-        return false;
+    if chosen.comp.is_none() {
+        chosen.comp = default_stamp_comp(project, &comps);
     }
-    let next = default_stamp_comp(project, &comps);
-    if stamp.comp == next {
-        return false;
-    }
-    stamp.comp = next;
-    true
+    let usable = chosen.comp.filter(|id| comps.iter().any(|(c, _)| c == id));
+    StampBrush { comp: usable.or_else(|| default_stamp_comp(project, &comps)), ..chosen.clone() }
+}
+
+/// What the user has chosen once the bar, showing `shown`, asks for `asked`.
+/// A change to the tags or Erase leaves the composition chosen before, which
+/// `shown` may only be standing in for.
+pub fn chosen_stamp(asked: StampBrush, shown: &StampBrush, chosen: &StampBrush) -> StampBrush {
+    let comp = if asked.comp == shown.comp { chosen.comp } else { asked.comp };
+    StampBrush { comp, ..asked }
 }
 
 /// `tags` with `tag` added if absent, or removed if present.
@@ -1015,24 +1021,34 @@ mod tests {
         // Blinker cannot paint Stage (Stage contains Blinker) or Blinker itself, only Ball.
         assert_eq!(paintable_compositions(&project, BLINKER), vec![(BALL, "Ball".into())]);
 
-        // ensure_stamp_comp repairs None or invalid compositions and skips valid ones.
-        let mut brush = StampBrush::default();
-        assert!(ensure_stamp_comp(&mut brush, &project, STAGE));
-        assert_eq!(brush.comp, Some(BALL));
-        assert!(!ensure_stamp_comp(&mut brush, &project, STAGE));
-
-        // Switching edited composition to Ball invalidates Ball as a brush.
-        assert!(ensure_stamp_comp(&mut brush, &project, BALL));
-        assert_eq!(brush.comp, Some(BLINKER));
-
-        // With an isolated composition that nothing else can paint into, only Stage is excluded if cyclic;
-        // if Stage is the only other composition and contains Blinker, or if we remove Ball, none left.
+        // Nothing else can go in Blinker once Ball is gone.
         let mut isolated = project.clone();
         isolated.compositions.remove(&BALL);
         assert!(paintable_compositions(&isolated, BLINKER).is_empty());
-        assert!(ensure_stamp_comp(&mut brush, &isolated, BLINKER));
-        assert_eq!(brush.comp, None);
-        assert!(!ensure_stamp_comp(&mut brush, &isolated, BLINKER));
+        assert_eq!(usable_stamp(&mut StampBrush::default(), &isolated, BLINKER).comp, None);
+    }
+
+    #[test]
+    fn a_brush_that_cant_be_used_here_comes_back_where_it_can() {
+        use backstage_core::sample::{self, ids::*};
+
+        let project = sample::bounce();
+        let mut chosen = StampBrush::default();
+        let shown = usable_stamp(&mut chosen, &project, STAGE);
+        assert_eq!((shown.comp, chosen.comp), (Some(BALL), Some(BALL)), "the first is a choice");
+
+        // Inside the ball, another stands in, also when the tags change.
+        let shown = usable_stamp(&mut chosen, &project, BALL);
+        assert_eq!((shown.comp, chosen.comp), (Some(BLINKER), Some(BALL)));
+        let asked = StampBrush { tags: vec!["solid".into()], ..shown.clone() };
+        chosen = chosen_stamp(asked, &shown, &chosen);
+        assert_eq!(usable_stamp(&mut chosen, &project, BALL).comp, Some(BLINKER));
+        let back = usable_stamp(&mut chosen, &project, STAGE);
+        assert_eq!((back.comp, &back.tags[..]), (Some(BALL), &["solid".to_owned()][..]));
+
+        // Picking another is a new choice.
+        let asked = StampBrush { comp: Some(BLINKER), ..back.clone() };
+        assert_eq!(chosen_stamp(asked, &back, &chosen).comp, Some(BLINKER));
     }
 
     #[test]

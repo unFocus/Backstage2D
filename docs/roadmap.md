@@ -669,6 +669,11 @@ measurements: ADR 0002, "Option C on Linux".
   window showed 34 to 47 frames a second with it and 46 without. Done: only the
   playhead is drawn again.
 
+- **Grid Paint says nothing when a lock stops it** (noted 2027-01-01,
+  `paint_cell` and `erase_cell` in `backstage_edit/src/level_grid.rs`): a
+  stroke over a locked tile, group, or root just does nothing. Done: the first
+  one in a stroke shows a notice.
+
 ### 0.1.0: make a brick breaker
 
 #### In the editor

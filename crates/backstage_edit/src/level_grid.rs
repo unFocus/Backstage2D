@@ -7,6 +7,7 @@ use crate::arrange::shows;
 use crate::command::Command;
 use crate::compositions::CompositionError;
 use crate::edit::{At, batch, remove_nodes};
+use backstage_core::animation::Property;
 use backstage_core::editor;
 use backstage_core::eval::local_matrix;
 use backstage_core::geom::Vec2;
@@ -97,8 +98,50 @@ pub fn parent_to_comp(comp: &Composition, at: &At, parent: Option<NodeId>) -> Op
     Some(root_mat * group_mat)
 }
 
-/// First direct child instance of `parent` whose evaluated position at `at`
-/// lands in cell `(col, row)` of `grid` in composition space.
+/// Whether `name` is one [`cell_name`] gives, whatever the prefix and cell, or
+/// a copy's of one (`"tile 2-1 2"`).
+fn is_cell_name(name: &str) -> bool {
+    let cell = |name: &str| {
+        let Some((stem, cell)) = name.rsplit_once(' ') else { return false };
+        // The row's own minus sign isn't the separator.
+        let split = cell.char_indices().skip(1).find(|&(_, c)| c == '-').map(|(at, _)| at);
+        !stem.is_empty()
+            && split
+                .is_some_and(|at| cell[..at].parse::<i32>().is_ok() && cell[at + 1..].parse::<i32>().is_ok())
+    };
+    cell(name) || name.rsplit_once(' ').is_some_and(|(of, copy)| copy.parse::<u32>().is_ok() && cell(of))
+}
+
+/// The tiles among `parent`'s direct children whose evaluated position at `at`
+/// lands in cell `(col, row)` of `grid` in composition space, with their
+/// indices, in order. A named group is the tiles' own, so there every instance
+/// is one. The root also holds the background, the ball, and the like, so
+/// there only those named as the painter names them are.
+pub fn tiles_in_cell(
+    comp: &Composition,
+    at: &At,
+    parent: NodeId,
+    grid: &LevelGrid,
+    col: i32,
+    row: i32,
+) -> Vec<(usize, NodeId)> {
+    let Some(to_comp) = parent_to_comp(comp, at, Some(parent)).filter(|m| m.inverse().is_finite()) else {
+        return Vec::new();
+    };
+    let Some(parent_node) = comp.nodes.get(&parent) else { return Vec::new() };
+    let in_cell = |id: NodeId| {
+        let node = comp.nodes.get(&id)?;
+        if !matches!(node.kind, NodeKind::Instance(_)) || (parent == comp.root && !is_cell_name(&node.name)) {
+            return None;
+        }
+        let position = to_comp.transform_point2(at.props(comp, id)?.transform.position);
+        (cell_at(grid, position) == Some((col, row))).then_some(())
+    };
+    let children = parent_node.children.iter().copied().enumerate();
+    children.filter(|&(_, id)| in_cell(id).is_some()).collect()
+}
+
+/// The first of [`tiles_in_cell`].
 pub fn instance_in_cell(
     comp: &Composition,
     at: &At,
@@ -107,26 +150,47 @@ pub fn instance_in_cell(
     col: i32,
     row: i32,
 ) -> Option<(usize, NodeId)> {
-    let to_comp = parent_to_comp(comp, at, Some(parent))?;
-    if !to_comp.inverse().is_finite() {
-        return None;
+    tiles_in_cell(comp, at, parent, grid, col, row).into_iter().next()
+}
+
+/// What makes `id`, a tile of the composition being painted, the one a stamp
+/// would leave at `center` (in its parent's space), keeping all else about it:
+/// its animation, transform, playback, and flags. One whose position is
+/// animated stays where it is.
+fn retouch(
+    into: &Composition,
+    comp: CompId,
+    id: NodeId,
+    name: &str,
+    tags: &[String],
+    center: Vec2,
+) -> Vec<Command> {
+    /// Far less than shows, and more than rounding moves a tile.
+    const CENTERED: f32 = 1e-3;
+    let node = &into.nodes[&id];
+    let mut commands = Vec::new();
+    if node.name != name {
+        commands.push(Command::RenameNode { comp, node: id, name: name.to_owned() });
     }
-    let parent_node = comp.nodes.get(&parent)?;
-    parent_node.children.iter().enumerate().find_map(|(index, &id)| {
-        let node = comp.nodes.get(&id)?;
-        if !matches!(node.kind, NodeKind::Instance(_)) {
-            return None;
-        }
-        let local_pos = at.props(comp, id)?.transform.position;
-        let comp_pos = to_comp.transform_point2(local_pos);
-        (cell_at(grid, comp_pos) == Some((col, row))).then_some((index, id))
-    })
+    if node.tags != tags {
+        commands.push(Command::SetNodeTags { comp, node: id, tags: tags.to_vec() });
+    }
+    let moves = into.animations.values().flat_map(|a| &a.tracks);
+    let moves = moves.filter(|t| t.node == id).any(|t| matches!(t.property, Property::X | Property::Y));
+    let off = (node.rest.transform.position - center).abs().max_element();
+    if !moves && off > CENTERED * center.abs().max_element().max(1.0) {
+        let mut rest = node.rest;
+        rest.transform.position = center;
+        commands.push(Command::SetRest { comp, node: id, rest });
+    }
+    commands
 }
 
 /// Builds a command to stamp an instance of `placed` into cell `(col, row)` of
-/// `comp` at playhead `at`. Returns `Ok(None)` if the cell already holds an
-/// identical instance or if the target parent, root (when auto-creating a
-/// group), or existing instance in the cell is effectively locked.
+/// `comp` at playhead `at`. One of the same composition already there is kept,
+/// and takes the brush's tags, name, and place; any other tiles in the cell go.
+/// Returns `Ok(None)` if that changes nothing, or if the target parent, root
+/// (when auto-creating a group), or a tile in the cell is effectively locked.
 #[allow(clippy::too_many_arguments)]
 pub fn paint_cell(
     project: &Project,
@@ -186,22 +250,22 @@ pub fn paint_cell(
     };
 
     let insert_index = if existing_parent.is_some() {
-        if let Some((index, existing_id)) = instance_in_cell(into, at, parent, grid, col, row) {
-            if flags.get(&existing_id).is_some_and(|f| f.locked) {
-                return Ok(None);
-            }
-            let existing = &into.nodes[&existing_id];
-            if let NodeKind::Instance(inst) = &existing.kind
-                && inst.comp == placed
-                && existing.tags == tags
-                && existing.name == expected_name
-            {
-                return Ok(None);
-            }
-            commands.push(Command::RemoveNode { comp, node: existing_id });
-            index
-        } else {
-            into.nodes.get(&parent).ok_or(Unchanged)?.children.len()
+        let tiles = tiles_in_cell(into, at, parent, grid, col, row);
+        if tiles.iter().any(|(_, id)| flags.get(id).is_some_and(|f| f.locked)) {
+            return Ok(None);
+        }
+        let same = |id: &NodeId| matches!(&into.nodes[id].kind, NodeKind::Instance(i) if i.comp == placed);
+        let kept = tiles.iter().map(|&(_, id)| id).find(same);
+        let gone = tiles.iter().filter(|&&(_, id)| Some(id) != kept);
+        commands.extend(gone.map(|&(_, node)| Command::RemoveNode { comp, node }));
+        if let Some(kept) = kept {
+            commands.extend(retouch(into, comp, kept, &expected_name, tags, local_center));
+            return Ok(batch(commands));
+        }
+        // The first one's place: those removed after it don't shift it.
+        match tiles.first() {
+            Some(&(index, _)) => index,
+            None => into.nodes.get(&parent).ok_or(Unchanged)?.children.len(),
         }
     } else {
         0
@@ -218,9 +282,9 @@ pub fn paint_cell(
     Ok(batch(commands))
 }
 
-/// Builds a command to remove the instance in cell `(col, row)` of `comp` at
+/// Builds a command to remove every unlocked tile in cell `(col, row)` of `comp` at
 /// playhead `at`, or `None` if there is none, the named group does not exist,
-/// or the target parent or candidate instance is effectively locked.
+/// or the target parent is effectively locked.
 pub fn erase_cell(
     project: &Project,
     comp: CompId,
@@ -235,15 +299,16 @@ pub fn erase_cell(
     if flags.get(&parent).is_some_and(|f| f.locked) {
         return None;
     }
-    let (_, node) = instance_in_cell(into, at, parent, grid, col, row)?;
-    remove_nodes(project, comp, &[node])
+    let tiles: Vec<_> =
+        tiles_in_cell(into, at, parent, grid, col, row).into_iter().map(|(_, id)| id).collect();
+    remove_nodes(project, comp, &tiles)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::document::{Document, Entry};
-    use backstage_core::animation::{Animation, Ease, Key, LoopMode, Property, Track, Value};
+    use backstage_core::animation::{Animation, Ease, Key, LoopMode, Track, Value};
     use backstage_core::id::AnimId;
     use backstage_core::sample::{self, ids::*};
     use backstage_core::time::Time;
@@ -615,5 +680,125 @@ mod tests {
                 .unwrap()
                 .is_some()
         );
+    }
+
+    fn instance(name: &str, comp: CompId, at: Vec2) -> Node {
+        let mut node =
+            Node::new(name, NodeKind::Instance(Instance::new(comp, TimeMode::Free { animation: None })));
+        node.rest = Props::at(at.x, at.y);
+        node
+    }
+
+    fn add(p: &mut Project, parent: NodeId, id: NodeId, node: Node) {
+        let stage = p.compositions.get_mut(&STAGE).unwrap();
+        stage.nodes.insert(id, node);
+        stage.nodes.get_mut(&parent).unwrap().children.push(id);
+    }
+
+    #[test]
+    fn painted_names_are_told_from_others() {
+        for name in ["tile 0-0", "a b 12-3", "brick 3--2", "brick -3--2", "tile 0-0 2"] {
+            assert!(is_cell_name(name), "{name}");
+        }
+        for name in
+            ["", "Ball", "Ball 2", "0-0", " 0-0", "tile 0-", "tile -3", "tile a-1", "pop-up", "HUD é-1"]
+        {
+            assert!(!is_cell_name(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn only_tiles_are_replaced_or_erased_at_the_root() {
+        let mut p = sample::bounce();
+        let grid = grid_with("tile", "");
+        add(&mut p, STAGE_ROOT, GROUP_NODE, instance("Background", BLINKER, Vec2::new(10.0, 20.0)));
+
+        assert_eq!(erase_cell(&p, STAGE, &AT_ZERO, &grid, 0, 0), None);
+        let cmd = paint_cell(&p, STAGE, &AT_ZERO, &grid, 0, 0, BALL, &[], TILE_NODE, None).unwrap().unwrap();
+        cmd.apply(&mut p).unwrap();
+        let children = &p.compositions[&STAGE].nodes[&STAGE_ROOT].children;
+        assert!(children.ends_with(&[GROUP_NODE, TILE_NODE]), "on top of it: {children:?}");
+
+        // A tile painted with another prefix is still one.
+        let renamed = grid_with("brick", "");
+        erase_cell(&p, STAGE, &AT_ZERO, &renamed, 0, 0).unwrap().apply(&mut p).unwrap();
+        let stage = &p.compositions[&STAGE];
+        assert!(stage.nodes.contains_key(&GROUP_NODE) && !stage.nodes.contains_key(&TILE_NODE));
+    }
+
+    #[test]
+    fn painting_the_same_composition_keeps_the_tile_and_its_animation() {
+        let mut p = sample::bounce();
+        let grid = grid_with("tile", "");
+        let center = cell_center(&grid, 0, 0);
+        let mut tile = instance("tile 0-0", BALL, center);
+        tile.rest.transform.scale = Vec2::splat(2.0);
+        add(&mut p, STAGE_ROOT, TILE_NODE, tile);
+        let anim = AnimId::from_raw(0x00aa_0001);
+        let mut fade = Animation::new("Fade", Time::from_secs(1), LoopMode::Once);
+        fade.tracks.push(Track {
+            node: TILE_NODE,
+            property: Property::Opacity,
+            keys: vec![Key { at: Time::ZERO, value: Value::Number(0.5), ease: Ease::Linear }],
+        });
+        p.compositions.get_mut(&STAGE).unwrap().animations.insert(anim, fade);
+
+        let before = p.clone();
+        let brick = grid_with("brick", "");
+        let tags = ["bonus".to_owned()];
+        let cmd =
+            paint_cell(&p, STAGE, &AT_ZERO, &brick, 0, 0, BALL, &tags, TILE_NODE_2, None).unwrap().unwrap();
+        let inverse = cmd.apply(&mut p).unwrap();
+        let stage = &p.compositions[&STAGE];
+        let tile = &stage.nodes[&TILE_NODE];
+        assert_eq!((tile.name.as_str(), &tile.tags[..]), ("brick 0-0", &tags[..]));
+        assert_eq!(tile.rest, before.compositions[&STAGE].nodes[&TILE_NODE].rest);
+        assert_eq!(stage.animations, before.compositions[&STAGE].animations);
+        inverse.apply(&mut p).unwrap();
+        assert_eq!(p, before);
+
+        // Off centre, it's moved there, unless its position is animated.
+        let stage = p.compositions.get_mut(&STAGE).unwrap();
+        stage.nodes.get_mut(&TILE_NODE).unwrap().rest.transform.position = center + Vec2::splat(4.0);
+        let paint =
+            |p: &Project| paint_cell(p, STAGE, &AT_ZERO, &grid, 0, 0, BALL, &[], TILE_NODE_2, None).unwrap();
+        assert!(
+            matches!(paint(&p), Some(Command::SetRest { rest, .. }) if rest.transform.position == center)
+        );
+        let stage = p.compositions.get_mut(&STAGE).unwrap();
+        stage.animations.get_mut(&anim).unwrap().tracks[0].property = Property::X;
+        stage.animations.get_mut(&anim).unwrap().tracks[0].keys[0].value = Value::Number(center.x);
+        assert_eq!(paint(&p), None);
+    }
+
+    #[test]
+    fn a_bigger_cell_is_erased_or_painted_over_whole() {
+        let mut p = sample::bounce();
+        let grid = grid_with("tile", "Level");
+        add(&mut p, STAGE_ROOT, GROUP_NODE, Node::new("Level", NodeKind::Group));
+        let ids: Vec<_> = (1..=5).map(|n| NodeId::from_raw(0x00dd_0200 + n)).collect();
+        // The first is in the next cell; the rest share cell (0, 0).
+        for (n, &id) in ids.iter().enumerate() {
+            let x = if n == 0 { 50.0 } else { 12.0 + n as f32 * 5.0 };
+            add(&mut p, GROUP_NODE, id, instance("tile 0-0", BALL, Vec2::new(x, 24.0)));
+        }
+        let children = |p: &Project| p.compositions[&STAGE].nodes[&GROUP_NODE].children.clone();
+
+        let mut erased = p.clone();
+        erase_cell(&p, STAGE, &AT_ZERO, &grid, 0, 0).unwrap().apply(&mut erased).unwrap();
+        assert_eq!(children(&erased), ids[..1]);
+
+        let paint = |placed| {
+            let mut p = p.clone();
+            let cmd = paint_cell(&p, STAGE, &AT_ZERO, &grid, 0, 0, placed, &[], TILE_NODE, None);
+            cmd.unwrap().unwrap().apply(&mut p).unwrap();
+            p
+        };
+        let other = paint(BLINKER);
+        assert_eq!(children(&other), [ids[0], TILE_NODE]);
+        let same = paint(BALL);
+        assert_eq!(children(&same), ids[..2]);
+        let position = same.compositions[&STAGE].nodes[&ids[1]].rest.transform.position;
+        assert_eq!(position, cell_center(&grid, 0, 0));
     }
 }

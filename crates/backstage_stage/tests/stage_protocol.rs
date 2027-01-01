@@ -3027,27 +3027,26 @@ fn grid_tool_draws_level_grid_cell_hover_and_live_preview() {
         assert!(Instant::now() < deadline, "erase hover fill never appeared: {:?}", at(&frame, c00));
     }
 
-    // Pressing with BALL renders a live preview at cell (0, 0) before Up is sent.
+    // Pressing with BALL shows it before Up is sent. At time zero its body is
+    // 180 above its node, so it's painted in a cell low enough to see it.
+    let low = level_grid::cell_center(&level_grid, 0, 10);
+    let body = low - Vec2::new(0.0, 180.0);
+    assert!(color_close(at(&frame, body), white), "nothing there before");
+    let (lx, ly) = stage_to_view(VIEW, low);
+    let press = PointerAt { x: lx, y: ly, modifiers: Modifiers::default() };
     stage.send(&ToStage::Stamp(StampBrush { comp: Some(ids::BALL), tags: vec![], erase: false }));
-    stage.send(&ToStage::Pointer(PointerEvent::Down(PointerAt {
-        x: hx,
-        y: hy,
-        modifiers: Modifiers::default(),
-    })));
+    stage.send(&ToStage::Pointer(PointerEvent::Down(press)));
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let frame = stage.next_frame();
-        let px = at(&frame, c00);
-        if !color_close(px, white) && !color_close(px, hover_paint) {
+        // Orange: every tint and the stage are bright in blue.
+        let px = at(&frame, body);
+        if px[2] < 160 {
             break;
         }
-        assert!(Instant::now() < deadline, "live preview never appeared at {c00:?}: {px:?}");
+        assert!(Instant::now() < deadline, "live preview never appeared at {body:?}: {px:?}");
     }
-    stage.send(&ToStage::Pointer(PointerEvent::Up(PointerAt {
-        x: hx,
-        y: hy,
-        modifiers: Modifiers::default(),
-    })));
+    stage.send(&ToStage::Pointer(PointerEvent::Up(press)));
     assert_eq!(edits(&mut stage).len(), 1);
 
     // Entering another composition (non-zero shown.origin) still places at composition-local cell centers.

@@ -302,6 +302,8 @@ belongs to the active painting session (`PROTOCOL_VERSION` 37):
   brush (composition, tags, and erase mode) and sends it on every change and
   after every `Load`, like `Tool` and `Paint`. Every session starts with no
   tags, erase mode off, and a default composition picked from the project.
+  The editor keeps what the user chose apart from what it sends: inside a
+  composition the brush can't go in, the stage gets a stand-in.
 - **`EditorPrefs.level_grid` (`LevelGrid`) is view/editor state.** Cell W×H,
   origin X/Y, name prefix, and optional target group live on `EditorPrefs` in
   `WorkingCopy`, save in `project.ron`, and mirror to the stage via

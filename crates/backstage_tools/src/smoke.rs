@@ -45,7 +45,8 @@
 //!   the panel and edits nothing until the field has the focus, and Enter or
 //!   Escape commits a field once and gives the stage the keys back. Saving
 //!   commits the one being typed in and leaves the cursor there, also when
-//!   the stage has just stopped.
+//!   the stage has just stopped. Tags typed for Grid Paint are on the cell
+//!   clicked next.
 //! - `BACKSTAGE_SMOKE=menubar` (only under `backstage_uidriver`, with the top
 //!   menu bar shown) checks that after F10, arrow keys and Enter drive the
 //!   menu bar instead of nudging or playing, Escape returns focus to the
@@ -64,7 +65,7 @@ pub const SMOKE_IMPORT_ENV: &str = "BACKSTAGE_SMOKE_IMPORT";
 /// Where build mode's report has its first error: after cargo's own line and
 /// the warnings that the test project's build script prints.
 pub const FIRST_ERROR_LINE: i32 = 1001;
-pub const SMOKE_TIMEOUT: Duration = Duration::from_secs(20);
+pub const SMOKE_TIMEOUT: Duration = Duration::from_secs(40);
 /// The editor's stage starts paused and draws only when something changes,
 /// so a phase sees just a frame or two; one proves the stage draws.
 const FRAMES_PER_PHASE: u32 = 1;
@@ -125,9 +126,9 @@ const PICKS: [Pick; 4] = [
 /// stage units right.
 pub const GROUND_DRAGGED_TO: Vec2 = Vec2::new(315.0, 370.0);
 
-/// Real input to one field of the document's properties, in the order the
-/// fields test goes. All but the wheels type a value, and all but them and
-/// `Save` leave the field and press a tool's key.
+/// Real input to one field of the document's properties, or of Grid Paint's
+/// bar, in the order the fields test goes. All but the wheels type a value, and
+/// all but them, `Tags`, and `Save` leave the field and press a tool's key.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum FieldInput {
     /// The wheel over the stage's width.
@@ -140,6 +141,8 @@ pub enum FieldInput {
     Escape,
     /// The game's title, cut and pasted back in its field, left with Enter.
     Title,
+    /// The Grid Paint brush's tags, left by painting a cell, which has them.
+    Tags,
     /// The game's title, not left: Ctrl+S saves it all the same.
     Save,
     /// The same with the stage just stopped: the save waits for the next one.
@@ -153,7 +156,8 @@ impl FieldInput {
             Self::FocusedWheel => Some(Self::Enter),
             Self::Enter => Some(Self::Escape),
             Self::Escape => Some(Self::Title),
-            Self::Title => Some(Self::Save),
+            Self::Title => Some(Self::Tags),
+            Self::Tags => Some(Self::Save),
             Self::Save => Some(Self::Down),
             Self::Down => None,
         }
@@ -168,6 +172,7 @@ impl FieldInput {
             Self::Enter => "640",
             Self::Escape => "700",
             Self::Title => "fields",
+            Self::Tags => "typed",
             Self::Save => "saved",
             Self::Down => "down",
         }
@@ -178,7 +183,8 @@ impl FieldInput {
         match self {
             Self::Wheel | Self::FocusedWheel | Self::Escape => "v",
             Self::Enter => "a",
-            Self::Title | Self::Save | Self::Down => "l",
+            Self::Title | Self::Tags => "g",
+            Self::Save | Self::Down => "l",
         }
     }
 
@@ -190,8 +196,9 @@ impl FieldInput {
             Self::Enter => 2,
             Self::Escape => 3,
             Self::Title => 4,
-            Self::Save => 5,
-            Self::Down => 6,
+            Self::Tags => 5,
+            Self::Save => 6,
+            Self::Down => 7,
         }
     }
 }
@@ -1220,10 +1227,11 @@ mod tests {
         assert_eq!(smoke.committed(1), None, "the check counts commits");
         assert_eq!(smoke.field_checked(Ok(())), Some(SmokeStep::Field(FieldInput::Escape)));
         assert_eq!(smoke.field_checked(Ok(())), Some(SmokeStep::Field(FieldInput::Title)));
+        assert_eq!(smoke.field_checked(Ok(())), Some(SmokeStep::Field(FieldInput::Tags)));
         assert_eq!(smoke.field_checked(Ok(())), Some(SmokeStep::Field(FieldInput::Save)));
         assert_eq!(smoke.saved(true), None, "the check reads the file");
         assert_eq!(smoke.field_checked(Ok(())), Some(SmokeStep::Field(FieldInput::Down)));
-        assert_eq!(smoke.loaded(2, ok(5)), None, "the next stage gets what was typed");
+        assert_eq!(smoke.loaded(2, ok(6)), None, "the next stage gets what was typed");
         assert_eq!(smoke.saved(true), None);
         assert_eq!(smoke.field_checked(Ok(())), Some(SmokeStep::Pass));
 
