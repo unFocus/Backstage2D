@@ -119,9 +119,11 @@ fn composition_file(dir: &Path, id: CompId) -> PathBuf {
 fn write_atomic(path: &Path, contents: &str) -> Result<(), SaveError> {
     let io_err = |source| SaveError::Io { path: path.to_owned(), source };
     let tmp = path.with_extension("ron.tmp");
-    let mut file = fs::File::create(&tmp).map_err(io_err)?;
-    file.write_all(contents.as_bytes()).and_then(|()| file.sync_all()).map_err(io_err)?;
-    drop(file);
+    {
+        // Closed before the rename.
+        let mut file = fs::File::create(&tmp).map_err(io_err)?;
+        file.write_all(contents.as_bytes()).and_then(|()| file.sync_all()).map_err(io_err)?;
+    }
     fs::rename(&tmp, path).map_err(io_err)
 }
 

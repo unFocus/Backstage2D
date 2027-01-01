@@ -861,10 +861,6 @@ planned the day before is dropped, and the Mac build comes with 0.1.0).
   samples pages.
 
 #### Loose ends
-- **The wasm32 lint fails on Rust 1.100** (noted 2026-12-30, `drop(file)` in
-  `backstage_core/src/io.rs`): `File` has nothing to drop on wasm32, and clippy
-  now says so, so `scripts/check.sh lint` stops there. CI still passes. Done: it
-  passes with the current stable Rust.
 - **A quick second edit to a scene's transitions can miss** (noted
   2026-12-30, from the review of #119; `place` in `scenes.rs` in
   `backstage_tools`): transitions have no IDs, so an edit made before the
