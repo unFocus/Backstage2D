@@ -2720,9 +2720,10 @@ fn a_sound_that_cant_be_heard_says_why() {
 #[test]
 fn grid_tool_paints_replaces_erases_cancels_and_undoes_as_one_stroke() {
     use backstage_core::{CompId, Composition, EditorPrefs, LevelGrid, NodeKind, Vec2};
-    use backstage_edit::{Command, Document, Entry, level_grid};
+    use backstage_edit::{At, Command, Document, Entry, level_grid};
     use backstage_protocol::{CursorKind, Modifiers, StampBrush, Tool};
 
+    let at_zero = At { anim: None, clock: Time::ZERO };
     let mut stage = ready_to_click();
 
     // Add a second composition so we can test replacing a cell with a different composition.
@@ -2798,8 +2799,10 @@ fn grid_tool_paints_replaces_erases_cancels_and_undoes_as_one_stroke() {
     assert_eq!(comp.nodes[&group_id].name, "bricks");
     assert!(matches!(comp.nodes[&group_id].kind, NodeKind::Group));
 
-    let (_, id00) = level_grid::instance_in_cell(comp, group_id, c00).expect("cell (0, 0)");
-    let (_, id10) = level_grid::instance_in_cell(comp, group_id, c10).expect("cell (1, 0)");
+    let (_, id00) =
+        level_grid::instance_in_cell(comp, &at_zero, group_id, &level_grid, 0, 0).expect("cell (0, 0)");
+    let (_, id10) =
+        level_grid::instance_in_cell(comp, &at_zero, group_id, &level_grid, 1, 0).expect("cell (1, 0)");
     assert_eq!(comp.nodes[&id00].name, "brick 0-0");
     assert_eq!(comp.nodes[&id00].tags, vec!["wide"]);
     assert_eq!(comp.nodes[&id00].rest.transform.position, c00);
@@ -2818,7 +2821,8 @@ fn grid_tool_paints_replaces_erases_cancels_and_undoes_as_one_stroke() {
     doc.apply(click_entry).unwrap();
     log.push(click_entry.clone());
     let comp = &doc.project().compositions[&ids::STAGE];
-    let (_, id01) = level_grid::instance_in_cell(comp, group_id, c01).expect("cell (0, 1)");
+    let (_, id01) =
+        level_grid::instance_in_cell(comp, &at_zero, group_id, &level_grid, 0, 1).expect("cell (0, 1)");
     assert_eq!(comp.nodes[&id01].name, "brick 1-0");
 
     // Replace cell (1, 0) with alt_comp and new tags.
@@ -2834,7 +2838,8 @@ fn grid_tool_paints_replaces_erases_cancels_and_undoes_as_one_stroke() {
     doc.apply(replace_entry).unwrap();
     log.push(replace_entry.clone());
     let comp = &doc.project().compositions[&ids::STAGE];
-    let (_, replaced_id) = level_grid::instance_in_cell(comp, group_id, c10).expect("replaced (1, 0)");
+    let (_, replaced_id) =
+        level_grid::instance_in_cell(comp, &at_zero, group_id, &level_grid, 1, 0).expect("replaced (1, 0)");
     assert_eq!(comp.nodes[&replaced_id].name, "brick 0-1");
     assert_eq!(comp.nodes[&replaced_id].tags, vec!["hard", "bonus"]);
     assert!(matches!(&comp.nodes[&replaced_id].kind, NodeKind::Instance(i) if i.comp == alt_comp));
@@ -2855,7 +2860,17 @@ fn grid_tool_paints_replaces_erases_cancels_and_undoes_as_one_stroke() {
     let ToTools::Committed { entry: alt_erase_entry, .. } = &alt_erase[0] else { panic!() };
     doc.apply(alt_erase_entry).unwrap();
     log.push(alt_erase_entry.clone());
-    assert!(level_grid::instance_in_cell(&doc.project().compositions[&ids::STAGE], group_id, c01).is_none());
+    assert!(
+        level_grid::instance_in_cell(
+            &doc.project().compositions[&ids::STAGE],
+            &at_zero,
+            group_id,
+            &level_grid,
+            0,
+            1
+        )
+        .is_none()
+    );
 
     // Erase cells (0, 0) and (1, 0) in one stroke with erase: true, then undo the whole erase in one Undo.
     stage.send(&ToStage::Stamp(StampBrush { comp: None, tags: vec![], erase: true }));
@@ -2866,16 +2881,16 @@ fn grid_tool_paints_replaces_erases_cancels_and_undoes_as_one_stroke() {
     doc.apply(erase_entry).unwrap();
     log.push(erase_entry.clone());
     let comp = &doc.project().compositions[&ids::STAGE];
-    assert!(level_grid::instance_in_cell(comp, group_id, c00).is_none());
-    assert!(level_grid::instance_in_cell(comp, group_id, c10).is_none());
+    assert!(level_grid::instance_in_cell(comp, &at_zero, group_id, &level_grid, 0, 0).is_none());
+    assert!(level_grid::instance_in_cell(comp, &at_zero, group_id, &level_grid, 1, 0).is_none());
 
     // Undo the 2-cell erase stroke in one Undo, restoring both instances.
     assert!(matches!(stage.submit(99, Entry::Undo), ToTools::Committed { .. }));
     doc.apply(&Entry::Undo).unwrap();
     log.push(Entry::Undo);
     let comp = &doc.project().compositions[&ids::STAGE];
-    assert!(level_grid::instance_in_cell(comp, group_id, c00).is_some());
-    assert!(level_grid::instance_in_cell(comp, group_id, c10).is_some());
+    assert!(level_grid::instance_in_cell(comp, &at_zero, group_id, &level_grid, 0, 0).is_some());
+    assert!(level_grid::instance_in_cell(comp, &at_zero, group_id, &level_grid, 1, 0).is_some());
     assert_eq!(stage.load(Snapshot::of(&sample::bounce()).unwrap(), log).1, doc.hash());
 
     // Also verify undoing the original 2-cell paint stroke removes both instances and the auto-created group.
@@ -2898,15 +2913,54 @@ fn grid_tool_paints_replaces_erases_cancels_and_undoes_as_one_stroke() {
         ToTools::Rejected { request: 101, reason: "nothing to undo".into() }
     );
     assert_eq!(stage2.load(Snapshot::of(&sample::bounce()).unwrap(), vec![]).1, empty_hash);
+
+    // A fast jump directly from column 0 to column 3 paints (and erases) columns 0, 1, 2, 3 without gaps.
+    let c30 = level_grid::cell_center(&level_grid, 3, 0);
+    let (x00, y00) = stage_to_view(VIEW, c00);
+    let (x30, y30) = stage_to_view(VIEW, c30);
+    let at00 = PointerAt { x: x00, y: y00, modifiers: Modifiers::default() };
+    let at30 = PointerAt { x: x30, y: y30, modifiers: Modifiers::default() };
+    stage2.send(&ToStage::Pointer(PointerEvent::Down(at00)));
+    stage2.send(&ToStage::Pointer(PointerEvent::Move(at30)));
+    stage2.send(&ToStage::Pointer(PointerEvent::Up(at30)));
+    let jump_paint = edits(&mut stage2);
+    assert_eq!(jump_paint.len(), 1);
+    let ToTools::Committed { entry: jump_paint_entry, .. } = &jump_paint[0] else { panic!() };
+    let mut doc2 = Document::replay(sample::bounce(), std::slice::from_ref(jump_paint_entry)).unwrap();
+    let comp2 = &doc2.project().compositions[&ids::STAGE];
+    let group2 = level_grid::target_parent(comp2, &level_grid).unwrap();
+    for col in 0..=3 {
+        assert!(
+            level_grid::instance_in_cell(comp2, &at_zero, group2, &level_grid, col, 0).is_some(),
+            "fast jump paint skipped column {col}"
+        );
+    }
+
+    stage2.send(&ToStage::Stamp(StampBrush { comp: None, tags: vec![], erase: true }));
+    stage2.send(&ToStage::Pointer(PointerEvent::Down(at30)));
+    stage2.send(&ToStage::Pointer(PointerEvent::Move(at00)));
+    stage2.send(&ToStage::Pointer(PointerEvent::Up(at00)));
+    let jump_erase = edits(&mut stage2);
+    assert_eq!(jump_erase.len(), 1);
+    let ToTools::Committed { entry: jump_erase_entry, .. } = &jump_erase[0] else { panic!() };
+    doc2.apply(jump_erase_entry).unwrap();
+    let comp2 = &doc2.project().compositions[&ids::STAGE];
+    for col in 0..=3 {
+        assert!(
+            level_grid::instance_in_cell(comp2, &at_zero, group2, &level_grid, col, 0).is_none(),
+            "fast jump erase skipped column {col}"
+        );
+    }
 }
 
 #[test]
 fn grid_tool_draws_level_grid_cell_hover_and_live_preview() {
     use backstage_core::{EditorPrefs, LevelGrid, NodeKind, Vec2};
-    use backstage_edit::{Document, level_grid};
+    use backstage_edit::{At, Document, level_grid};
     use backstage_protocol::{Modifiers, StampBrush, Tool};
     use backstage_render::{GRID, MARQUEE};
 
+    let at_zero = At { anim: None, clock: Time::ZERO };
     let mut stage = ready_to_click();
     let level_grid = LevelGrid {
         cell_w: 52.0,
@@ -3029,7 +3083,7 @@ fn grid_tool_draws_level_grid_cell_hover_and_live_preview() {
     let doc = Document::replay(sample::bounce(), &[add_comp, comp_entry.clone()]).unwrap();
     let comp = &doc.project().compositions[&target_comp];
     let group_id = level_grid::target_parent(comp, &level_grid).unwrap();
-    let (_, inst_id) =
-        level_grid::instance_in_cell(comp, group_id, c00).expect("placed at comp-local cell center");
+    let (_, inst_id) = level_grid::instance_in_cell(comp, &at_zero, group_id, &level_grid, 0, 0)
+        .expect("placed at comp-local cell center");
     assert!(matches!(&comp.nodes[&inst_id].kind, NodeKind::Instance(i) if i.comp == ids::BALL));
 }

@@ -51,7 +51,7 @@ pub use keys::{
 };
 pub use level_grid::{
     cell_at, cell_center, cell_name, cell_rect, erase_cell, instance_in_cell, normalize_tags, paint_cell,
-    target_parent,
+    parent_to_comp, target_parent,
 };
 
 #[cfg(any(test, feature = "test-util"))]

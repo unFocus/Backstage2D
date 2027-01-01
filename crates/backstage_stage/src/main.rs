@@ -752,9 +752,11 @@ impl Stage {
     /// A press with the Grid tool: starts a level-grid paint or erase stroke.
     fn press_grid(&mut self, hit: &Hit, modifiers: Modifiers) -> Result<()> {
         let Some(project) = self.host.project() else { return Ok(()) };
+        let at = self.transport.at(Instant::now());
         match GridPaint::start(
             project,
             hit.comp,
+            at,
             &self.prefs.level_grid,
             &self.stamp,
             modifiers,
