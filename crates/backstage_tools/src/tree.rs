@@ -19,6 +19,8 @@ pub struct TreeRow {
     /// Has children or keyed properties to show, so it gets an expander.
     pub expands: bool,
     pub expanded: bool,
+    /// Whether it's a group, which nodes can be dropped on.
+    pub group: bool,
     /// The node's own hide/lock/outline flags.
     pub flags: NodeFlags,
     /// Those combined with its ancestors' (what actually applies).
@@ -58,6 +60,7 @@ pub fn visible_rows(
             has_children,
             expands,
             expanded: open,
+            group: matches!(node.kind, NodeKind::Group),
             flags: node.editor,
             effective: effective.get(&id).copied().unwrap_or_default(),
             enters: match &node.kind {

@@ -27,9 +27,9 @@ pub use animations::{
     rename_animation, set_default_animation, shortest_duration, time_animation,
 };
 pub use arrange::{
-    ArrangeError, Clip, Cost, MadeIds, Placed, Regrouped, Restack, copy_nodes, cut_nodes, duplicate_nodes,
-    group_nodes, make_composition, paste_nodes, put_back_nodes, restack, selectable_nodes, shows,
-    ungroup_nodes,
+    ArrangeError, Clip, Cost, MadeIds, Placed, Regrouped, Restack, Spot, copy_nodes, cut_nodes,
+    duplicate_nodes, group_nodes, make_composition, paste_nodes, put_back_nodes, rearrange_nodes, restack,
+    selectable_nodes, shows, ungroup_nodes,
 };
 pub use carve::{CarveError, Carved, carve_lines};
 pub use combine::{Combine, CombineError, Combined, combine_shapes};
