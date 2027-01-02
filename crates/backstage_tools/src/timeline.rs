@@ -1291,7 +1291,8 @@ mod tests {
 
         let root = project.compositions[&STAGE].root_node().unwrap();
         let ids: Vec<_> = model.rows.iter().map(|r| r.node).collect();
-        assert_eq!(ids, root.children, "top-level nodes in child order");
+        let front_first: Vec<_> = root.children.iter().rev().copied().collect();
+        assert_eq!(ids, front_first, "the front layer at the top");
         for row in &model.rows {
             let mut expected: Vec<Time> = main
                 .tracks
@@ -1328,7 +1329,7 @@ mod tests {
         stage.nodes.get_mut(&STAGE_ROOT).unwrap().children.retain(|&n| n != EYES);
         let model = build(&project, Some(STAGE_MAIN));
         let nodes: Vec<_> = model.rows.iter().map(|r| r.node).collect();
-        assert_eq!(&nodes[..2], [GROUND, EYES], "a child follows its parent");
+        assert_eq!(nodes[nodes.len() - 2..], [GROUND, EYES], "a child follows its parent");
     }
 
     #[test]
@@ -1398,7 +1399,8 @@ mod tests {
             rows.iter().map(|r| (r.node, r.has_children && !r.expanded)).collect::<Vec<_>>(),
             "one row per outliner row"
         );
-        assert!(open.rows[0].keys.is_empty(), "the group itself has no keys");
+        assert_eq!(open.rows[2].node, GROUP);
+        assert!(open.rows[2].keys.is_empty(), "the group itself has no keys");
 
         // Key the ground, then collapse its group: the group's row shows it.
         let mut project = project;
@@ -1420,8 +1422,8 @@ mod tests {
             &BTreeSet::new(),
         );
         assert_eq!(closed.rows.len(), 3);
-        assert_eq!((closed.rows[0].node, closed.rows[0].summary), (GROUP, true));
-        assert_eq!(closed.rows[0].keys, [secs(1, 2)]);
+        assert_eq!((closed.rows[2].node, closed.rows[2].summary), (GROUP, true));
+        assert_eq!(closed.rows[2].keys, [secs(1, 2)]);
     }
 
     #[test]

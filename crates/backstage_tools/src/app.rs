@@ -56,8 +56,8 @@ use backstage_core::{
 };
 use backstage_edit::{self as edit, At, Combine, CompositionError, DrawMode, Entry};
 use backstage_protocol::{
-    CursorKind, Heard, Modifiers, PenAction, PenState, PointerAt, PointerEvent, PointsAction, PointsState,
-    StampBrush, ToStage, Tool,
+    CursorKind, Heard, Modifiers, PenAction, PenState, PickMode, PointerAt, PointerEvent, PointsAction,
+    PointsState, StampBrush, ToStage, Tool,
 };
 use gtk::{gdk, gio, glib, prelude::*};
 use relm4::actions::{AccelsPlus, ActionName, RelmAction};
@@ -2217,7 +2217,11 @@ impl App {
 
     fn on_layers(&mut self, out: LayersOutput) {
         match out {
-            LayersOutput::Select(node) => self.select(node),
+            LayersOutput::Select(nodes, mode) => {
+                self.selection = mode.apply(&self.selection, &nodes);
+                self.inspected = None;
+                self.refresh_panels();
+            }
             LayersOutput::ToggleExpand(node) => self.toggle_expand(node),
             // The path being drawn comes first here too, as it does for undo.
             LayersOutput::Delete { .. } if self.pen_key(pen::Key::Delete) => {}
@@ -2237,7 +2241,7 @@ impl App {
                     layers::flags_edit(
                         project,
                         self.path.last().copied().unwrap_or(project.home()),
-                        &[node],
+                        &layers::flagged(&self.selection, node),
                         flag,
                     )
                 });
@@ -2694,8 +2698,6 @@ impl App {
     }
 
     fn select(&mut self, node: Option<NodeId>) {
-        // A panel click replaces the selection. Adding to it is done on the
-        // stage (Shift+click, see `StageEvent::Picked`).
         self.selection = node.into_iter().collect();
         self.inspected = None;
         self.refresh_panels();
@@ -4311,12 +4313,12 @@ impl App {
                 self.run_smoke_step(step, sender);
             }
             Some(SmokeStep::Select) => {
-                // The same path as clicking the first row in the outliner.
+                // The same path as clicking the last row in the outliner.
                 let first = self.document.copy().and_then(|c| {
                     let comp = c.document().project().home_composition()?;
                     comp.root_node()?.children.first().copied()
                 });
-                self.on_layers(LayersOutput::Select(first));
+                self.on_layers(LayersOutput::Select(first.into_iter().collect(), PickMode::Replace));
                 let step = self.smoke.as_mut().and_then(|s| s.selected(!self.selection.is_empty()));
                 self.run_smoke_step(step, sender);
             }
@@ -4814,7 +4816,7 @@ impl App {
                 let comp = c.document().project().home_composition()?;
                 comp.root_node()?.children.first().copied()
             });
-            self.on_layers(LayersOutput::Select(first));
+            self.on_layers(LayersOutput::Select(first.into_iter().collect(), PickMode::Replace));
             self.stage_view.grab_focus();
         }
         match step {
@@ -6471,7 +6473,10 @@ mod tests {
         for msg in [AppMsg::RightClick(at), AppMsg::Timeline(TimelineOutput::Layers(row)), song] {
             assert_eq!(asks_for_menu(&msg), Some(true), "{msg:?}");
         }
-        let click = AppMsg::Timeline(TimelineOutput::Layers(LayersOutput::Select(None)));
+        let click = AppMsg::Timeline(TimelineOutput::Layers(LayersOutput::Select(
+            Vec::new(),
+            backstage_protocol::PickMode::Replace,
+        )));
         let key = AppMsg::Properties(keyed());
         let row = AppMsg::Library(crate::library::LibraryOutput::Inspect(None));
         assert!(!waits(&row, false), "it changes no document");

@@ -10,13 +10,18 @@ use crate::properties::commit_typing;
 use crate::tree::TreeRow;
 use backstage_core::{CompId, NodeFlags, NodeId, Project, editor};
 use backstage_edit::{Command, Entry};
+use backstage_protocol::PickMode;
 use gtk::{gdk, glib, prelude::*};
 use relm4::prelude::*;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// Width of the expander slot at the start of each row.
 const EXPANDER_W: i32 = 20;
+
+/// Ctrl, or Cmd on macOS.
+const PRIMARY_MASK: gdk::ModifierType =
+    if cfg!(target_os = "macos") { gdk::ModifierType::META_MASK } else { gdk::ModifierType::CONTROL_MASK };
 
 /// One of a node's editor-only flags.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,8 +56,7 @@ pub fn flags_edit(project: &Project, comp: CompId, nodes: &[NodeId], flag: Flag)
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct LayersModel {
     pub rows: Vec<TreeRow>,
-    /// The editor's selection, primary last. The list shows the primary
-    /// (multi-select UI comes later).
+    /// The editor's selection, primary last.
     pub selected: Vec<NodeId>,
 }
 
@@ -62,6 +66,8 @@ pub struct Layers {
     rebuilt: Box<dyn Fn()>,
     /// The row whose name is being edited.
     renaming: Option<usize>,
+    /// The node a Shift+click selects from: the last one picked without Shift.
+    anchor: Option<NodeId>,
     /// Set while the list is changed from the model, so its selection
     /// signals aren't taken for clicks.
     quiet: Rc<Cell<bool>>,
@@ -70,15 +76,21 @@ pub struct Layers {
 #[derive(Debug)]
 pub enum LayersMsg {
     SetModel(LayersModel),
-    /// A row was clicked, or the list's selected row changed (by the
-    /// keyboard, say).
-    RowSelected(Option<usize>),
+    /// A row was clicked, or the space below them all.
+    Clicked(Option<usize>, Click),
+    /// The keyboard changed the list's selected rows; it's on `at`.
+    RowsSelected {
+        rows: Vec<usize>,
+        at: Option<usize>,
+    },
     ToggleExpand(usize),
     ToggleFlag(usize, Flag),
     /// Double-click on an instance: edit its composition.
     Enter(usize),
-    /// Double-click or F2: edit the row's name.
-    StartRename(Option<usize>),
+    /// Double-click: edit the row's name.
+    StartRename(usize),
+    /// F2: edit the primary's.
+    RenamePrimary,
     CommitRename(String),
     CancelRename,
     /// Delete or Backspace on a row; `repeat` if it's held down, `cut` with
@@ -91,9 +103,33 @@ pub enum LayersMsg {
     Menu(Option<usize>, (f32, f32)),
 }
 
+/// What a click on a row does to the selection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Click {
+    /// Selects only it.
+    Only,
+    /// Ctrl (Cmd on macOS): adds it, or takes it out.
+    Toggle,
+    /// Shift: selects every row from the last one picked to it.
+    Range,
+}
+
+impl Click {
+    fn with(state: gdk::ModifierType) -> Self {
+        if state.contains(gdk::ModifierType::SHIFT_MASK) {
+            Self::Range
+        } else if state.contains(PRIMARY_MASK) {
+            Self::Toggle
+        } else {
+            Self::Only
+        }
+    }
+}
+
 #[derive(Debug)]
 pub enum LayersOutput {
-    Select(Option<NodeId>),
+    /// Pick these, the primary last.
+    Select(Vec<NodeId>, PickMode),
     ToggleExpand(NodeId),
     ToggleFlag(NodeId, Flag),
     Rename {
@@ -135,7 +171,9 @@ impl SimpleComponent for Layers {
 
     fn init_root() -> Self::Root {
         let list = gtk::ListBox::new();
-        list.set_selection_mode(gtk::SelectionMode::Single);
+        list.set_selection_mode(gtk::SelectionMode::Multiple);
+        // Rows aren't activated: clicks are handled below.
+        list.set_activate_on_single_click(false);
         list.add_css_class("backstage-layers");
         list.set_vexpand(true);
         list
@@ -146,22 +184,66 @@ impl SimpleComponent for Layers {
         list: Self::Root,
         sender: ComponentSender<Self>,
     ) -> ComponentParts<Self> {
-        let model = Layers { model: LayersModel::default(), rebuilt, renaming: None, quiet: Rc::default() };
+        let model = Layers {
+            model: LayersModel::default(),
+            rebuilt,
+            renaming: None,
+            anchor: None,
+            quiet: Rc::default(),
+        };
 
         let (s, quiet) = (sender.clone(), model.quiet.clone());
-        list.connect_row_selected(move |_, row| {
+        list.connect_selected_rows_changed(move |list| {
             if !quiet.get() {
-                s.input(LayersMsg::RowSelected(row.map(|r| r.index() as usize)));
+                let at = list.focus_child().and_downcast::<gtk::ListBoxRow>();
+                s.input(LayersMsg::RowsSelected {
+                    rows: list.selected_rows().iter().map(|r| r.index() as usize).collect(),
+                    at: at.map(|r| r.index() as usize),
+                });
             }
         });
-        // A click on the row already selected: only this says so.
-        let s = sender.clone();
-        list.connect_row_activated(move |_, row| s.input(LayersMsg::RowSelected(Some(row.index() as usize))));
+        // Clicks are ours, not the list's: its own selection doesn't know of
+        // selected nodes without a row (in a collapsed group), or which is
+        // the primary. On release, so a press can become a drag.
+        let click = gtk::GestureClick::new();
+        let pressed = Rc::<RefCell<Option<gtk::ListBoxRow>>>::default();
+        let (l, press) = (list.clone(), pressed.clone());
+        click.connect_pressed(move |_, _, _, y| *press.borrow_mut() = l.row_at_y(y as i32));
+        let (s, l) = (sender.clone(), list.clone());
+        click.connect_released(move |g, clicks, x, y| {
+            // Let go anywhere else, it's called off.
+            let pressed = pressed.take();
+            let inside = (0.0..l.width() as f64).contains(&x);
+            let Some(row) = l.row_at_y(y as i32).filter(|r| inside && pressed.as_ref() == Some(r)) else {
+                return;
+            };
+            g.set_state(gtk::EventSequenceState::Claimed);
+            let how = Click::with(g.current_event_state());
+            // The second of a double-click changes nothing more, but each
+            // Ctrl+click counts.
+            if clicks == 1 || how != Click::Only {
+                row.grab_focus();
+                s.input(LayersMsg::Clicked(Some(row.index() as usize), how));
+            }
+        });
+        list.add_controller(click);
         let keys = gtk::EventControllerKey::new();
         let (s, l) = (sender.clone(), list.clone());
-        keys.connect_key_pressed(move |_, key, _, _| {
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        keys.connect_key_pressed(move |_, key, _, state| {
             if key == gdk::Key::F2 {
-                s.input(LayersMsg::StartRename(l.selected_row().map(|r| r.index() as usize)));
+                s.input(LayersMsg::RenamePrimary);
+                return glib::Propagation::Stop;
+            }
+            // GTK's own way to add the focused row or take it out, which would
+            // drop selected nodes that have no row.
+            if matches!(key, gdk::Key::space | gdk::Key::KP_Space)
+                && state.contains(gdk::ModifierType::CONTROL_MASK)
+                && let Some(row) = l.focus_child().and_downcast::<gtk::ListBoxRow>()
+            {
+                if row.is_selectable() {
+                    s.input(LayersMsg::Clicked(Some(row.index() as usize), Click::Toggle));
+                }
                 return glib::Propagation::Stop;
             }
             glib::Propagation::Proceed
@@ -178,9 +260,10 @@ impl SimpleComponent for Layers {
         // A press below the last row clears the selection.
         let below = gtk::GestureClick::new();
         let (s, l) = (sender.clone(), list.clone());
-        below.connect_pressed(move |_, _, _, y| {
-            if l.row_at_y(y as i32).is_none() {
-                s.input(LayersMsg::RowSelected(None));
+        below.connect_pressed(move |g, _, _, y| {
+            let how = Click::with(g.current_event_state());
+            if l.row_at_y(y as i32).is_none() && how == Click::Only {
+                s.input(LayersMsg::Clicked(None, how));
             }
         });
         list.add_controller(below);
@@ -207,11 +290,26 @@ impl SimpleComponent for Layers {
                 }
                 self.model = model;
             }
-            LayersMsg::RowSelected(i) => {
+            LayersMsg::Clicked(i, how) => {
                 let node = i.and_then(|i| self.model.rows.get(i)).map(|r| r.node);
-                if picks(&self.model.selected, node) {
-                    let _ = sender.output(LayersOutput::Select(node));
+                let (nodes, mode) = match (node, how) {
+                    (Some(node), Click::Toggle) => (vec![node], PickMode::Toggle),
+                    (Some(node), Click::Range) => {
+                        (range(&self.model.rows, self.anchor(), node), PickMode::Replace)
+                    }
+                    _ => (node.into_iter().collect(), PickMode::Replace),
+                };
+                if how != Click::Range {
+                    self.anchor = node;
                 }
+                self.pick(nodes, mode, &sender);
+            }
+            LayersMsg::RowsSelected { rows, at } => {
+                let nodes = keyboard_picks(&self.model.rows, &rows, at);
+                if let [only] = nodes[..] {
+                    self.anchor = Some(only);
+                }
+                self.pick(nodes, PickMode::Replace, &sender);
             }
             LayersMsg::ToggleExpand(i) => {
                 if let Some(row) = self.model.rows.get(i) {
@@ -229,8 +327,11 @@ impl SimpleComponent for Layers {
                 }
             }
             LayersMsg::StartRename(i) => {
-                let names_node = |i: &usize| self.model.rows.get(*i).is_some_and(|r| r.property.is_none());
-                self.renaming = i.filter(names_node);
+                self.renaming = self.model.rows.get(i).filter(|r| r.property.is_none()).map(|_| i);
+            }
+            LayersMsg::RenamePrimary => {
+                let primary = self.model.selected.last();
+                self.renaming = primary.and_then(|&n| row_of(&self.model.rows, n));
             }
             LayersMsg::CommitRename(name) => {
                 // Enter, then the focus leaving, both commit: only the first counts.
@@ -254,6 +355,7 @@ impl SimpleComponent for Layers {
         self.quiet.set(true);
         let key = (self.model.rows.clone(), self.renaming);
         if w.built.as_ref() != Some(&key) {
+            let focused = w.list.focus_child().and_downcast::<gtk::ListBoxRow>().map(|r| r.index() as usize);
             while let Some(child) = w.list.first_child() {
                 w.list.remove(&child);
             }
@@ -266,25 +368,113 @@ impl SimpleComponent for Layers {
                     line.set_selectable(false);
                 }
             }
+            // Left to GTK, the focus would go to some row once its own is
+            // gone, and select it in place of all that are.
+            let again = focused
+                .zip(w.built.as_ref())
+                .and_then(|(at, (before, _))| refocus(before, at, &self.model.rows));
+            if let Some(row) = again.and_then(|i| w.list.row_at_index(i as i32)) {
+                // It has no place yet, so scrolling to it would go to the top.
+                let viewport = w.list.ancestor(gtk::Viewport::static_type()).and_downcast::<gtk::Viewport>();
+                let scrolls = viewport.as_ref().is_some_and(|v| v.is_scroll_to_focus());
+                if let Some(v) = &viewport {
+                    v.set_scroll_to_focus(false);
+                }
+                row.grab_focus();
+                if let Some(v) = &viewport {
+                    v.set_scroll_to_focus(scrolls);
+                }
+            }
             w.built = Some(key);
             (self.rebuilt)();
         }
-        let primary = self.model.selected.last().copied();
-        let selected =
-            primary.and_then(|n| self.model.rows.iter().position(|r| r.node == n && r.property.is_none()));
-        match selected.and_then(|i| w.list.row_at_index(i as i32)) {
-            Some(row) => w.list.select_row(Some(&row)),
-            None => w.list.unselect_all(),
-        }
+        self.show_selection(&w.list);
         self.quiet.set(false);
     }
 }
 
-/// Whether picking `node`'s row (`None`: no row) changes the selection. The
-/// list shows only the primary, but picking that row still drops the others:
-/// what's picked here is what Delete deletes.
-fn picks(selected: &[NodeId], node: Option<NodeId>) -> bool {
-    selected != node.as_slice()
+impl Layers {
+    /// Where a range starts: the last node picked, while it's selected, or
+    /// else the primary (picked on the stage, say).
+    fn anchor(&self) -> Option<NodeId> {
+        self.anchor.filter(|n| self.model.selected.contains(n)).or(self.model.selected.last().copied())
+    }
+
+    fn pick(&self, nodes: Vec<NodeId>, mode: PickMode, sender: &ComponentSender<Self>) {
+        if mode.apply(&self.model.selected, &nodes) != self.model.selected {
+            let _ = sender.output(LayersOutput::Select(nodes, mode));
+        }
+    }
+
+    /// Selects the rows of the selected nodes, if others are. The anchor's
+    /// goes last: Shift and the arrow keys select from there.
+    fn show_selection(&self, list: &gtk::ListBox) {
+        let selected: Vec<usize> = (0..self.model.rows.len())
+            .filter(|&i| {
+                let row = &self.model.rows[i];
+                row.property.is_none() && self.model.selected.contains(&row.node)
+            })
+            .collect();
+        let shown: Vec<usize> = list.selected_rows().iter().map(|r| r.index() as usize).collect();
+        if shown == selected {
+            return;
+        }
+        list.unselect_all();
+        let anchor = self.anchor();
+        let (last, first): (Vec<usize>, Vec<usize>) =
+            selected.iter().partition(|&&i| Some(self.model.rows[i].node) == anchor);
+        for i in first.into_iter().chain(last) {
+            list.select_row(list.row_at_index(i as i32).as_ref());
+        }
+    }
+}
+
+/// The row of `node` itself, not of one of its properties.
+fn row_of(rows: &[TreeRow], node: NodeId) -> Option<usize> {
+    rows.iter().position(|r| r.node == node && r.property.is_none())
+}
+
+/// Where the focus goes when rows `before`, with it on row `at`, become
+/// `after`: to the same row, or else the group it was folded into, or one
+/// about where it was.
+fn refocus(before: &[TreeRow], at: usize, after: &[TreeRow]) -> Option<usize> {
+    let row = before.get(at)?;
+    let same = after.iter().position(|r| (r.node, r.property) == (row.node, row.property));
+    let mut depth = row.depth;
+    let mut above = before[..at].iter().rev().filter(|r| {
+        let holds = r.depth < depth;
+        depth = depth.min(r.depth);
+        holds
+    });
+    same.or_else(|| above.find_map(|r| row_of(after, r.node)))
+        .or_else(|| Some(at.min(after.len().checked_sub(1)?)))
+}
+
+/// The nodes with rows from `from`'s to `to`'s, which is the primary. Only
+/// `to`, if `from` has no row.
+fn range(rows: &[TreeRow], from: Option<NodeId>, to: NodeId) -> Vec<NodeId> {
+    let (Some(a), Some(b)) = (from.and_then(|n| row_of(rows, n)), row_of(rows, to)) else { return vec![to] };
+    let between = rows[a.min(b)..=a.max(b)].iter().filter(|r| r.property.is_none()).map(|r| r.node);
+    let mut nodes: Vec<NodeId> = between.collect();
+    if b < a {
+        nodes.reverse();
+    }
+    nodes
+}
+
+/// The nodes of `picked` rows, the one the keyboard is on (`at`) last: it's
+/// the primary.
+fn keyboard_picks(rows: &[TreeRow], picked: &[usize], at: Option<usize>) -> Vec<NodeId> {
+    let mut picked = picked.to_vec();
+    picked.sort_by_key(|i| Some(*i) == at);
+    picked.iter().filter_map(|&i| rows.get(i)).map(|r| r.node).collect()
+}
+
+/// The nodes a flag's button on `node`'s row is for: all that are selected if
+/// it's one of them, with it last, so the others follow it.
+pub fn flagged(selected: &[NodeId], node: NodeId) -> Vec<NodeId> {
+    let others = selected.iter().copied().filter(|n| *n != node && selected.contains(&node));
+    others.chain([node]).collect()
 }
 
 /// Whether a right-click on `node`'s row picks it first: not if it's selected
@@ -354,9 +544,9 @@ fn row_widget(i: usize, row: &TreeRow, renaming: bool, sender: &ComponentSender<
         }
         let click = gtk::GestureClick::new();
         let s = sender.clone();
-        click.connect_pressed(move |_, n, _, _| {
-            if n == 2 {
-                s.input(if enters { LayersMsg::Enter(i) } else { LayersMsg::StartRename(Some(i)) });
+        click.connect_pressed(move |g, n, _, _| {
+            if n == 2 && Click::with(g.current_event_state()) == Click::Only {
+                s.input(if enters { LayersMsg::Enter(i) } else { LayersMsg::StartRename(i) });
             }
         });
         name.add_controller(click);
@@ -463,13 +653,59 @@ mod tests {
     use super::*;
     use backstage_core::sample::{self, ids::*};
 
+    use crate::tree::{
+        tests::{GROUP, grouped},
+        visible_rows,
+    };
+    use backstage_core::{Property, Track};
+
+    /// scenery's two rows of keys, then its children, under the two balls.
+    fn rows() -> Vec<TreeRow> {
+        let mut project = grouped();
+        let stage = project.compositions.get_mut(&STAGE).unwrap();
+        let tracks = &mut stage.animations.get_mut(&STAGE_MAIN).unwrap().tracks;
+        tracks.push(Track { node: GROUP, property: Property::Y, keys: Vec::new() });
+        visible_rows(stage, stage.animations.get(&STAGE_MAIN), &[GROUP].into())
+    }
+
     #[test]
-    fn picking_the_primary_row_drops_the_rest_of_the_selection() {
-        assert!(picks(&[GROUND, FREE_BALL], Some(FREE_BALL)), "the row already shown selected");
-        assert!(picks(&[GROUND], Some(FREE_BALL)));
-        assert!(picks(&[GROUND], None));
-        assert!(!picks(&[FREE_BALL], Some(FREE_BALL)));
-        assert!(!picks(&[], None));
+    fn a_shift_click_selects_every_node_from_the_last_one_picked() {
+        let rows = rows();
+        assert_eq!(rows[3].property, Some(Property::Y), "a row between that isn't a node's");
+        assert_eq!(range(&rows, Some(FREE_BALL), EYES), [FREE_BALL, GROUP, EYES]);
+        assert_eq!(range(&rows, Some(EYES), FREE_BALL), [EYES, GROUP, FREE_BALL], "the clicked one last");
+        assert_eq!(range(&rows, Some(EYES), EYES), [EYES]);
+        assert_eq!(range(&rows, None, EYES), [EYES]);
+        assert_eq!(range(&rows, Some(NodeId::from_raw(1)), EYES), [EYES], "without a row");
+    }
+
+    #[test]
+    fn the_focus_stays_on_its_row_or_goes_to_the_group_folded_over_it() {
+        let open = rows();
+        let nodes: Vec<_> = open.iter().map(|r| r.node).collect();
+        assert_eq!(nodes, [SYNCED_BALL, FREE_BALL, GROUP, GROUP, EYES, GROUND]);
+        let closed: Vec<_> = open[..3].to_vec();
+        assert_eq!(refocus(&open, 5, &open), Some(5));
+        assert_eq!(refocus(&open, 1, &closed), Some(1));
+        assert_eq!(refocus(&open, 5, &closed), Some(2), "past the group's other rows");
+        assert_eq!(refocus(&open, 3, &closed), Some(2), "a property's row");
+        assert_eq!(refocus(&open, 1, &open[2..]), Some(1), "deleted: about there");
+        assert_eq!(refocus(&open, 0, &[]), None);
+    }
+
+    #[test]
+    fn the_row_the_keyboard_is_on_is_the_primary() {
+        let rows = rows();
+        assert_eq!(keyboard_picks(&rows, &[0, 1, 2], Some(0)), [FREE_BALL, GROUP, SYNCED_BALL]);
+        assert_eq!(keyboard_picks(&rows, &[0, 1], None), [SYNCED_BALL, FREE_BALL]);
+        assert_eq!(keyboard_picks(&rows, &[], Some(3)), [], "on a row that can't be selected");
+    }
+
+    #[test]
+    fn a_flags_button_is_for_the_whole_selection_if_its_row_is_in_it() {
+        assert_eq!(flagged(&[GROUND, EYES, FREE_BALL], GROUND), [EYES, FREE_BALL, GROUND]);
+        assert_eq!(flagged(&[GROUND, EYES], FREE_BALL), [FREE_BALL]);
+        assert_eq!(flagged(&[], FREE_BALL), [FREE_BALL]);
     }
 
     #[test]
