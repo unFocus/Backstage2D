@@ -334,8 +334,17 @@ pub struct App {
     /// The edited composition, once it has shown its timeline: that stays
     /// until another is edited.
     animating: Option<CompId>,
-    /// The paned they're the bottom of, and where it was before the song.
+    /// The composition the timeline was last placed for.
+    placed_for: Option<CompId>,
+    /// Another composition changed the room the stage has: it's fitted again
+    /// once the stage has its new size.
+    refit: bool,
+    /// Whether the song editor is what `bottom` shows.
+    song_shown: bool,
+    /// The paned they're the bottom of, whether it had its first position, and
+    /// where it was before the song.
     main_paned: Option<gtk::Paned>,
+    paned_placed: Rc<Cell<bool>>,
     paned_before: Option<i32>,
     /// Something in the song is held, to drag: Escape puts it back.
     song_held: bool,
@@ -1118,7 +1127,11 @@ impl SimpleComponent for App {
             bottom: gtk::Stack::new(),
             layers_slot: gtk::Box::new(gtk::Orientation::Vertical, 0),
             animating: None,
+            placed_for: None,
+            refit: false,
+            song_shown: false,
             main_paned: None,
+            paned_placed: Rc::default(),
             paned_before: None,
             song_held: false,
             heard: None,
@@ -1264,7 +1277,7 @@ impl SimpleComponent for App {
         // The timeline (with its outliner) starts TIMELINE_H tall, whatever
         // height the window opens at. Not from `max_position`: that already
         // leaves the timeline its minimum height.
-        let placed = std::cell::Cell::new(false);
+        let placed = model.paned_placed.clone();
         widgets.main_paned.connect_max_position_notify(move |p| {
             if !placed.get() && p.max_position() > 0 {
                 placed.set(true);
@@ -1354,6 +1367,9 @@ impl SimpleComponent for App {
             AppMsg::Stage { .. } => {} // from a stage we already replaced or closed
             AppMsg::StageResized { width, height, scale } => {
                 self.supervisor.send(&ToStage::Resize { width, height, scale });
+                if std::mem::take(&mut self.refit) {
+                    self.zoom_fit();
+                }
             }
             AppMsg::Pointer(p) => self.on_pointer(p),
             // The press took the focus from a field of the tool's bar, whose
@@ -2233,11 +2249,21 @@ impl App {
             }
         }
         self.layers_slot.set_visible(layers_only);
-        self.bottom.set_visible(!layers_only || self.song.is_some());
+        let under = !layers_only || self.song.is_some();
+        let comp = self.edited();
+        // The stage was fitted to the room it had.
+        if self.placed_for != comp {
+            self.placed_for = comp;
+            self.refit = under != self.bottom.get_visible();
+        }
+        self.bottom.set_visible(under);
     }
 
     /// Shows the edited composition's timeline, with an animation to edit.
     fn animate(&mut self) {
+        // The song has its place, or its key area was hidden.
+        self.song = None;
+        self.set_prefs(|p| p.hide_keys = false);
         self.animating = self.edited();
         let comp = self
             .edited()
@@ -3357,8 +3383,8 @@ impl App {
     fn show_song(&mut self) {
         let open = self.song.and_then(|id| self.song_model(id)).map(Box::new);
         self.song = open.as_ref().map(|song| song.id);
-        let was = self.bottom.visible_child_name().is_some_and(|name| name == "song");
         let is = open.is_some();
+        let was = std::mem::replace(&mut self.song_shown, is);
         if was || is {
             self.song_editor.emit(SongMsg::Show(open));
         }
@@ -3380,9 +3406,12 @@ impl App {
             // As much as leaves what's above whole.
             let least = paned.start_child().map_or(0, |c| c.measure(gtk::Orientation::Vertical, -1).0);
             let to = (paned.height() * 2 / 5).max(least);
-            if paned.position() > to {
-                self.paned_before = Some(paned.position());
-                paned.set_position(to);
+            // Nothing was under the stage yet if only layers were shown.
+            let placed = self.paned_placed.replace(true);
+            let now = if placed { paned.position() } else { paned.height() - TIMELINE_H };
+            if now > to || !placed {
+                self.paned_before = Some(now);
+                paned.set_position(to.min(now));
             }
         } else if let Some(before) = self.paned_before.take() {
             paned.set_position(before);
