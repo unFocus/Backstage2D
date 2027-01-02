@@ -1,4 +1,4 @@
-//! Group and Ungroup (EP-27).
+//! Group and Ungroup (EP-27), and moving nodes between groups (EP-45).
 
 use super::{ArrangeError, Pose, Poses, is_transform, only_moves, regrouped, tops, unlocked};
 use crate::command::Command;
@@ -57,41 +57,16 @@ pub fn group_nodes(
     let parent = topmost.parent;
     let poses = Poses::new(c, at);
     let tracks = tracks_by_node(c);
-    let parent_world = poses.world(parent);
-
-    let above_parent = lineage(&poses, parent);
-
     let mut around = Bounds::EMPTY;
     let mut commands = Vec::new();
     let mut cost = None;
     for (index, place) in picked.iter().enumerate() {
         let mut transform = poses.pose(place.id).props.transform;
         if place.parent != parent {
-            let from = poses.world(place.parent);
-            if flat(parent_world) || flat(from) {
-                return Err(ArrangeError::Flat);
-            }
-            // The groups it leaves pass on what they did to it, and those it
-            // joins do theirs. What's over both does the same as before.
-            let above = lineage(&poses, place.parent);
-            let left = above.iter().filter(|id| !above_parent.contains(id));
-            let joined = above_parent.iter().filter(|id| !above.contains(id));
-            let mut look = Look::NONE;
-            for &id in left {
-                look = look.within(&Look::of(&poses, id));
-                if tracks_of(&tracks, id).next().is_some() {
-                    cost = cost.max(Some(Cost::Motion));
-                }
-            }
-            for &id in joined {
-                let restyles = tracks_of(&tracks, id).any(|(_, t)| !is_transform(t.property));
-                if restyles || Look::of(&poses, id) != Look::NONE {
-                    cost = cost.max(Some(Cost::Look));
-                }
-            }
-            let left = Left { look, to_parent: parent_world.inverse() * from, by: None };
-            transform = regrouped(&transform, left.to_parent);
-            cost = cost.max(left.pass_on(comp, &poses, &tracks, place.id, &mut commands));
+            let to_parent = between(&poses, place.parent, parent)?;
+            transform = regrouped(&transform, to_parent);
+            let moved = Moved { id: place.id, from: place.parent, to: parent, to_parent, by: None };
+            cost = cost.max(moved.rehome(comp, &poses, &tracks, &mut commands));
         }
         around = around.union(bounds(&poses, place.id, &transform, Affine2::IDENTITY));
         commands.push(Command::MoveNode { comp, node: place.id, parent: id, index });
@@ -105,6 +80,128 @@ pub fn group_nodes(
     let index = c.nodes[&parent].children.iter().take_while(|&&n| n != topmost.id).count() + 1;
     commands.insert(0, Command::AddNode { comp, parent, index, id, node: Box::new(group) });
     Ok(Regrouped { command: Command::Batch(commands), nodes: vec![id], cost })
+}
+
+/// Where [`rearrange_nodes`] puts nodes. No group is the composition itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Spot {
+    /// Directly in front of this node, in its group.
+    InFrontOf(NodeId),
+    /// In front of everything in this group.
+    Front(NodeId),
+    /// Behind everything in this group.
+    Back(Option<NodeId>),
+}
+
+/// Moves `nodes`, except locked ones, to `to`, in the order they're drawn.
+/// `None` if they're there already.
+///
+/// Nothing moves on the stage at playhead `at`. Those that leave their group
+/// take its opacity, tint, and flags along, as [`group_nodes`]'s do. They keep
+/// the keys of their own transform only where the groups left and joined
+/// differ by no more than a move: turned, an eased X is no longer an eased X.
+pub fn rearrange_nodes(
+    project: &Project,
+    comp: CompId,
+    at: &At,
+    nodes: &[NodeId],
+    to: Spot,
+) -> Result<Option<Regrouped>, ArrangeError> {
+    let c = project.compositions.get(&comp).ok_or(ArrangeError::Nothing)?;
+    let poses = Poses::new(c, at);
+    let parent = match to {
+        Spot::InFrontOf(node) => *poses.parents.get(&node).ok_or(ArrangeError::Missing)?,
+        Spot::Front(group) | Spot::Back(Some(group)) => group,
+        Spot::Back(None) => c.root,
+    };
+    let group = c.nodes.get(&parent).ok_or(ArrangeError::Missing)?;
+    let nodes: HashSet<NodeId> = unlocked(c, nodes)?.into_iter().collect();
+    let picked = tops(c, |id| nodes.contains(&id));
+    let around = lineage(&poses, parent);
+    if let Some(inside) = picked.iter().find(|p| around.contains(&p.id)) {
+        return Err(ArrangeError::InsideItself(c.nodes[&inside.id].name.clone()));
+    }
+    if around.iter().any(|id| c.nodes[id].editor.locked) {
+        return Err(ArrangeError::LockedGroup);
+    }
+
+    // The nearest one behind the spot that stays.
+    let stays = |id: &NodeId| !picked.iter().any(|p| p.id == *id);
+    let behind = match to {
+        Spot::InFrontOf(node) => group.children.iter().position(|n| *n == node).map_or(0, |i| i + 1),
+        Spot::Front(_) => group.children.len(),
+        Spot::Back(_) => 0,
+    };
+    let mut below = group.children[..behind].iter().rev().copied().find(stays);
+
+    let tracks = tracks_by_node(c);
+    let mut now = group.children.clone();
+    let (mut commands, mut cost) = (Vec::new(), None);
+    for place in &picked {
+        let was = now.clone();
+        now.retain(|n| *n != place.id);
+        let index = below.and_then(|b| now.iter().position(|n| *n == b)).map_or(0, |i| i + 1);
+        now.insert(index, place.id);
+        below = Some(place.id);
+        if now == was {
+            continue;
+        }
+        if place.parent != parent {
+            let to_parent = between(&poses, place.parent, parent)?;
+            let by = only_moves(to_parent).then_some(to_parent.translation);
+            let moved = Moved { id: place.id, from: place.parent, to: parent, to_parent, by };
+            cost = cost.max(moved.rehome(comp, &poses, &tracks, &mut commands));
+        }
+        commands.push(Command::MoveNode { comp, node: place.id, parent, index });
+    }
+    let nodes = picked.iter().map(|p| p.id).collect();
+    Ok(batch(commands).map(|command| Regrouped { command, nodes, cost }))
+}
+
+/// Takes `from`'s coordinates to `to`'s.
+fn between(poses: &Poses, from: NodeId, to: NodeId) -> Result<Affine2, ArrangeError> {
+    let (from, to) = (poses.world(from), poses.world(to));
+    if flat(from) || flat(to) { Err(ArrangeError::Flat) } else { Ok(to.inverse() * from) }
+}
+
+/// A node that goes from one group to another.
+struct Moved {
+    id: NodeId,
+    from: NodeId,
+    to: NodeId,
+    /// What [`Left`] has.
+    to_parent: Affine2,
+    by: Option<Vec2>,
+}
+
+impl Moved {
+    /// The groups it leaves pass on what they did to it, and those it joins do
+    /// theirs. What's over both does the same as before.
+    fn rehome(
+        &self,
+        comp: CompId,
+        poses: &Poses,
+        tracks: &Tracks,
+        commands: &mut Vec<Command>,
+    ) -> Option<Cost> {
+        let (above, above_to) = (lineage(poses, self.from), lineage(poses, self.to));
+        let mut cost = None;
+        let mut look = Look::NONE;
+        for &id in above.iter().filter(|id| !above_to.contains(id)) {
+            look = look.within(&Look::of(poses, id));
+            if tracks_of(tracks, id).next().is_some() {
+                cost = cost.max(Some(Cost::Motion));
+            }
+        }
+        for &id in above_to.iter().filter(|id| !above.contains(id)) {
+            let restyles = tracks_of(tracks, id).any(|(_, t)| !is_transform(t.property));
+            if restyles || Look::of(poses, id) != Look::NONE {
+                cost = cost.max(Some(Cost::Look));
+            }
+        }
+        let left = Left { look, to_parent: self.to_parent, by: self.by };
+        cost.max(left.pass_on(comp, poses, tracks, self.id, commands))
+    }
 }
 
 /// Takes the groups among `nodes` apart, except locked ones: what's in each
@@ -397,6 +494,98 @@ pub(super) mod tests {
         let edited = applied(&p, &made.command);
         assert_eq!(children(&edited, STAGE_ROOT), [GROUND, NEW, FREE_BALL, SYNCED_BALL]);
         assert_looks_the_same(&p, &edited, &at(1));
+    }
+
+    fn rearranged(p: &Project, at: &At, nodes: &[NodeId], to: Spot) -> (Project, Regrouped) {
+        let made = rearrange_nodes(p, STAGE, at, nodes, to).unwrap().expect("it moves");
+        let edited = applied(p, &made.command);
+        edited.validate().unwrap();
+        (edited, made)
+    }
+
+    #[test]
+    fn nodes_go_to_a_place_in_the_order_together_and_keep_everything() {
+        let p = sample::bounce();
+        let order = |nodes: &[NodeId], to| {
+            let (edited, made) = rearranged(&p, &at(1), nodes, to);
+            assert_eq!(made.cost, None);
+            assert_eq!(edited.compositions[&STAGE].animations, p.compositions[&STAGE].animations);
+            for &n in nodes {
+                assert_eq!(node(&edited, STAGE, n), node(&p, STAGE, n));
+            }
+            children(&edited, STAGE_ROOT).to_vec()
+        };
+        assert_eq!(children(&p, STAGE_ROOT), [GROUND, EYES, FREE_BALL, SYNCED_BALL]);
+        assert_eq!(order(&[GROUND], Spot::InFrontOf(FREE_BALL)), [EYES, FREE_BALL, GROUND, SYNCED_BALL]);
+        assert_eq!(order(&[SYNCED_BALL], Spot::Back(None)), [SYNCED_BALL, GROUND, EYES, FREE_BALL]);
+        assert_eq!(
+            order(&[SYNCED_BALL, GROUND], Spot::InFrontOf(EYES)),
+            [EYES, GROUND, SYNCED_BALL, FREE_BALL],
+            "in the order they're drawn"
+        );
+        assert_eq!(
+            order(&[GROUND, EYES, SYNCED_BALL], Spot::InFrontOf(EYES)),
+            [GROUND, EYES, SYNCED_BALL, FREE_BALL],
+            "in front of one that goes along"
+        );
+        for (nodes, to) in [
+            (&[GROUND][..], Spot::Back(None)),
+            (&[EYES], Spot::InFrontOf(GROUND)),
+            (&[EYES], Spot::InFrontOf(EYES)),
+            (&[GROUND, EYES], Spot::InFrontOf(GROUND)),
+        ] {
+            assert_eq!(rearrange_nodes(&p, STAGE, &at(1), nodes, to), Ok(None), "there already: {to:?}");
+        }
+    }
+
+    #[test]
+    fn nodes_moved_between_groups_stay_put_and_keep_keys_a_move_can_follow() {
+        let p = sample::bounce();
+        let made = group_nodes(&p, STAGE, &at(1), &[GROUND, EYES], NEW).unwrap();
+        let mut p = applied(&p, &made.command);
+        node_mut(&mut p, NEW).rest.transform.position += Vec2::splat(10.0);
+        let (inside, made) = rearranged(&p, &at(1), &[SYNCED_BALL], Spot::Front(NEW));
+        assert_eq!(children(&inside, NEW), [GROUND, EYES, SYNCED_BALL]);
+        assert_eq!((made.nodes, made.cost), (vec![SYNCED_BALL], None));
+        for t in 0..4 {
+            let world = |p: &Project| world_of(p, STAGE, &at(t), SYNCED_BALL);
+            assert!(world(&inside).abs_diff_eq(world(&p), 1e-2), "its keys follow, at {t}");
+        }
+        let (out, _) = rearranged(&inside, &at(1), &[SYNCED_BALL], Spot::Back(None));
+        assert_eq!(children(&out, STAGE_ROOT), [SYNCED_BALL, NEW, FREE_BALL]);
+        let (behind, _) = rearranged(&inside, &at(1), &[FREE_BALL], Spot::InFrontOf(GROUND));
+        assert_eq!(children(&behind, NEW), [GROUND, FREE_BALL, EYES, SYNCED_BALL]);
+
+        // Turned, they can't.
+        node_mut(&mut p, NEW).rest.transform.rotation = 30.0;
+        node_mut(&mut p, NEW).rest.opacity = 0.5;
+        let (inside, made) = rearranged(&p, &at(1), &[SYNCED_BALL], Spot::Front(NEW));
+        assert_eq!(made.cost, Some(Cost::Motion));
+        let world = |p: &Project| world_of(p, STAGE, &at(1), SYNCED_BALL);
+        assert!(world(&inside).abs_diff_eq(world(&p), 1e-2));
+        let (out, _) = rearranged(&p, &at(1), &[EYES], Spot::Back(None));
+        assert_eq!(node(&out, STAGE, EYES).rest.opacity, 0.5, "the look it had");
+        // Drawn first in both.
+        let (out, _) = rearranged(&p, &at(1), &[GROUND], Spot::Back(None));
+        assert_looks_the_same(&p, &out, &at(1));
+    }
+
+    #[test]
+    fn nodes_dont_go_into_themselves_or_a_locked_group() {
+        let p = sample::bounce();
+        let made = group_nodes(&p, STAGE, &at(1), &[GROUND, EYES], NEW).unwrap();
+        let mut p = applied(&p, &made.command);
+        let to = |p: &Project, nodes: &[NodeId], to| rearrange_nodes(p, STAGE, &at(1), nodes, to);
+        for spot in [Spot::Front(NEW), Spot::Back(Some(NEW)), Spot::InFrontOf(EYES)] {
+            assert_eq!(to(&p, &[NEW, FREE_BALL], spot), Err(ArrangeError::InsideItself("Group".into())));
+        }
+        assert_eq!(to(&p, &[FREE_BALL], Spot::Front(NodeId::from_raw(1))), Err(ArrangeError::Missing));
+        node_mut(&mut p, NEW).editor.locked = true;
+        assert_eq!(to(&p, &[FREE_BALL], Spot::Front(NEW)), Err(ArrangeError::LockedGroup));
+        assert_eq!(to(&p, &[EYES], Spot::Back(None)), Err(ArrangeError::Locked));
+        let (edited, made) = rearranged(&p, &at(1), &[NEW, SYNCED_BALL], Spot::Back(None));
+        assert_eq!(children(&edited, STAGE_ROOT), [SYNCED_BALL, NEW, FREE_BALL], "the locked one stays");
+        assert_eq!(made.nodes, [SYNCED_BALL]);
     }
 
     #[test]

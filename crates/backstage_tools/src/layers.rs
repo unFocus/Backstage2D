@@ -6,18 +6,24 @@
 
 use crate::context_menu;
 use crate::delete_key::DeleteKey;
+use crate::layer_drop::{self, EXPANDER_W, INDENT, MARGIN, Mark, NAMES, Over, Target};
 use crate::properties::commit_typing;
 use crate::tree::TreeRow;
 use backstage_core::{CompId, NodeFlags, NodeId, Project, editor};
-use backstage_edit::{Command, Entry};
+use backstage_edit::{Command, Entry, Spot};
 use backstage_protocol::PickMode;
 use gtk::{gdk, glib, prelude::*};
 use relm4::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::Duration;
 
-/// Width of the expander slot at the start of each row.
-const EXPANDER_W: i32 = 20;
+/// How long a drag stays on a closed group before it opens.
+const SPRING: Duration = Duration::from_millis(700);
+/// How often a drag near the list's edge scrolls it.
+const SCROLL_EVERY: Duration = Duration::from_millis(30);
+/// The deepest level a drop's line is drawn at.
+const DEEPEST: usize = 12;
 
 /// Ctrl, or Cmd on macOS.
 const PRIMARY_MASK: gdk::ModifierType =
@@ -68,6 +74,14 @@ pub struct Layers {
     renaming: Option<usize>,
     /// The node a Shift+click selects from: the last one picked without Shift.
     anchor: Option<NodeId>,
+    /// The nodes whose rows are being dragged, and where to.
+    dragged: Vec<NodeId>,
+    target: Option<Target>,
+    /// The closed group the drag is on, which opens if it stays.
+    spring: Option<NodeId>,
+    /// Counts the closed groups the drag came on and off, to tell a stay from
+    /// an earlier one.
+    hover: u32,
     /// Set while the list is changed from the model, so its selection
     /// signals aren't taken for clicks.
     quiet: Rc<Cell<bool>>,
@@ -101,7 +115,20 @@ pub enum LayersMsg {
     },
     /// A right-click on a row, or below them all, at this point of the window.
     Menu(Option<usize>, (f32, f32)),
+    /// This row is being dragged, with the others if it's selected.
+    DragStart(usize),
+    /// The drag moved, or left the list.
+    DragOver(Option<Over>),
+    /// The drag stayed on a closed group, if [`Layers::hover`] is still this.
+    SpringOpen(u32),
+    Drop(Over),
+    DragEnd,
 }
+
+/// What a dragged row carries: only that it's one of the outliner's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, glib::Boxed)]
+#[boxed_type(name = "BackstageDraggedLayers")]
+struct DraggedLayers;
 
 /// What a click on a row does to the selection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,6 +163,11 @@ pub enum LayersOutput {
         node: NodeId,
         name: String,
     },
+    /// Move these in the order, or to another group.
+    Move {
+        nodes: Vec<NodeId>,
+        to: Spot,
+    },
     /// Edit this composition (an instance row was double-clicked).
     Enter(CompId),
     /// Delete what's selected, or cut it out of what's under it; `repeat` if
@@ -158,6 +190,8 @@ pub struct LayersWidgets {
     list: gtk::ListBox,
     /// What the list was last built from.
     built: Option<(Vec<TreeRow>, Option<usize>)>,
+    /// What shows where a drop would go, and the row it's shown on.
+    marked: Option<(Mark, gtk::ListBoxRow)>,
 }
 
 impl SimpleComponent for Layers {
@@ -189,6 +223,10 @@ impl SimpleComponent for Layers {
             rebuilt,
             renaming: None,
             anchor: None,
+            dragged: Vec::new(),
+            target: None,
+            spring: None,
+            hover: 0,
             quiet: Rc::default(),
         };
 
@@ -227,6 +265,7 @@ impl SimpleComponent for Layers {
             }
         });
         list.add_controller(click);
+        drag_rows(&list, &sender);
         let keys = gtk::EventControllerKey::new();
         let (s, l) = (sender.clone(), list.clone());
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -279,7 +318,7 @@ impl SimpleComponent for Layers {
             s.input(LayersMsg::Menu(row.map(|r| r.index() as usize), context_menu::in_window(&l, x, y)));
         });
 
-        ComponentParts { model, widgets: LayersWidgets { list, built: None } }
+        ComponentParts { model, widgets: LayersWidgets { list, built: None, marked: None } }
     }
 
     fn update(&mut self, msg: LayersMsg, sender: ComponentSender<Self>) {
@@ -348,6 +387,53 @@ impl SimpleComponent for Layers {
                 let (node, enters) = (row.map(|r| r.node), row.and_then(|r| r.enters));
                 let _ = sender.output(LayersOutput::Menu { node, enters, at });
             }
+            LayersMsg::DragStart(i) => {
+                let Some(node) = self.model.rows.get(i).map(|r| r.node) else { return };
+                self.dragged = vec![node];
+                if self.model.selected.contains(&node) {
+                    self.dragged = self.model.selected.clone();
+                } else {
+                    self.anchor = Some(node);
+                    self.pick(vec![node], PickMode::Replace, &sender);
+                }
+            }
+            LayersMsg::DragOver(over) => {
+                self.target = over.and_then(|o| layer_drop::target(&self.model.rows, &self.dragged, o));
+                let on = match self.target.map(|t| t.mark) {
+                    Some(Mark::Row(i)) => self.model.rows.get(i),
+                    _ => None,
+                };
+                let closed = on.filter(|r| r.expands && !r.expanded).map(|r| r.node);
+                if closed != self.spring {
+                    self.spring = closed;
+                    self.hover += 1;
+                    if closed.is_some() {
+                        let (s, hover) = (sender.clone(), self.hover);
+                        glib::timeout_add_local_once(SPRING, move || s.input(LayersMsg::SpringOpen(hover)));
+                    }
+                }
+            }
+            LayersMsg::SpringOpen(hover) => {
+                if hover == self.hover
+                    && let Some(node) = self.spring.take()
+                {
+                    let _ = sender.output(LayersOutput::ToggleExpand(node));
+                }
+            }
+            LayersMsg::Drop(over) => {
+                let target = layer_drop::target(&self.model.rows, &self.dragged, over);
+                let nodes = std::mem::take(&mut self.dragged);
+                (self.target, self.spring) = (None, None);
+                if let Some(Target { spot: to, .. }) = target
+                    && !nodes.is_empty()
+                {
+                    let _ = sender.output(LayersOutput::Move { nodes, to });
+                }
+            }
+            LayersMsg::DragEnd => {
+                self.dragged.clear();
+                (self.target, self.spring) = (None, None);
+            }
         }
     }
 
@@ -389,6 +475,7 @@ impl SimpleComponent for Layers {
             (self.rebuilt)();
         }
         self.show_selection(&w.list);
+        show_mark(w, self.target.map(|t| t.mark));
         self.quiet.set(false);
     }
 }
@@ -427,6 +514,162 @@ impl Layers {
             list.select_row(list.row_at_index(i as i32).as_ref());
         }
     }
+}
+
+/// Lets rows be dragged, and dropped on the list.
+fn drag_rows(list: &gtk::ListBox, sender: &ComponentSender<Layers>) {
+    let drag = gtk::DragSource::new();
+    drag.set_actions(gdk::DragAction::MOVE);
+    let row = Rc::new(Cell::new(0));
+    let (l, picked) = (list.clone(), row.clone());
+    drag.connect_prepare(move |drag, x, y| {
+        let row = l.row_at_y(y as i32).filter(|r| r.is_selectable())?;
+        // In a name being edited, dragging selects text.
+        if l.pick(x, y, gtk::PickFlags::DEFAULT)?.ancestor(gtk::Entry::static_type()).is_some() {
+            return None;
+        }
+        picked.set(row.index() as usize);
+        // It goes with the pointer, held where it was pressed.
+        let top = row.compute_point(&l, &gtk::graphene::Point::zero())?.y();
+        // A still: opening a group rebuilds the rows.
+        let picture = gtk::WidgetPaintable::new(Some(&row)).current_image();
+        drag.set_icon(Some(&picture), x as i32, y as i32 - top as i32);
+        Some(gdk::ContentProvider::for_value(&DraggedLayers.to_value()))
+    });
+    let (s, l) = (sender.clone(), list.clone());
+    drag.connect_drag_begin(move |_, _| {
+        // A value being typed is for the nodes as they are.
+        commit_typing(&l);
+        s.input(LayersMsg::DragStart(row.get()));
+    });
+    let s = sender.clone();
+    drag.connect_drag_end(move |_, _, _| s.input(LayersMsg::DragEnd));
+    list.add_controller(drag);
+
+    let drop = gtk::DropTarget::new(DraggedLayers::static_type(), gdk::DragAction::MOVE);
+    // Where the drag is, while it's over the list.
+    let at: Rc<Cell<Option<(f64, f64)>>> = Rc::default();
+    let (s, l, here) = (sender.clone(), list.clone(), at.clone());
+    let scrolling = Rc::new(Cell::new(false));
+    drop.connect_enter(move |_, x, y| {
+        here.set(Some((x, y)));
+        // Scrolling goes on without the pointer moving. Back before the last
+        // one stopped, that one goes on.
+        if !scrolling.replace(true) {
+            let (s, l, here, scrolling) = (s.clone(), l.clone(), here.clone(), scrolling.clone());
+            glib::timeout_add_local(SCROLL_EVERY, move || {
+                let Some((x, y)) = here.get() else {
+                    scrolling.set(false);
+                    return glib::ControlFlow::Break;
+                };
+                let by = scroll_near_edge(&l, y);
+                if by != 0.0 {
+                    here.set(Some((x, y + by)));
+                    s.input(LayersMsg::DragOver(Some(over(&l, x, y + by))));
+                }
+                glib::ControlFlow::Continue
+            });
+        }
+        gdk::DragAction::MOVE
+    });
+    let (s, l, here) = (sender.clone(), list.clone(), at.clone());
+    drop.connect_motion(move |_, x, y| {
+        here.set(Some((x, y)));
+        s.input(LayersMsg::DragOver(Some(over(&l, x, y))));
+        gdk::DragAction::MOVE
+    });
+    let (s, here) = (sender.clone(), at.clone());
+    drop.connect_leave(move |_| {
+        here.set(None);
+        s.input(LayersMsg::DragOver(None));
+    });
+    let (s, l) = (sender.clone(), list.clone());
+    drop.connect_drop(move |_, _, x, y| {
+        at.set(None);
+        s.input(LayersMsg::Drop(over(&l, x, y)));
+        true
+    });
+    list.add_controller(drop);
+}
+
+/// What a point of the list is over.
+fn over(list: &gtk::ListBox, x: f64, y: f64) -> Over {
+    let row = list.row_at_y(y as i32);
+    let down = row.as_ref().and_then(|r| {
+        let top = r.compute_point(list, &gtk::graphene::Point::zero())?.y();
+        Some((y - top as f64) / r.height().max(1) as f64)
+    });
+    Over { row: row.map(|r| r.index() as usize), down: down.unwrap_or(0.0), x }
+}
+
+/// Scrolls the list a little if `y`, a point of it, is near an edge of what
+/// shows. Returns how far it went.
+fn scroll_near_edge(list: &gtk::ListBox, y: f64) -> f64 {
+    let scroller = list.ancestor(gtk::ScrolledWindow::static_type()).and_downcast::<gtk::ScrolledWindow>();
+    let Some(scroller) = scroller else { return 0.0 };
+    let point = gtk::graphene::Point::new(0.0, y as f32);
+    let Some(shown) = list.compute_point(&scroller, &point) else { return 0.0 };
+    let adjustment = scroller.vadjustment();
+    let was = adjustment.value();
+    adjustment.set_value(was + layer_drop::scroll_by(shown.y() as f64, scroller.height() as f64));
+    adjustment.value() - was
+}
+
+/// Shows where a drop would go, in place of what was shown.
+fn show_mark(w: &mut LayersWidgets, mark: Option<Mark>) {
+    let place = mark.and_then(|mark| {
+        let last = w.built.as_ref()?.0.len().checked_sub(1)?;
+        let (Mark::Row(i) | Mark::Line { over: i, .. }) = mark;
+        Some((mark, w.list.row_at_index(i.min(last) as i32)?))
+    });
+    if place == w.marked {
+        return;
+    }
+    if let Some((mark, row)) = w.marked.take() {
+        mark_classes(mark, &row).iter().for_each(|class| row.remove_css_class(class));
+    }
+    if let Some((mark, row)) = &place {
+        mark_classes(*mark, row).iter().for_each(|class| row.add_css_class(class));
+    }
+    w.marked = place;
+}
+
+fn mark_classes(mark: Mark, row: &gtk::ListBoxRow) -> Vec<String> {
+    match mark {
+        Mark::Row(_) => vec!["backstage-drop-into".into()],
+        Mark::Line { over, depth } => {
+            let side = if over == row.index() as usize { "over" } else { "under" };
+            vec![format!("backstage-drop-{side}"), format!("backstage-drop-{}", depth.min(DEEPEST))]
+        }
+    }
+}
+
+/// The styles of [`mark_classes`].
+pub fn drop_css() -> String {
+    let mut css = String::from(
+        "
+.backstage-layers:drop(active) {
+    border-color: transparent;
+    box-shadow: none;
+}
+.backstage-layers row.backstage-drop-into {
+    box-shadow: inset 0 0 0 2px @theme_fg_color;
+}
+.backstage-layers row.backstage-drop-over, .backstage-layers row.backstage-drop-under {
+    background-image: linear-gradient(@theme_fg_color, @theme_fg_color);
+    background-repeat: no-repeat;
+    background-size: 100% 2px;
+}
+",
+    );
+    for depth in 0..=DEEPEST {
+        let x = NAMES + depth as f64 * INDENT;
+        for (side, y) in [("over", "0"), ("under", "100%")] {
+            let row = format!(".backstage-layers row.backstage-drop-{side}.backstage-drop-{depth}");
+            css += &format!("{row} {{ background-position: {x}px {y}; }}\n");
+        }
+    }
+    css
 }
 
 /// The row of `node` itself, not of one of its properties.
@@ -487,14 +730,14 @@ pub fn menu_picks(selected: &[NodeId], node: Option<NodeId>) -> bool {
 /// name, or an entry while renaming. A property's row is only its name.
 fn row_widget(i: usize, row: &TreeRow, renaming: bool, sender: &ComponentSender<Layers>) -> gtk::Box {
     let line = gtk::Box::new(gtk::Orientation::Horizontal, 2);
-    line.set_margin_start(4 + row.depth as i32 * 14);
+    line.set_margin_start((MARGIN + row.depth as f64 * INDENT) as i32);
     line.set_margin_end(6);
     line.set_margin_top(1);
     line.set_margin_bottom(1);
 
     // A fixed-width slot, so names line up whether or not there's an expander.
     let slot = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    slot.set_size_request(EXPANDER_W, -1);
+    slot.set_size_request(EXPANDER_W as i32, -1);
     if row.expands {
         let icon = if row.expanded { "pan-down-symbolic" } else { "pan-end-symbolic" };
         let expander = gtk::Image::from_icon_name(icon);

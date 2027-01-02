@@ -693,11 +693,10 @@ install Rust to run game code. In order, each planned on its own:
   painter with derived used-tags chips and `NAMES.md` counts; `Cx::children`,
   `children_in`, `name`, `composition_name`, `tags`, and `has_tag` let game
   code read placed bricks and tags (`PROTOCOL_VERSION` 37).
-- [ ] **Reordering and grouping in the outliner** (moved up from "Later",
-  2026-12-28): drag rows in the timeline's outliner to reorder them and
-  move them into or out of groups (`MoveNode` exists; stacking is menu- and
-  key-only today, EP-26). The front layer is at the top now, and Ctrl+click
-  and Shift+click select several (EP-7, EP-10); dragging is next.
+- [x] **Reordering and grouping in the outliner** (moved up from "Later",
+  2026-12-28): the front layer is at the top, Ctrl+click and Shift+click
+  select several (EP-7, EP-10), and rows are dragged to reorder them and to
+  move them into or out of groups (EP-45).
 - [ ] **The proof:** the brick breaker staged in the editor from an empty
   project, or something better in its place, then its logic written by a
   coding agent that can't see ours, in the engine's repository or the app.
@@ -1399,7 +1398,6 @@ Not needed for 1.0.
 - **Deferred from M3:**
   - Timeline: zoom and scrolling, and one row per property (editing keys
     moved up to "the brick breaker, made in the editor")
-  - The outliner: highlighting every selected row, not just the primary
   - Editing a composition in place, with its parent shown around it, and
     returning to where you were when you leave it
   - Library: renaming compositions, opening assets

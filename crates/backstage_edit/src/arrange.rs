@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 mod group;
 mod make;
 
-pub use group::{Cost, Regrouped, group_nodes, ungroup_nodes};
+pub use group::{Cost, Regrouped, Spot, group_nodes, rearrange_nodes, ungroup_nodes};
 pub use make::{MadeIds, make_composition};
 
 /// Why nodes can't be copied, pasted, grouped, or moved in the order, as the status
@@ -30,6 +30,10 @@ pub enum ArrangeError {
     Nothing,
     #[error("Locked: unlock it in the timeline first")]
     Locked,
+    #[error("That group is locked: unlock it first")]
+    LockedGroup,
+    #[error("That's gone")]
+    Missing,
     #[error("Already in front")]
     InFront,
     #[error("Already at the back")]

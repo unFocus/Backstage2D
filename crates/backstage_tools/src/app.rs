@@ -1018,7 +1018,7 @@ impl SimpleComponent for App {
     }
 
     fn init(startup: Startup, root: Self::Root, sender: ComponentSender<Self>) -> ComponentParts<Self> {
-        relm4::set_global_css(CSS);
+        relm4::set_global_css(&format!("{CSS}{}", layers::drop_css()));
         if crate::direct_composition::opaque() {
             relm4::set_global_css(OPAQUE_CSS);
         }
@@ -2232,6 +2232,7 @@ impl App {
                 let path = path::enter(&self.path, comp);
                 self.edit_path(path);
             }
+            LayersOutput::Move { nodes, to } => self.rearrange(&nodes, to),
             LayersOutput::Rename { node, name } => {
                 self.on_properties(PropertiesOutput::Rename { node, name })
             }
@@ -2904,6 +2905,19 @@ impl App {
     }
 
     /// Submits a new group, or what was in old ones, to be selected then.
+    /// Puts rows dragged in the outliner where they were dropped.
+    fn rearrange(&mut self, nodes: &[NodeId], to: edit::Spot) {
+        if self.stage_held || self.pen.points > 0 || !self.document.is_ready() {
+            return;
+        }
+        let (Some(copy), Some(comp)) = (self.document.copy(), self.edited()) else { return };
+        match edit::rearrange_nodes(copy.document().project(), comp, &self.at(), nodes, to) {
+            Ok(Some(made)) => self.submit_regrouped("Moved", comp, made),
+            Ok(None) => {}
+            Err(e) => self.status = e.to_string(),
+        }
+    }
+
     fn submit_regrouped(&mut self, verb: &str, comp: CompId, made: edit::Regrouped) {
         self.status = arrange::regrouped(verb, made.cost);
         self.submit_and_select(comp, made.command, made.nodes);
