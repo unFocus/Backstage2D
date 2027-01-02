@@ -36,7 +36,9 @@ use crate::stage_view::StageView;
 use crate::starter::{self, Engine};
 use crate::supervisor::{Frame, StageEvent, Supervisor};
 use crate::text;
-use crate::timeline::{Playhead, Timeline, TimelineModel, TimelineMsg, TimelineOutput, pick_animation};
+use crate::timeline::{
+    Playhead, Timeline, TimelineModel, TimelineMsg, TimelineOutput, layers_only, pick_animation, unanimated,
+};
 use crate::tool_options::{
     self, CurrentPaint, PaintChange, ToolOptions, ToolOptionsModel, ToolOptionsOutput,
 };
@@ -326,8 +328,23 @@ pub struct App {
     song: Option<SoundId>,
     /// The timeline, or the song editor.
     bottom: gtk::Stack,
-    /// The paned they're the bottom of, and where it was before the song.
+    /// Where the timeline goes instead, in the left column, while it has only
+    /// layers to show.
+    layers_slot: gtk::Box,
+    /// The edited composition, once it has shown its timeline: that stays
+    /// until another is edited.
+    animating: Option<CompId>,
+    /// The composition the timeline was last placed for.
+    placed_for: Option<CompId>,
+    /// Another composition changed the room the stage has: it's fitted again
+    /// once the stage has its new size.
+    refit: bool,
+    /// Whether the song editor is what `bottom` shows.
+    song_shown: bool,
+    /// The paned they're the bottom of, whether it had its first position, and
+    /// where it was before the song.
     main_paned: Option<gtk::Paned>,
+    paned_placed: Rc<Cell<bool>>,
     paned_before: Option<i32>,
     /// Something in the song is held, to drag: Escape puts it back.
     song_held: bool,
@@ -830,9 +847,16 @@ impl SimpleComponent for App {
                     #[wrap(Some)]
                     set_start_child = &gtk::Paned {
                         set_orientation: gtk::Orientation::Vertical,
-                        set_position: 260,
-                        set_start_child: Some(&library_widget),
-                        set_end_child: Some(&imports_widget),
+                        set_position: 350,
+                        #[wrap(Some)]
+                        set_start_child = &gtk::Paned {
+                            set_orientation: gtk::Orientation::Vertical,
+                            set_position: 260,
+                            set_start_child: Some(&library_widget),
+                            set_end_child: Some(&imports_widget),
+                        },
+                        set_shrink_end_child: false,
+                        set_end_child: Some(layers_slot),
                     },
 
                     #[wrap(Some)]
@@ -1101,7 +1125,13 @@ impl SimpleComponent for App {
                 .forward(sender.input_sender(), AppMsg::Song),
             song: None,
             bottom: gtk::Stack::new(),
+            layers_slot: gtk::Box::new(gtk::Orientation::Vertical, 0),
+            animating: None,
+            placed_for: None,
+            refit: false,
+            song_shown: false,
             main_paned: None,
+            paned_placed: Rc::default(),
             paned_before: None,
             song_held: false,
             heard: None,
@@ -1233,6 +1263,7 @@ impl SimpleComponent for App {
         delete_key.watch(&root);
         let popover_menubar = &model.popover_menubar;
         wire_menubar_focus(popover_menubar, &root, &model.stage_view);
+        let layers_slot = &model.layers_slot;
         let widgets = view_output!();
         if crate::direct_composition::opaque() {
             // GTK keeps room for an arrow whatever the CSS says.
@@ -1246,7 +1277,7 @@ impl SimpleComponent for App {
         // The timeline (with its outliner) starts TIMELINE_H tall, whatever
         // height the window opens at. Not from `max_position`: that already
         // leaves the timeline its minimum height.
-        let placed = std::cell::Cell::new(false);
+        let placed = model.paned_placed.clone();
         widgets.main_paned.connect_max_position_notify(move |p| {
             if !placed.get() && p.max_position() > 0 {
                 placed.set(true);
@@ -1336,6 +1367,9 @@ impl SimpleComponent for App {
             AppMsg::Stage { .. } => {} // from a stage we already replaced or closed
             AppMsg::StageResized { width, height, scale } => {
                 self.supervisor.send(&ToStage::Resize { width, height, scale });
+                if std::mem::take(&mut self.refit) {
+                    self.zoom_fit();
+                }
             }
             AppMsg::Pointer(p) => self.on_pointer(p),
             // The press took the focus from a field of the tool's bar, whose
@@ -2109,6 +2143,8 @@ impl App {
         self.timeline.widget().set_sensitive(self.document.is_open());
         self.library.widget().set_sensitive(self.document.is_open());
         self.show_song();
+        let layers_only = self.layers_only();
+        self.place_timeline(layers_only);
         let Some(copy) = self.document.copy() else {
             self.timeline.emit(TimelineMsg::SetModel(TimelineModel::default()));
             self.timeline.emit(TimelineMsg::SetLayers(LayersModel::default()));
@@ -2146,6 +2182,7 @@ impl App {
         let timeline = TimelineModel {
             selected: selection.clone(),
             picked: self.picked_keys.keys().clone(),
+            layers_only,
             ..TimelineModel::build(project, copy.prefs(), comp, anim, &self.expanded)
         };
         let rows = project
@@ -2183,6 +2220,59 @@ impl App {
         self.show_crumbs();
         self.update_stamp();
         self.show_tool_options();
+    }
+
+    /// Whether the edited composition shows only its layers: nothing in it is
+    /// animated, and it wasn't since it was opened.
+    fn layers_only(&mut self) -> bool {
+        let comp = self.edited().zip(self.document.copy()).and_then(|(comp, copy)| {
+            copy.document().project().compositions.get(&comp).map(|c| (comp, unanimated(c)))
+        });
+        comp.is_some_and(|(comp, unanimated)| layers_only(&mut self.animating, comp, unanimated))
+    }
+
+    /// Puts the timeline under the stage, or in the left column with
+    /// `layers_only`, where it leaves the stage the room.
+    fn place_timeline(&mut self, layers_only: bool) {
+        let timeline = self.timeline.widget();
+        let there = timeline.parent().is_some_and(|p| p == *self.layers_slot.upcast_ref::<gtk::Widget>());
+        if layers_only != there {
+            if layers_only {
+                self.bottom.remove(timeline);
+                self.layers_slot.append(timeline);
+            } else {
+                self.layers_slot.remove(timeline);
+                self.bottom.add_named(timeline, Some("timeline"));
+                if self.song.is_none() {
+                    self.bottom.set_visible_child_name("timeline");
+                }
+            }
+        }
+        self.layers_slot.set_visible(layers_only);
+        let under = !layers_only || self.song.is_some();
+        let comp = self.edited();
+        // The stage was fitted to the room it had.
+        if self.placed_for != comp {
+            self.placed_for = comp;
+            self.refit = under != self.bottom.get_visible();
+        }
+        self.bottom.set_visible(under);
+    }
+
+    /// Shows the edited composition's timeline, with an animation to edit.
+    fn animate(&mut self) {
+        // The song has its place, or its key area was hidden.
+        self.song = None;
+        self.set_prefs(|p| p.hide_keys = false);
+        self.animating = self.edited();
+        let comp = self
+            .edited()
+            .zip(self.document.copy())
+            .and_then(|(comp, copy)| copy.document().project().compositions.get(&comp));
+        if comp.is_some_and(|c| c.animations.is_empty()) {
+            self.edit_animation(&AnimationAsk::New);
+        }
+        self.refresh_panels();
     }
 
     /// The weights font `id` of `copy` can draw.
@@ -3293,15 +3383,19 @@ impl App {
     fn show_song(&mut self) {
         let open = self.song.and_then(|id| self.song_model(id)).map(Box::new);
         self.song = open.as_ref().map(|song| song.id);
-        let was = self.bottom.visible_child_name().is_some_and(|name| name == "song");
         let is = open.is_some();
+        let was = std::mem::replace(&mut self.song_shown, is);
         if was || is {
             self.song_editor.emit(SongMsg::Show(open));
         }
         if was == is {
             return;
         }
-        self.bottom.set_visible_child_name(if is { "song" } else { "timeline" });
+        let shown = if is { "song" } else { "timeline" };
+        // The timeline may be in the left column.
+        if self.bottom.child_by_name(shown).is_some() {
+            self.bottom.set_visible_child_name(shown);
+        }
         self.song_held = false;
         // Also one that's yet to start.
         if !is {
@@ -3312,9 +3406,12 @@ impl App {
             // As much as leaves what's above whole.
             let least = paned.start_child().map_or(0, |c| c.measure(gtk::Orientation::Vertical, -1).0);
             let to = (paned.height() * 2 / 5).max(least);
-            if paned.position() > to {
-                self.paned_before = Some(paned.position());
-                paned.set_position(to);
+            // Nothing was under the stage yet if only layers were shown.
+            let placed = self.paned_placed.replace(true);
+            let now = if placed { paned.position() } else { paned.height() - TIMELINE_H };
+            if now > to || !placed {
+                self.paned_before = Some(now);
+                paned.set_position(to.min(now));
             }
         } else if let Some(before) = self.paned_before.take() {
             paned.set_position(before);
@@ -3342,6 +3439,7 @@ impl App {
                     self.show_menu(at, &menu);
                 }
             }
+            TimelineOutput::Animate => self.animate(),
             TimelineOutput::SetHideKeys(hide) => self.set_prefs(|p| p.hide_keys = hide),
             TimelineOutput::TogglePlay => self.toggle_play(),
             TimelineOutput::PickAnimation(id) => {
@@ -5545,6 +5643,7 @@ fn waits(msg: &AppMsg, held: bool) -> bool {
             | TimelineOutput::DeleteKeys
             | TimelineOutput::PickAnimation(_)
             | TimelineOutput::Animation(_)
+            | TimelineOutput::Animate
             | TimelineOutput::KeysMenu { .. },
         ) => true,
         // A row was clicked: at once, or an edit committed first would show the

@@ -696,7 +696,8 @@ install Rust to run game code. In order, each planned on its own:
 - [x] **Reordering and grouping in the outliner** (moved up from "Later",
   2026-12-28): the front layer is at the top, Ctrl+click and Shift+click
   select several (EP-7, EP-10), and rows are dragged to reorder them and to
-  move them into or out of groups (EP-45).
+  move them into or out of groups (EP-45). A composition with nothing
+  animated shows only its layers, and the stage gets the room (EP-46).
 - [ ] **The proof:** the brick breaker staged in the editor from an empty
   project, or something better in its place, then its logic written by a
   coding agent that can't see ours, in the engine's repository or the app.
