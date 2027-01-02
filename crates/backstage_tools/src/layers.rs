@@ -525,11 +525,17 @@ fn drag_rows(list: &gtk::ListBox, sender: &ComponentSender<Layers>) {
         picked.set(row.index() as usize);
         // It goes with the pointer, held where it was pressed.
         let top = row.compute_point(&l, &gtk::graphene::Point::zero())?.y();
-        drag.set_icon(Some(&gtk::WidgetPaintable::new(Some(&row))), x as i32, y as i32 - top as i32);
+        // A still: opening a group rebuilds the rows.
+        let picture = gtk::WidgetPaintable::new(Some(&row)).current_image();
+        drag.set_icon(Some(&picture), x as i32, y as i32 - top as i32);
         Some(gdk::ContentProvider::for_value(&DraggedLayers.to_value()))
     });
-    let s = sender.clone();
-    drag.connect_drag_begin(move |_, _| s.input(LayersMsg::DragStart(row.get())));
+    let (s, l) = (sender.clone(), list.clone());
+    drag.connect_drag_begin(move |_, _| {
+        // A value being typed is for the nodes as they are.
+        commit_typing(&l);
+        s.input(LayersMsg::DragStart(row.get()));
+    });
     let s = sender.clone();
     drag.connect_drag_end(move |_, _, _| s.input(LayersMsg::DragEnd));
     list.add_controller(drag);
