@@ -79,6 +79,9 @@ pub struct Layers {
     target: Option<Target>,
     /// The closed group the drag is on, which opens if it stays.
     spring: Option<NodeId>,
+    /// Counts the closed groups the drag came on and off, to tell a stay from
+    /// an earlier one.
+    hover: u32,
     /// Set while the list is changed from the model, so its selection
     /// signals aren't taken for clicks.
     quiet: Rc<Cell<bool>>,
@@ -116,8 +119,8 @@ pub enum LayersMsg {
     DragStart(usize),
     /// The drag moved, or left the list.
     DragOver(Option<Over>),
-    /// The drag stayed on this closed group.
-    SpringOpen(NodeId),
+    /// The drag stayed on a closed group, if [`Layers::hover`] is still this.
+    SpringOpen(u32),
     Drop(Over),
     DragEnd,
 }
@@ -223,6 +226,7 @@ impl SimpleComponent for Layers {
             dragged: Vec::new(),
             target: None,
             spring: None,
+            hover: 0,
             quiet: Rc::default(),
         };
 
@@ -402,15 +406,17 @@ impl SimpleComponent for Layers {
                 let closed = on.filter(|r| r.expands && !r.expanded).map(|r| r.node);
                 if closed != self.spring {
                     self.spring = closed;
-                    if let Some(node) = closed {
-                        let s = sender.clone();
-                        glib::timeout_add_local_once(SPRING, move || s.input(LayersMsg::SpringOpen(node)));
+                    self.hover += 1;
+                    if closed.is_some() {
+                        let (s, hover) = (sender.clone(), self.hover);
+                        glib::timeout_add_local_once(SPRING, move || s.input(LayersMsg::SpringOpen(hover)));
                     }
                 }
             }
-            LayersMsg::SpringOpen(node) => {
-                if self.spring == Some(node) {
-                    self.spring = None;
+            LayersMsg::SpringOpen(hover) => {
+                if hover == self.hover
+                    && let Some(node) = self.spring.take()
+                {
                     let _ = sender.output(LayersOutput::ToggleExpand(node));
                 }
             }
@@ -544,12 +550,18 @@ fn drag_rows(list: &gtk::ListBox, sender: &ComponentSender<Layers>) {
     // Where the drag is, while it's over the list.
     let at: Rc<Cell<Option<(f64, f64)>>> = Rc::default();
     let (s, l, here) = (sender.clone(), list.clone(), at.clone());
+    let scrolling = Rc::new(Cell::new(false));
     drop.connect_enter(move |_, x, y| {
-        // Scrolling goes on without the pointer moving.
-        if here.replace(Some((x, y))).is_none() {
-            let (s, l, here) = (s.clone(), l.clone(), here.clone());
+        here.set(Some((x, y)));
+        // Scrolling goes on without the pointer moving. Back before the last
+        // one stopped, that one goes on.
+        if !scrolling.replace(true) {
+            let (s, l, here, scrolling) = (s.clone(), l.clone(), here.clone(), scrolling.clone());
             glib::timeout_add_local(SCROLL_EVERY, move || {
-                let Some((x, y)) = here.get() else { return glib::ControlFlow::Break };
+                let Some((x, y)) = here.get() else {
+                    scrolling.set(false);
+                    return glib::ControlFlow::Break;
+                };
                 let by = scroll_near_edge(&l, y);
                 if by != 0.0 {
                     here.set(Some((x, y + by)));
